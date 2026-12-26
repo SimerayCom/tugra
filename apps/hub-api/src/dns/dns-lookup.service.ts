@@ -5,6 +5,8 @@ import { isHostedHub, isPublicIp as isStrictlyPublicIp, PUBLIC_RESOLVERS } from 
 
 /** A resolver answer that says what it knows: an empty list is an answer (the name has no such record), `ok: false` is a timeout or a failure (unknown). */
 export type Observed = { ok: true; addresses: string[] } | { ok: false };
+/** The three public resolvers a switch is checked with, by the address they are known under, and their IPv6 one for a hub without IPv4. */
+const PUBLIC_CHECKS = { "1.1.1.1": "2606:4700:4700::1111", "8.8.8.8": "2001:4860:4860::8888", "9.9.9.9": "2620:fe::fe" } as const;
 /** Only addresses the public internet can reach are queried: a nameserver name that points at a private, loopback or link-local address is never asked. */
 const publicOnly = (ips: string[]): string[] => ips.filter((ip) => isPublicIp(ip) && !isAlwaysBlockedIp(ip) && (!isHostedHub() || isStrictlyPublicIp(ip)));
 
@@ -67,7 +69,7 @@ export class DnsLookupService {
     }
     if (ns.length === 0) return { addresses: [], ttl: null, ns: [] };
     const ips: string[] = [];
-    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => this.system().resolve4(n))));
+    for (const n of ns.slice(0, 4)) ips.push(...(await this.nameServerIps(n)));
     if (ips.length === 0) return { addresses: [], ttl: null, ns };
     const r = this.makeResolver(ips.slice(0, 4));
     const rows = await this.safeRows(() => (type === "A" ? r.resolve4(hostname, { ttl: true }) : r.resolve6(hostname, { ttl: true })));
@@ -88,7 +90,7 @@ export class DnsLookupService {
       }
     };
     const pub: Record<string, Observed> = {};
-    for (const ip of ["1.1.1.1", "8.8.8.8", "9.9.9.9"]) pub[ip] = await ask(this.makeResolver([ip]));
+    for (const [ip, v6] of Object.entries(PUBLIC_CHECKS)) pub[ip] = await ask(this.makeResolver([ip, v6]));
     let ns: string[] = [];
     const labels = hostname.split(".");
     try {
@@ -97,7 +99,7 @@ export class DnsLookupService {
       return { public: pub, authoritative: { ok: false, ns: [] } };
     }
     const ips: string[] = [];
-    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => this.system().resolve4(n)).catch(() => [])));
+    for (const n of ns.slice(0, 4)) ips.push(...(await this.nameServerIps(n).catch(() => [])));
     if (ips.length === 0) return { public: pub, authoritative: { ok: false, ns } };
     const answers = await Promise.all(ips.slice(0, 4).map((ip) => ask(this.makeResolver([ip]))));
     const ok = answers.filter((a): a is { ok: true; addresses: string[] } => a.ok);
@@ -124,11 +126,17 @@ export class DnsLookupService {
     return { ok: false };
   }
 
+  /** The addresses a nameserver is asked at: its IPv4 ones, or the IPv6 ones when it has no other. */
+  private async nameServerIps(name: string): Promise<string[]> {
+    const v4 = publicOnly(await this.safe(() => this.system().resolve4(name)));
+    return v4.length > 0 ? v4 : publicOnly(await this.safe(() => this.system().resolve6(name)));
+  }
+
   /** What the three big public resolvers answer for the name (A or AAAA). */
   async resolvePublic(hostname: string, type: "A" | "AAAA"): Promise<Record<"1.1.1.1" | "8.8.8.8" | "9.9.9.9", string[]>> {
     const out = { "1.1.1.1": [] as string[], "8.8.8.8": [] as string[], "9.9.9.9": [] as string[] };
     for (const ip of Object.keys(out) as Array<keyof typeof out>) {
-      const r = this.makeResolver([ip]);
+      const r = this.makeResolver([ip, PUBLIC_CHECKS[ip]]);
       // A resolver that times out counts as "has not seen the record yet" (the caller retries), never an exception.
       out[ip] = await this.safe(() => (type === "A" ? r.resolve4(hostname) : r.resolve6(hostname))).catch(() => []);
     }

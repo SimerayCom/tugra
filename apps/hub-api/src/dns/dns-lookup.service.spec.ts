@@ -126,7 +126,19 @@ describe("DnsLookupService cutover lookups", () => {
   it("resolveAuthoritative also refuses non-public nameserver addresses", async () => {
     (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.cf.net"]);
     (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["127.0.0.1", "169.254.169.254"] : []));
+    (mockDns.resolve6 as jest.Mock).mockResolvedValue(["::1", "fd00::1"]);
     await expect(svc.resolveAuthoritative("a.example.com", "A")).resolves.toEqual({ addresses: [], ttl: null, ns: ["ns1.cf.net"] });
+  });
+
+  it("asks a nameserver that has only IPv6 there, and gives every public resolver its IPv6 address to fall back on", async () => {
+    (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.v6.net"]);
+    (mockDns.resolve4 as jest.Mock).mockRejectedValue(errno("ENODATA"));
+    (mockDns.resolve6 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.v6.net" ? ["2606:4700:50::1"] : []));
+    const made = fakeResolvers({ "2606:4700:50::1": ["203.0.113.7"] }, 120);
+    await expect(svc.resolveAuthoritative("a.example.com", "A")).resolves.toEqual({ addresses: ["203.0.113.7"], ttl: 120, ns: ["ns1.v6.net"] });
+    made.length = 0;
+    await svc.resolvePublic("a.example.com", "A");
+    expect(made.map((r) => r.servers)).toEqual([["1.1.1.1", "2606:4700:4700::1111"], ["8.8.8.8", "2001:4860:4860::8888"], ["9.9.9.9", "2620:fe::fe"]]);
   });
 
   it("r2: an authoritative answer that failed is not dropped from the aggregation: one silent nameserver makes the whole answer unknown", async () => {

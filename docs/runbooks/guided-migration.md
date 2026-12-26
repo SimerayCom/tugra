@@ -381,6 +381,9 @@ CUTOVER decides per **host**, so a host that cannot move does not stall the othe
   resolvers while it waits, and a confirmation the resolvers never showed is asked about again after 30 minutes.
 - **HTTP-01 gaps** are accepted per host (`tls-preissue.http01-gap-accepted`), or the host is **left out**
   (`cutover.host-left-out`). The decision gate still needs every host decided; a bulk accept exists.
+- **A target server with only an IPv6 address**: the switch deletes a host's A records, so each host waits for
+  `cutover.ipv6-only-accepted` (or is left out). If the server does have a public IPv4 address, set it on the server's
+  page instead.
 - Hosts flip **one target server at a time** (the stateless server first, dependants last) with the point of no return
   recorded once, per-group `autoRevert`, a per-server ACME check and one approval over all hosts. Imported compose
   services are tracked, flipped and verified like apps.

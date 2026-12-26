@@ -148,8 +148,9 @@ export async function dnsReadiness(lookup: CertLookup, host: string, to: TargetI
   if (seen.length > 0 && seen.every((x) => isCloudflareEdgeIp(x))) return { ready: false, proxied: true, unknown: true, seen };
   if (answers.some((x) => !x.ok)) return { ready: false, proxied: false, unknown: true, seen };
   const t4 = new Set(to.v4), t6 = new Set(to.v6);
-  const v4 = [...Object.values(a.public), a.authoritative].every((x) => x.ok && x.addresses.length > 0 && subset(x.addresses, t4));
-  const v6 = [...Object.values(g.public), g.authoritative].every((x) => x.ok && subset(x.addresses, t6));
+  // the name has to lead to the server, over IPv4 where it has that, and nowhere else
+  const v4 = [...Object.values(a.public), a.authoritative].every((x) => x.ok && (t4.size === 0 || x.addresses.length > 0) && subset(x.addresses, t4));
+  const v6 = [...Object.values(g.public), g.authoritative].every((x) => x.ok && (t4.size > 0 || x.addresses.length > 0) && subset(x.addresses, t6));
   return { ready: v4 && v6, proxied: false, unknown: false, seen };
 }
 

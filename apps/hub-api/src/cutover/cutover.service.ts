@@ -226,6 +226,21 @@ export class CutoverService {
     return live.ok && live.apex === z.zoneName && nameServersMatch(z.nameServers, live.ns);
   }
 
+  /** The host's public addresses, the IPv6 ones where it has no IPv4. */
+  private async addressesOf(host: string): Promise<string[]> {
+    const v4 = await this.lookup.resolve4(host).catch(() => [] as string[]);
+    return v4.length > 0 ? v4 : this.lookup.resolve6(host).catch(() => [] as string[]);
+  }
+
+  /** The TTL the zone's own nameservers give the host's address record, of either family; null when they give none. */
+  private async publishedTtl(host: string): Promise<number | null> {
+    for (const type of ["A", "AAAA"] as const) {
+      const { ttl } = await this.lookup.resolveAuthoritative(host, type).catch(() => ({ ttl: null as number | null }));
+      if (ttl !== null) return ttl;
+    }
+    return null;
+  }
+
   // ── observe one entry (DNS side) ───────────────────────────────────────────────────────────
 
   private async observe(
@@ -239,14 +254,14 @@ export class CutoverService {
       const tunnel = at.some((r) => r.type === "CNAME" && /\.cfargotunnel\.com\.?$/i.test(r.content));
       const proxied = at.some((r) => r.proxied);
       let viaWildcard = false;
-      if (at.length === 0) viaWildcard = (await this.lookup.resolve4(e.hostname).catch(() => [])).length > 0;
+      if (at.length === 0) viaWildcard = (await this.addressesOf(e.hostname)).length > 0;
       const addrs = at.filter((r) => r.type === "A" || r.type === "AAAA").map((r) => r.content);
       const ttl = at.find((r) => r.type === "A")?.ttl ?? at[0]?.ttl ?? null;
       return { recs: all, observed: classifyObserved(addrs, ips, { proxied, tunnel }), proxied, tunnel, viaWildcard, ttl };
     }
     const [a, aaaa] = await Promise.all([this.lookup.resolve4(e.hostname).catch(() => []), this.lookup.resolve6(e.hostname).catch(() => [])]);
-    const auth = await this.lookup.resolveAuthoritative(e.hostname, "A").catch(() => ({ addresses: [] as string[], ttl: null as number | null, ns: [] as string[] }));
-    return { recs: null, observed: classifyObserved([...a, ...aaaa], ips, { proxied: false, tunnel: false }), proxied: false, tunnel: false, viaWildcard: false, ttl: auth.ttl };
+    const ttl = await this.publishedTtl(e.hostname);
+    return { recs: null, observed: classifyObserved([...a, ...aaaa], ips, { proxied: false, tunnel: false }), proxied: false, tunnel: false, viaWildcard: false, ttl };
   }
 
   // ── init ───────────────────────────────────────────────────────────────────────────────────
@@ -315,7 +330,7 @@ export class CutoverService {
         const z = await zoneFor(primary.hostname);
         const cp = counterpartOf(primary.hostname, z?.zoneName ?? null);
         if (cp && !rows.some((r) => r.hostname === cp)) {
-          const [pa, ca] = await Promise.all([this.lookup.resolve4(primary.hostname).catch(() => [] as string[]), this.lookup.resolve4(cp).catch(() => [] as string[])]);
+          const [pa, ca] = await Promise.all([this.addressesOf(primary.hostname), this.addressesOf(cp)]);
           const evidence = pa.length > 0 && ca.length > 0 && pa.slice().sort().join() === ca.slice().sort().join();
           if (evidence || app.domainRedirect) rows.push({ hostname: cp, role: "counterpart", ...(app.domainRedirect ? {} : { blockReason: "counterpart-not-served" }) });
         }
@@ -362,7 +377,7 @@ export class CutoverService {
               /* not blocking */
             }
           }
-          if (ips.v4.length === 0) blockReason = blockReason ?? "no-target-ip";
+          if (ips.v4.length === 0 && ips.v6.length === 0) blockReason = blockReason ?? "no-target-ip";
         }
         if (!z && !app.clusterId) warnings.push(undelegated.has(d.hostname) ? "zone-not-delegated" : "manual-dns");
         if (z && proxied) {
@@ -454,6 +469,7 @@ export class CutoverService {
       if (!f.dnsReady) warnings.push("dns01-not-ready");
       if (f.proxyBind !== "public") warnings.push("port-80-bind");
       if (f.ips.v4.length === 0 && f.ips.v6.length === 0) warnings.push("public-ip");
+      else if (f.ips.v4.length === 0) warnings.push("ipv6-only");
       if (f.dnsReady && !f.dnsCredentialId) warnings.push("coverage-unverified");
       servers.push({
         serverId: sid, name: f.name, publicIp: s?.publicIp ?? null, publicIpv6: s?.publicIpv6 ?? null, proxyBind: f.proxyBind, acmeEmailOk: f.acmeEmailOk, dnsReady: f.dnsReady,
@@ -760,10 +776,10 @@ export class CutoverService {
         await this.set(e.id, { originalTtl: original, targetTtl: target, ttlLoweredAt: now, earliestFlipAt: earliestFlip(now, original, false) });
         lowered++;
       } else {
-        const auth = await this.lookup.resolveAuthoritative(e.hostname, "A").catch(() => ({ ttl: null as number | null }));
-        const g = ttlGuidance(auth.ttl ?? e.originalTtl, new Date());
+        const ttl = await this.publishedTtl(e.hostname);
+        const g = ttlGuidance(ttl ?? e.originalTtl, new Date());
         guidance.push({ hostname: e.hostname, oldTtl: g.oldTtl, lowerBefore: g.lowerBefore.toISOString() });
-        await this.set(e.id, { originalTtl: e.originalTtl ?? auth.ttl ?? null, targetTtl: target });
+        await this.set(e.id, { originalTtl: e.originalTtl ?? ttl, targetTtl: target });
       }
     }
     await this.auditLog(userId, "cutover.ttl", opId, { lowered, ttl: target });
@@ -787,7 +803,8 @@ export class CutoverService {
       const ips = app && !app.clusterId ? await this.targetIps(app.serverId) : { v4: [], v6: [] };
       const closed = closedToVisitors(app?.ipAllowlist);
       if (!isProviderDns(e) || !e.dnsCredentialId || !e.zoneId) {
-        out.push({ entry: e, steps: [], warnings: [], blocked: closed ? APP_CLOSED : ips.v4.length === 0 ? "no-target-ip" : null, manual: true });
+        const none = ips.v4.length === 0 && ips.v6.length === 0;
+        out.push({ entry: e, steps: [], warnings: !none && ips.v4.length === 0 ? ["ipv6-only"] : [], blocked: closed ? APP_CLOSED : none ? "no-target-ip" : null, manual: true });
         continue;
       }
       const recs = await this.dnsAuto.listRecordsFor(userId, e.dnsCredentialId, e.zoneId, e.hostname);
@@ -1051,10 +1068,11 @@ export class CutoverService {
         }
       }
       if (!anyProxied) {
-        const pub = await this.lookup.resolvePublic(e.hostname, "A");
-        for (const r of Object.values(pub)) if (!ips.v4.every((x) => r.includes(x))) return { ok: false, reason: "dns-not-propagated" };
-        const auth = await this.lookup.resolveAuthoritative(e.hostname, "A");
-        if (auth.addresses.length === 0 || !ips.v4.every((x) => auth.addresses.includes(x))) return { ok: false, reason: "dns-not-authoritative" };
+        const [type, want] = ips.v4.length > 0 ? (["A", ips.v4] as const) : (["AAAA", ips.v6] as const);
+        const pub = await this.lookup.resolvePublic(e.hostname, type);
+        for (const r of Object.values(pub)) if (!want.every((x) => r.includes(x))) return { ok: false, reason: "dns-not-propagated" };
+        const auth = await this.lookup.resolveAuthoritative(e.hostname, type);
+        if (auth.addresses.length === 0 || !want.every((x) => auth.addresses.includes(x))) return { ok: false, reason: "dns-not-authoritative" };
       }
       const ssl = await this.probe.sslAt(ip, e.hostname);
       if (!ssl.ok) return { ok: false, reason: `cert-${ssl.reason ?? "error"}` };

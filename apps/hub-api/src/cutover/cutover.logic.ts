@@ -196,9 +196,9 @@ export interface PlanRecordsResult {
 /**
  * Pure: turn the provider's current records at ONE hostname into the ordered ledger steps that point it at the
  * target IPs. Never touches non-A/AAAA/CNAME records (TXT/MX/CAA/NS), keeps the `proxied` flag (orange stays
- * orange unless `keepProxied` is false), updates same-name A records in place (keeping the record id), deletes a
- * stale AAAA when the target has no IPv6 and any surplus A, replaces a CNAME with A records, and creates an
- * explicit record for a wildcard-only host. `before` must hold every record at the exact name.
+ * orange unless `keepProxied` is false), updates same-name A records in place (keeping the record id), deletes the
+ * records of an address family the target does not have and any surplus A, replaces a CNAME with address records, and
+ * creates an explicit record for a wildcard-only host. `before` must hold every record at the exact name.
  */
 export function planRecords(
   before: ProviderRec[],
@@ -209,7 +209,7 @@ export function planRecords(
   const name = opts.hostname;
   const at = before.filter((r) => r.name.toLowerCase() === name.toLowerCase() && (r.type === "A" || r.type === "AAAA" || r.type === "CNAME"));
   if (at.some((r) => r.type === "CNAME" && /\.cfargotunnel\.com\.?$/i.test(r.content))) return { steps: [], warnings, blocked: "tunnel-routed" };
-  if (target.v4.length === 0) return { steps: [], warnings, blocked: "no-target-ip" };
+  if (target.v4.length === 0 && target.v6.length === 0) return { steps: [], warnings, blocked: "no-target-ip" };
 
   const steps: LedgerRecord[] = [];
   const cnames = at.filter((r) => r.type === "CNAME");
@@ -221,7 +221,7 @@ export function planRecords(
   const val = (content: string): RecVal => ({ content, ttl: newTtl, proxied: proxiedNew });
   const oldVal = (r: ProviderRec): RecVal => ({ content: r.content, ttl: r.ttl, proxied: r.proxied });
 
-  // A CNAME cannot coexist with A/AAAA: remove it first, then create the A set.
+  // A CNAME cannot coexist with A/AAAA: remove it first, then create the address records.
   for (const c of cnames) {
     steps.push({ type: "CNAME", name, recordId: c.id, old: oldVal(c), new: null, written: false });
     warnings.push("cname-replaced");
@@ -249,12 +249,15 @@ export function planRecords(
     return spare.length;
   };
 
-  const surplusA = reconcile("A", as, target.v4);
-  if (surplusA > 0) warnings.push("surplus-a-deleted");
-  if (target.v6.length > 0) reconcile("AAAA", aaaas, target.v6);
-  else if (aaaas.length > 0) {
-    for (const e of aaaas) steps.push({ type: "AAAA", name, recordId: e.id, old: oldVal(e), new: null, written: false });
-    warnings.push("stale-aaaa-deleted");
+  // the records that serve are written before those of a family the target lacks go, so the name is never without an address
+  if (target.v4.length > 0) {
+    if (reconcile("A", as, target.v4) > 0) warnings.push("surplus-a-deleted");
+    if (reconcile("AAAA", aaaas, target.v6) > 0 && target.v6.length === 0) warnings.push("stale-aaaa-deleted");
+  } else {
+    reconcile("AAAA", aaaas, target.v6);
+    if (reconcile("A", as, []) > 0) warnings.push("stale-a-deleted");
+    // a visitor without IPv6 reaches such a server only through a proxy that has both
+    if (!proxiedNew) warnings.push("ipv6-only");
   }
   if (proxiedBefore && opts.keepProxied) warnings.push("proxied-kept");
   if (proxiedBefore && !opts.keepProxied) warnings.push("proxied-dropped");

@@ -80,6 +80,8 @@ export const WARN_KEY: Record<string, string> = {
   "cname-replaced": "cutover.warn.cnameReplaced",
   "wildcard-explicit-record": "cutover.warn.wildcardExplicitRecord",
   "surplus-a-deleted": "cutover.warn.surplusADeleted",
+  "stale-a-deleted": "cutover.warn.staleA",
+  "ipv6-only": "cutover.warn.ipv6Only",
   "proxied-kept": "cutover.warn.proxiedKept",
   "proxied-dropped": "cutover.warn.proxiedDropped",
   "ttl-not-waited": "cutover.warn.ttlNotWaited",

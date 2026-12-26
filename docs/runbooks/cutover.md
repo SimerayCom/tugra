@@ -60,7 +60,7 @@ the reference for what each cutover action does.
 6. **`ttl`**, then **wait at least the old TTL**. Records Tugra can write are lowered (minimum 60 s); the earliest flip
    time is shown. For manual zones the panel gives the time to lower it by.
 7. **`plan`** - the exact record diff per host and the `planHash`. Read the warnings: stale AAAA deleted, CNAME
-   replaced, explicit record created for a wildcard-only host, proxied kept, TTL not waited, HTTP-01 gap.
+   replaced, A records deleted for a server that has only IPv6 (visitors without IPv6 then need a proxy in front), explicit record created for a wildcard-only host, proxied kept, TTL not waited, HTTP-01 gap.
 8. **`flip --confirm <planHash>`** - paced batches (5 hosts, 30 s apart by default; target TTL 60 s). A failed
    verification halts the run (`--no-stop-on-fail` to continue). Per host: ledger saved before the first write,
    write, read-back, three public resolvers plus the authoritative nameserver, then certificate and health through the
@@ -142,6 +142,7 @@ When a run places resources on several Tugra servers or carries hosts that canno
 | `certState=default-cert` | Router not loaded (deploy the app) or certificate not issued yet; see `certError` (a Cloudflare 403 means the token does not cover the zone). |
 | `BLOCKED zone-not-covered` | The server's DNS credential cannot see this hostname's zone. |
 | `BLOCKED caa-blocks-letsencrypt` | A CAA record forbids Let's Encrypt; add `0 issue "letsencrypt.org"`. |
+| `BLOCKED no-target-ip` | The target server has no public IPv4 or IPv6 address on record. |
 | flip refused `acme-email` | The server's ACME email is missing or a placeholder. |
 | flip refused `ssl-mode-bad` | A proxied host in a zone whose SSL mode is Flexible/Off (redirect loop); set Full (strict). |
 | `CONFLICT record-changed` | A DNS record changed between the plan and the write; nothing was written for it. Re-plan. |

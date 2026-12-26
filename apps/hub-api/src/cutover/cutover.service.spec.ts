@@ -171,6 +171,68 @@ describe("CutoverService.init", () => {
   });
 });
 
+describe("CutoverService for a server with IPv6 only", () => {
+  const IP6 = "2a01:4f8::7";
+  function make6(o: Opts = {}) {
+    const m = make(o);
+    m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIp: null, publicIpv6: IP6 });
+    const at = (h: string, type: string) => m.zone.records.filter((r) => r.name === h && r.type === type).map((r) => r.content);
+    const lookup = m.lookup as unknown as Record<string, jest.Mock>;
+    lookup.resolve6.mockImplementation(async (h: string) => at(h, "AAAA"));
+    lookup.resolveAuthoritative.mockImplementation(async (h: string, type: string) => ({ addresses: at(h, type), ttl: at(h, type).length ? 3600 : null, ns: ["ns1"] }));
+    lookup.resolvePublic.mockImplementation(async (h: string, type: string) => ({ "1.1.1.1": at(h, type), "8.8.8.8": at(h, type), "9.9.9.9": at(h, type) }));
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    return m;
+  }
+
+  it("is not blocked for the missing IPv4 address, and is checked over IPv6", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ state: "PLANNED", blockReason: null });
+    await m.svc.check(U, OP, {});
+    expect(m.probe.sslAt).toHaveBeenCalledWith(IP6, H(1));
+  });
+
+  it("switches to an AAAA record, verifies that one and puts the A record back on revert", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    const { plan } = await planAndFlip(m);
+    expect(plan.entries[0].warnings).toEqual(expect.arrayContaining(["stale-a-deleted", "ipv6-only"]));
+    expect(m.row(H(1)).state).toBe("VERIFIED");
+    expect(m.lookup.resolvePublic).toHaveBeenCalledWith(H(1), "AAAA");
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
+    await m.svc.revert(U, OP, { hostnames: [H(1)], acknowledgeDataLoss: true } as never);
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["A", OLD]]);
+  });
+
+  it("is not verified while the public resolvers do not have the AAAA record yet", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    (m.lookup as unknown as Record<string, jest.Mock>).resolvePublic.mockResolvedValue({ "1.1.1.1": [], "8.8.8.8": [], "9.9.9.9": [] });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    await planAndFlip(m);
+    expect(m.row(H(1))).toMatchObject({ state: "VERIFY_FAILED", lastError: "dns-not-propagated" });
+  });
+
+  it("a host switched by hand gets the AAAA record to create, and the TTL of the record it has now", async () => {
+    const m = make6();
+    m.prisma.__apps.set("a1", { ...m.prisma.__apps.get("a1"), domain: "foo.other.net" });
+    m.zone.records.push(rec("x", "foo.other.net", "2001:db8::9", { type: "AAAA" }));
+    await m.seedEntry("a1", "foo.other.net", { dnsMode: "manual", dnsCredentialId: null, zoneId: null, targetIps: { v4: [], v6: [IP6] } });
+    const { guidance } = await m.svc.ttl(U, OP, {});
+    expect(guidance).toEqual([expect.objectContaining({ hostname: "foo.other.net", oldTtl: 3600 })]);
+    const plan = await m.svc.flipPlan(U, OP, {});
+    expect(plan.copyPaste).toEqual([expect.objectContaining({ type: "AAAA", content: IP6 })]);
+    expect(plan.entries[0].warnings).toContain("ipv6-only");
+  });
+
+  it("a server without any public address stays blocked", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIpv6: null });
+    expect((await m.svc.init(U, OP, {})).entries[0]).toMatchObject({ state: "BLOCKED", blockReason: "no-target-ip" });
+  });
+});
+
 describe("CutoverService with a second DNS provider", () => {
   const both = [{ id: "cred1", provider: "cloudflare" }, { id: "do1", provider: "digitalocean" }];
 

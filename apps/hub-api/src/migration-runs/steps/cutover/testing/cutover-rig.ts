@@ -356,10 +356,10 @@ export function makeRig(o: RigOpts = {}) {
   };
   const lookup = {
     resolve4: jest.fn(async (h: string) => zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content)),
-    resolve6: jest.fn(async () => [] as string[]),
-    resolveAuthoritative: jest.fn(async (h: string) => ({ addresses: sim.propagated ? zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content) : [OLD], ttl: 3600, ns: ["ns1"] })),
-    resolvePublic: jest.fn(async (h: string) => {
-      const a = sim.propagated ? zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content) : [OLD];
+    resolve6: jest.fn(async (h: string) => zone.records.filter((r) => r.name === h && r.type === "AAAA").map((r) => r.content)),
+    resolveAuthoritative: jest.fn(async (h: string, type: string) => ({ addresses: sim.propagated ? zone.records.filter((r) => r.name === h && r.type === type).map((r) => r.content) : [OLD], ttl: 3600, ns: ["ns1"] })),
+    resolvePublic: jest.fn(async (h: string, type: string) => {
+      const a = sim.propagated ? zone.records.filter((r) => r.name === h && r.type === type).map((r) => r.content) : [OLD];
       return { "1.1.1.1": a, "8.8.8.8": a, "9.9.9.9": a };
     }),
   };

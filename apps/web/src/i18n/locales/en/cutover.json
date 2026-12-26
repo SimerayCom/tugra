@@ -218,6 +218,8 @@
     "cnameReplaced": "A CNAME record is replaced",
     "wildcardExplicitRecord": "An explicit record is added next to a wildcard record",
     "surplusADeleted": "Extra A records are deleted",
+    "staleA": "The A records are deleted: the server has no public IPv4 address on record",
+    "ipv6Only": "Only visitors with IPv6 will reach this host. If the server does have a public IPv4 address, set it on the server's page first",
     "proxiedKept": "Cloudflare proxying is kept",
     "proxiedDropped": "Cloudflare proxying is turned off",
     "ttlNotWaited": "The old TTL has not expired yet",

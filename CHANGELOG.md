@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Compose profiles:** a compose app's `COMPOSE_PROFILES` variable now turns on the services of the profiles it names. It had no effect before, so an app that already has it starts those services at its next deploy, and a value that is not a list of profile names stops that deploy with the reason.
 - **Domain check:** a name that goes through Cloudflare to an app that is not set to *Only through Cloudflare* now says what that means: the app and its rate limit see Cloudflare's address, and the server also answers direct requests.
 - **DigitalOcean DNS:** a team can now connect a DigitalOcean account next to Cloudflare. One-click domain setup, the DNS switch of imported apps and DNS-01 certificates work with it. A domain is only switched there while its nameservers are DigitalOcean's. Mail records and the proxy options stay with Cloudflare.
+- **Servers with only an IPv6 address:** the hostnames of an imported app can now be switched to such a server with an AAAA record. The plan warns that the A records are deleted and that visitors without IPv6 need a proxy in front. The domain check can ask for the certificate again there too.
 
 ## [0.1.0-beta.105] - 2026-12-25
 

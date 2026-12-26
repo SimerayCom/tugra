@@ -124,8 +124,8 @@ export class DomainDiagnosisService {
       ctx,
     );
     const found = d.steps[0].found;
-    // the retry has to see where the name leads first: behind a proxy nobody here can read, or without an IPv4 address, it never could
-    const visible = (ctx.provider !== null || !found.every((ip) => isCloudflareEdgeIp(ip))) && found.some((ip) => isIPv4(ip));
+    // the retry has to see where the name leads first: behind a proxy nobody here can read, or without an IPv4 address where the server has one, it never could
+    const visible = (ctx.provider !== null || !found.every((ip) => isCloudflareEdgeIp(ip))) && (expected.v4.length === 0 || found.some((ip) => isIPv4(ip)));
     const canRetryCertificate = d.failedStep === "certificate" && orders && visible && !app.clusterId;
     const next = canRetryCertificate ? this.nextAttempt(await this.store.history([hostname], now), hostname, now) : null;
     return { ...d, hostnames, canRetryCertificate, nextAttemptAt: next?.toISOString() ?? null };

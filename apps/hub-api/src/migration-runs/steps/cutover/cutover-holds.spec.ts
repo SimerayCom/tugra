@@ -2,6 +2,7 @@ import { EMPTY_STEP_EVIDENCE } from "../../core/run-contract";
 import type { StepEvidence } from "../../core/dto";
 import {
   HTTP01_GAP_ATTEST,
+  IPV6_ONLY_ATTEST,
   LEFT_OUT_ATTEST,
   MANUAL_DNS_ATTEST,
   MANUAL_DNS_DEFER_ATTEST,
@@ -129,6 +130,14 @@ describe("computeHolds", () => {
     expect([...computeHolds({ ...input, cutoverEvidence: ev({ checkId: HTTP01_GAP_ATTEST, subject: "other.example.test" }) }).keys()]).toEqual(["gap.example.test"]);
     expect(computeHolds({ ...input, cutoverEvidence: ev({ checkId: HTTP01_GAP_ATTEST }) }).size).toBe(0);
     expect(gapAccepted({ hostname: "gap.example.test" }, false, EMPTY_STEP_EVIDENCE, EMPTY_STEP_EVIDENCE)).toBe(false);
+  });
+
+  it("a host of a server with IPv6 only waits until that is accepted; one switched by hand does not", () => {
+    const man = entry("man.example.test", "a1", { dnsMode: "manual" });
+    const input = base({ entries: [web, img, man], apps: apps(app("a1", { ipv6Only: true }), app("a2")) });
+    expect([...computeHolds(input).values()]).toEqual([{ hostname: "web.example.test", reason: "ipv6-only-not-accepted", kind: "pending" }]);
+    expect(computeHolds({ ...input, cutoverEvidence: ev({ checkId: IPV6_ONLY_ATTEST, subject: "web.example.test" }) }).size).toBe(0);
+    expect(computeHolds({ ...input, cutoverEvidence: ev({ checkId: IPV6_ONLY_ATTEST, subject: "img.example.test" }) }).size).toBe(1);
   });
 
   it("a deferred manual-DNS host stays out for good; only a per-host deferral counts", () => {
