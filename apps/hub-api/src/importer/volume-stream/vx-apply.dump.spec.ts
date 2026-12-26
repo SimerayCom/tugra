@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { VxApplyService, explainDumpApplyExit } from "./vx-apply.service";
 import { VxPartRegistry } from "./vx-part-registry";
 import { memTasks, memTransfers } from "./testing/vx-memdb";
@@ -21,7 +22,7 @@ const dumpCtx = (): VxCtx => ({
   server: { id: SERVER_ID, teamId: TEAM_ID, capabilities: ["backup"] },
 });
 
-function make(o: { dbStatus?: string; backups?: number; foreignRestores?: number; ourRestores?: number; script?: (s: string) => Promise<{ exitCode: number; output: string }>; provisionRejects?: boolean; decryptFails?: boolean; version?: string; image?: string; pgParentMount?: boolean } = {}) {
+function make(o: { dbStatus?: string; backups?: number; foreignRestores?: number; ourRestores?: number; script?: (s: string) => Promise<{ exitCode: number; output: string }>; provisionRejects?: boolean; decryptFails?: boolean; version?: string; image?: string; pgParentMount?: boolean; inFlight?: { overwriting: jest.Mock } } = {}) {
   const transfers = memTransfers();
   const tasks = memTasks();
   const sent: Array<{ script: string; timeout: number }> = [];
@@ -73,7 +74,7 @@ function make(o: { dbStatus?: string; backups?: number; foreignRestores?: number
       return JSON.stringify({ username: "app", password: PASSWORD, database: "appdb" });
     }),
   };
-  const apply = new VxApplyService(prisma as never, agentWs as never, databases as never, audit as never, new VxPartRegistry(), crypto as never);
+  const apply = new VxApplyService(prisma as never, agentWs as never, databases as never, audit as never, new VxPartRegistry(), crypto as never, o.inFlight as never);
   return { apply, prisma, transfers, tasks, sent, restores, databases, audit, opts: o };
 }
 
@@ -96,6 +97,13 @@ const run = async (m: ReturnType<typeof make>, over: Record<string, unknown> = {
 };
 
 describe("VxApplyService: the streamed dump's restore", () => {
+  it("does not start while an update runs: nothing is sent, and the reason is told", async () => {
+    const m = make({ inFlight: { overwriting: jest.fn().mockRejectedValue(new ConflictException("an update is running")) } });
+    const row = await run(m);
+    expect(row).toMatchObject({ state: "FAILED", error: expect.stringContaining("an update is running") });
+    expect(m.sent.some((s) => s.script.includes("pg_restore"))).toBe(false);
+    expect(m.restores[0]).toMatchObject({ status: "FAILED", errorTail: "an update is running" });
+  });
   it("starts the database, restores the staged parts under a budget sized from the dump, records the attempt and ends DONE with a tidy-up", async () => {
     const m = make();
     const row = await run(m);

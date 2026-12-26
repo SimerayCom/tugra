@@ -158,15 +158,19 @@ export class AgentUpdateService {
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:manage");
 
-    const held = await this.inFlight.listForServers([serverId]);
-    if (held.length > 0) {
+    const look = async (): Promise<InFlightItem[]> => {
+      const held = await this.inFlight.listForServers([serverId]);
+      if (held.length === 0) return held;
       if (!force) throw new ConflictException({ statusCode: 409, message: "work is in flight on this server: a migration, takeover, cutover, move or transfer is running", code: MIGRATION_ACTIVE, inFlight: held });
       if (!(await this.isTeamAdmin(userId, server.teamId))) throw new ForbiddenException("only an owner or admin of the team can update through a running migration");
       if (cutsUnnamedRestore(held, cutRestores)) throw new ConflictException({ statusCode: 409, message: "a restore is running on this server: name it in cutRestores to cut it off", code: MIGRATION_ACTIVE, inFlight: held });
-    }
+      return held;
+    };
+    await look();
 
     const verified = await this.update.verifyLatestEntry();
     if (verified.status !== "ok") return { status: verified.status, ...EMPTY };
+    const held = await look(); // reading the release takes a while: a restore may have started
     const results = [await this.applyServer(server, verified.entry, userId)];
     if (held.length > 0) await this.auditForce(userId, results, new Map([[serverId, held]]));
     return this.summarize(results);

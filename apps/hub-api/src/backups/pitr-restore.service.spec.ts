@@ -39,6 +39,7 @@ function phaseOf(script: string): Phase {
 }
 
 function make(opts: {
+  inFlight?: { refuseDuringUpdate: jest.Mock };
   src?: Partial<typeof src>;
   bases?: unknown[];
   online?: boolean;
@@ -108,7 +109,7 @@ function make(opts: {
   } as unknown as DatabasesService;
   const fireForEvent = jest.fn().mockResolvedValue(undefined);
   const claims = new PitrClaimsService();
-  const svc = new PitrRestoreService(prisma, access, { log } as unknown as AuditService, agentWs, runner, databases, { fireForEvent } as unknown as NotificationsService, claims);
+  const svc = new PitrRestoreService(prisma, access, { log } as unknown as AuditService, agentWs, runner, databases, { fireForEvent } as unknown as NotificationsService, claims, opts.inFlight as never);
   (svc as unknown as { delay: () => Promise<void> }).delay = () => Promise.resolve();
   return { svc, sendCommand, dbUpdate, dbFindUnique, restoreCreate, restoreUpdate, restoreUpdateMany, restoreFindMany, reprovision, reap, release, log, fireForEvent, access, databases, claims };
 }
@@ -214,6 +215,14 @@ describe("PitrRestoreService.start — replay", () => {
     await r.done;
     expect(m.databases.createRecoveryTarget).toHaveBeenCalledTimes(1);
     expect(m.restoreCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("an update that began between the look and the row: refused, and nothing is left behind", async () => {
+    const inFlight = { refuseDuringUpdate: jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new ConflictException("an update is running")) };
+    const m = make({ inFlight });
+    await expect(m.svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(ConflictException);
+    expect(m.reap).toHaveBeenCalled();
+    expect(m.restoreUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
   });
 
   it("a throw between creating the target and launching leaves nothing behind (target reaped, lock + claim released)", async () => {

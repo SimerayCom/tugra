@@ -149,10 +149,11 @@ export class UpdaterService {
     try {
       running = await this.inFlight.list();
     } catch (e) {
-      // Cannot tell what is running: do not update blind. (A forced update goes on: the owner already chose to.)
+      // Cannot tell what is running: do not update blind. (A forced update goes on: the owner already chose to. The restores it would cut off
+      // are known without the database.)
       this.logger.warn(`could not read what is in flight: ${String((e as Error)?.message ?? e)}`);
       if (!force) return { status: "error", targetVersion: latest };
-      running = [];
+      running = await this.inFlight.restoresWithoutDb();
     }
     if (running.length > 0 && !force) return { status: "held", targetVersion: latest, inFlight: running };
     // a forced update still never cuts a server's switch or a freeze in half (the update waits for them), nor a restore nobody named
@@ -180,7 +181,7 @@ export class UpdaterService {
     try {
       late = holds(await this.inFlight.list());
     } catch {
-      late = force ? [] : null;
+      late = force ? holds(await this.inFlight.restoresWithoutDb()) : null;
     }
     if (!late || late.length > 0) {
       await this.redis.releaseLease(LOCK_KEY, lockToken);

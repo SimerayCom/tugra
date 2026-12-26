@@ -57,7 +57,7 @@ function make(over: {
   const list = jest.fn().mockResolvedValue(over.inFlight ?? []);
   const inFlight = { list, listForServers: jest.fn(async (ids: string[]) => (over.inFlight ?? []).filter((i) => i.serverIds.some((x) => ids.includes(x)))) } as unknown as InFlightService;
   const svc = new AgentUpdateService(prisma, access, audit, agentWs, update, config, inFlight);
-  return { svc, audit, access, sendAgentUpdate, agentWs, update, requirePermission, prisma };
+  return { svc, audit, access, sendAgentUpdate, agentWs, update, requirePermission, prisma, inFlight: inFlight as unknown as { listForServers: jest.Mock } };
 }
 
 describe("normalizeArch", () => {
@@ -348,6 +348,13 @@ describe("agent update while work is in flight", () => {
     expect((await svc.updateFleet("u1", ["s1"], true, ["r1"])).sent).toBe(1);
     expect((await svc.updateOutdated("u1", true, ["r1"])).held).toBe(0);
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force", target: "s1", meta: expect.objectContaining({ count: 2 }) }));
+  });
+
+  it("single: a restore that starts while the release is read holds the update", async () => {
+    const { svc, sendAgentUpdate, inFlight } = make({ server: s1, sent: true });
+    inFlight.listForServers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...run, kind: "restore", id: "r1" }]);
+    await expect(svc.updateOne("u1", "s1")).rejects.toBeInstanceOf(ConflictException);
+    expect(sendAgentUpdate).not.toHaveBeenCalled();
   });
 
   it("single: force with nothing in flight is a plain update (no force audit)", async () => {

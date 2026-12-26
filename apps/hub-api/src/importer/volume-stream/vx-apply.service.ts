@@ -1,9 +1,10 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, Optional } from "@nestjs/common";
 import { RestoreKind, RestoreStatus, type MigrationVolumeTransfer } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../../audit/audit.service";
 import { AgentWsServer } from "../../agent-gateway/agent-ws.server";
 import { DatabasesService } from "../../databases/databases.service";
+import { InFlightRegistry } from "../../in-flight/in-flight.registry";
 import { CryptoService } from "../../crypto/crypto.service";
 import type { DbCredentials, DbEngine, DbSpec } from "../../databases/database-script";
 import { scrubRestoreOutput, scrubRunOutput } from "../../backups/backup-script";
@@ -88,6 +89,7 @@ export class VxApplyService {
     private readonly audit: AuditService,
     private readonly registry: VxPartRegistry,
     private readonly crypto: CryptoService,
+    @Optional() private readonly inFlight?: InFlightRegistry,
   ) {}
 
   isRunning(transferId: string): boolean {
@@ -329,11 +331,18 @@ export class VxApplyService {
     let exitCode: number | null = null;
     let output = "";
     try {
-      const r = await this.agentWs.sendCommand(ctx.targetServerId, script, "backup", dumpRestoreTimeoutMs(rawBytes));
+      const send = () => this.agentWs.sendCommand(ctx.targetServerId, script, "backup", dumpRestoreTimeoutMs(rawBytes));
+      const work = { id: ctx.resourceId, label: ctx.target.itemRef, serverIds: [ctx.targetServerId], teamId: ctx.teamId };
+      const r = await (this.inFlight ? this.inFlight.overwriting(work, send) : send());
       exitCode = r.exitCode;
       output = r.output;
     } catch (e) {
       steps[steps.length - 1].status = "FAILED";
+      if (e instanceof ConflictException) {
+        // an update is running: the script was not sent
+        await this.prisma.restore.update({ where: { id: recId }, data: { status: RestoreStatus.FAILED, errorTail: e.message, completedAt: new Date() } }).catch(() => undefined);
+        return await this.fail(ctx, t, e.message, null, steps);
+      }
       await this.prisma.restore.update({ where: { id: recId }, data: { status: RestoreStatus.FAILED, errorTail: "the target could not be reached while restoring", completedAt: new Date() } }).catch(() => undefined);
       return await this.fail(ctx, t, `the target could not be reached while restoring (${e instanceof Error ? e.message : "error"}); the outcome is unknown, re-run the migrator to restore again`, null, steps);
     }

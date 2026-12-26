@@ -20,7 +20,7 @@ function updateStub(verified: LatestEntryResult) {
   return { verifyLatestEntry: jest.fn().mockResolvedValue(verified) } as unknown as UpdateService;
 }
 
-const noWork = { list: jest.fn().mockResolvedValue([]) } as unknown as InFlightService;
+const noWork = { list: jest.fn().mockResolvedValue([]), restoresWithoutDb: jest.fn().mockResolvedValue([]) } as unknown as InFlightService;
 const work = (items: InFlightItem[]) => ({ list: jest.fn().mockResolvedValue(items) }) as unknown as InFlightService;
 const RUN: InFlightItem = { kind: "migration-run", id: "run1", label: "coolify.example.com", serverIds: ["s1"], teamId: "t1", since: "2026-11-27T10:00:00.000Z" };
 
@@ -408,10 +408,11 @@ describe("UpdaterService.requestUpdate while work is in flight", () => {
 
   it("does not update blind: an unreadable in-flight state is an error, unless forced", async () => {
     const r = redisStub();
-    const broken = { list: jest.fn().mockRejectedValue(new Error("db down")) } as unknown as InFlightService;
+    const broken = { list: jest.fn().mockRejectedValue(new Error("db down")), restoresWithoutDb: jest.fn().mockResolvedValueOnce([{ ...RUN, kind: "restore", id: "db1" }]).mockResolvedValue([]) } as unknown as InFlightService;
     const svc = new UpdaterService(r.svc, updateStub(verified()), broken);
     expect(await svc.requestUpdate({ actor: "u1", auto: false })).toEqual({ status: "error", targetVersion: "1.2.4" });
     expect(r.lpush).not.toHaveBeenCalled();
+    expect(await svc.requestUpdate({ actor: "u1", auto: false, force: true })).toMatchObject({ status: "held", inFlight: [{ id: "db1" }] }); // a restore known without the database
     expect(await svc.requestUpdate({ actor: "u1", auto: false, force: true })).toEqual({ status: "started", targetVersion: "1.2.4" });
   });
 

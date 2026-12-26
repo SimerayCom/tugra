@@ -7,6 +7,7 @@ import { RedisService } from "../redis/redis.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { hubComposeProject } from "../hub-backup/hub-backup-script";
 import { InFlightService } from "../in-flight/in-flight.service";
+import { isRestore } from "../in-flight/in-flight.dto";
 import { UpdateService } from "./update.service";
 import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, UPDATE_WATCHER_KEY, mapHalfState, mapStatus } from "./updater.service";
 import type { UpdaterView } from "./dto";
@@ -567,8 +568,8 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         await this.clearRecord();
         return "current";
       }
-      // A refreshed agent ends what it runs, and a restore cut in the middle leaves a database half filled. None can start under this lease.
-      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some((i) => i.kind === "restore")) {
+      // A refreshed agent ends what it runs, and a restore cut in the middle leaves a database half filled. None starts under this lease (InFlightRegistry.refuseDuringUpdate).
+      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some(isRestore)) {
         await this.writeRecord(blockAttempt(rec, "restore_running"));
         return "waiting";
       }
