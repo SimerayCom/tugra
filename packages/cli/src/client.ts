@@ -20,6 +20,21 @@ export interface AppLabelsView {
   [k: string]: unknown;
 }
 
+/** The subset of a deployment row the CLI reads (the full object flows through `--json`). */
+export interface DeploymentShape {
+  id: string;
+  status: "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "CANCELLED";
+  [k: string]: unknown;
+}
+export interface DeploymentFailureShape {
+  code: string | null;
+  certain: boolean;
+  variable: string | null;
+  excerpt: { line: number | null; text: string }[];
+  serving: string;
+  [k: string]: unknown;
+}
+
 /** The subset of GET /apps/:id the domain and certificate commands read. */
 export interface AppDomainsView {
   name: string;
@@ -380,8 +395,19 @@ export class TugraClient {
   listApps(): Promise<Row[]> {
     return this.request("GET", "/apps");
   }
-  deployApp(id: string): Promise<Row> {
+  deployApp(id: string): Promise<DeploymentShape> {
     return this.request("POST", `/apps/${encodeURIComponent(id)}/deploy`, {});
+  }
+  /** GET /apps/:id/deployments: the newest ones, without their logs. */
+  listDeployments(appId: string): Promise<DeploymentShape[]> {
+    return this.request("GET", `/apps/${encodeURIComponent(appId)}/deployments?slim=1`);
+  }
+  getDeployment(appId: string, id: string): Promise<DeploymentShape> {
+    return this.request("GET", `/apps/${encodeURIComponent(appId)}/deployments/${encodeURIComponent(id)}`);
+  }
+  /** GET /apps/:id/deployments/:depId/failure: why it failed; secret values in the quoted lines are hidden by the hub. */
+  getDeploymentFailure(appId: string, id: string): Promise<DeploymentFailureShape> {
+    return this.request("GET", `/apps/${encodeURIComponent(appId)}/deployments/${encodeURIComponent(id)}/failure`);
   }
   restartApp(id: string): Promise<Row> {
     return this.request("POST", `/apps/${encodeURIComponent(id)}/restart`);

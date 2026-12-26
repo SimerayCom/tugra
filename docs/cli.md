@@ -21,6 +21,40 @@ Add `--json` to any command for scriptable output.
 The complete command list, configuration and token-security notes live in the package README:
 **[packages/cli/README.md](../packages/cli/README.md)**.
 
+## Deploy from CI
+
+`tugra apps deploy <appId> --wait` starts a deploy and follows it, so the CI step fails when the deploy does. The exit code is `0`
+when the new version is live, `1` when the deploy failed and `2` when it was cancelled or its end is not known (the wait ran out, or
+the hub stayed unreachable). A failed deploy prints its cause, the log lines that show it, with secret values hidden, and what is
+running now. The wait ends after 60 minutes (`--timeout <minutes>` changes it); the deploy itself goes on.
+
+The token needs the `deploy` and `read:logs` scopes. Keep it in the CI's secret store as `TUGRA_TOKEN`; `tugra login` reads it from
+there. If the app also deploys on every push, switch that off, or each push deploys twice.
+
+GitHub Actions:
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm i -g tugra-cli
+      - run: tugra login --hub https://tugra.example.com && tugra apps deploy <appId> --wait
+        env:
+          TUGRA_TOKEN: ${{ secrets.TUGRA_TOKEN }}
+```
+
+GitLab CI (`TUGRA_TOKEN` is a masked CI/CD variable):
+
+```yaml
+deploy:
+  image: node:22
+  script:
+    - npm i -g tugra-cli
+    - tugra login --hub https://tugra.example.com
+    - tugra apps deploy <appId> --wait
+```
+
 ## Domains and certificates
 
 ```bash

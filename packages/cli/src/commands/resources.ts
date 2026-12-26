@@ -3,6 +3,7 @@ import { activeClient } from "../session";
 import { printJson, printLine, printTable } from "../output";
 import type { Column } from "../output";
 import type { ImportVolumesView, Row } from "../client";
+import { deployAndWait, parseMinutes } from "./deploy-wait";
 
 function emit(rows: Row[], json: boolean | undefined, columns: Column[]): void {
   if (json) printJson(rows);
@@ -127,10 +128,17 @@ export function register(program: Command): void {
     });
   apps
     .command("deploy <id>")
-    .description("Trigger a deploy (needs a token with the deploy scope)")
+    .description("Trigger a deploy (deploy scope). With --wait: follow it; the exit code is 0 live, 1 failed, 2 cancelled or not known")
+    .option("--wait", "wait until the deploy is over (needs read:logs too)")
+    .option("--timeout <minutes>", "with --wait: stop waiting after this long; the deploy goes on", parseMinutes, 60)
     .option("--json", "output as JSON")
-    .action(async (id: string, opts: { json?: boolean }) => {
-      const res = await activeClient().client.deployApp(id);
+    .action(async (id: string, opts: { wait?: boolean; timeout: number; json?: boolean }) => {
+      const { client } = activeClient();
+      if (opts.wait) {
+        process.exitCode = await deployAndWait(client, id, { timeoutMs: opts.timeout * 60_000, json: opts.json });
+        return;
+      }
+      const res = await client.deployApp(id);
       if (opts.json) printJson(res);
       else printLine(`deploy triggered for app ${id}`);
     });
