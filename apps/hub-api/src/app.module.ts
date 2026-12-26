@@ -64,6 +64,7 @@ import { CloudModule } from "./cloud/cloud.module";
 import { CostsModule } from "./costs/costs.module";
 import { TunnelModule } from "./tunnel/tunnel.module";
 import { DnsModule } from "./dns/dns.module";
+import { DomainDiagnosisModule } from "./dns/domain-diagnosis.module";
 import { SecretProvidersModule } from "./secret-providers/secret-providers.module";
 import { ApiTokensModule } from "./api-tokens/api-tokens.module";
 import { SavedViewsModule } from "./saved-views/saved-views.module";
@@ -161,6 +162,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     TunnelModule,
     DnsModule,
     SecretProvidersModule,
+    DomainDiagnosisModule,
     ApiTokensModule,
     SavedViewsModule,
     DashboardModule,

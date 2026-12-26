@@ -730,6 +730,11 @@ export class DnsAutomationService {
     return app;
   }
 
+  /** The addresses a name of this app has to have (its server's, or its cluster's ingress nodes). */
+  targetIpsOf(app: { serverId: string; clusterId: string | null }): Promise<{ v4: string[]; v6: string[] }> {
+    return this.resolveTargetIps(app);
+  }
+
   /** The decrypted provider token + its id for the app's team. An explicit credentialId must belong to the app's
    *  team; otherwise the team's single Cloudflare credential is used (ambiguous when it has more than one). */
   private async resolveCredential(userId: string, app: AppRow, credentialId?: string): Promise<{ id: string; token: string; cfAccountId: string | null }> {
@@ -750,7 +755,7 @@ export class DnsAutomationService {
    *  failover); a single-server app points at the server's observed public IPv4/IPv6. Non-routable addresses
    *  (private/CGNAT/loopback/link-local/multicast/unspecified) are filtered out — never point a public domain at
    *  an address that can't serve it. */
-  private async resolveTargetIps(app: AppRow): Promise<{ v4: string[]; v6: string[] }> {
+  private async resolveTargetIps(app: Pick<AppRow, "serverId" | "clusterId">): Promise<{ v4: string[]; v6: string[] }> {
     const routable = (ip: string | null | undefined): ip is string => !!ip && isPublicIp(ip) && !isAlwaysBlockedIp(ip);
     if (app.clusterId) {
       const info = await this.swarmProxy.ingressInfo(app.clusterId);
