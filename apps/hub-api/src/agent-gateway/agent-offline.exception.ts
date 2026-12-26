@@ -56,3 +56,19 @@ export class AgentUpdateRequiredException extends ConflictException {
     super({ statusCode: 409, message, code: "agent_update_required" });
   }
 }
+
+/**
+ * Thrown BEFORE a signed script is sent under a capability for which the server's owner set the agent to run catalog operations only
+ * (`catalog_only:<capability>`): the agent would refuse it. It happens when the hub has no operation for the call, or when the agent's copy of
+ * the script is not this hub's (another version). 409 with the code `agent_catalog_only`.
+ */
+export class AgentCatalogOnlyException extends ConflictException {
+  constructor(capability: string) {
+    super({
+      statusCode: 409,
+      message: `This server runs only the operations its agent carries for "${capability}", and this one is not among them in the same version. Update the agent on this server, or allow signed scripts there again.`,
+      code: "agent_catalog_only",
+      capability,
+    });
+  }
+}

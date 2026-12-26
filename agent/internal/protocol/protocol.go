@@ -154,6 +154,9 @@ var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCooli
 // "op:<name>" for each operation it knows, so the hub sends an op only to an agent that can build it.
 const FeatureOpCatalog = "op_catalog_v1"
 
+// FeatureCatalogOnlyPrefix + a capability: this server refuses signed scripts under it and runs catalog operations only (the owner's setting).
+const FeatureCatalogOnlyPrefix = "catalog_only:"
+
 var Features = []string{FeatureOpCatalog, FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureDrainCloudWatch, FeatureDrainHeaders, FeatureLogStore, FeatureFs2, FeatureCtrProject, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"

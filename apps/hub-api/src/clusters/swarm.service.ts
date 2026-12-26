@@ -14,6 +14,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { SwarmProxyService } from "./swarm-proxy.service";
+import { sendFixed } from "../server-ops/fixed-ops";
 import { isPrivateV4, normalizeIp } from "../common/observed-ip";
 import {
   buildNodeDemoteScript,
@@ -22,7 +23,6 @@ import {
   buildNodeLabelUpdateScript,
   buildNodePromoteScript,
   buildNodeRemoveScript,
-  buildSwarmInfoScript,
   buildSwarmInitScript,
   buildSwarmJoinScript,
   buildSwarmJoinTokenScript,
@@ -197,7 +197,7 @@ export class SwarmService {
     try {
       // ── Manager init (skip if it's already our manager — idempotent retry) ──
       if (!managerReady) {
-        const info = parseSwarmInfo((await this.run(manager.id, buildSwarmInfoScript())).output);
+        const info = parseSwarmInfo((await sendFixed(this.agentWs, manager.id, "swarm.info", 20_000)).output);
         if (info.localNodeState === "active") {
           throw new ConflictException("manager server is already part of another swarm");
         }
@@ -205,7 +205,7 @@ export class SwarmService {
         if (init.exitCode !== 0) throw new ServiceUnavailableException("manager swarm init failed");
         managerReady = true;
       }
-      const mNodeId = parseSwarmInfo((await this.run(manager.id, buildSwarmInfoScript())).output).nodeId;
+      const mNodeId = parseSwarmInfo((await sendFixed(this.agentWs, manager.id, "swarm.info", 20_000)).output).nodeId;
       await this.markServer(manager.id, { swarmRole: "MANAGER", swarmNodeId: mNodeId, swarmError: null });
 
       // ── Join workers (secret token stays local; rotated afterwards) ──
@@ -547,7 +547,7 @@ export class SwarmService {
         await this.markMember(target.id, id, { swarmRole: "MANAGER", swarmError: null });
       } else {
         // JOIN a fresh member (swarmRole === null) directly as a manager. Preflight against a foreign swarm.
-        const info = parseSwarmInfo((await this.run(target.id, buildSwarmInfoScript())).output);
+        const info = parseSwarmInfo((await sendFixed(this.agentWs, target.id, "swarm.info", 20_000)).output);
         if (info.localNodeState === "active") throw new ConflictException("server is already part of another swarm");
         const dialAddr = this.pickAdvertiseAddr(helper);
         if (!dialAddr) throw new ServiceUnavailableException("no manager has a usable IP to advertise");
@@ -566,7 +566,7 @@ export class SwarmService {
         // the next status() poll's live inspect regardless.
         let nodeId: string | null = null;
         try {
-          nodeId = parseSwarmInfo((await this.run(target.id, buildSwarmInfoScript())).output).nodeId;
+          nodeId = parseSwarmInfo((await sendFixed(this.agentWs, target.id, "swarm.info", 20_000)).output).nodeId;
         } catch {
           nodeId = null;
         }
@@ -810,7 +810,7 @@ export class SwarmService {
       return "no-cap";
     }
     try {
-      const info = parseSwarmInfo((await this.run(w.id, buildSwarmInfoScript())).output);
+      const info = parseSwarmInfo((await sendFixed(this.agentWs, w.id, "swarm.info", 20_000)).output);
       if (info.localNodeState === "active") {
         await this.markServer(w.id, { swarmError: "already in a swarm" });
         return "foreign-swarm";
@@ -820,7 +820,7 @@ export class SwarmService {
         await this.markServer(w.id, { swarmError: classifyJoinError(join.exitCode) });
         return "join-failed";
       }
-      const nodeId = parseSwarmInfo((await this.run(w.id, buildSwarmInfoScript())).output).nodeId;
+      const nodeId = parseSwarmInfo((await sendFixed(this.agentWs, w.id, "swarm.info", 20_000)).output).nodeId;
       await this.markServer(w.id, { swarmRole: "WORKER", swarmNodeId: nodeId, swarmError: null });
       return null;
     } catch (e) {

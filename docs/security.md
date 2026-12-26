@@ -8,6 +8,17 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
 - **Signed agent protocol.** The agent dials out to the hub over WSS (no inbound ports); the hub signs
   every command with an ed25519 key that the agent pins, and rejects anything unsigned. Each server is
   granted a capability set the agent enforces fail-closed. See [architecture](architecture.md).
+- **The agent's own catalog of operations.** For a growing part of its work the hub sends no script at all: it signs the name of an
+  operation and a few arguments, and the agent builds the script itself after checking each argument. This covers cleanup, OS updates and the
+  reboot, the server scan, containers and volumes, container health, package lists and the everyday swarm calls. An operation is used only
+  when the agent carries exactly the script this hub would send; an older agent, or one of another version, gets the signed script as before,
+  so nothing has to be updated together. Builds, deploys, backups, *Run command* and the terminal still use signed scripts.
+- **Refuse signed scripts on a server (optional).** Write a capability into `/etc/tugra/agent-catalog-only` on the server, one per line, and
+  restart the agent (`docker restart tugra-agent`): under it the agent then runs operations of its catalog only and answers any script with a refusal. Today
+  `cleanup` can be set; other words are ignored and named in the agent's log. It says something about a server only together with its
+  capabilities: a server that also has *Deploy* still runs signed scripts under that one. If the hub and the agent are of different versions,
+  a cleanup page can say that the agent must be updated first. To go back, remove the line and restart the agent. The file stays when the
+  agent updates itself (`TUGRA_CATALOG_ONLY=cleanup` in the agent's environment does the same, but an update does not carry it over).
 - **Agent ↔ hub transport and identity.** The agent pins the hub's signing key at enroll and every hub endpoint (including
   ones the hub later pushes in a signed list) must present that key *and* prove it with a per-connection signature. On a
   bare-IP install the hub serves `wss://` with a persisted self-signed certificate whose fingerprint is in the install

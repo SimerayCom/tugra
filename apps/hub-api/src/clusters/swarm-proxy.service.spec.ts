@@ -80,7 +80,7 @@ function make(opts: {
     if (cmd.includes("docker service ls --filter name=tugra-swarm-proxy")) return { exitCode: 0, output: opts.proxyReplicas ?? "1/1" };
     return { exitCode: 0, output: "" };
   });
-  const agent = { sendCommand: send } as unknown as AgentWsServer;
+  const agent = { sendCommand: send, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
   const config = { get: () => "ops@x.io" } as unknown as ConfigService;
   const crypto = {
     decrypt: jest.fn(() => {

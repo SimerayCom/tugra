@@ -1,0 +1,107 @@
+{
+  "cases": [
+    {
+      "op": "volume.remove",
+      "args": {
+        "name": "app_data"
+      },
+      "script": "V='app_data'\nA=$(docker volume ls -q) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nprintf '%s\\n' \"$A\" | grep -Fxq -- \"$V\" || { echo \"TUGRA_VOL_RM gone\"; exit 0; }\nM=$(docker volume inspect -f '{{.Mountpoint}}' \"$V\") || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nC=$(docker ps -aq --no-trunc) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nP=$(docker volume inspect -f '{{index .Options \"device\"}}' $A) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nif [ -n \"$C\" ]; then\n  N=$(docker inspect -f '{{range .Mounts}}{{if eq (print .Type) \"volume\"}}{{println .Name}}{{end}}{{end}}' $C) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\n  printf '%s\\n' \"$N\" | grep -Fxq -- \"$V\" && { echo \"TUGRA_VOL_RM used\"; exit 0; }\n  B=$(docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $C) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\n  P=$(printf '%s\\n%s' \"$P\" \"$B\")\nfi\nS=; W=0\nI=$(docker info --format '{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}') || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\ncase \"$I\" in\n  \"active true\")\n    T=$(docker service ls -q) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\n    if [ -n \"$T\" ]; then S=$(docker service inspect -f '{{with .Spec.TaskTemplate.ContainerSpec}}{{range .Mounts}}{{if eq (print .Type) \"volume\"}}{{println .Source}}{{end}}{{end}}{{end}}' $T) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }; case \"$S\" in *\"{{\"*) W=1;; esac; S=$(printf '%s\\n' \"$S\" | grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*$'); fi;;\n  \"inactive \"*) ;;\n  *) W=1;;\nesac\n[ \"$W\" = 0 ] || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nprintf '%s\\n' \"$S\" | grep -Fxq -- \"$V\" && { echo \"TUGRA_VOL_RM used\"; exit 0; }\ncase \"$M\" in\n  /*)\n    D=${M%/_data}\n    if printf '%s\\n' \"$P\" | { while IFS= read -r p; do case \"$p\" in \"$D\"|\"$D\"/*) exit 0;; esac; done; exit 1; }; then echo \"TUGRA_VOL_RM used\"; exit 0; fi;;\nesac\nif docker volume rm \"$V\" >/dev/null; then echo \"TUGRA_VOL_RM removed\"; else echo \"TUGRA_VOL_RM failed\"; fi",
+      "version": "2572fcef9f8e"
+    },
+    {
+      "op": "volume.remove",
+      "args": {
+        "name": "0a.b-c_D"
+      },
+      "script": "V='0a.b-c_D'\nA=$(docker volume ls -q) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nprintf '%s\\n' \"$A\" | grep -Fxq -- \"$V\" || { echo \"TUGRA_VOL_RM gone\"; exit 0; }\nM=$(docker volume inspect -f '{{.Mountpoint}}' \"$V\") || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nC=$(docker ps -aq --no-trunc) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nP=$(docker volume inspect -f '{{index .Options \"device\"}}' $A) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nif [ -n \"$C\" ]; then\n  N=$(docker inspect -f '{{range .Mounts}}{{if eq (print .Type) \"volume\"}}{{println .Name}}{{end}}{{end}}' $C) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\n  printf '%s\\n' \"$N\" | grep -Fxq -- \"$V\" && { echo \"TUGRA_VOL_RM used\"; exit 0; }\n  B=$(docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $C) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\n  P=$(printf '%s\\n%s' \"$P\" \"$B\")\nfi\nS=; W=0\nI=$(docker info --format '{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}') || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\ncase \"$I\" in\n  \"active true\")\n    T=$(docker service ls -q) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\n    if [ -n \"$T\" ]; then S=$(docker service inspect -f '{{with .Spec.TaskTemplate.ContainerSpec}}{{range .Mounts}}{{if eq (print .Type) \"volume\"}}{{println .Source}}{{end}}{{end}}{{end}}' $T) || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }; case \"$S\" in *\"{{\"*) W=1;; esac; S=$(printf '%s\\n' \"$S\" | grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*$'); fi;;\n  \"inactive \"*) ;;\n  *) W=1;;\nesac\n[ \"$W\" = 0 ] || { echo \"TUGRA_VOL_RM unsure\"; exit 0; }\nprintf '%s\\n' \"$S\" | grep -Fxq -- \"$V\" && { echo \"TUGRA_VOL_RM used\"; exit 0; }\ncase \"$M\" in\n  /*)\n    D=${M%/_data}\n    if printf '%s\\n' \"$P\" | { while IFS= read -r p; do case \"$p\" in \"$D\"|\"$D\"/*) exit 0;; esac; done; exit 1; }; then echo \"TUGRA_VOL_RM used\"; exit 0; fi;;\nesac\nif docker volume rm \"$V\" >/dev/null; then echo \"TUGRA_VOL_RM removed\"; else echo \"TUGRA_VOL_RM failed\"; fi",
+      "version": "2572fcef9f8e"
+    },
+    {
+      "op": "container.health",
+      "args": {
+        "since": "0"
+      },
+      "script": "ids=$(docker ps -aq)\necho '##INSPECT'\n[ -z \"$ids\" ] || docker inspect --format '{{.Name}}\t{{.Id}}\t{{.State.Status}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{.State.FinishedAt}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{json (printf \"%.129s\" (index .Config.Labels \"com.docker.compose.project\"))}}' $ids\necho '##EVENTS'\ntimeout 10 docker events --since 0 --until $(date +%s) --filter type=container --filter event=oom --filter event=die --format '{{.Time}}\t{{.Actor.Attributes.name}}\t{{.Action}}\t{{.Actor.Attributes.exitCode}}' 2>/dev/null || true",
+      "version": "fe329b967675"
+    },
+    {
+      "op": "container.health",
+      "args": {
+        "since": "1798243200"
+      },
+      "script": "ids=$(docker ps -aq)\necho '##INSPECT'\n[ -z \"$ids\" ] || docker inspect --format '{{.Name}}\t{{.Id}}\t{{.State.Status}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{.State.FinishedAt}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{json (printf \"%.129s\" (index .Config.Labels \"com.docker.compose.project\"))}}' $ids\necho '##EVENTS'\ntimeout 10 docker events --since 1798243200 --until $(date +%s) --filter type=container --filter event=oom --filter event=die --format '{{.Time}}\t{{.Actor.Attributes.name}}\t{{.Action}}\t{{.Actor.Attributes.exitCode}}' 2>/dev/null || true",
+      "version": "fe329b967675"
+    },
+    {
+      "op": "image.packages",
+      "args": {
+        "container": "tugra_db_a1"
+      },
+      "script": "set -u; umask 077\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nC='tugra_db_a1'\nimg=$(timeout 20 docker inspect --type container --format \"{{.Image}}\" \"$C\") || { echo \"no such container\" >&2; exit 3; }\nT=$(mktemp -d) || exit 4\ntrap 'rm -rf \"$T\"' EXIT\nfetch() {\n  timeout 60 docker cp -L \"$C:$1\" - 2> \"$T/err\" | head -c 67108865 > \"$T/tar\"; st=(\"${PIPESTATUS[@]}\")\n  [ \"$(wc -c < \"$T/tar\")\" -le 67108864 ] || { echo \"package database too large\" >&2; exit 5; }\n  [ \"${st[1]}\" = 0 ] || { echo \"could not keep the copy\" >&2; exit 7; }\n  [ \"${st[0]}\" = 0 ] && return 0\n  grep -qiE 'dial |/docker[.]sock' \"$T/err\" || { grep -qiE 'could not find the file|no such container:path|no such file or directory|not a directory' \"$T/err\" && return 1; }\n  echo \"docker cp failed\" >&2; exit 7\n}\ntake() { fetch \"$1\" || return 1; tar -xOf \"$T/tar\" > \"$T/$2\" || exit 7; [ -s \"$T/$2\" ]; }\ntake_each() {\n  fetch \"$1\" || return 1\n  tar -tf \"$T/tar\" > \"$T/names\" || exit 7\n  grep -E '^[^/]+/[A-Za-z0-9][A-Za-z0-9+._-]*$' \"$T/names\" | grep -v '[.]md5sums$' > \"$T/use\"\n  [ \"$(wc -l < \"$T/use\")\" -le 2000 ] || { echo \"too many package files\" >&2; exit 5; }\n  : > \"$T/$2\"\n  while IFS= read -r f; do { tar -xOf \"$T/tar\" \"$f\" && echo; } >> \"$T/$2\" || exit 7; done < \"$T/use\"\n  [ -s \"$T/$2\" ]\n}\ntake /etc/os-release os || take /usr/lib/os-release os || : > \"$T/os\"\nkind=none\nif take /lib/apk/db/installed db || take /usr/lib/apk/db/installed db; then kind=apk\nelif take /var/lib/dpkg/status db; then kind=dpkg\nelif take_each /var/lib/dpkg/status.d db; then kind=dpkg; fi\ncase $kind in\n  apk) awk '/^P:/ { p = substr($0, 3) } /^V:/ { v = substr($0, 3) } /^o:/ { o = substr($0, 3) } /^$/ { if (p != \"\") print p \"\\t\" v \"\\t\" o; p = v = o = \"\" } END { if (p != \"\") print p \"\\t\" v \"\\t\" o }' \"$T/db\" > \"$T/list\" || exit 6 ;;\n  dpkg) awk 'function out() { if (p != \"\" && v != \"\" && (st == \"\" || st ~ / installed$/)) print p \"\\t\" v \"\\t\" s; p = v = s = st = \"\" } /^Package: / { out(); p = $2 } /^Status: / { st = $0 } /^Version: / { v = $2 } /^Source: / { s = $2 \" \" $3 } END { out() }' \"$T/db\" > \"$T/list\" || exit 6 ;;\n  *) : > \"$T/list\" ;;\nesac\necho \"TUGRA_PKGS v1\"\necho \"image $img\"\necho \"kind $kind\"\necho \"os $(head -c 4096 \"$T/os\" | base64 | tr -d \"\\n\")\"\necho \"list $(gzip -c \"$T/list\" | base64 | tr -d \"\\n\")\"\necho \"TUGRA_PKGS_END\"",
+      "version": "193612cc7511"
+    },
+    {
+      "op": "service.ps",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2"
+      },
+      "script": "docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{json .}}'",
+      "version": "a7a4ec85ce5c"
+    },
+    {
+      "op": "service.scale",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2",
+        "replicas": "0",
+        "polls": "25"
+      },
+      "script": "set +e\nTUGRA_MODE=create\ndocker service scale --detach 'tugra_cmx8tf4qm000jnr1acbubj2g2'=0\nTUGRA_OK=0; TUGRA_I=0\nwhile [ \"$TUGRA_I\" -lt 25 ]; do\n  if [ \"$TUGRA_MODE\" = update ]; then\n    TUGRA_ST=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' 2>/dev/null || true)\n    if [ \"$TUGRA_ST\" = \"completed\" ]; then TUGRA_D=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true); if [ -n \"$TUGRA_D\" ]; then echo \"TUGRA_SVC_DIGEST=$TUGRA_D\"; fi; echo \"TUGRA_ROLLOUT: converged\"; exit 0; fi\n    if [ \"$TUGRA_ST\" = \"rollback_completed\" ]; then echo \"TUGRA_ROLLOUT: rolled_back\"; exit 3; fi\n    if [ \"$TUGRA_ST\" = \"paused\" ] || [ \"$TUGRA_ST\" = \"rollback_paused\" ]; then echo \"TUGRA_ROLLOUT: paused\"; break; fi\n  else\n    TUGRA_RUN=$(docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null | grep -c '^Running' || true)\n    TUGRA_FAIL=$(docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null | grep -cE '^(Failed|Rejected)' || true)\n    if [ \"${TUGRA_RUN:-0}\" -ge 0 ]; then TUGRA_OK=$((TUGRA_OK+1)); else TUGRA_OK=0; fi\n    if [ \"$TUGRA_OK\" -ge 2 ]; then TUGRA_D=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true); if [ -n \"$TUGRA_D\" ]; then echo \"TUGRA_SVC_DIGEST=$TUGRA_D\"; fi; echo \"TUGRA_ROLLOUT: converged\"; exit 0; fi\n    if [ \"${TUGRA_FAIL:-0}\" -ge 0 ]; then break; fi\n  fi\n  TUGRA_I=$((TUGRA_I+1)); sleep 3\ndone\necho \"TUGRA_ROLLOUT: failed\"; exit 1",
+      "version": "37a97c86ee4f"
+    },
+    {
+      "op": "service.scale",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2",
+        "replicas": "3",
+        "polls": "300"
+      },
+      "script": "set +e\nTUGRA_MODE=create\ndocker service scale --detach 'tugra_cmx8tf4qm000jnr1acbubj2g2'=3\nTUGRA_OK=0; TUGRA_I=0\nwhile [ \"$TUGRA_I\" -lt 300 ]; do\n  if [ \"$TUGRA_MODE\" = update ]; then\n    TUGRA_ST=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' 2>/dev/null || true)\n    if [ \"$TUGRA_ST\" = \"completed\" ]; then TUGRA_D=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true); if [ -n \"$TUGRA_D\" ]; then echo \"TUGRA_SVC_DIGEST=$TUGRA_D\"; fi; echo \"TUGRA_ROLLOUT: converged\"; exit 0; fi\n    if [ \"$TUGRA_ST\" = \"rollback_completed\" ]; then echo \"TUGRA_ROLLOUT: rolled_back\"; exit 3; fi\n    if [ \"$TUGRA_ST\" = \"paused\" ] || [ \"$TUGRA_ST\" = \"rollback_paused\" ]; then echo \"TUGRA_ROLLOUT: paused\"; break; fi\n  else\n    TUGRA_RUN=$(docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null | grep -c '^Running' || true)\n    TUGRA_FAIL=$(docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null | grep -cE '^(Failed|Rejected)' || true)\n    if [ \"${TUGRA_RUN:-0}\" -ge 3 ]; then TUGRA_OK=$((TUGRA_OK+1)); else TUGRA_OK=0; fi\n    if [ \"$TUGRA_OK\" -ge 2 ]; then TUGRA_D=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true); if [ -n \"$TUGRA_D\" ]; then echo \"TUGRA_SVC_DIGEST=$TUGRA_D\"; fi; echo \"TUGRA_ROLLOUT: converged\"; exit 0; fi\n    if [ \"${TUGRA_FAIL:-0}\" -ge 3 ]; then break; fi\n  fi\n  TUGRA_I=$((TUGRA_I+1)); sleep 3\ndone\necho \"TUGRA_ROLLOUT: failed\"; exit 1",
+      "version": "37a97c86ee4f"
+    },
+    {
+      "op": "service.restart",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2",
+        "replicas": "2",
+        "polls": "45"
+      },
+      "script": "set +e\nTUGRA_MODE=update\ndocker service update --detach --force 'tugra_cmx8tf4qm000jnr1acbubj2g2'\nTUGRA_OK=0; TUGRA_I=0\nwhile [ \"$TUGRA_I\" -lt 45 ]; do\n  if [ \"$TUGRA_MODE\" = update ]; then\n    TUGRA_ST=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' 2>/dev/null || true)\n    if [ \"$TUGRA_ST\" = \"completed\" ]; then TUGRA_D=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true); if [ -n \"$TUGRA_D\" ]; then echo \"TUGRA_SVC_DIGEST=$TUGRA_D\"; fi; echo \"TUGRA_ROLLOUT: converged\"; exit 0; fi\n    if [ \"$TUGRA_ST\" = \"rollback_completed\" ]; then echo \"TUGRA_ROLLOUT: rolled_back\"; exit 3; fi\n    if [ \"$TUGRA_ST\" = \"paused\" ] || [ \"$TUGRA_ST\" = \"rollback_paused\" ]; then echo \"TUGRA_ROLLOUT: paused\"; break; fi\n  else\n    TUGRA_RUN=$(docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null | grep -c '^Running' || true)\n    TUGRA_FAIL=$(docker service ps 'tugra_cmx8tf4qm000jnr1acbubj2g2' --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null | grep -cE '^(Failed|Rejected)' || true)\n    if [ \"${TUGRA_RUN:-0}\" -ge 2 ]; then TUGRA_OK=$((TUGRA_OK+1)); else TUGRA_OK=0; fi\n    if [ \"$TUGRA_OK\" -ge 2 ]; then TUGRA_D=$(docker service inspect 'tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true); if [ -n \"$TUGRA_D\" ]; then echo \"TUGRA_SVC_DIGEST=$TUGRA_D\"; fi; echo \"TUGRA_ROLLOUT: converged\"; exit 0; fi\n    if [ \"${TUGRA_FAIL:-0}\" -ge 2 ]; then break; fi\n  fi\n  TUGRA_I=$((TUGRA_I+1)); sleep 3\ndone\necho \"TUGRA_ROLLOUT: failed\"; exit 1",
+      "version": "d998f6c650d5"
+    },
+    {
+      "op": "service.remove",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2"
+      },
+      "script": "docker service rm 'tugra_cmx8tf4qm000jnr1acbubj2g2' 2>/dev/null || true; for s in $(docker secret ls --filter name='tugra-appenv-tugra_cmx8tf4qm000jnr1acbubj2g2' --format '{{.Name}}' 2>/dev/null); do docker secret rm \"$s\" >/dev/null 2>&1 || true; done",
+      "version": "093e0adb1393"
+    },
+    {
+      "op": "service.logs",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2",
+        "tail": "200"
+      },
+      "script": "docker service logs --timestamps --tail 200 'tugra_cmx8tf4qm000jnr1acbubj2g2'",
+      "version": "d48a5504338e"
+    },
+    {
+      "op": "service.task-container",
+      "args": {
+        "name": "tugra_cmx8tf4qm000jnr1acbubj2g2"
+      },
+      "script": "docker ps --filter label=com.docker.swarm.service.name='tugra_cmx8tf4qm000jnr1acbubj2g2' --filter status=running --format '{{.Names}}'",
+      "version": "e9a67311ad2f"
+    }
+  ]
+}

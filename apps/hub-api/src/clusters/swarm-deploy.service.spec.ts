@@ -45,7 +45,7 @@ function make(opts: { swarmStatus?: string; swarmManagerId?: string | null; mana
   const send =
     opts.sendImpl ??
     jest.fn(async (_serverId: string, _cmd: string, _cap: string) => ({ exitCode: 0, output: "TUGRA_ROLLOUT: converged\nTUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:dd" }));
-  const agent = { sendCommand: send, agentSupports: jest.fn().mockReturnValue(opts.journal ?? false), isOnline: jest.fn().mockImplementation(opts.online ?? (() => true)) } as unknown as AgentWsServer;
+  const agent = { sendCommand: send, supportsOp: () => false, agentSupports: jest.fn().mockReturnValue(opts.journal ?? false), isOnline: jest.fn().mockImplementation(opts.online ?? (() => true)) } as unknown as AgentWsServer;
   const swarmProxy = { ensure: jest.fn().mockResolvedValue(undefined) } as unknown as import("./swarm-proxy.service").SwarmProxyService;
   return { svc: new SwarmDeployService(prisma, agent, swarmProxy), send, prisma, swarmProxy };
 }
@@ -295,7 +295,7 @@ describe("SwarmDeployService.resolveTaskExec", () => {
         findMany: jest.fn().mockResolvedValue(o.members ?? [{ id: "mgr", hostname: "host-mgr", status: "ONLINE", capabilities: ["terminal", "deploy"] }]),
       },
     } as unknown as PrismaService;
-    const svc = new SwarmDeployService(prisma, { sendCommand: send, isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer, { ensure: jest.fn() } as unknown as import("./swarm-proxy.service").SwarmProxyService);
+    const svc = new SwarmDeployService(prisma, { sendCommand: send, supportsOp: () => false, agentSupports: () => false, isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer, { ensure: jest.fn() } as unknown as import("./swarm-proxy.service").SwarmProxyService);
     return { svc, send };
   }
 

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -183,7 +184,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			ServerID:     store.ServerID,
 			Signature:    kp.SignBase64(challenge.Nonce),
 			AgentVersion: cfg.Version, // refresh the hub's stored version on reconnect (e.g. after self-update)
-			Features:     agentFeatures(),
+			Features:     agentFeatures(cfg.CatalogOnly),
 			HubNonce:     hubNonce,
 		}); err != nil {
 			return err
@@ -202,7 +203,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			AgentVersion: cfg.Version,
 			Hostname:     host,
 			Fingerprint:  host,
-			Features:     agentFeatures(),
+			Features:     agentFeatures(cfg.CatalogOnly),
 			HubNonce:     hubNonce,
 		}); err != nil {
 			return err
@@ -451,6 +452,12 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				}
 				if !cs.allows(m.Capability) {
 					fmt.Fprintln(os.Stderr, "rejected command: capability not allowed:", m.Capability)
+					continue
+				}
+				// The server's owner takes operations of the catalog only under this capability: said to the hub as the result, before anything runs.
+				if slices.Contains(cfg.CatalogOnly, m.Capability) {
+					fmt.Fprintln(os.Stderr, "refused command: this server runs only catalog operations under", m.Capability)
+					_ = reg.Send(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: 126, Output: "TUGRA_CATALOG_ONLY " + m.Capability})
 					continue
 				}
 				// Durable (journaled) command: never run the same reqId twice. A still-running duplicate is
@@ -915,9 +922,13 @@ func (c *capState) allows(capability string) bool {
 	return allowsCapability(c.caps, capability)
 }
 
-// agentFeatures is what this agent advertises in its handshake: the protocol features, and "op:<name>" for each catalog operation it can build.
-func agentFeatures() []string {
+// agentFeatures is what this agent advertises in its handshake: the protocol features, "op:<name>" for each catalog operation it can build,
+// and "catalog_only:<capability>" where the server refuses signed scripts (ahead of the operations: a hub reads a bounded list).
+func agentFeatures(catalogOnly []string) []string {
 	out := append([]string{}, protocol.Features...)
+	for _, c := range catalogOnly {
+		out = append(out, protocol.FeatureCatalogOnlyPrefix+c)
+	}
 	for _, op := range opcatalog.Ops {
 		out = append(out, "op:"+op)
 	}

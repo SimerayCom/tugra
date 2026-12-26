@@ -12,8 +12,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { CleanupRunnerService } from "./cleanup-runner.service";
 import { CleanupSchedulerService } from "./cleanup.scheduler.service";
-import { buildDiskUsageScript, buildLogsUsageScript, parseDiskUsage, parseLogsUsage, type DiskUsage } from "./cleanup-script";
-import { onHostNamespaces } from "../common/host-exec";
+import { buildDiskUsageScript, parseDiskUsage, parseLogsUsage, type DiskUsage } from "./cleanup-script";
+import { sendFixed } from "./fixed-ops";
 import { planTargets } from "../bulk/bulk.service";
 import type { CleanupConfigInput } from "./dto";
 import { CleanupPreviewSchema, type CleanupPreview, type CleanupState } from "./cleanup-preview";
@@ -46,7 +46,7 @@ export class CleanupService {
       throw new ServiceUnavailableException(e instanceof Error ? e.message : "agent unreachable");
     }
     if (r.exitCode !== 0) throw new ServiceUnavailableException("could not read disk usage");
-    const logs = await this.agentWs.sendCommand(serverId, onHostNamespaces(buildLogsUsageScript(), { deadlineSec: 30 }), "cleanup", 45_000).catch(() => null); // not measured
+    const logs = await sendFixed(this.agentWs, serverId, "cleanup.logs-usage", 45_000).catch(() => null); // not measured
     return { ...parseDiskUsage(r.output), logsBytes: logs?.exitCode === 0 ? parseLogsUsage(logs.output) : null };
   }
 

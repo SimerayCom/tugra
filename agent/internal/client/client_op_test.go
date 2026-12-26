@@ -1,6 +1,8 @@
 package client
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +71,31 @@ func TestATestOpRunsOnlyUnderTheTestsCapability(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if hc.count("command_result", "op-test-borrowed") != 0 || hc.count("command_result", "op-test-ungranted") != 0 {
 		t.Fatal("a test op ran without the tests capability")
+	}
+}
+
+// The server's owner chose catalog operations only for this capability: a script the hub signed is refused with a result, before it runs, and an operation still does.
+func TestACatalogOnlyServerRefusesASignedScriptAndSaysSo(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgentCatalogOnly(t, h, journal.New(""), "deploy")
+	defer stop()
+	hc := h.nextConn()
+	if fs := strings.Join(<-h.feats, ","); !strings.Contains(fs, "catalog_only:deploy") {
+		t.Fatalf("the hub must be told, got %v", fs)
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	for id, durable := range map[string]bool{"cmd-refused": false, "cmd-refused-durable": true} {
+		h.command(hc, id, "touch "+marker, 5000, durable)
+		if m := hc.waitFor(t, "command_result", id, 0, 10*time.Second); m["exitCode"].(float64) != 126 || m["output"].(string) != "TUGRA_CATALOG_ONLY deploy" {
+			t.Fatalf("%s: %v", id, m)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the refused script ran (%v)", err)
+	}
+	// an operation reaches the catalog: this one is refused for its arguments, by the catalog itself
+	h.op(hc, "op-still-read", "cleanup.prune", `{}`, `{}`)
+	if m := hc.waitFor(t, "command_result", "op-still-read", 0, 10*time.Second); !strings.HasPrefix(m["output"].(string), "TUGRA_OP_REFUSED") {
+		t.Fatalf("operation: %v", m)
 	}
 }

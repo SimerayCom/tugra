@@ -46,7 +46,7 @@ function world(opts: { enabled?: boolean; output?: string; known?: boolean; send
     },
     $transaction: async (ops: unknown[]) => Promise.all(ops),
   };
-  const agentWs = { isOnline: () => true, sendCommand: jest.fn(opts.send ?? (async () => ({ exitCode: 0, output: opts.output ?? DEBIAN }))) };
+  const agentWs = { isOnline: () => true, supportsOp: () => false, agentSupports: () => false, sendCommand: jest.fn(opts.send ?? (async () => ({ exitCode: 0, output: opts.output ?? DEBIAN }))) };
   const adv: Advisory = { id: "CVE-2025-1", severity: "critical", score: 9.8, estimated: false, ranges: [["0", "3.0.15-1"]] };
   const feeds = {
     refresh: jest.fn(async () => false),

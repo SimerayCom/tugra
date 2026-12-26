@@ -34,7 +34,7 @@ function make(opts: { rows?: unknown[]; online?: boolean; output?: string; exitC
         : { exitCode: opts.exitCode ?? 0, output: opts.output ?? inspectOut(0) },
     );
   });
-  const agentWs = { isOnline: jest.fn().mockReturnValue(opts.online ?? true), sendCommand } as unknown as AgentWsServer;
+  const agentWs = { isOnline: jest.fn().mockReturnValue(opts.online ?? true), sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
   const notifications = { fireForEvent } as unknown as NotificationsService;
   return { svc: new ContainerHealthRunnerService(prisma, agentWs, notifications), prisma, fireForEvent, upsert, update, updateMany, deleteMany, create, sendCommand };
 }

@@ -16,6 +16,7 @@ import {
   type PrevState,
   type NextState,
 } from "./container-health";
+import { sendTemplated } from "./template-ops";
 
 const POLL_TIMEOUT_MS = 15_000;
 const SEED_WINDOW_SEC = 120; // first tick: look back this far for the events cursor
@@ -120,7 +121,7 @@ export class ContainerHealthRunnerService {
     const nowSec = Math.floor(Date.now() / 1000);
     const cursor = seed ? nowSec - SEED_WINDOW_SEC : Math.max(nowSec - SEED_WINDOW_SEC, ...prevRows.map((r) => Number(r.lastEventTs)));
 
-    const r = await this.agentWs.sendCommand(server.id, CONTAINER_HEALTH_SCRIPT(cursor), "bulk", POLL_TIMEOUT_MS);
+    const r = await sendTemplated(this.agentWs, server.id, "container.health", { since: String(Math.max(0, Math.floor(cursor))) }, CONTAINER_HEALTH_SCRIPT(cursor), POLL_TIMEOUT_MS);
     if (r.exitCode !== 0) {
       this.logger.warn(`container-health list failed on server ${server.id} (exit ${r.exitCode})`);
       return []; // state untouched → no false transitions

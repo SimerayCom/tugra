@@ -8,6 +8,7 @@ import { TeamAccessService, canAccessResource } from "../common/team-access.serv
 import { mapLimit } from "../importer/sources/map-limit";
 import { composeAppsByProject, resolveContainerLabel } from "../metrics/container-metrics.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { sendTemplated } from "../server-ops/template-ops";
 import type { AppImageScanView, ImageScanSettingsView, ImageScanSummaryView, ScanStatus } from "./dto";
 import { supportEnded } from "./eol";
 import { VulnFeedService } from "./feed.service";
@@ -274,7 +275,7 @@ export class ImageScanService {
   private async read(t: Target): Promise<void> {
     let list: ReturnType<typeof parsePackageList> = null;
     try {
-      const r = await this.agentWs.sendCommand(t.serverId, buildPackageListScript(t.container), "bulk", LIST_TIMEOUT_MS);
+      const r = await sendTemplated(this.agentWs, t.serverId, "image.packages", { container: t.container }, buildPackageListScript(t.container), LIST_TIMEOUT_MS);
       if (r.exitCode === 0) list = parsePackageList(r.output);
     } catch (e) {
       // offline or not permitted on this server: nothing was learnt, the old result stays (a read that ran out of time did fail)

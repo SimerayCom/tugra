@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/SimerayCom/tugra/agent/internal/endpoints"
 	"github.com/SimerayCom/tugra/agent/internal/journal"
@@ -42,6 +44,9 @@ type Config struct {
 	// CapsBypass (--caps=all / TUGRA_CAPS=all) disables the fail-closed allowlist entirely — an
 	// explicit operator/upgrade escape hatch. Persistent: the hub's pushed set never overrides it.
 	CapsBypass bool
+	// CatalogOnly lists the capabilities under which this server runs operations of the agent's own catalog only: a signed script is refused
+	// there (LoadCatalogOnly). Empty = both forms run, as always. Set on the server, never by the hub.
+	CatalogOnly []string
 	// AgentImage (TUGRA_AGENT_IMAGE) is the agent's OWN digest-pinned image, re-invoked as the sandboxed
 	// `fsd` helper for file operations. It is learned locally, never from the hub, so the hub
 	// cannot substitute a malicious image. Empty ⇒ file operations are UNAVAILABLE (fail-closed); the
@@ -84,4 +89,36 @@ func (s *Store) Save() error {
 		return err
 	}
 	return os.WriteFile(s.path, b, 0o600)
+}
+
+// CatalogOnlyFile is the server owner's own choice, on the host next to the agent's other files, so it stays when the agent is updated (an
+// update starts the container anew and carries no added variable over).
+const CatalogOnlyFile = "/etc/tugra/agent-catalog-only"
+
+// LoadCatalogOnly reads which capabilities take catalog operations only: the words of `env` (TUGRA_CATALOG_ONLY) and of the file at `path`,
+// together. Lines from a # on are comments. A word outside `known` has scripts the catalog does not cover yet: it is returned in `ignored`
+// and changes nothing, since refusing them would only break the server's own work. A file that is there but cannot be read counts as all of `known`.
+func LoadCatalogOnly(env, path string, known []string) (caps, ignored []string) {
+	text := env
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		for _, line := range strings.Split(string(b), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			text += " " + line
+		}
+	case !os.IsNotExist(err):
+		text += " " + strings.Join(known, " ")
+	}
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }) {
+		w = strings.ToLower(w)
+		if !slices.Contains(known, w) {
+			if !slices.Contains(ignored, w) {
+				ignored = append(ignored, w)
+			}
+		} else if !slices.Contains(caps, w) {
+			caps = append(caps, w)
+		}
+	}
+	return caps, ignored
 }

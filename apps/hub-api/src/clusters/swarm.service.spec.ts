@@ -64,7 +64,7 @@ function agentMock(opts: {
     if (command.includes("swarm leave")) return { exitCode: 0, output: "" };
     return { exitCode: 0, output: "" };
   });
-  return { sendCommand } as unknown as AgentWsServer;
+  return { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
 }
 
 function make(opts: {
@@ -282,7 +282,7 @@ describe("SwarmService.dissolve", () => {
         swarmStatus: "ACTIVE",
         swarmManagerId: "mgr",
         members: [member({ id: "mgr", swarmRole: "MANAGER" }), member({ id: "w1", swarmRole: "WORKER" })],
-        agent: { sendCommand } as unknown as AgentWsServer,
+        agent: { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer,
       });
       await svc.dissolve("u1", "c1");
       const w1 = (serverUpdate as unknown as jest.Mock).mock.calls.filter((c) => c[0].where.id === "w1").map((c) => c[0].data);
@@ -750,7 +750,7 @@ describe("SwarmService.addManager", () => {
       if (command.includes("swarm join ")) return { exitCode: 0, output: "joined" };
       return { exitCode: 0, output: "" };
     });
-    const agent = { sendCommand } as unknown as AgentWsServer;
+    const agent = { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
     const { svc, serverUpdateMany, audit } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [...twoManagers(), member({ id: "s3" })], agent });
     await svc.addManager("u1", "c1", { serverId: "s3" });
     expect(serverUpdateMany).toHaveBeenCalledWith({ where: { id: "s3", clusterId: "c1" }, data: { swarmRole: "MANAGER", swarmNodeId: null, swarmError: null } });

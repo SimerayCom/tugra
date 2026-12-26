@@ -29,6 +29,9 @@ func RequiredCapability(op string) string {
 	if strings.HasPrefix(op, "test.") {
 		return TestCapability
 	}
+	if t, ok := template(op); ok {
+		return t.Capability
+	}
 	return ""
 }
 

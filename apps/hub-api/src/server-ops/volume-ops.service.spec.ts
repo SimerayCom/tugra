@@ -50,7 +50,7 @@ function make(over: { role?: string; online?: boolean; output?: string; rmOutput
     teamRole: jest.fn().mockResolvedValue(over.role ?? "ADMIN"),
     requireRole: jest.fn((_u: string, _t: string, roles: string[]) => (roles.includes(over.role ?? "ADMIN") ? Promise.resolve() : Promise.reject(new ForbiddenException()))),
   };
-  const svc = new VolumeOpsService(prisma as unknown as PrismaService, access as unknown as TeamAccessService, audit as unknown as AuditService, { isOnline: () => over.online ?? true, sendCommand } as unknown as AgentWsServer);
+  const svc = new VolumeOpsService(prisma as unknown as PrismaService, access as unknown as TeamAccessService, audit as unknown as AuditService, { isOnline: () => over.online ?? true, sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer);
   const removals = () => sendCommand.mock.calls.filter(([, c]) => c.includes("docker volume rm"));
   return { svc, prisma, access, audit, sendCommand, removals };
 }
