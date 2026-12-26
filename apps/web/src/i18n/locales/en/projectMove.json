@@ -357,6 +357,7 @@
     "recordSet": "{type} {name}: set to {new}",
     "proxied": "proxied",
     "ttl": "TTL {ttl}",
+    "ttlAuto": "auto",
     "remove": "remove",
     "copy": "Copy the records",
     "tempTitle": "Answer at {address}",

@@ -1139,7 +1139,7 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
     <>
     <Card style={{ padding: 20, maxWidth: 720 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
-        <div style={{ fontWeight: 600, flex: 1 }}>{t("import.timelineTitle")} <span style={{ color: "var(--c-tx3)", fontWeight: 400 }}>· {op.status}</span></div>
+        <div style={{ fontWeight: 600, flex: 1 }}>{t("import.timelineTitle")} <span style={{ color: "var(--c-tx3)", fontWeight: 400 }}>· {t(`import.opState.${op.status}`)}</span></div>
         {!prog.settled && (
           <Btn variant="ghost" onClick={() => cancel.mutate()} loading={cancel.isPending || op.cancelRequested} disabled={op.cancelRequested}>
             {cancel.isPending || op.cancelRequested ? t("import.cancelling") : t("import.cancel")}
@@ -1162,7 +1162,7 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {op.tasks.map((task, i) => (
           <div key={task.itemRef ?? i} style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 12, borderBottom: "1px solid var(--c-bd)", paddingBottom: 6 }}>
-            <span style={{ color: statusColor(task.status), fontWeight: 600, minWidth: 90 }}>{task.status}</span>
+            <span style={{ color: statusColor(task.status), fontWeight: 600, minWidth: 90 }}>{t(`import.task.${task.status}`)}</span>
             <span className="mono" style={{ flex: 1, wordBreak: "break-all" }}>
               {task.name ?? task.itemRef}
               {task.mapped && task.sourceName && task.sourceName !== task.name && <span style={{ color: "var(--c-tx3)", marginLeft: 8, fontFamily: "inherit" }}>{t("import.review.wasName", { name: task.sourceName })}</span>}

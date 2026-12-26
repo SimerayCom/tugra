@@ -1,4 +1,5 @@
 import type { MoveDnsRecord, ProjectMoveDnsStep } from "@tugra/shared";
+import { formatUnit } from "./format";
 
 /** A step the owner still has to act on: the records to type, or a name that has to go back. */
 export function stepNeedsAction(s: ProjectMoveDnsStep): boolean {
@@ -21,4 +22,4 @@ export function copyText(steps: ProjectMoveDnsStep[], removeLabel: string): stri
 }
 
 /** A TTL for a person: 1 is Cloudflare's automatic. */
-export const ttlLabel = (ttl: number | null): string | null => (ttl === null ? null : ttl <= 1 ? "auto" : `${ttl}s`);
+export const ttlLabel = (ttl: number | null, auto: string): string | null => (ttl === null ? null : ttl <= 1 ? auto : formatUnit(ttl, "second"));

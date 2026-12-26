@@ -56,8 +56,21 @@
     "RUNNING_UNHEALTHY": "Running (unhealthy)",
     "RUNNING_NO_HEALTHCHECK": "Running (no healthcheck)",
     "STARTING": "Starting",
-    "DEPLOYING": "Deploying"
+    "DEPLOYING": "Deploying",
+    "SENT": "Sent",
+    "DEAD": "Gave up"
   },
+  "role": {
+    "OWNER": "Owner",
+    "ADMIN": "Admin",
+    "VIEWER": "Viewer"
+  },
+  "crash": {
+    "title": "Something went wrong",
+    "body": "The app hit an unexpected error. Reloading usually fixes it.",
+    "reload": "Reload"
+  },
+  "poweredBy": "Powered by {name}",
   "severity": {
     "danger": "Problem",
     "warn": "Warning",

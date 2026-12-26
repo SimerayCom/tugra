@@ -18,6 +18,7 @@ import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import type { Application, DeploymentDetail } from "../../../../lib/types";
 import { ROLLOUT_KNOWN, TRIGGER_KNOWN, formatDuration, rolloutColor } from "./app-detail-shared";
 import { formatFixed } from "../../../../lib/format";
+import { statusLabel } from "../../../../lib/status";
 
 const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
 const chip = (color: string): React.CSSProperties => ({ fontSize: 11, fontWeight: 700, color, border: `1px solid ${color}`, borderRadius: "999px", padding: "1px 7px", letterSpacing: "0.02em" });
@@ -148,7 +149,7 @@ export function DeploymentDetailView({
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <span style={{ fontSize: 15, fontWeight: 700, color: deploymentColor(d.status), display: "inline-flex", alignItems: "center", gap: 7 }}>
           {(d.status === "RUNNING" || d.status === "QUEUED") && <ActivitySpinner size={13} />}
-          {d.status}
+          {statusLabel(t, d.status)}
         </span>
         {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
         {d.rollout && <span style={chip(rolloutColor(d.rollout))}>{ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout}</span>}

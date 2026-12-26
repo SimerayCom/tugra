@@ -505,9 +505,9 @@ export function DomainOptionsCard({
             <input style={{ ...envField, width: 110 }} type="number" min={1} value={rlAvg} onChange={(e) => setRlAvg(e.target.value)} aria-label={t("apps.rateLimitAverage")} placeholder={t("apps.rateLimitAverage")} />
             <input style={{ ...envField, width: 110 }} type="number" min={1} value={rlBurst} onChange={(e) => setRlBurst(e.target.value)} aria-label={t("apps.rateLimitBurst")} placeholder={t("apps.rateLimitBurst")} />
             <select style={{ ...envField, minWidth: 110 }} value={rlPeriod} onChange={(e) => setRlPeriod(e.target.value as "1s" | "1m" | "1h")} aria-label={t("apps.rateLimitPeriod")}>
-              <option value="1s">/s</option>
-              <option value="1m">/min</option>
-              <option value="1h">/hour</option>
+              <option value="1s">{t("apps.rateLimitPer_second")}</option>
+              <option value="1m">{t("apps.rateLimitPer_minute")}</option>
+              <option value="1h">{t("apps.rateLimitPer_hour")}</option>
             </select>
           </div>
         )}

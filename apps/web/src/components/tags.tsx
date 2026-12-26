@@ -168,7 +168,7 @@ export function TagsCard({
                 onClick={() => setValue(value.filter((x) => x !== tag))}
                 disabled={saving}
                 style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", padding: 0, fontFamily: "inherit", fontSize: 13 }}
-                aria-label={`remove ${tag}`}
+                aria-label={t("tags.remove", { tag })}
               >
                 ×
               </button>

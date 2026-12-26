@@ -1,8 +1,8 @@
 {
   "title": "Projects",
   "envCount": "{n} env",
-  "appCount": "{n} apps",
-  "dbCount": "{n} dbs",
+  "appCount": { "one": "{n} app", "other": "{n} apps" },
+  "dbCount": { "one": "{n} db", "other": "{n} dbs" },
   "statusRunning": "All running",
   "statusPartly": "{n} of {total} running",
   "statusStopped": "Not running",

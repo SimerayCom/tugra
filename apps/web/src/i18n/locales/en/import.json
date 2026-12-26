@@ -86,6 +86,24 @@
   "apply": "Import to Tugra",
   "applying": "Starting…",
   "timelineTitle": "Importing",
+  "opState": {
+    "RUNNING": "Running",
+    "SUCCEEDED": "Finished",
+    "PARTIAL": "Finished with problems",
+    "FAILED": "Failed",
+    "CANCELLED": "Cancelled"
+  },
+  "task": {
+    "PENDING": "Waiting",
+    "RUNNING": "Running",
+    "DONE": "Imported",
+    "FAILED": "Failed",
+    "SKIPPED": "Skipped",
+    "ROLLED_BACK": "Rolled back",
+    "FAILED_VERIFY": "Check failed",
+    "AWAITING_CUTOVER": "Waiting for the switch",
+    "CANCELLED": "Cancelled"
+  },
   "cancel": "Cancel",
   "cancelling": "Cancelling…",
   "unresolvedEnv": "{n} env vars need a value",

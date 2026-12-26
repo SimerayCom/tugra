@@ -75,8 +75,8 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
             <thead>
               <tr style={{ textAlign: "left", color: "var(--c-tx3)", borderBottom: "1px solid var(--c-bd)" }}>
                 <th style={th}>{t("servers.containerName")}</th>
-                <th style={th}>image</th>
-                <th style={th}>ports</th>
+                <th style={th}>{t("servers.containerImage")}</th>
+                <th style={th}>{t("servers.containerPorts")}</th>
                 <th style={th} />
               </tr>
             </thead>

@@ -9,3 +9,10 @@ export function statusLabel(t: (key: string) => string, status: string): string 
   const label = t(key);
   return label === key ? status : label;
 }
+
+/** A team role (OWNER, ADMIN, VIEWER) in words, from `common.role.*`; an unknown one stays as it is. */
+export function roleLabel(t: (key: string) => string, role: string): string {
+  const key = `common.role.${role}`;
+  const label = t(key);
+  return label === key ? role : label;
+}

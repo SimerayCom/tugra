@@ -100,7 +100,7 @@ describe("ImportWizard", () => {
     expect(screen.getByText("nothing to deploy")).toBeTruthy(); // blocker risk surfaced
 
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE"); // the op query resolved + the task row rendered
+    await screen.findByText("Imported"); // the op query resolved + the task row rendered
     expect(applySpy).toHaveBeenCalledWith({ sourceKind: "coolify", sessionId: "s1", targetServerId: "srv1", planHash: "a".repeat(32) });
     expect(screen.getByText("web-app")).toBeTruthy();
     expect(screen.getByText(/Importing/)).toBeTruthy(); // timeline header
@@ -426,12 +426,12 @@ describe("ImportWizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect & preview" }));
     await screen.findByRole("option", { name: "Server A" });
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
 
     fireEvent.click(screen.getByRole("button", { name: "Roll back" })); // Timeline button
     await screen.findByText("Roll back this import?"); // confirm dialog
     fireEvent.click(screen.getByRole("button", { name: "Confirm" })); // dialog confirm
-    await screen.findByText("ROLLED_BACK");
+    await screen.findByText("Rolled back");
     expect(rb).toHaveBeenCalledWith("op1");
   });
 
@@ -447,7 +447,7 @@ describe("ImportWizard", () => {
     const body = await screen.findByText(/and the databases it created that are still empty/);
     expect(body.textContent).toContain("projects, git sources and settings the import made");
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByText("ROLLED_BACK");
+    await screen.findByText("Rolled back");
     expect(rb).toHaveBeenCalledWith("op1");
     await waitFor(() => expect(toasts).toContain("Rolled back."));
     off();
@@ -476,7 +476,7 @@ describe("ImportWizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect & preview" }));
     await screen.findByText("Import preview");
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
 
     // Data migration: mint the one-liner (shown once).
     fireEvent.click(screen.getByRole("button", { name: "Generate migration command" }));
@@ -506,7 +506,7 @@ describe("ImportWizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect & preview" }));
     await screen.findByRole("option", { name: "Server A" });
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
   };
   const TOKEN = "tugra_mig_" + "x".repeat(43);
   const base = `curl -fsSL https://hub.example.com/install/migrator.sh | TUGRA_MIGRATION_TOKEN=${TOKEN} sh -s -- --hub https://hub.example.com`;
@@ -632,7 +632,7 @@ describe("ImportWizard", () => {
     expect(planSpy).toHaveBeenCalledWith({ sourceKind: "dokploy", sessionId: "s2" });
     await screen.findByRole("option", { name: "Server A" });
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
     expect(applySpy).toHaveBeenCalledWith({ sourceKind: "dokploy", sessionId: "s2", targetServerId: "srv1", planHash: "a".repeat(32) });
     // post-import cards name the source
     expect(screen.getByText(/run it on your source \(Dokploy\) host/)).toBeTruthy();
@@ -674,7 +674,7 @@ describe("ImportWizard", () => {
     await screen.findByRole("option", { name: "Server A" });
     expect(screen.queryByRole("button", { name: /guided/i })).toBeNull(); // guided runs are Coolify and Dokploy only
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
     expect(applySpy).toHaveBeenCalledWith({ sourceKind: "caprover", sessionId: "s3", targetServerId: "srv1", planHash: "a".repeat(32) });
     expect(screen.getByText("Copy database and volume data")).toBeTruthy();
     expect(screen.queryByText(/run it on your source/)).toBeNull();
@@ -840,7 +840,7 @@ describe("ImportWizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect & preview" }));
     await screen.findByRole("option", { name: "Server A" });
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
     expect(screen.getByText("Your databases were recreated empty. Generate a one-time command and run it on your source (Coolify) host to copy their data. It works once and expires.")).toBeTruthy();
     expect(screen.getByText(/instead of the old Coolify one/)).toBeTruthy();
   });
@@ -2037,7 +2037,7 @@ describe("ImportWizard — editable mapping", () => {
       await screen.findByRole("option", { name: "Server A" });
       expect(window.sessionStorage.getItem("tugra.import.resume")).not.toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-      await screen.findByText("DONE");
+      await screen.findByText("Imported");
       expect(window.sessionStorage.getItem("tugra.import.resume")).toBeNull();
     });
 
@@ -2046,7 +2046,7 @@ describe("ImportWizard — editable mapping", () => {
       window.history.replaceState(null, "", "/import?op=op1");
       vi.spyOn(api, "getImportOperation").mockResolvedValue(settledOp);
       wrap(<ImportWizard />);
-      await screen.findByText("DONE");
+      await screen.findByText("Imported");
       expect(window.sessionStorage.getItem("tugra.import.resume")).toBeNull();
     });
 
@@ -2078,7 +2078,7 @@ describe("ImportWizard — editable mapping", () => {
     await screen.findByRole("option", { name: "Server A" });
     expect(screen.queryByRole("button", { name: "Review & rename" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
     expect(applySpy).toHaveBeenCalledWith({ sourceKind: "coolify", sessionId: "s1", targetServerId: "srv1", planHash: "a".repeat(32) });
     expect(resolveSpy).not.toHaveBeenCalled();
   });
@@ -2096,7 +2096,7 @@ describe("ImportWizard — editable mapping", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect & preview" }));
     await screen.findByRole("option", { name: "Server A" });
     fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
-    await screen.findByText("DONE");
+    await screen.findByText("Imported");
     expect(screen.getByText("Storefront")).toBeTruthy();
     expect(screen.getByText("was: web-app")).toBeTruthy();
   });

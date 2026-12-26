@@ -10,6 +10,7 @@ import { Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { EntityTile } from "../../../components/entity-identity";
 import { MailNotConfiguredNote } from "../../../components/mail-not-configured-note";
+import { roleLabel } from "../../../lib/status";
 
 const field: React.CSSProperties = {
   padding: "8px 10px",
@@ -87,7 +88,7 @@ export default function TeamsPage() {
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{tm.name}</div>
                 <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("teams.members", { n: tm.memberCount ?? 0 })}</div>
               </div>
-              <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{tm.role}</span>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{roleLabel(t, tm.role)}</span>
             </Link>
           ))}
           {teams.length === 0 && (

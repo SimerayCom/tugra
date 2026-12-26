@@ -18,6 +18,7 @@ import { useToast } from "../../../../components/toast";
 import { BulkRunModal } from "../../../../components/bulk-run-modal";
 import { NodeLabelsEditor } from "../../../../components/node-labels-editor";
 import type { ClusterDetail, SwarmStatus, SwarmView } from "../../../../lib/types";
+import { statusLabel } from "../../../../lib/status";
 
 const SWARM_COLOR: Record<SwarmStatus, string> = {
   NONE: "var(--c-tx3)",
@@ -195,7 +196,7 @@ export default function ClusterDetailPage() {
                 <span style={{ width: 8, height: 8, borderRadius: 999, background: s.status === "ONLINE" ? "var(--c-g)" : s.status === "OFFLINE" ? "var(--c-r)" : "var(--c-am)" }} />
                 <Link href={`/servers/${s.id}`} style={{ fontWeight: 600, fontSize: 13, color: "inherit", textDecoration: "none" }}>{s.name}</Link>
                 {s.publicIp && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{s.publicIp}</span>}
-                <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{s.status}</span>
+                <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
               </div>
             ))}
           </div>
@@ -284,7 +285,7 @@ export default function ClusterDetailPage() {
                     </span>
                   )}
                   {n.swarmError && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{n.swarmError}</span>}
-                  <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{n.status}</span>
+                  <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, n.status)}</span>
                   {cluster.canWrite && n.swarmRole === "MANAGER" && n.serverId !== swarm.managerServerId && managerCount > 1 && (
                     <Btn
                       variant="ghost"
@@ -416,7 +417,7 @@ function ManageMembersModal({ cluster, onClose }: { cluster: ClusterDetail; onCl
           <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "6px 8px", borderRadius: "var(--r1)", fontSize: 13 }}>
             <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggle(s.id)} style={{ accentColor: "var(--c-a)" }} />
             <span style={{ fontWeight: 600 }}>{s.name}</span>
-            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{s.status}</span>
+            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
           </label>
         ))}
       </div>

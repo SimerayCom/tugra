@@ -6,6 +6,7 @@
   "save": "Save",
   "none": "No tags yet.",
   "filter": "Filter by tag",
+  "remove": "Remove {tag}",
   "clear": "Clear",
   "filterBy": "Filter by tag {tag}"
 }

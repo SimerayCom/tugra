@@ -51,7 +51,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
       label: t("apps.ovLastDeploy"),
       node: last ? (
         <span>
-          <span style={{ color: deploymentColor(last.status), fontWeight: 600 }}>{last.status}</span>
+          <span style={{ color: deploymentColor(last.status), fontWeight: 600 }}>{statusLabel(t, last.status)}</span>
           {" · "}
           {relativeTime(last.createdAt)}
         </span>

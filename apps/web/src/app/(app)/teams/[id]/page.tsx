@@ -15,6 +15,7 @@ import { IconBtn } from "../../../../components/icon-btn";
 import { useConfirm } from "../../../../components/confirm";
 import { IdentityCard } from "../../../../components/identity-card";
 import { MailNotConfiguredNote } from "../../../../components/mail-not-configured-note";
+import { roleLabel } from "../../../../lib/status";
 
 /** What the invite picker can hold: a built-in role, or one of the two customer-portal presets. */
 type InviteChoice = Role | "CLIENT_VIEW" | "CLIENT_DEPLOY";
@@ -133,7 +134,7 @@ export default function TeamDetailPage() {
         breadcrumb={[{ label: t("nav.teams"), href: "/teams" }, { label: team.name }]}
         title={team.name}
         accent={team.color}
-        badge={<Badge tone={isOwner ? "gold" : "muted"}>{team.role}</Badge>}
+        badge={<Badge tone={isOwner ? "gold" : "muted"}>{roleLabel(t, team.role)}</Badge>}
       />
 
       {canManage && <div style={{ marginBottom: 16 }}><MailNotConfiguredNote dismissible consequence={t("teams.inviteNoMail")} /></div>}
@@ -198,9 +199,9 @@ export default function TeamDetailPage() {
                         setRole.mutate({ userId: m.userId, assignment: builtin ? { role: v as Role } : { teamRoleId: v } });
                       }}
                     >
-                      <option value="VIEWER">VIEWER</option>
-                      <option value="ADMIN">ADMIN</option>
-                      {isOwner && <option value="OWNER">OWNER</option>}
+                      <option value="VIEWER">{roleLabel(t, "VIEWER")}</option>
+                      <option value="ADMIN">{roleLabel(t, "ADMIN")}</option>
+                      {isOwner && <option value="OWNER">{roleLabel(t, "OWNER")}</option>}
                       {m.role !== "OWNER" && (
                         <optgroup label={t("teams.clientBadge")}>
                           <option value="client:view">{t("teams.clientView")}</option>
@@ -216,7 +217,7 @@ export default function TeamDetailPage() {
                       )}
                     </select>
                   ) : (
-                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{m.roleName ?? m.role}</span>
+                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{m.roleName ?? roleLabel(t, m.role)}</span>
                   )}
                   {rolePicked !== null && <Working text={t("teams.roleSaving")} />}
                   {canManage && !lastOwner && (
@@ -238,9 +239,9 @@ export default function TeamDetailPage() {
           <form onSubmit={(e) => { e.preventDefault(); invite.mutate(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input style={{ ...field, flex: 1, minWidth: 180 }} type="email" placeholder={t("teams.inviteEmail")} aria-label={t("teams.inviteEmail")} value={email} onChange={(e) => setEmail(e.target.value)} required />
             <select style={field} aria-label={t("teams.invite")} value={inviteRole} onChange={(e) => setInviteRole(e.target.value as InviteChoice)}>
-              <option value="VIEWER">VIEWER</option>
-              <option value="ADMIN">ADMIN</option>
-              {isOwner && <option value="OWNER">OWNER</option>}
+              <option value="VIEWER">{roleLabel(t, "VIEWER")}</option>
+              <option value="ADMIN">{roleLabel(t, "ADMIN")}</option>
+              {isOwner && <option value="OWNER">{roleLabel(t, "OWNER")}</option>}
               <optgroup label={t("teams.clientBadge")}>
                 <option value="CLIENT_VIEW">{t("teams.clientView")}</option>
                 <option value="CLIENT_DEPLOY">{t("teams.clientDeploy")}</option>
@@ -263,7 +264,7 @@ export default function TeamDetailPage() {
               {invitations.map((inv) => (
                 <div key={inv.id} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                   <span style={{ flex: 1, fontSize: 13 }}>{inv.email}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : inv.role}</span>
+                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : roleLabel(t, inv.role)}</span>
                   <button disabled={revoke.isPending && revoke.variables === inv.id} aria-busy={(revoke.isPending && revoke.variables === inv.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) revoke.mutate(inv.id); }} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 11, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 6 }}>{revoke.isPending && revoke.variables === inv.id && <ActivitySpinner size={10} />}{t("teams.revoke")}</button>
                 </div>
               ))}
