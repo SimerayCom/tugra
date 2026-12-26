@@ -400,11 +400,18 @@ jobs:
           set -euo pipefail
           . scripts/lib/hostfiles.sh
           . scripts/lib/provenance.sh
-          for name in hub web updater agent; do
-            digest=$(tr -d '[:space:]' < "digests/$name.digest")
-            pv_check_image "$name" "$digest" "$VERSION" || { echo "::error::$PV_ERROR" >&2; exit 1; }
-            echo "$name@sha256:$digest was built by this workflow"
-          done
+          # The library takes bare 64-hex, the digest files say sha256:<hex>.
+          bare() { local d="${1#sha256:}"; [[ "$d" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no digest for $2" >&2; return 1; }; printf '%s' "$d"; }
+          image() { local d; d=$(tr -d '[:space:]' < "digests/$1.digest") && bare "$d" "$1"; }
+          platform() { local d; d=$(node -p 'require("./digests/agent-digests.json")[process.argv[1]]' "$1") && bare "$d" "agent $1"; }
+          HF_REL_HUB=$(image hub)
+          HF_REL_WEB=$(image web)
+          HF_REL_UPDATER=$(image updater)
+          HF_REL_AGENT=$(image agent)
+          HF_REL_AGENT_AMD64=$(platform amd64)
+          HF_REL_AGENT_ARM64=$(platform arm64)
+          pv_check_release "$VERSION" || { echo "::error::$PV_ERROR" >&2; exit 1; }
+          echo "All four images were built by this workflow"
       - name: Sign the merged manifest
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}

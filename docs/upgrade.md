@@ -223,7 +223,8 @@ Notes:
   `ghcr.io` next to the image and verified with `openssl` against Sigstore's pinned root: the certificate, the public Rekor
   log's timestamp, the signature, the workflow and the image digest. So neither a stolen signing key nor write access to the
   registry is enough on its own to install an image. The update is refused, with nothing changed, when an attestation is missing, does not
-  verify or cannot be downloaded: the updater container needs outbound access to `ghcr.io`, not only Docker.
+  verify or cannot be downloaded: the updater container needs outbound access to `ghcr.io` and to
+  `pkg-containers.githubusercontent.com`, where that registry sends downloads, not only Docker.
   `TUGRA_PROVENANCE_CHECK=0` in `.env` turns off this second check only. Releases of your own publisher key
   (`UPDATE_PUBLISHER_KEY`) are not asked for an attestation.
 - The updater image needs `curl` and `openssl` to verify files; it has them from the release that introduced this

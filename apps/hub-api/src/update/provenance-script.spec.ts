@@ -54,7 +54,8 @@ suite("scripts/lib/provenance.sh", () => {
   describe("a stand-in Sigstore", () => {
     const VERSION = "0.2.0";
     const IMAGE = "ghcr.io/simeraycom/tugra-hub";
-    const now = Math.floor(Date.now() / 1000) + 5;
+    const now = Math.floor(Date.now() / 1000);
+    let logged: number; // a moment the certificates below are valid at: read once they exist
     let roots: string; // shell that swaps the pinned roots for ours
     let rekor: KeyObject;
     let logId: string;
@@ -91,6 +92,7 @@ suite("scripts/lib/provenance.sh", () => {
       const pub = pair.publicKey.export({ format: "der", type: "spki" }) as Buffer;
       logId = sha256(pub);
       roots = `PV_FULCIO_ROOT="${der("root.pem")}"; PV_FULCIO_INTERMEDIATE="${der("inter.pem")}"; PV_REKOR_KEY="${b64(pub)}"; PV_REKOR_LOG_ID="${logId}";`;
+      logged = Math.floor(Date.now() / 1000) + 1;
     });
 
     interface Opts {
@@ -111,7 +113,7 @@ suite("scripts/lib/provenance.sh", () => {
       const type = "application/vnd.in-toto+json";
       const sig = createSign("sha256").update(`DSSEv1 ${type.length} ${type} ${Buffer.byteLength(payload)} ${payload}`).sign(readFileSync(file(`${o.signWith ?? leaf}.key`), "utf8")).toString("base64");
       const body = b64(JSON.stringify({ apiVersion: "0.0.1", kind: "dsse", spec: { envelopeHash: { algorithm: "sha256", value: D("0") }, payloadHash: { algorithm: "sha256", value: sha256(o.loggedPayload ?? payload) }, signatures: [{ signature: sig, verifier: b64(readFileSync(file(`${o.loggedCert ?? leaf}.pem`))) }] } }));
-      const at = o.at ?? now;
+      const at = o.at ?? logged;
       const set = createSign("sha256").update(`{"body":"${body}","integratedTime":${at},"logID":"${logId}","logIndex":7}`).sign(o.logKey ?? rekor).toString("base64");
       return JSON.stringify({
         mediaType: "application/vnd.dev.sigstore.bundle.v0.3+json",
