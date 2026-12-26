@@ -13,6 +13,8 @@ import { TEST_EXECUTOR, type AttemptRef, type Leftovers, type StartAnswer, type 
 import { TestRunsService } from "../src/test-runs/test-runs.service";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** What goes on for real while a test holds the clock (Date): the database and the worker still need their timers. */
+const REAL_TIMERS = ["hrtime", "nextTick", "performance", "queueMicrotask", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] as const;
 
 /** A worker that exists only in memory: containers by name, and switches for everything that can go wrong. */
 class FakeWorker implements TestExecutor {
@@ -276,29 +278,39 @@ describe("test runs (e2e)", () => {
   });
 
   it("what a run waited for, and how long, is still known after it started and when it was cancelled", async () => {
-    const back = (id: string, ms: number) => prisma.testRun.update({ where: { id }, data: { reasonAt: new Date(Date.now() - ms) } });
-    const r = await submit(ann);
-    worker.busy = "server_busy";
-    await engine.tick();
-    await back(r.id, 40_000);
-    expect((await tests.get(ann.user, r.id)).waits).toEqual([{ reason: "server_busy", seconds: expect.closeTo(40, 0) }]); // still in it
-    worker.busy = null;
-    worker.down = true;
-    await engine.tick();
-    await back(r.id, 7_000);
-    await engine.tick(); // the same reason: the clock goes on
-    worker.down = false;
-    await engine.tick();
-    const v = await tests.get(ann.user, r.id);
-    expect(v).toMatchObject({ state: "RUNNING", reason: null });
-    expect(v.waits).toEqual([{ reason: "server_busy", seconds: expect.closeTo(40, 0) }, { reason: "offline", seconds: expect.closeTo(7, 0) }]);
+    // Only the clock stands still, and moves when told to: how long the steps themselves take is then no part of the answer.
+    let clock = Date.now();
+    const pass = (ms: number) => jest.setSystemTime((clock += ms));
+    jest.useFakeTimers({ now: clock, doNotFake: [...REAL_TIMERS] });
+    try {
+      const r = await submit(ann);
+      worker.busy = "server_busy";
+      await engine.tick();
+      pass(40_000);
+      expect((await tests.get(ann.user, r.id)).waits).toEqual([{ reason: "server_busy", seconds: 40 }]); // still in it
+      worker.busy = null;
+      worker.down = true;
+      await engine.tick();
+      pass(4_000);
+      await engine.tick(); // the same reason: the clock goes on
+      pass(3_000);
+      worker.down = false;
+      await engine.tick();
+      pass(60_000); // it runs: no wait any more
+      const v = await tests.get(ann.user, r.id);
+      expect(v).toMatchObject({ state: "RUNNING", reason: null });
+      expect(v.waits).toEqual([{ reason: "server_busy", seconds: 40 }, { reason: "offline", seconds: 7 }]);
 
-    worker.busy = "server_busy";
-    const c = await submit(ann);
-    await engine.tick();
-    await back(c.id, 5_000);
-    await tests.cancel(ann.user, c.id);
-    expect(await tests.get(ann.user, c.id)).toMatchObject({ result: "CANCELLED", reason: null, waits: [{ reason: "server_busy", seconds: expect.closeTo(5, 0) }] });
+      worker.busy = "server_busy";
+      const c = await submit(ann);
+      await engine.tick();
+      pass(5_000);
+      await tests.cancel(ann.user, c.id);
+      pass(60_000);
+      expect(await tests.get(ann.user, c.id)).toMatchObject({ result: "CANCELLED", reason: null, waits: [{ reason: "server_busy", seconds: 5 }] });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("goes by priority, then age; a small run does not overtake one that has waited long", async () => {

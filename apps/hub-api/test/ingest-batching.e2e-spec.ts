@@ -64,12 +64,15 @@ describe("batched telemetry ingest (real database)", () => {
     await prisma.server.update({ where: { id: s2 }, data: { lastSeenAt: future } });
     const before = Date.now();
     await servers.touch(s1);
+    const after = Date.now();
     await servers.touch(s2); // older than what is stored → must not overwrite
     await servers.touch(`${tag}-nope`); // no such row → harmless
     await servers.flushLastSeen();
     const a = await prisma.server.findUniqueOrThrow({ where: { id: s1 } });
     const b = await prisma.server.findUniqueOrThrow({ where: { id: s2 } });
-    expect(Math.abs(a.lastSeenAt!.getTime() - before)).toBeLessThan(5000); // right instant (no timezone shift)
+    // the instant of the touch itself, however long the write took (and no timezone shift)
+    expect(a.lastSeenAt!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(a.lastSeenAt!.getTime()).toBeLessThanOrEqual(after);
     expect(b.lastSeenAt!.getTime()).toBe(future.getTime());
     await servers.onModuleDestroy();
   });

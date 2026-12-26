@@ -18,6 +18,10 @@ const safe = URL !== "" && dbIndex !== undefined && dbIndex !== "0";
 if (URL && !safe) throw new Error("TEST_REDIS_URL must end in a non-default database index, e.g. redis://localhost:6379/14 (the suite flushes it)");
 const config = { get: (k: string) => (k === "REDIS_URL" ? URL : undefined) } as unknown as ConfigService;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Waits for something that is only a matter of time. When it never comes, the expectation after it says what is missing. */
+const until = async (there: () => boolean, ms = 8_000) => {
+  for (const end = Date.now() + ms; !there() && Date.now() < end; ) await sleep(20);
+};
 
 (safe ? describe : describe.skip)("scheduler on a real Redis (restart safety, legacy cleanup)", () => {
   let enabledSpy: jest.SpyInstance;
@@ -78,9 +82,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     // `delayed: 0` although nothing was lost. Read once that hand-over is done (it takes one round trip); a second copy of the
     // schedule would still show as 2 schedulers or 2 delayed jobs here.
     const pendingSettled = async () => {
-      const until = Date.now() + 2000;
+      const end = Date.now() + 2000;
       let p = await pending();
-      while (p.delayed === 0 && Date.now() < until) {
+      while (p.delayed === 0 && Date.now() < end) {
         await sleep(20);
         p = await pending();
       }
@@ -89,7 +93,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     let h = await bootHub();
     await h.ticks.register({ name: "probe", every: EVERY, run });
-    await sleep(2000);
+    await until(() => runs.length >= 2);
     expect(runs.length).toBeGreaterThanOrEqual(2);
     await h.stop();
 
@@ -106,6 +110,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const restartAt = Date.now();
     expect(await pendingSettled()).toEqual({ schedulers: 1, delayed: 1 }); // not a second copy
     await sleep(500);
+    await until(() => runs.some((t) => t >= restartAt));
     expect(runs.filter((t) => t >= restartAt).length).toBeGreaterThanOrEqual(1); // caught up (once), not lost
     expect(runs.filter((t) => t >= restartAt && t < restartAt + 500).length).toBeLessThanOrEqual(2); // ...not a burst for every missed slot (3+ were missed)
 
@@ -121,9 +126,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const from = Date.now();
     const before = runs.length;
     await sleep(3000);
+    await until(() => runs.length - before >= 3);
     const n = runs.length - before;
+    const took = Date.now() - from; // on a busy machine more than the 3 s asked for, and then more ticks are due
     expect(n).toBeGreaterThanOrEqual(3);
-    expect(n).toBeLessThanOrEqual(Math.ceil(3000 / EVERY) + 1);
+    expect(n).toBeLessThanOrEqual(Math.ceil(took / EVERY) + 1);
     expect(downAt).toBeLessThan(from);
     await h.stop();
   }, 30_000);
@@ -162,7 +169,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     let bad = 0;
     await h.ticks.register({ name: "bad", every: 300, run: async () => { bad++; throw new Error("boom"); } });
     await h.ticks.register({ name: "good", every: 300, run: async () => void good++ });
-    await sleep(1800);
+    await until(() => bad >= 2 && good >= 2);
     expect(bad).toBeGreaterThanOrEqual(2);
     expect(good).toBeGreaterThanOrEqual(2);
     await h.stop();
@@ -174,7 +181,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     h.ticks.handle("reboot-due", async (job) => void seen.push((job.data as { rebootId: string }).rebootId));
     await h.ticks.enqueueAt("reboot-due", { rebootId: "r1" }, "reboot-r1", new Date(Date.now() + 600));
     await h.ticks.enqueueAt("reboot-due", { rebootId: "r1" }, "reboot-r1", new Date(Date.now() + 600)); // re-added after a restart: same id
-    await sleep(1800);
+    await until(() => seen.length > 0);
+    await sleep(1200); // a second copy would be due by now
     expect(seen).toEqual(["r1"]);
     await h.stop();
   }, 15_000);
@@ -224,7 +232,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const moved = await s.getJob("reboot-rb1");
     expect(moved?.name).toBe("reboot-due");
     expect(moved?.data).toEqual({ rebootId: "rb1" });
-    expect(Math.abs(moved!.timestamp + (moved!.opts.delay ?? 0) - fireAt)).toBeLessThan(10_000);
+    // it may slip by the time the steps since then took, and by no more
+    const slip = moved!.timestamp + (moved!.opts.delay ?? 0) - fireAt;
+    expect(slip).toBeGreaterThanOrEqual(0);
+    expect(slip).toBeLessThanOrEqual(Date.now() - (fireAt - 600_000));
     // moved global ticks left their old queues; per-entity schedules stayed
     const names = async (q: string) => {
       const x = old(q);
