@@ -3896,7 +3896,7 @@ export class ApplicationsService {
       return true;
     });
     if (!settled) return;
-    if (plan.swarm) await this.swarmDeploy.settleOwnContainer(app, result.exitCode, plan.wasRunning);
+    if (plan.swarm) await this.swarmDeploy.settleOwnContainer(app, dep.agentServerId, result.exitCode, plan.wasRunning);
     // Post-deploy hook (classic path): the live path runs it after the status write; an adopted SUCCESS must too, or
     // e.g. migrations silently never run. Best-effort, never changes the verdict; output appended like the live path.
     if (ok && !plan.isCompose && plan.postDeploy && app.postDeployCommand?.trim()) {

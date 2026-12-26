@@ -8923,7 +8923,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(f.sendCommand).not.toHaveBeenCalled();
       // the container that was stopped for the service is settled too, with what the plan says about the time before
       const settle = (f.svc as unknown as { swarmDeploy: { settleOwnContainer: jest.Mock } }).swarmDeploy.settleOwnContainer;
-      expect(settle).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), 0, true);
+      expect(settle).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), "mgr1", 0, true);
     });
 
     it("finalizeAdopted (swarm plan): exit 3 = Swarm's own auto-rollback -> FAILED + AUTO_ROLLBACK with the app still RUNNING (rollback state not lost); other codes -> FAILED, app FAILED; never a local image reap", async () => {

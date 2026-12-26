@@ -207,12 +207,26 @@ describe("SwarmDeployService.deploy", () => {
     });
 
     it("the service never came up: the container that was stopped for it runs again, and the log says so", async () => {
-      const h = setup({ down: "TUGRA_STOOD_DOWN", exit: 1 });
+      const h = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, nodes: "TUGRA_NO_SERVICE" });
       const r = await run(h);
-      expect(h.order).toEqual(["down@w1", "service@mgr", "up@w1"]);
+      expect(h.order).toEqual(["down@w1", "service@mgr", "nodes@mgr", "up@w1"]);
       expect(r).toMatchObject({ exitCode: 1, output: expect.stringContaining("previous container runs again") });
-      const stuck = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, upExit: 1 });
+      const stuck = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, upExit: 1, nodes: "TUGRA_NO_SERVICE" });
       expect((await run(stuck)).output).toContain("its data is untouched");
+      // a service that is still there may start a task on the same volumes; a manager that does not answer may have one
+      for (const nodes of ["TUGRA_TASK_NODE nw1 failed", undefined]) {
+        const there = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, nodes });
+        expect((await run(there)).output).toContain("its data is untouched");
+        expect(there.order).toEqual(["down@w1", "service@mgr", "nodes@mgr"]);
+      }
+    });
+
+    it("a deploy queued again after a hub restart finds the container stopped already, and still starts it when the service fails", async () => {
+      const h = setup({ exit: 1, nodes: "TUGRA_NO_SERVICE" });
+      expect((await run(h, row({ status: "RUNNING" as never }))).output).toContain("previous container runs again");
+      const later = setup({ exit: 1, nodes: "TUGRA_TASK_NODE nw1 failed" }); // an ordinary failed update
+      expect((await run(later, row({ status: "RUNNING" as never }))).output).toBe("TUGRA_ROLLOUT: failed");
+      expect(later.order).not.toContain("up@w1");
     });
 
     it("nothing was stopped, or the service went back to its previous version: no container is started", async () => {
@@ -234,7 +248,8 @@ describe("SwarmDeployService.deploy", () => {
     it("the live log says when such an app ran on another node before", async () => {
       const said = async (nodes: string) => {
         const onChunk = jest.fn();
-        await setup({ nodes }).svc.deploy(row({ constraintServerId: null }), stateful, "dep1", { timeoutMs: 300_000, onChunk });
+        const r = await setup({ nodes }).svc.deploy(row({ constraintServerId: null }), stateful, "dep1", { timeoutMs: 300_000, onChunk });
+        expect(r.output.includes("more than one node")).toBe(onChunk.mock.calls.some((c) => String(c[0]).includes("more than one node"))); // kept too
         return onChunk.mock.calls.map((c) => String(c[0])).join("");
       };
       expect(await said("TUGRA_TASK_NODE nmgr shutdown\nTUGRA_TASK_NODE nw1 running")).toContain("ran on more than one node before");
@@ -249,7 +264,7 @@ describe("SwarmDeployService.deploy", () => {
     });
 
     it("a deploy that lost its lease before the service was asked for starts the stopped container again; a call that was cut off does not", async () => {
-      const lost = setup({ down: "TUGRA_STOOD_DOWN" });
+      const lost = setup({ down: "TUGRA_STOOD_DOWN", nodes: "TUGRA_NO_SERVICE" });
       const plain = lost.send.getMockImplementation()!;
       (lost.agent.agentSupports as jest.Mock).mockReturnValue(true);
       lost.send.mockImplementation((async (s: string, cmd: string, cap: string, _t: number, _c: unknown, _o: unknown, opts?: { reqId: string; beforeSend?: (r: string) => Promise<void> }) => {
@@ -258,7 +273,7 @@ describe("SwarmDeployService.deploy", () => {
       }) as never);
       const durable = { prepare: jest.fn().mockResolvedValue(undefined), beforeDispatch: jest.fn().mockRejectedValue(new Error("deploy lease lost before dispatch")) };
       await expect(lost.svc.deploy(row(), stateful, "dep1", { timeoutMs: 300_000, durable })).rejects.toThrow("lease lost");
-      expect(lost.order).toEqual(["down@w1", "up@w1"]);
+      expect(lost.order).toEqual(["down@w1", "nodes@mgr", "up@w1"]);
 
       const cut = setup({ down: "TUGRA_STOOD_DOWN" });
       const rest = cut.send.getMockImplementation()!;
@@ -272,14 +287,14 @@ describe("SwarmDeployService.deploy", () => {
 
     it.each([
       [0, true, ["rm@w1"]],
-      [1, true, ["up@w1"]],
+      [1, true, ["nodes@mgr", "up@w1"]],
       [1, false, []], // it was stopped before the deploy
       [3, true, []], // the service runs its previous version
     ])("an outcome read after a hub restart (exit %s, ran before: %s) is settled the same way", async (exit, ran, order) => {
-      const h = setup();
-      await h.svc.settleOwnContainer(row(), exit as number, ran as boolean);
+      const h = setup({ nodes: "TUGRA_NO_SERVICE" });
+      await h.svc.settleOwnContainer(row(), "mgr", exit as number, ran as boolean);
       expect(h.order).toEqual(order);
-      await h.svc.settleOwnContainer(app({ constraintServerId: "w1" }), exit as number, ran as boolean); // no volumes: nothing was stopped
+      await h.svc.settleOwnContainer(app({ constraintServerId: "w1" }), "mgr", exit as number, ran as boolean); // no volumes: nothing was stopped
       expect(h.order).toEqual(order);
     });
 
