@@ -17,7 +17,7 @@ import { composeProject } from "../deploy/compose-script";
 import { QUIESCE_STALE_MIN, VOLUME_BUSY_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService, overwriteTarget } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
-import { RestoreCommandsService } from "../backups/restore-commands.service";
+import { RestoreCommandsService, RestoreStillOutException } from "../backups/restore-commands.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { GIB, planRetention } from "../backups/retention";
 import { nextRuns } from "../common/cron";
@@ -187,7 +187,10 @@ export class VolumeBackupsService {
       } catch (e) {
         // Agent offline / hub timeout / disconnect: the outcome is unknown and is NOT a success. A timeout
         // after dispatch may have left the volume mid-restore (the snapshot volume survives for recovery).
-        await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, error: "dispatch" } });
+        // One that may still be running is not a failure: RestoreCommandsService records how it ended once the agent is back.
+        if (!(e instanceof RestoreStillOutException)) {
+          await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, error: "dispatch" } });
+        }
         // The containers the restore stopped are started again by the stale scan, never at once: the restore may still be running (a hub
         // timeout, a dropped connection), and it keeps its marker fresh while it does. One scan after the stale age, best-effort; every
         // later backup or restore of the volume runs it too.

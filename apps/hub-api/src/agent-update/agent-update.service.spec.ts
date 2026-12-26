@@ -358,6 +358,16 @@ describe("agent update while work is in flight", () => {
     expect(sendAgentUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it("fleet: a forced update that went out is audited even when a later server can not be read", async () => {
+    const { svc, audit, inFlight } = make({ servers: [s1, s2], perms: new Map([["t1", new Set(["servers:manage"])]]), inFlight: [run], sent: true, roles: new Map([["t1", Role.OWNER]]) });
+    inFlight.listForServers.mockImplementation(async (ids: string[]) => {
+      if (ids[0] === "s2") throw new Error("db down");
+      return [run];
+    });
+    await expect(svc.updateFleet("u1", ["s1", "s2"], true)).rejects.toThrow("db down");
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force", target: "s1" }));
+  });
+
   it("single: a restore that starts while the release is read holds the update", async () => {
     const { svc, sendAgentUpdate, inFlight } = make({ server: s1, sent: true });
     inFlight.listForServers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...run, kind: "restore", id: "r1" }]);

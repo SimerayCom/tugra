@@ -310,7 +310,7 @@ export class InFlightService {
       if (away.has(r.id)) continue; // its agent has been gone for long: no update can cut it off
       const pitr = r.kind === "PITR";
       if (!pitr && r.createdAt.getTime() < now - ORPHAN_MS.runner) continue; // left behind, or one that still runs: that one is in the registry
-      if (!pitr && r.kind !== "VERIFY") listed.add(`restore:${r.databaseId}`);
+      if (r.kind !== "VERIFY") listed.add(pitr ? `pitr-restore:${r.id}` : `restore:${r.databaseId}`);
       const target = r.targetDatabaseId ? targetServerOf.get(r.targetDatabaseId) : null;
       items.push({
         kind: pitr ? "pitr-restore" : r.kind === "VERIFY" ? "restore-verify" : "restore",
@@ -345,7 +345,7 @@ export class InFlightService {
     // Work that only exists in this process (a server patch, a swarm promote or ingress change), its long backups and restores, and the restores
     // an agent still does for a hub process before this one.
     for (const i of [...this.registry.snapshot(), ...(await this.registry.unfinished())]) {
-      if (i.kind === "restore" || i.kind === "backup") {
+      if (i.kind === "restore" || i.kind === "backup" || i.kind === "pitr-restore") {
         if (listed.has(`${i.kind}:${i.id}`)) continue;
         if (i.kind === "restore") listed.add(`restore:${i.id}`); // one overwrites a target at a time: here and written down are the same one
       }

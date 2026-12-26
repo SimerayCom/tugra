@@ -319,7 +319,8 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
       const ctx: Ctx = { src, target, rec, pick: { ...pick, run }, names, dest, targetTime, actor: userId };
       this.live.add(rec.id);
       launched = true;
-      const done = this.execute(ctx)
+      // in the registry too: an update that is forced while the database can not be read still knows about it
+      const done = (this.inFlight ? this.inFlight.track({ kind: "pitr-restore", id: rec.id, label: src.name, serverIds: [src.serverId], teamId: src.teamId }, () => this.execute(ctx)) : this.execute(ctx))
         .catch((e) => this.logger.error(`pitr replay ${ctx.rec.id} crashed: ${e instanceof Error ? e.message : e}`))
         .finally(() => {
           this.live.delete(ctx.rec.id);

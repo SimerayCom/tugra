@@ -215,7 +215,7 @@ export class VxApplyService {
       const work = () => (ctx.target.destType === "db-dump" ? this.runDumpApply(ctx, t, steps) : this.runVolumeApply(ctx, t, steps));
       if (!(await this.outsideUpdate(ctx, t, work))) {
         steps[steps.length - 1].status = "FAILED";
-        await this.fail(ctx, t, "an update of Tugra is running and did not end in time: nothing was changed, re-run the migrator to apply the copied data", null, steps);
+        await this.fail(ctx, t, "an update of Tugra or of this server's agent is running and did not end in time: nothing was changed, re-run the migrator to apply the copied data", null, steps);
       }
     } finally {
       clearInterval(hb);

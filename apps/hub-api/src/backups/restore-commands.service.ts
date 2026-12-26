@@ -94,9 +94,9 @@ export class RestoreCommandsService implements OnApplicationBootstrap, OnModuleD
       if (end.exitCode === null) throw new AgentDisconnectedException(end.output);
       return { exitCode: end.exitCode, output: end.output };
     } finally {
-      this.waiting.delete(reqId);
       if (over) await this.registry.forget(reqId);
       else this.registry.setAway(kept, true);
+      this.waiting.delete(reqId); // last: a look that has just read the list must not take this one for left behind
     }
   }
 

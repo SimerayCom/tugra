@@ -177,7 +177,7 @@ export class AgentUpdateService {
       await agreed(results[0].inFlight ?? []);
       throw new ConflictException({ statusCode: 409, message: "a restore is running on this server", code: MIGRATION_ACTIVE, inFlight: results[0].inFlight });
     }
-    if (held.length > 0) await this.auditForce(userId, results, new Map([[serverId, held]]));
+    await this.auditForce(userId, results[0], held);
     return this.summarize(results);
   }
 
@@ -201,7 +201,6 @@ export class AgentUpdateService {
     const busy = InFlightService.byServer(await this.inFlight.list(), serverIds);
     const adminOf = force && busy.size > 0 ? await this.adminTeams(userId) : new Set<string>();
     const results: AgentUpdateItem[] = [];
-    const overridden = new Map<string, InFlightItem[]>();
     for (const p of planned) {
       const server = byId.get(p.serverId);
       if (!p.run || !server) {
@@ -215,11 +214,11 @@ export class AgentUpdateService {
           results.push({ serverId: server.id, status: "held", reason: why, inFlight: held });
           continue;
         }
-        overridden.set(server.id, held);
       }
-      results.push(await this.applyServer(server, verified.entry, userId, held ? cutRestores : []));
+      const done = await this.applyServer(server, verified.entry, userId, held ? cutRestores : []);
+      results.push(done);
+      await this.auditForce(userId, done, held); // at once: what fails for a later server does not lose it
     }
-    await this.auditForce(userId, results, overridden);
     return this.summarize(results);
   }
 
@@ -262,7 +261,6 @@ export class AgentUpdateService {
     const busy = InFlightService.byServer(await this.inFlight.list(), outdated.map((s) => s.id));
     const adminOf = force && busy.size > 0 ? await this.adminTeams(userId) : new Set<string>();
     const results: AgentUpdateItem[] = [];
-    const overridden = new Map<string, InFlightItem[]>();
     for (const s of outdated) {
       if (s.bulkProtected) {
         results.push({ serverId: s.id, status: "skipped", reason: PROTECTED });
@@ -275,11 +273,11 @@ export class AgentUpdateService {
           results.push({ serverId: s.id, status: "held", reason: why, inFlight: held });
           continue;
         }
-        overridden.set(s.id, held);
       }
-      results.push(await this.applyServer(s, verified.entry, userId, held ? cutRestores : []));
+      const done = await this.applyServer(s, verified.entry, userId, held ? cutRestores : []);
+      results.push(done);
+      await this.auditForce(userId, done, held);
     }
-    await this.auditForce(userId, results, overridden);
     return this.summarize(results);
   }
 
@@ -348,17 +346,14 @@ export class AgentUpdateService {
   }
 
   /** One audit row per forced update that actually went out, with what was running on that server. */
-  private async auditForce(userId: string, results: AgentUpdateItem[], overridden: Map<string, InFlightItem[]>): Promise<void> {
-    for (const r of results) {
-      const items = overridden.get(r.serverId);
-      if (r.status !== "sent" || !items?.length) continue;
-      await this.audit.log({
-        actor: userId,
-        action: "agent.update.force",
-        target: r.serverId,
-        meta: { inFlight: items.slice(0, 20).map(({ kind, id, label }) => ({ kind, id, label })), count: items.length },
-      });
-    }
+  private async auditForce(userId: string, r: AgentUpdateItem, items: InFlightItem[] = []): Promise<void> {
+    if (r.status !== "sent" || items.length === 0) return;
+    await this.audit.log({
+      actor: userId,
+      action: "agent.update.force",
+      target: r.serverId,
+      meta: { inFlight: items.slice(0, 20).map(({ kind, id, label }) => ({ kind, id, label })), count: items.length },
+    });
   }
 
   private summarize(results: AgentUpdateItem[]): AgentUpdateResponse {

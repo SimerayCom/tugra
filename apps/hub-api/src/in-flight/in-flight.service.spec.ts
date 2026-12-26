@@ -563,6 +563,19 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
         expect(await registry.overwriting({ ...spec, serverIds: ["s2"] }, async () => "ran")).toBe("ran");
       });
       expect(await registry.overwriting(spec, async () => "ran")).toBe("ran");
+      // two updates of one server at a time: the first to end does not open the way for the other
+      await registry.replacingAgent("s1", async () => {
+        await registry.replacingAgent("s1", async () => undefined);
+        await expect(registry.overwriting(spec, async () => "ran")).rejects.toMatchObject({ status: 409 });
+      });
+    });
+    it("a point-in-time restore of this process is known without the database, and listed once", async () => {
+      const db = { name: "shop", serverId: "s1", teamId: "t1" };
+      const { svc, registry } = make({ restore: [{ id: "r1", kind: "PITR", status: "RUNNING", createdAt: T0, databaseId: "db1", targetDatabaseId: null, database: db }] });
+      await registry.track({ kind: "pitr-restore", id: "r1", label: "shop", serverIds: ["s1"], teamId: "t1" }, async () => {
+        expect((await svc.restoresWithoutDb()).map((i) => i.id)).toEqual(["r1"]);
+        expect((await svc.list()).map((i) => i.id)).toEqual(["r1"]);
+      });
     });
     it("a registered call that throws is removed too", async () => {
       const { svc, registry } = make({});

@@ -1,5 +1,6 @@
 import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { VolumeBackupsService } from "./volume-backups.service";
+import { RestoreStillOutException } from "../backups/restore-commands.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { TeamAccessService } from "../common/team-access.service";
 import type { AuditService } from "../audit/audit.service";
@@ -272,6 +273,12 @@ describe("VolumeBackupsService.restore", () => {
     await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/timed out/);
     expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.volume_restore_failed" }));
     expect(t.audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.volume_restore" }));
+  });
+
+  it("a restore that may still be running is not recorded as failed: its outcome is recorded when the server is back", async () => {
+    const t = setup({ sendImpl: () => Promise.reject(new RestoreStillOutException()) });
+    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toBeInstanceOf(RestoreStillOutException);
+    expect(t.audit.log).not.toHaveBeenCalled();
   });
 
   it("rejects a second concurrent restore for the same volume with 409 (no corrupting overlap)", async () => {

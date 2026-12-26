@@ -32,8 +32,8 @@ export class InFlightRegistry {
   private readonly away = new Map<string, Pick<KeptWork, "restoreId" | "serverId">>();
   /** Is the agent of this server connected? Set by RestoreCommandsService. */
   agentOnline?: (serverId: string) => boolean;
-  /** Servers whose agent is being told to update right now; once told, the audit row says so. */
-  private readonly replacing = new Set<string>();
+  /** Servers whose agent is being told to update right now, and by how many callers; once told, the audit row says so. */
+  private readonly replacing = new Map<string, number>();
   /** Is an agent update on its way to one of these servers? Set by InFlightService, which can read it. */
   agentUpdating?: (serverIds: readonly string[]) => Promise<boolean>;
 
@@ -67,11 +67,13 @@ export class InFlightRegistry {
    * already did, and writes down that the update was sent before it returns.
    */
   async replacingAgent<T>(serverId: string, fn: () => Promise<T>): Promise<T> {
-    this.replacing.add(serverId);
+    this.replacing.set(serverId, (this.replacing.get(serverId) ?? 0) + 1);
     try {
       return await fn();
     } finally {
-      this.replacing.delete(serverId);
+      const left = (this.replacing.get(serverId) ?? 1) - 1;
+      if (left > 0) this.replacing.set(serverId, left);
+      else this.replacing.delete(serverId);
     }
   }
 
