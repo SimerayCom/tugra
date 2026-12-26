@@ -13,9 +13,11 @@ import { PrismaClient } from "@prisma/client";
 
 /** The advisory lock `prisma migrate` holds while it works (its own constant). */
 export const MIGRATE_LOCK = 72707369;
-/** How long a migration without its client may still finish before it is stopped, and how long a stopped one gets to go away. */
+/** How long a migration may be stuck (behind a lock, or waiting for a client that is gone) before it is stopped, and how long a stopped one gets to go away. */
 export const PATIENCE_MS = 10_000;
 export const GONE_MS = 5_000;
+/** A migration that works is waited for: it ends with its data in place, and it may belong to another hub that is starting. */
+export const WORK_MS = 60 * 60_000;
 const POLL_MS = 250;
 
 export interface OpenMigration {
@@ -89,7 +91,11 @@ async function closeOpen(db: Client): Promise<Settled | null> {
   );
 }
 
-export async function settle(db: Client, o: { patienceMs?: number; goneMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {}): Promise<Settled> {
+const HOLDER = `FROM pg_locks l JOIN pg_database d ON d.oid = l.database AND d.datname = current_database() JOIN pg_stat_activity a ON a.pid = l.pid
+         WHERE l.locktype = 'advisory' AND l.granted AND l.classid = 0 AND l.objid = ${MIGRATE_LOCK} AND l.objsubid = 1`;
+
+/** `atOnce`: this container is being stopped and its own migration is what still holds the lock, so nothing is waited for. */
+export async function settle(db: Client, o: { atOnce?: boolean; patienceMs?: number; goneMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {}): Promise<Settled> {
   const clock = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const [table] = await db.$queryRawUnsafe<{ there: boolean }[]>("SELECT to_regclass('_prisma_migrations') IS NOT NULL AS there");
@@ -97,19 +103,22 @@ export async function settle(db: Client, o: { patienceMs?: number; goneMs?: numb
   const open = await db.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM _prisma_migrations WHERE ${OPEN} LIMIT 1`);
   if (open.length === 0) return { state: "nothing" };
   // A migration whose client was killed goes on in the server until it wants to answer: one that waits for a lock can still go through later.
-  let until = clock() + (o.patienceMs ?? PATIENCE_MS);
+  // Only such a stuck one is stopped, after a while; one that works is left to end.
+  let until = clock() + WORK_MS;
+  let stuckSince: number | null = null;
   let stopped = false;
   for (;;) {
     const done = await closeOpen(db);
     if (done) return done;
-    if (clock() >= until) {
-      if (stopped) return { state: "busy" };
-      stopped = true;
-      until = clock() + (o.goneMs ?? GONE_MS);
-      await db.$queryRawUnsafe(
-        `SELECT pg_terminate_backend(l.pid) AS ended FROM pg_locks l JOIN pg_database d ON d.oid = l.database AND d.datname = current_database()
-         WHERE l.locktype = 'advisory' AND l.granted AND l.classid = 0 AND l.objid = ${MIGRATE_LOCK} AND l.objsubid = 1`,
-      );
+    if (clock() >= until) return { state: "busy" };
+    if (!stopped) {
+      const [holder] = await db.$queryRawUnsafe<{ stuck: boolean }[]>(`SELECT COALESCE(a.wait_event_type IN ('Lock', 'Client'), false) AS stuck ${HOLDER}`);
+      stuckSince = holder?.stuck ? (stuckSince ?? clock()) : null;
+      if (holder && (o.atOnce || (stuckSince !== null && clock() - stuckSince >= (o.patienceMs ?? PATIENCE_MS)))) {
+        stopped = true;
+        until = clock() + (o.goneMs ?? GONE_MS);
+        await db.$queryRawUnsafe(`SELECT pg_terminate_backend(l.pid) AS ended ${HOLDER}`);
+      }
     }
     await sleep(POLL_MS);
   }
@@ -127,7 +136,7 @@ export function sentence(s: Settled): string | null {
 async function main(): Promise<void> {
   const db = new PrismaClient();
   try {
-    const line = sentence(await settle(db as unknown as Client, process.argv.includes("--now") ? { patienceMs: 0 } : {}));
+    const line = sentence(await settle(db as unknown as Client, process.argv.includes("--now") ? { atOnce: true } : {}));
     if (line) console.log(`[hub-start] ${line}`);
   } catch (e) {
     console.error(`[hub-start] could not look at the database migrations: ${e instanceof Error ? e.message : String(e)}`);

@@ -3,7 +3,7 @@ import { judge, OPEN_ROWS_SQL, sentence, settle, type OpenMigration } from "./se
 const row = (o: Partial<OpenMigration> = {}): OpenMigration => ({ id: "m1", name: "20270101000000_x", steps: 0, failed: false, loaded: false, changed: false, ...o });
 
 /** A database with these open records, whose migration lock is held by a session that ends after `heldFor` looks (or when it is ended). */
-function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; stubborn?: boolean } = {}) {
+function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; stubborn?: boolean; works?: boolean } = {}) {
   let held = o.heldFor ?? 0;
   const writes: { sql: string; id: unknown }[] = [];
   let ended = 0;
@@ -15,6 +15,7 @@ function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; st
         if (!o.stubborn) held = 0;
         return [{ ended: true }];
       }
+      if (sql.includes("AS stuck")) return held === 0 ? [] : [{ stuck: !o.works }];
       if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: held === 0 || --held < 0 }];
       return sql === OPEN_ROWS_SQL || sql.includes("LIMIT 1") ? open : [];
     },
@@ -22,7 +23,7 @@ function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; st
   };
   let t = 0;
   const db = { ...tx, $transaction: (fn: (x: typeof tx) => Promise<unknown>) => fn(tx) };
-  const run = (patienceMs = 1000) => settle(db as never, { patienceMs, goneMs: 1000, now: () => t, sleep: async (ms) => void (t += ms) });
+  const run = (atOnce = false) => settle(db as never, { atOnce, patienceMs: 1000, goneMs: 1000, now: () => t, sleep: async (ms) => void (t += ms) });
   return { run, writes, ended: () => ended };
 }
 
@@ -60,7 +61,7 @@ describe("the record of a migration that was cut off", () => {
     expect(w.writes).toEqual([]);
     expect(sentence(r)).toContain(open[open.length - 1].name);
   });
-  it("the migration still runs in the server: it may finish, and is stopped only when the patience is over", async () => {
+  it("the migration is stuck behind a lock in the server: it may still go on, and is stopped only when the patience is over", async () => {
     const quick = world([row({ changed: true })], { heldFor: 2 });
     expect(await quick.run()).toMatchObject({ state: "applied" });
     expect(quick.ended()).toBe(0);
@@ -68,8 +69,20 @@ describe("the record of a migration that was cut off", () => {
     expect(await stuck.run()).toMatchObject({ state: "not-applied" });
     expect(stuck.ended()).toBe(1);
     const now = world([row()], { heldFor: 1000 });
-    expect(await now.run(0)).toMatchObject({ state: "not-applied" });
+    expect(await now.run(true)).toMatchObject({ state: "not-applied" });
     expect(now.ended()).toBe(1);
+  });
+  it("one that works is left to end, however long it takes: it may be another hub's; only a hub told to stop ends it", async () => {
+    const w = world([row({ changed: true })], { heldFor: 4 * 60 * 10, works: true }); // ten minutes of looks
+    expect(await w.run()).toMatchObject({ state: "applied" });
+    expect(w.ended()).toBe(0);
+    const never = world([row()], { heldFor: 1e9, works: true });
+    expect(await never.run()).toEqual({ state: "busy" });
+    expect(never.ended()).toBe(0);
+    expect(never.writes).toEqual([]);
+    const stop = world([row()], { heldFor: 1e9, works: true });
+    expect(await stop.run(true)).toMatchObject({ state: "not-applied" });
+    expect(stop.ended()).toBe(1);
   });
   it("it does not go away: the record is not touched while it may still go through", async () => {
     const w = world([row()], { heldFor: 1000, stubborn: true });

@@ -38,7 +38,7 @@ describe("how the hub's container starts", () => {
   });
   it("a failed migration is settled before the container ends, so that the previous release can start", async () => {
     expect(await start({ prisma: "exit 3" }).exit).toBe(3);
-    expect(calls()).toEqual([SETTLE, "prisma migrate deploy", `${SETTLE} --now`]);
+    expect(calls()).toEqual([SETTLE, "prisma migrate deploy", SETTLE]); // without --now: it may have failed because another hub is at them
   });
   it("told to stop during a migration: it stops it, settles it, and the hub does not start", async () => {
     const s = start({ prisma: "exec sleep 30" });
@@ -52,7 +52,7 @@ describe("how the hub's container starts", () => {
     await reached(SETTLE);
     s.p.kill("SIGTERM");
     expect(await s.exit).toBe(143);
-    expect(calls()).toEqual([SETTLE]);
+    expect(calls()).toEqual([SETTLE, `${SETTLE} --now`]);
   }, 20_000);
 
   it("the image runs this script, from the hub's directory", () => {
