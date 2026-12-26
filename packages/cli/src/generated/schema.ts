@@ -44259,7 +44259,7 @@ export interface operations {
                         retentionDays: number | null;
                         maxSizeGb: number | null;
                         /** @enum {string} */
-                        quiesce: "none" | "stop";
+                        quiesce: "none" | "stop" | "snapshot";
                         destinationId: string | null;
                         destinationEncrypted: boolean | null;
                         policies: {
@@ -44356,7 +44356,7 @@ export interface operations {
                     maxSizeGb?: number | null;
                     destinationId?: string | null;
                     /** @enum {string} */
-                    quiesce?: "none" | "stop";
+                    quiesce?: "none" | "stop" | "snapshot";
                 };
             };
         };

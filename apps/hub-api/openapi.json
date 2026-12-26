@@ -62699,7 +62699,8 @@
                       "type": "string",
                       "enum": [
                         "none",
-                        "stop"
+                        "stop",
+                        "snapshot"
                       ]
                     },
                     "destinationId": {
@@ -62966,7 +62967,8 @@
                     "type": "string",
                     "enum": [
                       "none",
-                      "stop"
+                      "stop",
+                      "snapshot"
                     ]
                   }
                 },

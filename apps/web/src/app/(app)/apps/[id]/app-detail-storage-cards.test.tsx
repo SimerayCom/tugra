@@ -64,6 +64,22 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ quiesce: "stop" })));
   });
 
+  it("the start before the upload is offered only with the stop, saved as 'snapshot' and read back", async () => {
+    const set = vi.spyOn(api, "setVolumeBackupConfig").mockResolvedValue({} as never);
+    show();
+    await waitFor(() => expect((screen.getByLabelText("Every (hours)") as HTMLInputElement).value).toBe("12"));
+    expect(screen.queryByLabelText("Start it again before the upload")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Stop the app while a volume is copied"));
+    fireEvent.click(screen.getByLabelText("Start it again before the upload"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ quiesce: "snapshot" })));
+    cleanup();
+    (api.getVolumeBackupConfig as ReturnType<typeof vi.fn>).mockResolvedValue(cfg({ quiesce: "snapshot" }));
+    show();
+    await waitFor(() => expect((screen.getByLabelText("Start it again before the upload") as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByLabelText("Stop the app while a volume is copied") as HTMLInputElement).checked).toBe(true);
+  });
+
   it("a stored stop-copy-start setting loads checked", async () => {
     (api.getVolumeBackupConfig as ReturnType<typeof vi.fn>).mockResolvedValue(cfg({ quiesce: "stop" }));
     show();

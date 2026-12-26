@@ -22,7 +22,8 @@ export const VolumeBackupConfigSchema = z.object({
   retentionDays: RETENTION_DAYS,
   maxSizeGb: MAX_SIZE_GB,
   destinationId: z.string().nullable().optional(),
-  // "stop": the containers that mount a volume are stopped while it is copied (a consistent copy; the app is down meanwhile). Absent keeps it.
+  // "stop": the containers that mount a volume are stopped until its backup is stored (a consistent copy; the app is down meanwhile).
+  // "snapshot": only while it is copied on the server's disk; the upload reads that copy (needs the room for it). Absent keeps it.
   quiesce: z.enum(VOLUME_BACKUP_QUIESCE).optional(),
 });
 export type VolumeBackupConfigInput = z.infer<typeof VolumeBackupConfigSchema>;
