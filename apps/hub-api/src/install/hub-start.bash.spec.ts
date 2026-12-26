@@ -19,7 +19,7 @@ describe("how the hub's container starts", () => {
       chmodSync(join(dir, name), 0o755);
     };
     put("prisma", stubs.prisma ?? "exit 0");
-    put("node", `case "$1" in *settle-migration.js) ${stubs.settle ?? "exit 0"} ;; esac\nexit 7`);
+    put("node", `case "$2" in --now) exit 0 ;; esac\ncase "$1" in *settle-migration.js) ${stubs.settle ?? "exit 0"} ;; esac\nexit 7`);
     const p = spawn("sh", [SCRIPT], { cwd: dir, env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` } });
     return { p, exit: new Promise<number | null>((r) => p.on("close", (code) => r(code))) };
   }

@@ -3,7 +3,7 @@ import { judge, OPEN_ROWS_SQL, sentence, settle, type OpenMigration } from "./se
 const row = (o: Partial<OpenMigration> = {}): OpenMigration => ({ id: "m1", name: "20270101000000_x", steps: 0, failed: false, loaded: false, changed: false, ...o });
 
 /** A database with these open records, whose migration lock is held by a session that ends after `heldFor` looks (or when it is ended). */
-function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; stubborn?: boolean; works?: boolean } = {}) {
+function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; stubborn?: boolean; works?: boolean; foreign?: boolean } = {}) {
   let held = o.heldFor ?? 0;
   const writes: { sql: string; id: unknown }[] = [];
   let ended = 0;
@@ -15,7 +15,7 @@ function world(open: OpenMigration[], o: { table?: boolean; heldFor?: number; st
         if (!o.stubborn) held = 0;
         return [{ ended: true }];
       }
-      if (sql.includes("AS stuck")) return held === 0 ? [] : [{ stuck: !o.works }];
+      if (sql.includes("AS stuck")) return held === 0 ? [] : [{ stuck: !o.works, own: !o.foreign }];
       if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: held === 0 || --held < 0 }];
       return sql === OPEN_ROWS_SQL || sql.includes("LIMIT 1") ? open : [];
     },
@@ -83,6 +83,9 @@ describe("the record of a migration that was cut off", () => {
     const stop = world([row()], { heldFor: 1e9, works: true });
     expect(await stop.run(true)).toMatchObject({ state: "not-applied" });
     expect(stop.ended()).toBe(1);
+    const other = world([row()], { heldFor: 1e9, works: true, foreign: true }); // told to stop, but the migration is another hub's
+    expect(await other.run(true)).toEqual({ state: "busy" });
+    expect(other.ended()).toBe(0);
   });
   it("it does not go away: the record is not touched while it may still go through", async () => {
     const w = world([row()], { heldFor: 1000, stubborn: true });
