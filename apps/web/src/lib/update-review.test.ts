@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import en from "../i18n/locales/en/instanceUpdate.json";
-import { appSettingHref, formatBytes, formatElapsed, goBackSteps, notePoints, recoverySteps, shellWord, updateProgress } from "./update-review";
+import { appSettingHref, formatBytes, formatElapsed, goBackSteps, notePoints, recoverySteps, shellWord, updateRunProgress, updateProgress } from "./update-review";
 
 const at = "2026-01-01T00:00:00Z";
 describe("the commands of an update", () => {
@@ -46,6 +46,11 @@ describe("where an update stands", () => {
   });
   it("a panel that does not answer is reconnecting, not failed", () => {
     expect(states({ status: "running", phase: "recreating", steps }, true)[4]).toBe("reconnect:active");
+  });
+  it("the shared progress view gets the same steps, counted, with the start of the run", () => {
+    const p = updateRunProgress({ status: "running", phase: "pulling", steps, startedAt: at });
+    expect(p.items.map((i) => i.state)).toEqual(["done", "done", "running", "pending", "pending"]);
+    expect([p.done, p.total, p.failed, p.startedAt]).toEqual([2, 5, 0, at]);
   });
   it("ended: all done, or the step it ended in failed", () => {
     expect(states({ status: "succeeded", phase: null, steps }).every((s) => s.endsWith(":done"))).toBe(true);

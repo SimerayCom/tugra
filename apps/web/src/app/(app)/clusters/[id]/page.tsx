@@ -9,6 +9,7 @@ import { api } from "../../../../lib/api";
 import { clickedInteractive } from "../../../../lib/row-nav";
 import { useT } from "../../../../i18n/provider";
 import { Btn, Card, Spinner } from "../../../../components/ui";
+import { OpProgress } from "../../../../components/progress-view";
 import { ErrorState } from "../../../../components/error-state";
 import { Modal } from "../../../../components/modal";
 import { TextInput } from "../../../../components/form";
@@ -508,6 +509,7 @@ function FormSwarmModal({ cluster, onClose }: { cluster: ClusterDetail; onClose:
       </div>
       <div style={{ fontSize: 11, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
       {form.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{form.error instanceof Error ? form.error.message : t("clusters.swarmActionFailed")}</div>}
+      {form.isPending && <OpProgress title={t("clusters.formingSwarm")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
         <Btn variant="ghost" onClick={onClose}>{t("common.cancel")}</Btn>
         <Btn onClick={() => form.mutate()} loading={form.isPending} disabled={!managerServerId}>{form.isPending ? t("clusters.formingSwarm") : t("clusters.formSwarm")}</Btn>
@@ -547,6 +549,7 @@ function AddNodeModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; swa
         ))}
       </select>
       {join.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{join.error instanceof Error ? join.error.message : t("clusters.addNodeFailed")}</div>}
+      {join.isPending && <OpProgress title={t("clusters.joiningNode")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
         <Btn variant="ghost" onClick={onClose}>{t("common.cancel")}</Btn>
         <Btn onClick={() => join.mutate()} loading={join.isPending} disabled={!serverId}>{join.isPending ? t("clusters.joiningNode") : t("clusters.addNode")}</Btn>
@@ -605,6 +608,7 @@ function AddManagerModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; 
           {t("clusters.acknowledgeAndRetry")}
         </label>
       )}
+      {add.isPending && <OpProgress title={t("clusters.addingManager")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
         <Btn variant="ghost" onClick={onClose}>{t("common.cancel")}</Btn>
         <Btn onClick={() => add.mutate()} loading={add.isPending} disabled={!serverId || (evenBlocked && !ack)}>{add.isPending ? t("clusters.addingManager") : t("clusters.addManager")}</Btn>

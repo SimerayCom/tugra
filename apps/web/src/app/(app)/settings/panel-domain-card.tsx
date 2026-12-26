@@ -6,6 +6,7 @@ import { api } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
+import { ProgressBar, ProgressView } from "../../../components/progress-view";
 import { Btn, Card } from "../../../components/ui";
 import { Field, TextInput } from "../../../components/form";
 import { HelpLink, MoreInfo } from "../../../components/help-link";
@@ -124,6 +125,21 @@ export function PanelDomainCard() {
       {data && !data.localServerOnline && <div style={box}>{t("settings.panelDomain_serverOffline")}</div>}
 
       {active && job && (
+        <div style={{ marginTop: 12 }}>
+          <ProgressView
+            steps
+            summaryOnly
+            data={{
+              items: steps.map((s) => ({ id: s.phase, name: s.label, state: order.indexOf(s.phase) < order.indexOf(job.phase) ? "done" : s.phase === job.phase ? "running" : "pending" })),
+              total: steps.length,
+              done: steps.filter((s) => order.indexOf(s.phase) < order.indexOf(job.phase)).length,
+              failed: 0,
+              startedAt: job.startedAt ?? undefined,
+            }}
+          />
+        </div>
+      )}
+      {active && job && (
         <div role="status" aria-live="polite" style={box}>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
             {steps.map((s) => {
@@ -233,6 +249,7 @@ function AgentsMoving({ agents, busy, onRelease, boxStyle }: { agents: AgentMove
     <div role="status" aria-live="polite" style={boxStyle} data-testid="panel-domain-agents">
       <div style={{ fontWeight: 600 }}>{t("settings.panelDomain_agentsTitle")}</div>
       <div>{agents.switching ? t("settings.panelDomain_agentsSwitching") : t("settings.panelDomain_agentsProgress", { moved: agents.moved, total: agents.total })}</div>
+      {!agents.switching && <ProgressBar value={agents.moved} max={agents.total} label={t("settings.panelDomain_agentsProgress", { moved: agents.moved, total: agents.total })} style={{ marginTop: 8 }} />}
       {agents.pending.length > 0 && (
         <>
           <div style={{ marginTop: 6 }}>{t("settings.panelDomain_agentsPending")}</div>

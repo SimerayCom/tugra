@@ -266,6 +266,7 @@ describe("SecretsKeyCard", () => {
     wrap();
     await screen.findByText("3bb17d6ca64cc6f9");
     expect((screen.getByRole("button", { name: "Rotate key" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("progressbar", { name: "Re-encrypting…" })).toBeTruthy();
   });
 
   it("downgrade note + 'Back to .env key' appear only when a ring key is active and secrets still depend on it; confirm sends env-root", async () => {

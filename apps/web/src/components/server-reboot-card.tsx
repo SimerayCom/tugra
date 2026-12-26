@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { Badge, Btn, SectionCard, Spinner } from "./ui";
+import { ProgressView } from "./progress-view";
 import { Modal } from "./modal";
 import { fieldStyle } from "./form";
 import { useToast } from "./toast";
@@ -18,6 +19,7 @@ import {
   fromLocalInputValue,
   rebootPhase,
   rebootPollMs,
+  rebootProgress,
   rebootSteps,
   reportProblems,
   scheduleProblem,
@@ -207,7 +209,11 @@ function LiveReboot({ reboot, unreachable, canWrite, cancelling, onCancel }: { r
   const phase = rebootPhase(reboot.state) as RebootPhase;
   const steps = rebootSteps(reboot);
   const at = steps.indexOf(phase);
+  const progress = rebootProgress(reboot);
   return (
+    <>
+    {/* outside the live region below: the time so far ticks and must not be read out */}
+    {progress && <ProgressView data={progress} steps summaryOnly />}
     <div data-testid="reboot-live" data-state={reboot.state} role="status" aria-live="polite">
       <div style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)", marginBottom: 4 }}>
         {phase === "scheduled" ? t("reboot.live.headingScheduled") : t("reboot.live.heading")}
@@ -239,6 +245,7 @@ function LiveReboot({ reboot, unreachable, canWrite, cancelling, onCancel }: { r
         </div>
       )}
     </div>
+    </>
   );
 }
 

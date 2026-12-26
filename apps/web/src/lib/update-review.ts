@@ -1,4 +1,5 @@
 import type { InstanceUpdateRun, UpdateAffectedApps } from "./types";
+import type { ProgressData } from "../components/progress-view";
 
 /** mm:ss (minutes keep growing past 59: an update never needs an hours field). */
 export function formatElapsed(ms: number): string {
@@ -85,6 +86,12 @@ export function updateProgress(run: Pick<InstanceUpdateRun, "status" | "phase" |
     ms: run.steps.find((s) => s.step === key)?.durationMs ?? null,
     state: run.status === "succeeded" || i < at ? "done" : i > at ? "pending" : ended ? "failed" : "active",
   }));
+}
+
+/** A running update as shared progress data: its steps, and since when it runs. */
+export function updateRunProgress(run: Pick<InstanceUpdateRun, "status" | "phase" | "steps" | "startedAt">, unreachable = false): ProgressData {
+  const items = updateProgress(run, unreachable).map((s) => ({ id: s.key, name: s.key, state: s.state === "active" ? ("running" as const) : s.state }));
+  return { items, total: items.length, done: items.filter((i) => i.state === "done").length, failed: items.filter((i) => i.state === "failed").length, startedAt: run.startedAt };
 }
 
 /** The first lines of the release notes as plain points. */

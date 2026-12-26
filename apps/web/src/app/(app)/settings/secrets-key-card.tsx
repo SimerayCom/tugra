@@ -8,6 +8,7 @@ import { useT } from "../../../i18n/provider";
 import { Badge, Btn, Card } from "../../../components/ui";
 import { Modal } from "../../../components/modal";
 import { useToast } from "../../../components/toast";
+import { OpProgress } from "../../../components/progress-view";
 import type { SecretsKeyInfo } from "../../../lib/types";
 import { formatDateTime } from "../../../lib/format-time";
 
@@ -123,6 +124,7 @@ export function SecretsKeyCard() {
           {t("settings.secretsKeyDegraded", { reason: degraded })}
         </div>
       )}
+      {data?.running && <OpProgress title={t("settings.secretsKeyRunning")} since={data.lastRun && !data.lastRun.finishedAt ? data.lastRun.startedAt : null} />}
       {data && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13 }}>
           <div>

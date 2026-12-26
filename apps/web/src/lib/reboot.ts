@@ -1,4 +1,5 @@
 import type { RebootReport, RebootState, RebootView } from "./types";
+import type { ProgressData } from "../components/progress-view";
 import { formatMedium } from "./format-time";
 import { fromZonedInputValue, toZonedInputValue } from "./time-zone";
 
@@ -32,6 +33,21 @@ export function rebootPhase(state: RebootState | undefined): RebootPhase | null 
 /** The phases to draw for this reboot (a reboot started now has no "scheduled" step). */
 export function rebootSteps(r: Pick<RebootView, "mode">): RebootPhase[] {
   return r.mode === "scheduled" ? ["scheduled", "rebooting", "waiting", "verifying"] : ["rebooting", "waiting", "verifying"];
+}
+
+/** A reboot under way as shared progress data; null before it begins (scheduled) and after it ended. */
+export function rebootProgress(r: Pick<RebootView, "state" | "startedAt">): ProgressData | null {
+  const phase = rebootPhase(r.state);
+  if (!phase || phase === "scheduled") return null;
+  const steps = rebootSteps({ mode: "now" });
+  const at = steps.indexOf(phase);
+  return {
+    items: steps.map((s, i) => ({ id: s, name: s, state: i < at ? "done" : i === at ? "running" : "pending" })),
+    total: steps.length,
+    done: at,
+    failed: 0,
+    startedAt: r.startedAt ?? undefined,
+  };
 }
 
 /** The value an `<input type="datetime-local">` takes for this instant, on the clock of the panel's time zone. */
