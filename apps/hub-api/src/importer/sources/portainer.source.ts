@@ -158,7 +158,7 @@ export class PortainerSource implements ImportSource {
     for (const [k, v] of env) values[k] = v;
     for (const [alias, name] of Object.entries(prepared.aliases)) values[alias] = env.get(name) ?? "";
     const files = await mapLimit(prepared.files, 4, async (f) => {
-      if (f.tooLarge) return null;
+      if (f.unread) return null;
       try {
         const file = firstTarFile(await this.client.getBytes(archive(endpointId, f.containerId, f.target)));
         if (!file || file.body.length > MAX_CONFIG_FILE_BYTES || !isUtf8(file.body) || file.body.includes(0)) return null;

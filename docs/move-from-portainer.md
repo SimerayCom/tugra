@@ -58,8 +58,9 @@ The preview lists each of these with its reason:
 - The link of a stack to its git repository. The app starts from the compose file as it is now.
 - Registry logins. Add the registry in Tugra before you deploy a private image.
 - Ports 80 and 443: Tugra's own proxy uses them. Add a domain to the service instead.
-- Containers of a stack that are not in its compose file, such as those of a service you removed from it.
-- Single files mounted from the server that are larger than 64 KB, or are not text. They stop the import of their stack: mount the folder instead of the file, then read the stacks again.
+- Containers of a stack that are not in its compose file, and those left over from `docker compose run`.
+- Volumes without a name of the second and later containers of a scaled service.
+- Single files mounted from the server that are larger than 64 KB, or are not text, and more than 16 such files in one stack. They stop the import of their stack: mount the folder instead of the file, then read the stacks again.
 - System folders and the Docker socket mounted from the server.
 - Volumes no container uses, and images that exist only on the source server.
 

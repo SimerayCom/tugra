@@ -100,8 +100,9 @@ describe("PortainerSource.discover", () => {
   it("lists a container of a stack that is not in the stack's file, and leaves it out of the members", async () => {
     const all = ANSWERS["/endpoints/1/docker/containers/json?all=1"] as object[];
     const run = container("shop", "web", { Id: "run", Names: ["/shop-web-run-1"], Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": "web", "com.docker.compose.oneoff": "True" } });
-    const fleet = await make({ "/endpoints/1/docker/containers/json?all=1": [...all, container("shop", "old"), run] }).source.discover();
-    expect(fleet.notMoved!.filter((n) => n.reasonCode === "portainer_container_left").map((n) => n.name)).toEqual(["shop-old-1", "shop-web-run-1"]);
+    const second = (Id: string, Name: string) => container("shop", "web", { Id, Names: [`/${Id}`], Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": "web", "com.docker.compose.container-number": "2" }, Mounts: [{ Type: "volume", Name, Destination: "/d" }] });
+    const fleet = await make({ "/endpoints/1/docker/containers/json?all=1": [...all, container("shop", "old"), run, second("shop-web-2", "ab".repeat(32)), second("shop-web-3", "shop_named")] }).source.discover();
+    expect(fleet.notMoved!.filter((n) => n.name.startsWith("shop-")).map((n) => [n.name, n.reasonCode])).toEqual([["shop-old-1", "portainer_container_left"], ["shop-web-run-1", "portainer_run_container"], ["shop-web-2", "portainer_replica_volume"]]);
     expect(fleet.services[0].members!.map((m) => m.name)).toEqual(["db", "web"]);
   });
 

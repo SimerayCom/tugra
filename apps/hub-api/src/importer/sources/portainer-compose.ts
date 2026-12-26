@@ -4,7 +4,7 @@ import { isSensitivePath } from "../../deploy/compose-safety";
 import { tenantNameProblem } from "../../deploy/reserved-names";
 import { MAX_CONFIG_FILE_BYTES, MAX_SERVICE_COMPOSE_BYTES, tokenizeVars } from "../import-service-map";
 import { VOLUME_NAME_RE } from "../migration-volume";
-import { why, type Unmapped } from "../reason";
+import { why, type ReasonParams, type Unmapped } from "../reason";
 
 /**
  * Pure: the compose file of one Portainer stack, rewritten so that it means the same outside Portainer. Portainer keeps the stack's
@@ -52,7 +52,7 @@ export interface StackCompose {
   /** Variables the file reads that have no value in Portainer: compose reads them as empty, and so does the copy. */
   emptyVars: string[];
   /** Config files bound from the source server: `path` is the relative name the compose now uses, the rest says where to read it. */
-  files: Array<{ path: string; service: string; containerId: string; target: string; /** Never read: it stays a file that is missing, and so it stops the stack. */ tooLarge?: true }>;
+  files: Array<{ path: string; service: string; containerId: string; target: string; /** Never read: it stays a file that is missing, and so it stops the stack. */ unread?: true }>;
   /** Compose volume key -> docker volume name on the source (named volumes a container mounts). */
   sourceVolumes: Record<string, string>;
   /** Variable name in the compose -> the stack's own name for it, where that is no name compose can refer to (`discovery.type`). */
@@ -73,7 +73,7 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const FILE_TARGET_RE = /\.(conf|cnf|cfg|config|ini|json|ya?ml|toml|env|xml|properties|sh|sql|crt|cer|pem|key|txt|html?|php|js|mjs|py|rb|lua|rules|list|acl|htpasswd|template|tmpl)$/i;
 const MAX_FILES = 16;
 /** The name Docker gives a volume nobody named. */
-const ANONYMOUS_VOLUME_RE = /^[0-9a-f]{64}$/;
+export const ANONYMOUS_VOLUME_RE = /^[0-9a-f]{64}$/;
 const MOUNT_PATH_RE = /^\/[A-Za-z0-9._@+=,/-]{1,299}$/;
 
 /** Folders people keep their stacks in. The gate refuses them as a mount, so a folder there becomes a volume and a single config file is read from the container. */
@@ -220,7 +220,9 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
   };
 
   // A mount whose source is written with a variable is read as what it is: a volume the file declares, or the folder Docker says is mounted there.
+  // Its path may hold a variable's value, so it is never written out: the folder becomes a named volume and the notes show the file's own words.
   const declared = isObj(doc.volumes) ? doc.volumes : {};
+  const written = new Map<string, string>(); // folder or file on the source server -> how the file writes it
   for (const [name, def] of Object.entries(services)) {
     if (!Array.isArray(def.volumes)) continue;
     def.volumes = def.volumes.map((entry) => {
@@ -229,8 +231,10 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
       if (!source.includes("$")) return entry;
       const mount = mountAt(name, typeof entry === "string" ? parts[1] : String((entry as { target?: unknown }).target ?? ""));
       const volume = resolve(source);
-      const real = Object.hasOwn(declared, volume) ? volume : mount?.type === "bind" && mount.source?.startsWith("/") ? cleanPath(mount.source) : "";
-      if (!real) return entry;
+      const bound = mount?.type === "bind" && mount.source?.startsWith("/") ? cleanPath(mount.source) : "";
+      const real = Object.hasOwn(declared, volume) ? volume : bound && ownFilePath(bound) ? bound : "";
+      if (!real) return entry; // the gate refuses a source it cannot read
+      if (real === bound) written.set(real, source);
       return typeof entry === "string" ? [real, ...parts.slice(1)].join(":") : { ...(entry as object), source: real };
     });
   }
@@ -255,6 +259,8 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
   const sourceVolumes: Record<string, string> = Object.create(null);
   const folders = new Map<string, string>(); // folder on the source server -> volume key
   const copied = new Set<string>(); // every folder that becomes a volume, here or in the shared transform
+  const carried = new Set<string>(); // every file that becomes a config file of the app
+  const shown = (path: string): string => written.get(path) ?? path;
 
   // `discovery.type` is a variable a container can have and compose cannot refer to: the compose refers to it under a name it can.
   const aliases = new Map<string, string>(); // the stack's name -> the compose's
@@ -326,6 +332,7 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
     const mountsAt = new Set<string>(); // where the service mounts something the compose names
     const nameless = (member?.mounts ?? []).filter((m) => m.type === "volume" && ANONYMOUS_VOLUME_RE.test(m.name ?? ""));
     const unnamed = new Set(nameless.filter((m) => MOUNT_PATH_RE.test(m.destination)).map((m) => cleanPath(m.destination)));
+    const targets = new Map<string, string>(); // a path without a name for its volume -> how the file writes it
     if (Array.isArray(def.volumes)) {
       def.volumes = def.volumes.flatMap((entry) => {
         const short = typeof entry === "string";
@@ -335,6 +342,7 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
         const source = short ? parts[0] : typeof entry.source === "string" ? entry.source : "";
         const target = short ? (parts[1] ?? parts[0]) : typeof entry.target === "string" ? entry.target : "";
         const at = cleanPath(resolve(target) || "/");
+        if (bare) targets.set(at, target);
         if (bare) return unnamed.has(at) ? [] : [entry]; // named below, with its data
         mountsAt.add(at);
         const set = (to: string): unknown => (short ? [to, ...parts.slice(1)].join(":") : { ...entry, source: to });
@@ -349,26 +357,30 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
         if (!relative && !absolute) return [entry]; // written with a variable no container explains: the shared transform and its gate judge it
         if (absolute && !ownFilePath(source)) return [entry];
         if (member && (mount?.stat ? !mount.stat.dir : FILE_TARGET_RE.test(at))) {
-          // A file the app may need is never left out quietly: one that is too large stays missing, and that stops the stack.
+          // A file the app may need is never left out quietly: one that cannot be carried stays missing, and that stops the stack.
           const tooLarge = !!mount?.stat && mount.stat.size > MAX_CONFIG_FILE_BYTES;
           const readOnly = short ? (parts[2] ?? "").split(",").includes("ro") : entry.read_only === true;
-          if (tooLarge) notes.push({ field: `${name}.volumes`, level: "warn", ...why("portainer_file_too_large", { path: at }) });
-          else if (!readOnly) notes.push({ field: `${name}.volumes`, level: "warn", ...why("portainer_file_read_only", { path: at }) });
-          if (files.length >= MAX_FILES) return [entry];
-          const path = `./files/${files.length + 1}-${posix.basename(at).replace(/[^A-Za-z0-9._-]+/g, "-")}`;
-          files.push({ path, service: name, containerId: member.containerId, target: at, ...(tooLarge ? { tooLarge } : {}) });
+          const tooMany = files.length >= MAX_FILES;
+          const code = tooLarge ? "portainer_file_too_large" : tooMany ? "portainer_too_many_files" : readOnly ? undefined : "portainer_file_read_only";
+          const params: ReasonParams = { path: target };
+          if (code === "portainer_too_many_files") params.max = MAX_FILES;
+          if (code) notes.push({ field: `${name}.volumes`, level: "warn", ...why(code, params) });
+          const path = `./files/${files.length + 1}-${posix.basename(target).replace(/[^A-Za-z0-9._-]+/g, "-")}`;
+          files.push({ path, service: name, containerId: member.containerId, target: at, ...(tooLarge || tooMany ? { unread: true } : {}) });
+          const from = absolute ? cleanPath(source) : mount?.type === "bind" && mount.source?.startsWith("/") ? cleanPath(mount.source) : "";
+          if (from) carried.add(from);
           return [set(path)];
         }
         if (!member && FILE_TARGET_RE.test(at)) return [entry]; // a file nobody can read: it blocks the stack, it never becomes a volume
         const folder = relative && mount?.type === "bind" && mount.source?.startsWith("/") ? cleanPath(mount.source) : absolute ? cleanPath(source) : "";
         if (!folder) return [entry];
         copied.add(folder);
-        if (!OWN_FOLDER_RE.test(folder)) return [set(folder)]; // the shared transform makes a volume of it, or its gate refuses it
-        const key = folders.get(folder) ?? volumeKey(`${name}-${posix.basename(at)}`, taken);
+        if (!OWN_FOLDER_RE.test(folder) && !written.has(folder)) return [set(folder)]; // the shared transform makes a volume of it, or its gate refuses it
+        const key = folders.get(folder) ?? volumeKey(`${name}-${posix.basename(target)}`, taken);
         if (!folders.has(folder)) {
           folders.set(folder, key);
           taken.add(key);
-          notes.push({ field: `volume:${key}`, level: "warn", ...why("portainer_folder_volume", { path: folder }) });
+          notes.push({ field: `volume:${key}`, level: "warn", ...why("portainer_folder_volume", { path: shown(folder) }) });
         }
         return [short ? set(key) : { type: "volume", source: key, target, ...(entry.read_only === true ? { read_only: true } : {}) }];
       });
@@ -377,23 +389,27 @@ export function prepareStackCompose(raw: string, ctx: StackComposeContext): Stac
     for (const m of member?.mounts ?? []) {
       const at = cleanPath(m.destination);
       if (!unnamed.has(at) || mountsAt.has(at) || m.type !== "volume") continue;
-      const key = volumeKey(`${name}-${posix.basename(at)}`, taken);
+      const to = targets.get(at) ?? at;
+      const key = volumeKey(`${name}-${posix.basename(to)}`, taken);
       taken.add(key);
       sourceVolumes[key] = m.name!;
-      def.volumes = [...(Array.isArray(def.volumes) ? def.volumes : []), `${key}:${at}`];
-      notes.push({ field: `volume:${key}`, level: "info", ...why("portainer_unnamed_volume", { path: at }) });
+      def.volumes = [...(Array.isArray(def.volumes) ? def.volumes : []), `${key}:${to}`];
+      notes.push({ field: `volume:${key}`, level: "info", ...why("portainer_unnamed_volume", { path: to }) });
     }
     for (const m of nameless) {
       const at = cleanPath(m.destination);
-      if (!unnamed.has(at) && !mountsAt.has(at)) notes.push({ field: `${name}.volumes`, level: "warn", ...why("portainer_unnamed_volume_left", { path: at }) });
+      if (!unnamed.has(at) && !mountsAt.has(at)) notes.push({ field: `${name}.volumes`, level: "warn", ...why("portainer_unnamed_volume_left", { path: targets.get(at) ?? at }) });
     }
     if (Array.isArray(def.volumes) && def.volumes.length === 0) delete def.volumes;
   }
 
   // Two mounts of one folder are one volume; a folder and a folder inside it are two copies, and what one gets the other no longer sees.
-  for (const folder of [...copied].sort()) {
-    const parent = [...copied].sort().reverse().find((p) => p !== folder && folder.startsWith(p === "/" ? p : `${p}/`));
-    if (parent) notes.push({ field: "volumes", level: "warn", ...why("portainer_nested_folder", { path: folder, parent }) });
+  const parentOf = (path: string): string | undefined => [...copied].sort().reverse().find((p) => path.startsWith(`${p}/`));
+  for (const [paths, code] of [[copied, "portainer_nested_folder"], [carried, "portainer_file_in_folder"]] as const) {
+    for (const path of [...paths].sort()) {
+      const parent = parentOf(path);
+      if (parent) notes.push({ field: "volumes", level: "warn", ...why(code, { path: shown(path), parent: shown(parent) }) });
+    }
   }
 
   const top: Record<string, unknown> = {};

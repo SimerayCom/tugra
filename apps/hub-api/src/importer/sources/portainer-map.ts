@@ -2,7 +2,7 @@ import { VOLUME_NAME_RE } from "../migration-volume";
 import type { ForeignDomain, ForeignFleet, ForeignServer, ForeignService, ForeignServiceMember, NotMoved } from "../foreign-fleet";
 import { why, type Unmapped } from "../reason";
 import { transformServiceCompose } from "../import-service-map";
-import { prepareStackCompose, type SourceMember, type PathStat, type SourceMount, type StackCompose } from "./portainer-compose";
+import { ANONYMOUS_VOLUME_RE, prepareStackCompose, type SourceMember, type PathStat, type SourceMount, type StackCompose } from "./portainer-compose";
 
 /**
  * Pure: what one read of a Portainer instance becomes. A compose stack is ONE {@link ForeignService} (its databases stay inside it and
@@ -104,6 +104,14 @@ export function serviceContainers(project: string, containers: readonly Portaine
   return out;
 }
 
+/** Why a container of a stack that moves is not carried itself, or undefined when nothing of it stays behind. */
+function leftBehind(c: PortainerContainer, services: ReadonlySet<string>, firsts: ReadonlySet<string>): "portainer_container_left" | "portainer_run_container" | "portainer_replica_volume" | undefined {
+  if (!services.has(c.Labels?.[SERVICE_LABEL] ?? "")) return "portainer_container_left";
+  if (isOneOff(c)) return "portainer_run_container";
+  // the other containers of a scaled service share its named volumes; a volume without a name is each one's own
+  return !firsts.has(c.Id) && c.Mounts?.some((m) => m.Type === "volume" && ANONYMOUS_VOLUME_RE.test(m.Name ?? "")) ? "portainer_replica_volume" : undefined;
+}
+
 /** The running (or stopped) containers of one stack, by compose service. */
 export function membersOf(stack: PortainerStack, containers: readonly PortainerContainer[]): Map<string, SourceMember> {
   const out = new Map<string, SourceMember>();
@@ -190,6 +198,7 @@ export function buildPortainerFleet(read: PortainerRead): ForeignFleet {
       continue;
     }
     const known = new Set(stacks.filter((s) => s.stack.EndpointId === endpoint.Id).map((s) => projectOf(s.stack)));
+    const firsts = new Set([...known].flatMap((p) => [...serviceContainers(p, docker.containers).values()].map((c) => c.Id)));
     const projects = new Set<string>();
     const mounted = new Set<string>();
     for (const c of docker.containers) {
@@ -197,7 +206,8 @@ export function buildPortainerFleet(read: PortainerRead): ForeignFleet {
       const project = c.Labels?.[PROJECT_LABEL];
       if (project && known.has(project)) {
         const moved = inFile.get(`${endpoint.Id}:${project}`);
-        if (moved && (isOneOff(c) || !moved.has(c.Labels?.[SERVICE_LABEL] ?? ""))) notMoved.push({ kind: "container", name: containerName(c), serverRef: ref, ...why("portainer_container_left") });
+        const code = moved && leftBehind(c, moved, firsts);
+        if (code) notMoved.push({ kind: "container", name: containerName(c), serverRef: ref, ...why(code) });
         continue;
       }
       if (c.Labels?.["com.docker.swarm.service.name"]) continue; // a member of a Swarm stack, which is listed itself

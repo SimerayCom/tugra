@@ -124,7 +124,7 @@ describe("prepareStackCompose: volumes", () => {
   it("a file too large to carry stays missing, so the stack is not created without it", () => {
     const r = run("services:\n  web:\n    image: x:1\n    volumes: ['./app.db:/data/app.db']\n", {}, bound("/data/compose/4/app.db", "/data/app.db", { dir: false, size: 10_000_000 }));
     expect(codes(r)).toEqual(["web.volumes:portainer_file_too_large"]);
-    expect(r.files).toEqual([{ path: "./files/1-app.db", service: "web", containerId: "c1", target: "/data/app.db", tooLarge: true }]);
+    expect(r.files).toEqual([{ path: "./files/1-app.db", service: "web", containerId: "c1", target: "/data/app.db", unread: true }]);
     const t = transformServiceCompose({ svc: { sourceRef: "stack-4", name: "shop", memberApps: [], memberDbs: [] }, raw: r.compose, bundle: { values: {}, files: [] } });
     expect([t.verdict, t.neededFiles]).toEqual(["skipped", ["files/1-app.db"]]);
   });
@@ -139,9 +139,34 @@ describe("prepareStackCompose: volumes", () => {
     const r = run("services:\n  web:\n    image: x:1\n    volumes: ['${CONFIG_DIR}/app:/config', '${X:-./cache}:/cache:ro', '${VOL}:/files']\nvolumes:\n  files: {}\n", { CONFIG_DIR: "/opt/conf", VOL: "files" }, {
       web: { containerId: "c1", mounts: [{ type: "bind", source: "/opt/conf/app", destination: "/config" }, { type: "bind", source: "/data/compose/4/cache", destination: "/cache" }, { type: "volume", name: "shop_files", destination: "/files" }] },
     });
-    expect(doc(r).services.web.volumes).toEqual(["web-config:/config", "/data/compose/4/cache:/cache:ro", "files:/files"]);
+    expect(doc(r).services.web.volumes).toEqual(["web-config:/config", "web-cache:/cache:ro", "files:/files"]);
     expect({ ...r.sourceVolumes }).toEqual({ files: "shop_files" });
     expect(transformServiceCompose({ svc: { sourceRef: "stack-4", name: "shop", memberApps: [], memberDbs: [] }, raw: r.compose }).gate).toBe("ok");
+  });
+
+  it("never shows the value of a variable a mount is written with", () => {
+    const r = run("services:\n  web:\n    image: x:1\n    volumes: ['/srv/${SECRET}:/data', '/mnt/${SECRET}/in:/in', './c.conf:/etc/${SECRET}/c.conf', '/etc/${SECRET}:/sys', '/var/${SECRET}']\n", { SECRET: "s3cr3t" }, {
+      web: { containerId: "c1", mounts: [
+        { type: "bind", source: "/srv/s3cr3t", destination: "/data" }, { type: "bind", source: "/mnt/s3cr3t/in", destination: "/in" }, { type: "bind", source: "/data/compose/4/c.conf", destination: "/etc/s3cr3t/c.conf" },
+        { type: "bind", source: "/etc/s3cr3t", destination: "/sys" }, { type: "volume", name: "ab".repeat(32), destination: "/var/s3cr3t" },
+      ] },
+    });
+    const { files, ...rest } = r;
+    expect(JSON.stringify(rest)).not.toContain("s3cr3t");
+    expect(files.map((f) => f.path)).toEqual(["./files/1-c.conf"]);
+    expect(r.notes.filter((n) => n.reasonCode === "portainer_folder_volume").map((n) => n.reasonParams)).toEqual([{ path: "/srv/${SECRET}" }, { path: "/mnt/${SECRET}/in" }]);
+  });
+
+  it("stops the stack at one single file more than it can carry", () => {
+    const at = Array.from({ length: 17 }, (_, i) => `/data/x/${i}.conf`);
+    const r = run(`services:\n  web:\n    image: x:1\n    volumes: ${JSON.stringify(at.map((p) => `${p}:${p}:ro`))}\n`, {}, { web: { containerId: "c1", mounts: at.map((p) => ({ type: "bind", source: p, destination: p })) } });
+    expect(codes(r)).toEqual(["web.volumes:portainer_too_many_files"]);
+    expect(r.files.filter((f) => f.unread).map((f) => f.target)).toEqual(["/data/x/16.conf"]);
+  });
+
+  it("warns when a carried file is inside a mounted folder", () => {
+    const r = run("services:\n  web:\n    image: x:1\n    volumes: ['./conf:/etc/app:ro', './conf/app.conf:/x/app.conf:ro']\n", {}, { web: { containerId: "c1", mounts: [{ type: "bind", source: "/data/compose/4/conf", destination: "/etc/app" }, { type: "bind", source: "/data/compose/4/conf/app.conf", destination: "/x/app.conf" }] } });
+    expect(r.notes.map((n) => [n.reasonCode, n.reasonParams])).toEqual([["portainer_file_in_folder", { path: "/data/compose/4/conf/app.conf", parent: "/data/compose/4/conf" }]]);
   });
 
   it("warns when a mounted folder is inside another one, because they become two volumes", () => {
