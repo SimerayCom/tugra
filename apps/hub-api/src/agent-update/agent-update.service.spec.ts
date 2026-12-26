@@ -350,6 +350,14 @@ describe("agent update while work is in flight", () => {
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force", target: "s1", meta: expect.objectContaining({ count: 2 }) }));
   });
 
+  it("fleet: a restore that starts while the servers before it are updated holds that server; the others go", async () => {
+    const { svc, sendAgentUpdate, inFlight } = make({ servers: [s1, { ...s1, id: "s2" }], perms: new Map([["t1", new Set(["servers:manage"])]]), sent: true });
+    inFlight.listForServers.mockImplementation(async (ids: string[]) => (ids[0] === "s2" ? [{ ...run, kind: "restore", id: "r1", serverIds: ["s2"] }] : []));
+    const res = await svc.updateFleet("u1", ["s1", "s2"]);
+    expect(res.results.map((r) => [r.serverId, r.status, r.reason])).toEqual([["s1", "sent", undefined], ["s2", "held", "restore-running"]]);
+    expect(sendAgentUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("single: a restore that starts while the release is read holds the update", async () => {
     const { svc, sendAgentUpdate, inFlight } = make({ server: s1, sent: true });
     inFlight.listForServers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...run, kind: "restore", id: "r1" }]);

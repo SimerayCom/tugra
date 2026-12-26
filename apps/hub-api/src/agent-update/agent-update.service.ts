@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Role, ServerStatus } from "@prisma/client";
 import { isNewer, parseVersion } from "@tugra/shared";
@@ -10,6 +10,7 @@ import { UpdateService } from "../update/update.service";
 import type { ChannelEntry } from "../update/update-manifest";
 import { planTargets } from "../bulk/bulk.service";
 import { AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION, InFlightService } from "../in-flight/in-flight.service";
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { cutsUnnamedRestore, type InFlightItem } from "../in-flight/in-flight.dto";
 
 /** One server's outcome. `sent` = signed agent_update dispatched; the new version becomes visible when
@@ -142,6 +143,7 @@ export class AgentUpdateService {
     private readonly update: UpdateService,
     private readonly config: ConfigService,
     private readonly inFlight: InFlightService,
+    @Optional() private readonly registry?: InFlightRegistry,
   ) {}
 
   /**
@@ -158,20 +160,23 @@ export class AgentUpdateService {
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:manage");
 
-    const look = async (): Promise<InFlightItem[]> => {
-      const held = await this.inFlight.listForServers([serverId]);
-      if (held.length === 0) return held;
+    const agreed = async (held: InFlightItem[]): Promise<void> => {
+      if (held.length === 0) return;
       if (!force) throw new ConflictException({ statusCode: 409, message: "work is in flight on this server: a migration, takeover, cutover, move or transfer is running", code: MIGRATION_ACTIVE, inFlight: held });
       if (!(await this.isTeamAdmin(userId, server.teamId))) throw new ForbiddenException("only an owner or admin of the team can update through a running migration");
       if (cutsUnnamedRestore(held, cutRestores)) throw new ConflictException({ statusCode: 409, message: "a restore is running on this server: name it in cutRestores to cut it off", code: MIGRATION_ACTIVE, inFlight: held });
-      return held;
     };
-    await look();
+    const held = await this.inFlight.listForServers([serverId]);
+    await agreed(held);
 
     const verified = await this.update.verifyLatestEntry();
     if (verified.status !== "ok") return { status: verified.status, ...EMPTY };
-    const held = await look(); // reading the release takes a while: a restore may have started
-    const results = [await this.applyServer(server, verified.entry, userId)];
+    const results = [await this.applyServer(server, verified.entry, userId, held.length > 0 ? cutRestores : [])];
+    if (results[0].status === "held") {
+      // a restore began meanwhile
+      await agreed(results[0].inFlight ?? []);
+      throw new ConflictException({ statusCode: 409, message: "a restore is running on this server", code: MIGRATION_ACTIVE, inFlight: results[0].inFlight });
+    }
     if (held.length > 0) await this.auditForce(userId, results, new Map([[serverId, held]]));
     return this.summarize(results);
   }
@@ -212,7 +217,7 @@ export class AgentUpdateService {
         }
         overridden.set(server.id, held);
       }
-      results.push(await this.applyServer(server, verified.entry, userId));
+      results.push(await this.applyServer(server, verified.entry, userId, held ? cutRestores : []));
     }
     await this.auditForce(userId, results, overridden);
     return this.summarize(results);
@@ -272,7 +277,7 @@ export class AgentUpdateService {
         }
         overridden.set(s.id, held);
       }
-      results.push(await this.applyServer(s, verified.entry, userId));
+      results.push(await this.applyServer(s, verified.entry, userId, held ? cutRestores : []));
     }
     await this.auditForce(userId, results, overridden);
     return this.summarize(results);
@@ -294,7 +299,8 @@ export class AgentUpdateService {
     return this.applyServer(server, entry, "auto-update");
   }
 
-  private async applyServer(server: ServerRow, entry: ChannelEntry, userId: string): Promise<AgentUpdateItem> {
+  /** `mayCut`: the restores the caller has agreed to cut off (checked: a forced update by an owner or admin). */
+  private async applyServer(server: ServerRow, entry: ChannelEntry, userId: string, mayCut: readonly string[] = []): Promise<AgentUpdateItem> {
     const arch = normalizeArch(server.arch);
     const sha256 = arch ? entry.agentSha256?.[arch] : undefined;
     if (!sha256) return { serverId: server.id, status: "skipped", reason: "no-digest-for-arch" };
@@ -306,7 +312,15 @@ export class AgentUpdateService {
     }
 
     const image = agentImageRef(this.config.get<string>("AGENT_IMAGE"), entry.version);
-    const sent = await this.agentWs.sendAgentUpdate(server.id, entry.version, image, sha256);
+    const send = () => this.sendUpdate(server, entry.version, image, sha256, userId, mayCut);
+    return this.registry ? this.registry.replacingAgent(server.id, send) : send();
+  }
+
+  private async sendUpdate(server: ServerRow, version: string, image: string, sha256: string, userId: string, mayCut: readonly string[]): Promise<AgentUpdateItem> {
+    // The list the caller looked at is some time old by now (a fleet goes one by one), and the restart leaves the data of a restore half written.
+    const now = await this.inFlight.listForServers([server.id]);
+    if (cutsUnnamedRestore(now, mayCut)) return { serverId: server.id, status: "held", reason: RESTORE_RUNNING, inFlight: now };
+    const sent = await this.agentWs.sendAgentUpdate(server.id, version, image, sha256);
     if (!sent) {
       // sendAgentUpdate is false when offline OR the deploy capability isn't granted — distinguish for ops.
       return this.agentWs.isOnline(server.id)
@@ -317,7 +331,7 @@ export class AgentUpdateService {
       actor: userId,
       action: "agent.update.request",
       target: server.id,
-      meta: { from: server.agentVersion, to: entry.version, image, sha256 },
+      meta: { from: server.agentVersion, to: version, image, sha256 },
     });
     return { serverId: server.id, status: "sent" };
   }
