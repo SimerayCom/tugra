@@ -19,7 +19,7 @@ import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { Paginated } from "../common/pagination.decorator";
-import { MonitorsService, MonitorViewSchema } from "./monitors.service";
+import { MonitorsService, MonitorViewSchema, PingUrlSchema } from "./monitors.service";
 import {
   BulkMonitorChannelsInput,
   BulkMonitorChannelsSchema,
@@ -94,6 +94,23 @@ export class MonitorsController {
   @Get(":id/uptime")
   uptime(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.monitors.uptime(user.userId, id);
+  }
+
+  /** The address a scheduled job pings (type HEARTBEAT). Whoever has it can report for the job, so it needs write access to the monitor. */
+  @Get(":id/ping-url")
+  @RequireScopes("read:secrets")
+  @ApiZodResponse(PingUrlSchema)
+  pingUrl(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.monitors.pingUrl(user.userId, id);
+  }
+
+  /** Replaces that address; the old one stops working at once. */
+  @Post(":id/ping-url")
+  @RequireScopes("write", "read:secrets")
+  @HttpCode(200)
+  @ApiZodResponse(PingUrlSchema)
+  replacePingUrl(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.monitors.replacePingUrl(user.userId, id);
   }
 
   @Post(":id/check")

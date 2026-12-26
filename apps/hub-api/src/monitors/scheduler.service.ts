@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import type { Queue } from "bullmq";
 import { QueueHubService } from "../scheduler/queue-hub.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { isJobPing } from "./job-ping";
 import { MonitorRunnerService } from "./runner.service";
 
 const QUEUE = "monitors";
@@ -27,9 +28,8 @@ export class MonitorSchedulerService implements OnApplicationBootstrap {
       await this.runner.runCheck(job.data.monitorId as string);
     });
 
-    const monitors = await this.prisma.monitor.findMany({
-      where: { enabled: true },
-    });
+    // a monitor that waits for pings has nothing to run (job-ping.service.ts watches the clock)
+    const monitors = (await this.prisma.monitor.findMany({ where: { enabled: true } })).filter((m) => !isJobPing(m));
     for (const m of monitors) await this.schedule(m.id, m.intervalSec);
     this.logger.log(`scheduled ${monitors.length} monitor(s)`);
   }

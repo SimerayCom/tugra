@@ -283,6 +283,12 @@
       "ssl_invalid": "Your server's certificate was rejected by Cloudflare's Full (strict) mode."
     },
     "value": { "ms": "{ms} ms" },
+    "job": {
+      "up": "{monitor} pinged again.",
+      "failed": "{monitor} reported a failure.",
+      "missed": "{monitor} did not ping in time.",
+      "lastPing": "Last ping"
+    },
     "link": { "viewMonitor": "View monitor" }
   },
   "summary": {

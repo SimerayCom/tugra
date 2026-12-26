@@ -1153,9 +1153,28 @@ model Monitor {
   heartbeats     Heartbeat[]
   channels       MonitorChannel[]
   statusPages    StatusPageMonitor[]
+  jobPing        JobPing?
   createdAt      DateTime            @default(now())
 
   @@index([appId])
+}
+
+/// A monitor that waits for a ping from a scheduled job (monitors/job-ping.ts). Its Monitor row is METRIC with metric "HEARTBEAT" and no
+/// server: a new MonitorType value would make the previous version fail on the whole monitor list.
+model JobPing {
+  id             String    @id @default(cuid())
+  monitor        Monitor   @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId      String    @unique
+  tokenHash      String    @unique // SHA-256 of the token in the ping address; the only thing a ping is looked up by
+  tokenEnc       String // the token itself, encrypted: shown to a team member with write access
+  everySec       Int? // a ping is expected this often; or:
+  cron           String? // at the times of this expression,
+  timezone       String? // read in this IANA time zone
+  graceSec       Int // how late a ping may be before the monitor goes down
+  lastPingAt     DateTime?
+  nextExpectedAt DateTime? // null until the first ping
+  lastFailed     Boolean   @default(false) // the last thing the job said is that it failed
+  watchedAt      DateTime  @default(now()) // when the hub last looked: a gap here is a time in which a ping may have been lost
 }
 
 model Heartbeat {

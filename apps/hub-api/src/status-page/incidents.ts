@@ -44,12 +44,12 @@ export function settleIncidents(incidents: Incident[], currentStatus: Map<string
 }
 
 export type OverallStatus = "operational" | "partial" | "outage" | "maintenance" | "unknown";
-export type PublicMonitorStatus = "up" | "down" | "checking" | "paused";
+export type PublicMonitorStatus = "up" | "down" | "checking" | "paused" | "waiting";
 
 /** The page-level banner from the monitors' states and whether a maintenance window is running right now. */
 export function overallStatus(states: PublicMonitorStatus[], maintenanceActive: boolean): OverallStatus {
   if (maintenanceActive) return "maintenance";
-  const live = states.filter((s) => s !== "paused");
+  const live = states.filter((s) => s !== "paused" && s !== "waiting");
   if (live.length === 0) return "unknown";
   const down = live.filter((s) => s === "down").length;
   if (down === 0) return "operational";

@@ -1,11 +1,12 @@
 import { INestApplication, RequestMethod } from "@nestjs/common";
+import { jobPingBody } from "./monitors/job-ping-body";
 
 /**
  * Apply the runtime routing config shared by the real bootstrap (main.ts) AND route-level tests.
  *
  * Every REST controller is served under `/api/v1` so the public API is versioned. A fixed set of routes
  * is EXEMPT and stays at its bare path because an external party calls it at a URL that cannot change:
- *  - `webhooks/*`            — external git providers POST to `HUB_PUBLIC_URL/webhooks/...`.
+ *  - `webhooks/*`            — external git providers and scheduled jobs call `HUB_PUBLIC_URL/webhooks/...`.
  *  - `auth/oauth/github(/callback)` — the redirect URI is registered in the GitHub OAuth app.
  *  - `auth/oidc(/callback)`  — the redirect URI is registered at the OIDC identity provider.
  *  - `health`, `version`     — infra/monitoring probes.
@@ -16,6 +17,7 @@ import { INestApplication, RequestMethod } from "@nestjs/common";
  * the global prefix does not touch them (no exclusion needed or possible).
  */
 export function configureApp(app: INestApplication): void {
+  app.use(jobPingBody); // a job may send its whole output with a ping: keep the end of it, never refuse it for its size
   app.setGlobalPrefix("api/v1", {
     exclude: [
       { path: "health", method: RequestMethod.GET },
@@ -24,6 +26,11 @@ export function configureApp(app: INestApplication): void {
       { path: "install/migrator.sh", method: RequestMethod.GET },
       { path: "webhooks/deploy/:token", method: RequestMethod.POST },
       { path: "webhooks/github/:sourceId", method: RequestMethod.POST },
+      // a scheduled job's ping (monitors/job-ping.controller.ts)
+      { path: "webhooks/heartbeat/:token", method: RequestMethod.GET },
+      { path: "webhooks/heartbeat/:token", method: RequestMethod.POST },
+      { path: "webhooks/heartbeat/:token/fail", method: RequestMethod.GET },
+      { path: "webhooks/heartbeat/:token/fail", method: RequestMethod.POST },
       { path: "auth/oauth/github", method: RequestMethod.GET }, // OAuth start
       { path: "auth/oauth/github/callback", method: RequestMethod.GET },
       { path: "auth/oidc", method: RequestMethod.GET }, // OIDC sign-in start

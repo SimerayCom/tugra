@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
+import { isValidCron } from "../common/cron";
 import { isPctMetric, validResolver } from "./checkers";
+import { MAX_JOB_SECONDS, MIN_EVERY_SEC, MIN_GRACE_SEC, isTimeZone } from "./job-ping";
 
 export const METRIC_KINDS = ["DISK", "CPU", "MEM", "LOAD1", "LOAD5", "LOAD15", "TEMP", "NET"] as const;
 
@@ -37,10 +39,27 @@ const optionsShape = {
   dnsExpect: z.string().min(1).max(512).optional(),
 };
 
+/** When a scheduled job (type HEARTBEAT) is expected to ping. */
+const jobShape = {
+  /** Expect a ping this often, in seconds; or give `cron`. */
+  everySec: z.number().int().min(MIN_EVERY_SEC).max(MAX_JOB_SECONDS).optional(),
+  /** Expect a ping at the times of this cron expression (five fields), read in `timezone`. */
+  cron: z
+    .string()
+    .trim()
+    .max(120)
+    .refine((c) => c.split(/\s+/).length === 5 && isValidCron(c), "use a cron expression with five fields")
+    .optional(),
+  timezone: z.string().max(64).refine(isTimeZone, "unknown time zone").optional(),
+  /** How late a ping may be before the monitor goes down, in seconds. */
+  graceSec: z.number().int().min(MIN_GRACE_SEC).max(MAX_JOB_SECONDS).optional(),
+};
+
 export const CreateMonitorSchema = z
   .object({
     name: z.string().min(1),
-    type: z.enum(["HTTP", "TCP", "METRIC", "KEYWORD", "PING", "DNS"]),
+    /** HEARTBEAT waits for pings from a scheduled job; every other type goes and checks. */
+    type: z.enum(["HTTP", "TCP", "METRIC", "KEYWORD", "PING", "DNS", "HEARTBEAT"]),
     target: z.string().min(1).optional(),
     serverId: z.string().min(1).optional(),
     metric: z.enum(METRIC_KINDS).optional(),
@@ -57,12 +76,15 @@ export const CreateMonitorSchema = z
     channelIds: z.array(z.string()).optional(),
     enabled: z.boolean().optional(),
     ...optionsShape,
+    ...jobShape,
   })
+  .refine((d) => d.type !== "HEARTBEAT" || (d.everySec != null) !== (d.cron != null), { message: "HEARTBEAT needs everySec or cron", path: ["everySec"] })
   .refine(
     (d) =>
-      d.type === "METRIC"
+      d.type === "HEARTBEAT" ||
+      (d.type === "METRIC"
         ? !!d.serverId && !!d.metric && (isPctMetric(d.metric) ? d.thresholdPct != null : d.thresholdValue != null)
-        : !!d.target,
+        : !!d.target),
     {
       message:
         "HTTP/TCP/KEYWORD/PING/DNS need target; METRIC needs serverId, metric and a threshold (thresholdPct for DISK/CPU/MEM, thresholdValue otherwise)",
@@ -87,6 +109,7 @@ export const UpdateMonitorSchema = z.object({
   enabled: z.boolean().optional(),
   channelIds: z.array(z.string()).optional(),
   ...optionsShape,
+  ...jobShape,
 });
 export type UpdateMonitorInput = z.infer<typeof UpdateMonitorSchema>;
 

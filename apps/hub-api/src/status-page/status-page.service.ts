@@ -6,6 +6,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { webBaseUrl } from "../common/web-url";
 import { escapeHtml } from "../mail/templates";
+import { isJobPing } from "../monitors/job-ping";
 import { CreateMaintenanceInput, UpdateStatusPageInput } from "./dto";
 import { StatusSubscribersService } from "./status-subscribers.service";
 import {
@@ -54,8 +55,9 @@ export interface PublicStatusView {
   emailUpdates: boolean;
 }
 
-function publicStatus(m: { status: string; enabled: boolean }): PublicMonitorStatus {
+function publicStatus(m: { status: string; enabled: boolean; type: string; metric: string | null }): PublicMonitorStatus {
   if (!m.enabled) return "paused";
+  if (isJobPing(m) && m.status === "PENDING") return "waiting"; // no ping yet: nothing to say either way
   if (m.status === "UP") return "up";
   if (m.status === "DOWN") return "down";
   return "checking";
@@ -193,7 +195,7 @@ export class StatusPageService {
     const page = await this.prisma.statusPage.findFirst({
       where: { slug, enabled: true },
       include: {
-        monitors: { orderBy: { position: "asc" }, include: { monitor: { select: { id: true, name: true, status: true, enabled: true, teamId: true } } } },
+        monitors: { orderBy: { position: "asc" }, include: { monitor: { select: { id: true, name: true, status: true, enabled: true, teamId: true, type: true, metric: true } } } },
         maintenance: { where: { endsAt: { gte: new Date(Date.now() - INCIDENT_WINDOW_DAYS * DAY_MS) } }, orderBy: { startsAt: "desc" }, take: 20 },
       },
     });

@@ -6,6 +6,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
+import type { ConfigService } from "@nestjs/config";
+import type { JobPingService } from "./job-ping.service";
 import { MonitorRunnerService } from "./runner.service";
 import { MonitorSchedulerService } from "./scheduler.service";
 
@@ -25,6 +27,8 @@ function make(prisma: Partial<PrismaService>, access: Partial<TeamAccessService>
     {} as MonitorRunnerService,
     scheduler as MonitorSchedulerService,
     { encrypt: (v: string) => `enc:${v}`, decrypt: (v: string) => v.replace(/^enc:/, "") } as unknown as CryptoService,
+    { mint: () => ({ token: "tok", tokenHash: "hash", tokenEnc: "enc:tok" }) } as unknown as JobPingService,
+    { get: () => "https://hub.example.com/" } as unknown as ConfigService,
   );
 }
 
@@ -52,7 +56,7 @@ const monitor = {
 describe("MonitorsService.list scoping", () => {
   it("hides monitors for apps outside a restricted member's granted projects (standalone hidden too)", async () => {
     const rows = [
-      { ...monitor, id: "m-ok", appId: "a-ok" },
+      { ...monitor, id: "m-ok", appId: "a-ok", channels: [] },
       { ...monitor, id: "m-hidden", appId: "a-hidden" },
       { ...monitor, id: "m-standalone", appId: null }, // no app → not in any granted project
     ];
@@ -76,7 +80,7 @@ describe("MonitorsService.list scoping", () => {
   });
 
   it("shows every monitor to an unrestricted member (owner bypass, no project lookup needed)", async () => {
-    const rows = [{ ...monitor, id: "m1", appId: null }, { ...monitor, id: "m2", appId: "a1" }];
+    const rows = [{ ...monitor, id: "m1", appId: null, channels: [{ channelId: "c1" }] }, { ...monitor, id: "m2", appId: "a1", channels: [] }];
     const appFindMany = jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1" }]);
     const prisma = {
       monitor: { findMany: jest.fn().mockResolvedValue(rows) },
@@ -88,7 +92,7 @@ describe("MonitorsService.list scoping", () => {
       permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])),
     } as unknown as TeamAccessService;
     const out = await make(prisma, access, {}).list("u1");
-    expect(out.map((m) => m.id).sort()).toEqual(["m1", "m2"]);
+    expect(out.map((m) => [m.id, m.channelIds])).toEqual([["m1", ["c1"]], ["m2", []]]); // who is told is part of the list: a form that saves it back must not empty it
   });
 });
 

@@ -5,6 +5,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { applyUpsideDown, checkers, isPctMetric, lastValidReadingWhere, metricCheckResult, readingMissing, readingOf, type HttpOptions, type MetricKind } from "./checkers";
 import { Prisma, type Monitor, type MonitorStatus } from "@prisma/client";
+import { isJobPing } from "./job-ping";
 import { DEFAULT_RECOVERY_CHECKS, nextState, type Transition } from "./transition";
 
 const MAX_COMMIT_ATTEMPTS = 5;
@@ -178,6 +179,18 @@ function sameBasis(a: Monitor, b: Monitor): boolean {
 }
 import { StatusSubscribersService } from "../status-page/status-subscribers.service";
 
+/** What one committed result changed, and the alert that follows from it. */
+interface Committed {
+  t: Transition;
+  prevStatus: MonitorStatus;
+  pendingBefore: AlertPending | null;
+  marker: AlertPending | null;
+  silent: boolean;
+}
+
+/** The job's own row was written by somebody else meanwhile: this result is out of date. */
+class SupersededError extends Error {}
+
 export interface CheckOutcome {
   status: string;
   ms: number;
@@ -212,6 +225,8 @@ export class MonitorRunnerService {
     const m = await this.prisma.monitor.findUnique({ where: { id: monitorId } });
     if (!m) return null;
     if (m.enabled === false && !opts.manual) return null; // paused: never check or alert
+    // Waits for pings: there is nothing to go and look at (job-ping.service.ts judges it by the clock).
+    if (isJobPing(m)) return { status: m.status, ms: 0, msg: "", important: false };
 
     let r;
     let sampleTs: Date | null = null; // METRIC: the agent's time of the sample judged (one sample is one piece of evidence)
@@ -291,17 +306,16 @@ export class MonitorRunnerService {
         : { up: false, ms: 0, msg: `unsupported monitor type ${m.type}` };
       if (m.upsideDown) r = applyUpsideDown(r);
     }
-    const committed = await this.commit(m, r, opts.manual === true, sampleTs);
+    const committed = await this.commit(m, r, { manual: opts.manual === true, sampleTs });
     if (committed === "stale") {
       // Paused, or its limit / target / options edited while the probe ran: nothing recorded, nothing sent. Probe once more
       // against the monitor as it is now (a paused one stops there unless the check was asked for by hand).
       return opts.rerun ? null : this.runCheck(monitorId, { ...opts, rerun: true });
     }
     if (!committed) return null; // the monitor was deleted while the probe was in flight
-    const { t, prevStatus, pendingBefore, marker, silent } = committed;
     // The service derives monitor_up/monitor_down from ctx.status to select the template.
     const ctx = {
-      status: t.status,
+      status: committed.t.status,
       monitorId: m.id,
       monitorName: m.name,
       target: m.target,
@@ -311,26 +325,53 @@ export class MonitorRunnerService {
       responseMs: r.ms,
       teamId: m.teamId,
     };
+    await this.announce(m.id, committed, ctx);
+    return { status: committed.t.status, ms: r.ms, msg: r.msg, important: committed.t.important, cause: r.cause ?? null };
+  }
 
+  /**
+   * Records what a scheduled job said, or that it said nothing in time, through the same state change, history row and alert as a check.
+   * One word from the job is enough either way: no retries before DOWN and no waiting for a second good ping. `also` writes the job's own
+   * row in the same transaction; when it returns false (another ping or tick was first) nothing at all is recorded and the answer is null.
+   */
+  async recordJob(
+    m: Monitor,
+    r: { up: boolean; ms: number; msg: string | null; cause?: string | null },
+    also: (tx: Prisma.TransactionClient) => Promise<boolean>,
+    ctx: Record<string, unknown>,
+  ): Promise<CheckOutcome | null> {
+    const committed = await this.commit(m, r, { manual: false, job: { also } });
+    if (!committed || committed === "stale") return null;
+    await this.announce(m.id, committed, { ...ctx, status: committed.t.status });
+    return { status: committed.t.status, ms: r.ms, msg: r.msg ?? "", important: committed.t.important, cause: r.cause ?? null };
+  }
+
+  /** Sends what an earlier alert of this monitor still owes a channel (a check does this by itself; a job monitor has no checks). */
+  async retryAlerts(m: Monitor, ctx: Record<string, unknown>): Promise<void> {
+    const pending = parsePending(m.alertPending);
+    if (pending) await this.retryPending(m.id, pending, m.status, { ...ctx, status: m.status });
+  }
+
+  /** After a state change was committed: hand its alert to the channels, or send again what an earlier one still owes. */
+  private async announce(monitorId: string, committed: Committed, ctx: Record<string, unknown>): Promise<void> {
+    const { t, prevStatus, pendingBefore, marker, silent } = committed;
     if (t.important && (marker || silent)) {
       // a recovery goes only where its outage alert really went (see commit); `silent` = the outage alert reached no
       // channel at all, so the outage is closed without a recovery.
       if (marker) {
-        const track = this.tracker(m.id, marker);
+        const track = this.tracker(monitorId, marker);
         // null = the fire itself failed: the marker is released (nobody's) so the next check sends it again where it is still missing
-        const failed = await this.fire(m.id, ctx, marker, track);
-        await this.settlePending(m.id, track.current(), failed); // the marker as the hand-over left it (its `handed` list grew)
+        const failed = await this.fire(monitorId, ctx, marker, track);
+        await this.settlePending(monitorId, track.current(), failed); // the marker as the hand-over left it (its `handed` list grew)
       }
       // Only the real edges (first DOWN, recovery) — a long DOWN's resend beats must not re-email subscribers.
       // Compared with the status this commit actually replaced, not the one read before the probe.
       if ((t.status === "UP" || t.status === "DOWN") && t.status !== prevStatus) {
-        void this.statusSubscribers?.notifyMonitor(m.id, t.status).catch(() => undefined);
+        void this.statusSubscribers?.notifyMonitor(monitorId, t.status).catch(() => undefined);
       }
     } else if (pendingBefore) {
-      await this.retryPending(m.id, pendingBefore, t.status, ctx);
+      await this.retryPending(monitorId, pendingBefore, t.status, ctx);
     }
-
-    return { status: t.status, ms: r.ms, msg: r.msg, important: t.important, cause: r.cause ?? null };
   }
 
   /**
@@ -481,10 +522,9 @@ export class MonitorRunnerService {
    */
   private async commit(
     probed: Monitor,
-    r: { up: boolean; ms: number; msg: string; cause?: string | null },
-    manual: boolean,
-    sampleTs: Date | null = null,
-  ): Promise<{ t: Transition; prevStatus: MonitorStatus; pendingBefore: AlertPending | null; marker: AlertPending | null; silent: boolean } | "stale" | null> {
+    r: { up: boolean; ms: number; msg: string | null; cause?: string | null },
+    { manual, sampleTs = null, job }: { manual: boolean; sampleTs?: Date | null; job?: { also: (tx: Prisma.TransactionClient) => Promise<boolean> } },
+  ): Promise<Committed | "stale" | null> {
     const monitorId = probed.id;
     for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt++) {
       const done = await this.prisma.$transaction(async (tx) => {
@@ -498,9 +538,9 @@ export class MonitorRunnerService {
         const seen = cur.lastSampleAt ? new Date(cur.lastSampleAt).getTime() : null;
         const freshEvidence = !(sampleTs && seen !== null && sampleTs.getTime() <= seen);
         const t = nextState(prev, r.up, {
-          retries: cur.retries,
+          retries: job ? 0 : cur.retries,
           resendEvery: cur.resendEvery,
-          recoveryChecks: cur.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS,
+          recoveryChecks: job ? 1 : (cur.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS),
           freshEvidence,
         });
         const newest = sampleTs && (seen === null || sampleTs.getTime() > seen) ? sampleTs : null;
@@ -556,7 +596,11 @@ export class MonitorRunnerService {
         await tx.heartbeat.create({
           data: { monitorId, status: t.status, ms: r.ms, msg: r.msg, cause: r.cause ?? null, important: t.important },
         });
+        if (job && !(await job.also(tx))) throw new SupersededError(); // rolls the state change back
         return { t, prevStatus: cur.status, pendingBefore: before, marker, silent };
+      }).catch((e) => {
+        if (e instanceof SupersededError) return "stale" as const;
+        throw e;
       });
       if (done === "gone") return null;
       if (done === "stale") return "stale";

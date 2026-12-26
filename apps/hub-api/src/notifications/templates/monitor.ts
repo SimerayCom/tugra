@@ -10,6 +10,18 @@ export const monitorTemplate: EventTemplate = {
     const up = ev.type === "monitor_up";
     const monitorId = s(c, "monitorId");
     const dir = up ? "monitor.up" : "monitor.down";
+    const link = monitorId ? [{ label: env.t("monitor.link.viewMonitor"), url: `${env.webBaseUrl}/monitors/${monitorId}` }] : [];
+    if (s(c, "monitorType") === "HEARTBEAT") {
+      const failed = s(c, "cause") === "job:failed";
+      return base(ev, {
+        level: up ? "success" : "failure",
+        title: env.t(`${dir}.title`, { monitor: name }),
+        summary: env.t(up ? "monitor.job.up" : failed ? "monitor.job.failed" : "monitor.job.missed", { monitor: name }),
+        critical: !up,
+        fields: fields([{ label: env.t("monitor.job.lastPing"), value: s(c, "lastPingAt"), inline: true }]),
+        links: link,
+      });
+    }
     const reason = up ? null : cloudflareReason(s(c, "cause"));
     return base(ev, {
       level: up ? "success" : "failure",
@@ -23,7 +35,7 @@ export const monitorTemplate: EventTemplate = {
         { label: env.t("monitor.field.detail"), value: clamp(s(c, "resultMsg")) },
         ...(reason ? [{ label: env.t("monitor.field.cloudflare"), value: env.t(`monitor.cause.${reason}`) }] : []),
       ]),
-      links: monitorId ? [{ label: env.t("monitor.link.viewMonitor"), url: `${env.webBaseUrl}/monitors/${monitorId}` }] : [],
+      links: link,
     });
   },
 };
