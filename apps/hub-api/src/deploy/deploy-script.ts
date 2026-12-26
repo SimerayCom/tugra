@@ -259,6 +259,8 @@ export interface AppSpec {
   networks?: string[];
   /** Hub grants for the user networks above (see applications/network-grants.ts): name -> grant. A network without one is not attached. */
   networkGrants?: Record<string, NetworkGrantRef>;
+  /** The network of the app's project, joined next to its other networks (applications/project-network.ts). Absent = the setting is off. */
+  projectNetwork?: string | null;
   /** Stable DNS label the container answers to on every network it joins (+ a `tugra.alias` label). */
   containerAlias?: string | null;
   /** `--restart on-failure:N` retry cap; honoured only with restartPolicy "on-failure". Bounded 1..1000. */
@@ -527,7 +529,7 @@ export type TraefikLabelInput = Pick<
   | "id" | "source" | "domain" | "domainRedirect" | "pathPrefix" | "stripPrefix" | "certType" | "wildcardDomain" | "dnsPerHost"
   | "customCertResolver" | "certPem" | "certKey" | "containerPort" | "securityHeaders" | "gzip" | "forwardAuth"
   | "ipAllowlist" | "cloudflareAop" | "cloudflareAopCa" | "basicAuthUsers" | "rateLimit" | "redirects" | "extraDomains" | "rollingHealthPath"
-  | "dbNetwork" | "networks" | "containerAlias" | "dockerOptions"
+  | "dbNetwork" | "networks" | "projectNetwork" | "containerAlias" | "dockerOptions"
 >;
 
 export function containerName(app: { id: string }): string {
@@ -559,6 +561,7 @@ export function appNetworkPlan(app: TraefikLabelInput): NetworkPlan {
   const connect = [
     ...(app.domain && app.dbNetwork ? [DB_NET] : []),
     ...(hasNetworkOpt(app.dockerOptions) ? [] : (app.networks ?? []).filter((n) => n !== primary)),
+    ...(primary && app.projectNetwork ? [app.projectNetwork] : []), // null primary: a compose stack or a hand-written --network
   ];
   return { primary, connect, all: [...(primary ? [primary] : []), ...connect] };
 }

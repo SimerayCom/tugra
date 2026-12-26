@@ -164,6 +164,7 @@ import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-
 import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
+import { projectNetworkOf } from "./project-network";
 import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
 import { assertOwnNames } from "./foreign-names";
 import { assertHostFoldersApart, assertNoProxyNetworkAddress, assertStoredCustomLabels } from "./stored-app-rules";
@@ -7743,6 +7744,11 @@ export class ApplicationsService {
    */
   private async attachNetworkGrants(app: Application, spec: AppSpec): Promise<void> {
     if (app.clusterId) return;
+    const project = await projectNetworkOf(this.prisma, app);
+    if (project) {
+      spec.projectNetwork = project.name;
+      spec.networkGrants = { [project.name]: project.grant };
+    }
     const names = appNetworkNames(app);
     if (names.length === 0) return;
     let grants: Record<string, NetworkGrantRef>;
@@ -7770,7 +7776,7 @@ export class ApplicationsService {
       const adopted = await adoptedNetworkProof(this.prisma, app, n);
       grants[n] = { ...g, members, ...(adopted ? { adopted } : {}) };
     }
-    spec.networkGrants = grants;
+    spec.networkGrants = { ...spec.networkGrants, ...grants };
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
   }
 

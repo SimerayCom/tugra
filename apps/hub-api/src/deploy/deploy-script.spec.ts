@@ -1,5 +1,6 @@
 import { imageLabelSteps } from "./image-label-guard";
 import { adoptedCheckName } from "./network-grant-script";
+import { projectNetworkName } from "./network-names";
 import { aliasAttachLines } from "./deploy-script";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -3262,6 +3263,42 @@ describe("container ops + networking", () => {
         expect(runLine(buildRunScript({ ...base, stopGracePeriodSec: n }, "v1"))).not.toContain("--stop-timeout");
         expect(buildRunScript({ ...base, stopGracePeriodSec: n }, "v1")).not.toContain("docker stop -t");
       }
+    });
+  });
+
+  describe("the network of the app's project", () => {
+    const name = "tugra-scope-p1";
+    const scoped = { projectNetwork: name, networkGrants: { [name]: { id: "gp", legacy: false } } };
+    it("is joined after every other network, which all stay", () => {
+      expect(appNetworkPlan({ ...base, projectNetwork: name })).toEqual({ primary: "tugra-apps", connect: [name], all: ["tugra-apps", name] });
+      expect(appNetworkPlan({ ...dom, dbNetwork: true, networks: ["a"], projectNetwork: name }).all).toEqual(["tugra-proxy", "tugra-net", "a", name]);
+    });
+    it("is made with its grant label before the container runs, and the container answers to its aliases there", () => {
+      const s = buildRunScript({ ...base, ...scoped, containerAlias: "stable" }, "v1");
+      const make = s.indexOf(`docker network create --label tugra.managed=true --label tugra.net.grant=gp '${name}'`);
+      expect(make).toBeGreaterThan(-1);
+      expect(make).toBeLessThan(s.indexOf("docker run -d"));
+      expect(runLine(s)).toContain("--network tugra-apps");
+      expect(runLine(s)).toContain(`docker network connect --alias 'stable' '${name}' tugra_abc`);
+    });
+    it("Traefik stays on the proxy network of a routed app", () => {
+      expect(runLine(buildRunScript({ ...dom, ...scoped }, "v1"))).toContain("traefik.docker.network=tugra-proxy");
+    });
+    it("is not joined by a compose stack or next to a hand-written --network", () => {
+      expect(appNetworkPlan({ ...base, source: "COMPOSE", projectNetwork: name }).all).toEqual([]);
+      expect(appNetworkPlan({ ...base, dockerOptions: "--network x", projectNetwork: name }).all).toEqual([]);
+    });
+    it("without it the script is the same, byte for byte", () => {
+      for (const app of [base, dom, { ...dom, dbNetwork: true, networks: ["a"], networkGrants: { a: { id: "ga", legacy: false } } }]) {
+        const s = buildRunScript(app, "v1");
+        expect(buildRunScript({ ...app, projectNetwork: null }, "v1")).toBe(s);
+        expect(s).not.toContain("tugra-scope-");
+      }
+    });
+    it("its name sorts after the shared networks, so Docker keeps the container's way out where it was", () => {
+      const all = ["tugra-apps", "tugra-net", "tugra-proxy", projectNetworkName("p1")];
+      expect([...all].sort()).toEqual(all);
+      expect(() => projectNetworkName("a b")).toThrow("invalid project id");
     });
   });
 

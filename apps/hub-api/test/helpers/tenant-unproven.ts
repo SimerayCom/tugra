@@ -16,6 +16,7 @@ const INSTANCE_OWNER = "InstanceOwnerGuard: only the account that runs the hub, 
 export const GUARDED_ROUTES: Record<string, string> = {
   "DELETE /admin/policy/exceptions/:id": INSTANCE_OWNER,
   "GET /admin/policy/impact": INSTANCE_OWNER,
+  "GET /admin/policy/network-reach": INSTANCE_OWNER,
   "POST /admin/policy/exceptions": INSTANCE_OWNER,
   "GET /servers/:id/pm2-move/:jobId": INSTANCE_OWNER,
   "POST /servers/:id/pm2-move": INSTANCE_OWNER,

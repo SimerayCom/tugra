@@ -242,6 +242,13 @@ describe("Compose policy: enforcement, exceptions, impact analysis, collaboratio
       // instance admin only
       await request(http()).get("/admin/policy/impact").set(auth("admin")).expect(403);
       await request(http()).get("/admin/policy/impact").set(auth("other")).expect(403);
+      // the network report of a server: the same reader, the same promise
+      const reach = await request(http()).get(`/admin/policy/network-reach?serverId=${serverId}`).set(auth("owner")).expect(200);
+      expect(reach.body).toMatchObject({ serverId, projectNetworks: false });
+      expect(reach.body.apps.map((a: { appId: string }) => a.appId)).toEqual(expect.arrayContaining([okId, warnId, critId]));
+      expect(commands).toHaveLength(0);
+      await request(http()).get("/admin/policy/network-reach").set(auth("owner")).expect(404);
+      await request(http()).get(`/admin/policy/network-reach?serverId=${serverId}`).set(auth("admin")).expect(403);
       // the per-app preflight is readable by a team member, and answers an outsider like a missing app
       const pre = await request(http()).get(`/apps/${critId}/policy`).set(auth("viewer")).expect(200);
       expect(pre.body.status).toBe("critical");
