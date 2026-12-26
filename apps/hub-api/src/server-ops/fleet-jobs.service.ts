@@ -1,5 +1,7 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
+import { AuditService } from "../audit/audit.service";
+import { maskSecretAssignments } from "../applications/deployment-log-mask";
 import { RedisService } from "../redis/redis.service";
 
 /** One server's line in a fleet job. */
@@ -12,6 +14,8 @@ export interface FleetJobItem {
   finishedAt?: string;
   /** The per-server result of the operation (its own shape per job kind), set when the item ends. */
   result?: unknown;
+  /** The last lines the operation printed, as they come in; secret-looking values are masked. */
+  log?: string;
 }
 
 export interface FleetJob {
@@ -19,6 +23,8 @@ export interface FleetJob {
   kind: string;
   userId: string;
   createdAt: string;
+  /** Rewritten while the hub drives the job: one that stands still belongs to a hub process that is gone. */
+  beatAt?: string;
   finishedAt?: string;
   total: number;
   done: number;
@@ -33,7 +39,23 @@ export interface FleetJob {
 /** A job in the list: what it is and how far it got, without the per-server lines and results. */
 export type FleetJobSummary = Pick<FleetJob, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
 
-const JOB_TTL_S = 24 * 3600;
+/** What a job's `run` gets besides the server id. */
+export interface JobLine {
+  /** Add output to the server's live log. */
+  log: (text: string) => void;
+}
+
+type RunOne<R> = (serverId: string, line: JobLine) => Promise<R>;
+type Update = (fn: () => void) => Promise<void>;
+
+const JOB_TTL_S = 7 * 24 * 3600;
+const BEAT_MS = 20_000;
+/** No beat for this long: the hub that ran the job stopped. */
+export const JOB_STALE_MS = 90_000;
+/** Live log: how much of the raw output is kept to mask from, how much of it is shown, and how often it is written at most. */
+const LOG_RAW_MAX = 16_384;
+const LOG_SHOWN_MAX = 8_192;
+const LOG_SAVE_MS = 1_000;
 const LIST_MAX = 20;
 const userKey = (userId: string) => `fleet:jobs:user:${userId}`;
 const key = (id: string) => `fleet:job:${id}`;
@@ -41,13 +63,16 @@ const key = (id: string) => `fleet:job:${id}`;
 /**
  * A fleet operation runs here in the background instead of inside the HTTP request: the request gets the job id at once and the
  * panel follows it (GET /fleet/jobs/:id). A proxy timeout (Cloudflare's 100 s, a 524) or a closed tab no longer cuts it off, and
- * every server's line is visible while the rest still run. State lives in Redis for a day.
+ * every server's line is visible while the rest still run. State lives in Redis for a week; the outcome stays in the audit log.
  */
 @Injectable()
 export class FleetJobsService {
   private readonly log = new Logger(FleetJobsService.name);
 
-  constructor(private readonly redis: RedisService) {}
+  constructor(
+    private readonly redis: RedisService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   /**
    * Start `run` for each target with at most `limit` in flight, record each line as it starts and ends, and return the job at once.
@@ -59,14 +84,16 @@ export class FleetJobsService {
     targets: string[];
     skipped: string[];
     limit: number;
-    run: (serverId: string) => Promise<R>;
+    run: RunOne<R>;
     failed?: (result: R) => boolean;
   }): Promise<FleetJob> {
+    const now = new Date().toISOString();
     const job: FleetJob = {
       id: randomUUID(),
       kind: opts.kind,
       userId: opts.userId,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      beatAt: now,
       total: opts.targets.length,
       done: 0,
       failed: 0,
@@ -92,16 +119,18 @@ export class FleetJobsService {
     userId: string;
     stages: string[][];
     skipped: string[];
-    run: (serverId: string) => Promise<R>;
+    run: RunOne<R>;
     failed?: (result: R) => boolean;
     gate: (serverIds: string[]) => Promise<string | null>;
   }): Promise<FleetJob> {
     const stages = opts.stages.filter((g) => g.length > 0);
+    const now = new Date().toISOString();
     const job: FleetJob = {
       id: randomUUID(),
       kind: opts.kind,
       userId: opts.userId,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      beatAt: now,
       total: stages.reduce((n, g) => n + g.length, 0),
       done: 0,
       failed: 0,
@@ -117,34 +146,12 @@ export class FleetJobsService {
     return answer;
   }
 
-  private async driveStaged<R>(job: FleetJob, stages: string[][], opts: { run: (serverId: string) => Promise<R>; failed?: (result: R) => boolean; gate: (serverIds: string[]) => Promise<string | null> }): Promise<void> {
-    let chain: Promise<void> = Promise.resolve();
-    const update = (fn: () => void) => (chain = chain.then(async () => { fn(); await this.save(job); }).catch((e) => this.log.warn(`fleet job ${job.id}: could not record progress: ${String(e)}`)));
+  private async driveStaged<R>(job: FleetJob, stages: string[][], opts: { run: RunOne<R>; failed?: (result: R) => boolean; gate: (serverIds: string[]) => Promise<string | null> }): Promise<void> {
+    const { update, close } = this.open(job);
     const itemOf = (id: string) => job.items.find((i) => i.serverId === id)!;
     let reason: string | null = null;
     for (const stage of stages) {
-      await Promise.all(
-        stage.map(async (id) => {
-          const item = itemOf(id);
-          await update(() => { item.state = "running"; item.startedAt = new Date().toISOString(); });
-          let result: R | { error: string };
-          let bad: boolean;
-          try {
-            result = await opts.run(id);
-            bad = opts.failed ? opts.failed(result) : false;
-          } catch (e) {
-            result = { error: e instanceof Error ? e.message : String(e) };
-            bad = true;
-          }
-          await update(() => {
-            item.state = bad ? "failed" : "done";
-            item.finishedAt = new Date().toISOString();
-            item.result = result;
-            job.done += 1;
-            if (bad) job.failed += 1;
-          });
-        }),
-      );
+      await Promise.all(stage.map((id) => this.runItem(job, itemOf(id), update, opts)));
       const failedHere = stage.filter((id) => itemOf(id).state === "failed");
       if (failedHere.length > 0) reason = `failed: ${failedHere.length} server(s) in this stage`;
       else {
@@ -163,6 +170,75 @@ export class FleetJobsService {
       }
       job.finishedAt = new Date().toISOString();
     });
+    close();
+    await this.record(job);
+  }
+
+  /** Writes to one job are serialized, so two lines finishing together never overwrite each other's update; a beat tells that it is still driven. */
+  private open(job: FleetJob): { update: Update; close: () => void } {
+    let chain: Promise<void> = Promise.resolve();
+    const update: Update = (fn) => (chain = chain.then(async () => { fn(); await this.save(job); }).catch((e) => this.log.warn(`fleet job ${job.id}: could not record progress: ${String(e)}`)));
+    const beat = setInterval(() => void update(() => { job.beatAt = new Date().toISOString(); }), BEAT_MS);
+    beat.unref();
+    return { update, close: () => clearInterval(beat) };
+  }
+
+  private async runItem<R>(job: FleetJob, item: FleetJobItem, update: Update, opts: { run: RunOne<R>; failed?: (result: R) => boolean }): Promise<void> {
+    await update(() => { item.state = "running"; item.startedAt = new Date().toISOString(); });
+    const live = liveLog(item, update);
+    let result: R | { error: string };
+    let bad: boolean;
+    try {
+      result = await opts.run(item.serverId, live.line);
+      bad = opts.failed ? opts.failed(result) : false;
+    } catch (e) {
+      result = { error: e instanceof Error ? e.message : String(e) };
+      bad = true;
+    }
+    live.close();
+    await update(() => {
+      item.state = bad ? "failed" : "done";
+      item.finishedAt = new Date().toISOString();
+      item.result = result;
+      job.done += 1;
+      if (bad) job.failed += 1;
+    });
+  }
+
+  /** The outcome outlives the job itself: counts only, one line in the audit log. */
+  private async record(job: FleetJob): Promise<void> {
+    try {
+      await this.audit?.log({
+        actor: job.userId,
+        action: "fleet.job.finished",
+        target: job.items.map((i) => i.serverId).join(","),
+        meta: { kind: job.kind, total: job.total, done: job.done, failed: job.failed, ...(job.haltedReason ? { halted: true } : {}) },
+      });
+    } catch (e) {
+      this.log.warn(`fleet job ${job.id}: could not record its outcome: ${String(e)}`);
+    }
+  }
+
+  /**
+   * A job nobody drives any more (the hub was restarted or updated while it ran) is ended instead of reading as running for ever. What was
+   * running has an unknown outcome and counts as failed; what had not started was never touched.
+   */
+  private async settle(job: FleetJob): Promise<FleetJob> {
+    const seen = job.beatAt ?? job.createdAt;
+    if (job.finishedAt || Date.now() - Date.parse(seen) < JOB_STALE_MS) return job;
+    if (job.items.some((i) => i.state === "pending" || i.state === "running")) job.haltedReason = "the hub restarted while this ran";
+    for (const it of job.items) {
+      if (it.state === "pending") it.state = "halted";
+      if (it.state !== "running") continue;
+      it.state = "failed";
+      it.finishedAt = seen;
+      it.result = { error: "the hub restarted while this ran; look at the server to see how far it got" };
+      job.done += 1;
+      job.failed += 1;
+    }
+    job.finishedAt = seen;
+    await this.save(job).catch((e) => this.log.warn(`fleet job ${job.id}: could not end it: ${String(e)}`));
+    return job;
   }
 
   async get(userId: string, id: string): Promise<FleetJob> {
@@ -170,7 +246,7 @@ export class FleetJobsService {
     const job = raw ? (JSON.parse(raw) as FleetJob) : null;
     // A job is only ever shown to the user who started it (it lists that user's servers and their results).
     if (!job || job.userId !== userId) throw new NotFoundException("job not found");
-    return job;
+    return this.settle(job);
   }
 
   /** The caller's own jobs, newest first: the same rule as get(). Expired ones drop out of the index. */
@@ -185,7 +261,7 @@ export class FleetJobsService {
           return;
         }
         const job = JSON.parse(raw) as FleetJob;
-        if (job.userId === userId) jobs.push(job);
+        if (job.userId === userId) jobs.push(await this.settle(job));
       }),
     );
     return jobs
@@ -204,39 +280,54 @@ export class FleetJobsService {
     }
   }
 
-  private async drive<R>(job: FleetJob, opts: { targets: string[]; limit: number; run: (serverId: string) => Promise<R>; failed?: (result: R) => boolean }): Promise<void> {
+  private async drive<R>(job: FleetJob, opts: { limit: number; run: RunOne<R>; failed?: (result: R) => boolean }): Promise<void> {
+    const { update, close } = this.open(job);
     let next = 0;
-    // Writes are serialized so two lines finishing together never overwrite each other's update.
-    let chain: Promise<void> = Promise.resolve();
-    const update = (fn: () => void) => (chain = chain.then(async () => { fn(); await this.save(job); }).catch((e) => this.log.warn(`fleet job ${job.id}: could not record progress: ${String(e)}`)));
     const worker = async () => {
-      while (next < opts.targets.length) {
-        const i = next++;
-        const item = job.items[i];
-        await update(() => { item.state = "running"; item.startedAt = new Date().toISOString(); });
-        let result: R | { error: string };
-        let bad: boolean;
-        try {
-          result = await opts.run(item.serverId);
-          bad = opts.failed ? opts.failed(result) : false;
-        } catch (e) {
-          result = { error: e instanceof Error ? e.message : String(e) };
-          bad = true;
-        }
-        await update(() => {
-          item.state = bad ? "failed" : "done";
-          item.finishedAt = new Date().toISOString();
-          item.result = result;
-          job.done += 1;
-          if (bad) job.failed += 1;
-        });
-      }
+      while (next < job.items.length) await this.runItem(job, job.items[next++]!, update, opts);
     };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.limit, opts.targets.length)) }, worker));
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.limit, job.items.length)) }, worker));
     await update(() => { job.finishedAt = new Date().toISOString(); });
+    close();
+    await this.record(job);
   }
 
   private async save(job: FleetJob): Promise<void> {
     await this.redis.set(key(job.id), JSON.stringify(job), JOB_TTL_S);
   }
+}
+
+/** Collects an item's output. The mask runs over the kept raw text each time, so a value that arrives in two pieces is hidden too. */
+function liveLog(item: FleetJobItem, update: Update): { line: JobLine; close: () => void } {
+  let raw = "";
+  let cut = false;
+  let timer: NodeJS.Timeout | null = null;
+  const show = () => {
+    // a cut starts at a line of its own: the rest of a broken one could be the rest of a value
+    const from = (text: string, max: number) => (text.length > max ? text.slice(text.indexOf("\n", text.length - max) + 1 || text.length) : text);
+    const kept = cut ? raw.slice(raw.indexOf("\n") + 1 || raw.length) : raw;
+    item.log = from(maskSecretAssignments(kept), LOG_SHOWN_MAX);
+  };
+  return {
+    line: {
+      log: (text) => {
+        raw += text;
+        if (raw.length > LOG_RAW_MAX) {
+          raw = raw.slice(-LOG_RAW_MAX);
+          cut = true;
+        }
+        if (timer) return;
+        timer = setTimeout(() => {
+          timer = null;
+          void update(show);
+        }, LOG_SAVE_MS);
+        timer.unref();
+      },
+    },
+    close: () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (raw) show(); // saved with the item's end
+    },
+  };
 }

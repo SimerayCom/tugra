@@ -15,7 +15,8 @@ import { ReadCoalescer, setKey, ckey } from "../common/read-coalescer";
 import { CleanupService } from "./cleanup.service";
 import { PatchService } from "./patch.service";
 import { FleetJobsService } from "./fleet-jobs.service";
-import { CleanupConfigBulkInput, CleanupConfigBulkSchema, FleetLatestRowSchema, FleetTrendRowSchema, FleetHottestContainerSchema, FleetPatchInput, FleetPatchSchema, FleetPatchApplyInput, FleetPatchApplySchema } from "./dto";
+import { FleetRunsService } from "./fleet-runs.service";
+import { CleanupConfigBulkInput, CleanupConfigBulkSchema, CleanupStartInput, CleanupStartSchema, FleetLatestRowSchema, FleetTrendRowSchema, FleetHottestContainerSchema, FleetPatchInput, FleetPatchSchema, FleetPatchApplyInput, FleetPatchApplySchema } from "./dto";
 
 /** Fleet-wide bulk operations (cross-team, role-gated per server). */
 @ApiTags("servers")
@@ -31,6 +32,7 @@ export class FleetController {
     private readonly containerMetrics: ContainerMetricsService,
     private readonly coalescer: ReadCoalescer,
     private readonly jobs: FleetJobsService,
+    private readonly runs: FleetRunsService,
   ) {}
 
   /** The caller's permitted server set for this filter, shared for ~1.5 s between concurrent pollers of the same user. */
@@ -151,7 +153,31 @@ export class FleetController {
     return this.patch.startApplyJob(user.userId, body.serverIds, body.scope);
   }
 
-  // The caller's own fleet jobs of the last day (summaries only), so a run can be found again after its window was closed.
+  // Scan many servers as a background job; each report is stored as a single scan stores it. Non-writable servers are skipped.
+  @Post("scan/start")
+  @RequireScopes("deploy")
+  @HttpCode(202)
+  @ApiZodBody(FleetPatchSchema)
+  startScan(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(FleetPatchSchema)) body: FleetPatchInput,
+  ) {
+    return this.runs.startScan(user.userId, body.serverIds);
+  }
+
+  // "Clean now" of one server (or the approval of its waiting preview) as a background job with docker's output as it comes.
+  @Post("cleanup/start")
+  @RequireScopes("deploy")
+  @HttpCode(202)
+  @ApiZodBody(CleanupStartSchema)
+  startCleanup(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(CleanupStartSchema)) body: CleanupStartInput,
+  ) {
+    return this.runs.startCleanup(user.userId, body.serverId, body.preparedAt);
+  }
+
+  // The caller's own fleet jobs of the last week (summaries only), so a run can be found again after its window was closed.
   @Get("jobs")
   listJobs(@CurrentUser() user: AuthUser) {
     return this.jobs.list(user.userId);

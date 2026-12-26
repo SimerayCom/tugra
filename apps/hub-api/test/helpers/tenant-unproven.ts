@@ -165,6 +165,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /bulk body.serverIds[]": BULK,
   "POST /fleet/agent-update body.serverIds[]": BULK,
   "POST /fleet/cleanup-config body.serverIds[]": BULK,
+  "POST /fleet/scan/start body.serverIds[]": BULK,
   "POST /fleet/updates/apply body.serverIds[]": BULK,
   "POST /fleet/updates/apply/start body.serverIds[]": BULK,
   "POST /fleet/updates/check body.serverIds[]": BULK,

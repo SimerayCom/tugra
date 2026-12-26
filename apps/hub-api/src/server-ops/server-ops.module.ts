@@ -4,6 +4,7 @@ import { DnsLookupService } from "../dns/dns-lookup.service";
 import { PatchCheckSchedulerService } from "./patch-check-scheduler.service";
 import { Module } from "@nestjs/common";
 import { FleetJobsService } from "./fleet-jobs.service";
+import { FleetRunsService } from "./fleet-runs.service";
 import { AgentGatewayModule } from "../agent-gateway/agent-gateway.module";
 import { MetricsModule } from "../metrics/metrics.module";
 import { CryptoModule } from "../crypto/crypto.module";
@@ -37,6 +38,6 @@ import { ComposeRestartHealSchedulerService } from "./compose-restart-heal.sched
   controllers: [ServerOpsController, FleetController],
   // RebootService is exported for the MCP tools (the same service the REST routes call); CleanupService for the settings import.
   exports: [RebootService, CleanupService, ServerScanService],
-  providers: [FleetJobsService, CleanupService, ServerEventsService, GpuInventoryService, ServerScanService, OriginExposureProbe, DnsLookupService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, VolumeOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
+  providers: [FleetJobsService, FleetRunsService, CleanupService, ServerEventsService, GpuInventoryService, ServerScanService, OriginExposureProbe, DnsLookupService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, VolumeOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
 })
 export class ServerOpsModule {}
