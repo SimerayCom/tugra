@@ -32,8 +32,7 @@ export function buildAttention(found: AttentionItem[], snoozed: ReadonlyMap<stri
 type Watch = Pick<MonitorView, "id" | "name" | "type" | "metric" | "status" | "enabled" | "canWrite" | "serverId" | "thresholdPct" | "auto">;
 const isDown = (m: Watch) => m.enabled && m.status === "DOWN";
 
-/** Pings of scheduled jobs are watched by a metric monitor of no server; a hub that lists them gives them a type of their own. */
-export const isPingMonitor = (m: { type: string; metric: string | null }): boolean => m.type === "HEARTBEAT" || (m.type === "METRIC" && m.metric === "HEARTBEAT");
+export const isPingMonitor = (m: { type: string }): boolean => m.type === "HEARTBEAT";
 export const isDiskMonitor = (m: { type: string; metric: string | null; serverId: string | null }): boolean => m.type === "METRIC" && m.metric === "DISK" && !!m.serverId;
 
 /** Monitors that are down, without the two kinds that have a line of their own. `downSince`: when each outage began, where it is known. */
@@ -43,25 +42,25 @@ export function monitorItems(monitors: Watch[], downSince: ReadonlyMap<string, s
     .map((m) => ({ key: `monitor_down:${m.id}:${downSince.get(m.id) ?? ""}`, kind: "monitor_down", id: m.id, name: m.name, since: downSince.get(m.id) ?? null, canAct: m.canWrite, ...(m.type === "METRIC" ? { outcome: "limit" } : {}) }));
 }
 
-/** What a monitor that waits for pings says about its job, on a hub that has them. */
-export interface PingFacts {
-  lastPingAt: string | null;
-  failed: boolean;
-}
+/** What a monitor that waits for pings says about its job. */
+type PingFacts = Pick<NonNullable<MonitorView["job"]>, "lastPingAt" | "failed">;
 
 /** Scheduled jobs that did not ping in time, or said they failed. */
 export function pingItems(monitors: (Watch & { job?: PingFacts | null })[], downSince: ReadonlyMap<string, string>): AttentionItem[] {
   return monitors
     .filter((m) => isDown(m) && isPingMonitor(m))
-    .map((m) => ({
-      key: `ping_missed:${m.id}:${downSince.get(m.id) ?? m.job?.lastPingAt ?? ""}`,
-      kind: "ping_missed",
-      id: m.id,
-      name: m.name,
-      since: m.job?.lastPingAt ?? downSince.get(m.id) ?? null,
-      canAct: m.canWrite,
-      outcome: m.job?.failed ? "failed" : "silent",
-    }));
+    .map((m) => {
+      const lastPing = m.job?.lastPingAt?.toISOString();
+      return {
+        key: `ping_missed:${m.id}:${downSince.get(m.id) ?? lastPing ?? ""}`,
+        kind: "ping_missed",
+        id: m.id,
+        name: m.name,
+        since: lastPing ?? downSince.get(m.id) ?? null,
+        canAct: m.canWrite,
+        outcome: m.job?.failed ? "failed" : "silent",
+      };
+    });
 }
 
 /** A disk that fills up within this many days needs a look. */

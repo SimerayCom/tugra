@@ -46,7 +46,7 @@ const mon = (id: string, o: object = {}) => ({ id, name: id, type: "HTTP" as con
 
 describe("monitors, pings and disks", () => {
   const disk = mon("disk", { type: "METRIC", metric: "DISK", serverId: "s1", thresholdPct: 90 });
-  const ping = mon("nightly", { type: "METRIC", metric: "HEARTBEAT" });
+  const ping = mon("nightly", { type: "HEARTBEAT" });
 
   it("each has one line of its own, none for one that is paused or up", () => {
     const all = [mon("web"), mon("paused", { enabled: false }), mon("up", { status: "UP" }), disk, ping];
@@ -55,8 +55,8 @@ describe("monitors, pings and disks", () => {
     expect(pingItems(all, since)).toMatchObject([{ kind: "ping_missed", id: "nightly", since: "2026-12-26T02:15:00.000Z", outcome: "silent" }]);
   });
 
-  it("a hub that knows the last ping says when it came, and tells a job that reported a failure from silence", () => {
-    const listed = { ...ping, type: "HEARTBEAT" as never, job: { lastPingAt: "2026-12-26T02:10:00.000Z", failed: true } };
+  it("the last ping says when the job was heard, and tells a job that reported a failure from silence", () => {
+    const listed = { ...ping, job: { lastPingAt: new Date("2026-12-26T02:10:00.000Z"), failed: true } };
     expect(pingItems([listed], new Map())).toMatchObject([{ since: "2026-12-26T02:10:00.000Z", outcome: "failed" }]);
     expect(monitorItems([listed], new Map())).toEqual([]);
   });
