@@ -40,7 +40,7 @@ export function UpdateRunReport({ id }: { id: string }) {
   }, [run?.status]);
   if (!run) {
     if (error instanceof ApiError && error.status === 404) return <EmptyState action={<LinkBtn href={UPDATE_SETTINGS_HREF}>{t("instanceUpdate.backToSettings")}</LinkBtn>}>{t("instanceUpdate.run.notFound")}</EmptyState>;
-    return isError ? <ErrorState onRetry={() => refetch()} /> : <SkeletonTable rows={5} />;
+    return isError ? <ErrorState title={t("instanceUpdate.run.loadFailed")} error={error} onRetry={() => refetch()} /> : <SkeletonTable rows={5} />;
   }
   return (
     <>

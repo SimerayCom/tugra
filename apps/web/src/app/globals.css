@@ -1372,3 +1372,45 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
     min-height: 44px;
   }
 }
+
+/* A list of problems is a stack of cards on a phone, each with its one action across the whole width. */
+@media (max-width: 640px) {
+  .tg-phone-cards > li {
+    margin-bottom: 10px;
+    padding: 12px !important;
+    border: 1px solid var(--c-bd);
+    border-radius: var(--r2);
+  }
+  .tg-phone-cards .tg-row-action {
+    flex: 1 1 100%;
+  }
+  .tg-phone-cards .tg-row-action .tg-btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
+/* The way forward of a long page stays in reach on a phone; what only leads back is left to the breadcrumb. */
+@media (max-width: 640px) {
+  .tg-bottom-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--c-bg);
+  }
+  .tg-bottom-bar .tg-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .tg-bottom-bar > .tg-btn {
+    width: 100%;
+  }
+  .tg-bottom-bar .tg-way-back {
+    display: none;
+  }
+}

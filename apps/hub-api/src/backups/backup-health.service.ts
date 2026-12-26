@@ -35,6 +35,8 @@ export const DatabaseHealthSchema = z.object({
   engine: z.string(),
   teamId: z.string(),
   serverName: z.string().nullable(),
+  /** Its server is connected: without it no backup and no restore test can start. */
+  serverOnline: z.boolean(),
   stopped: z.boolean(),
   ...Stored,
   /** Whether restore tests run on a schedule for it. */
@@ -47,7 +49,7 @@ export const DatabaseHealthSchema = z.object({
   lastPassedAt: z.string().nullable(),
 });
 export type DatabaseHealth = z.infer<typeof DatabaseHealthSchema>;
-export const VolumeHealthSchema = z.object({ appId: z.string(), appName: z.string(), volume: z.string(), teamId: z.string(), serverName: z.string().nullable(), ...Stored });
+export const VolumeHealthSchema = z.object({ appId: z.string(), appName: z.string(), volume: z.string(), teamId: z.string(), serverName: z.string().nullable(), serverOnline: z.boolean(), ...Stored });
 export type VolumeHealth = z.infer<typeof VolumeHealthSchema>;
 export const BackupHealthSchema = z.object({ databases: z.array(DatabaseHealthSchema), volumes: z.array(VolumeHealthSchema) });
 export type BackupHealth = z.infer<typeof BackupHealthSchema>;
@@ -64,7 +66,7 @@ export type BackupFixResult = z.infer<typeof BackupFixResultSchema>;
 type Run = { createdAt: Date; completedAt: Date | null; status: string; destinationId: string | null; sizeBytes: bigint | null; hostServerId?: string | null };
 type Dest = Prisma.BackupDestinationGetPayload<{ select: typeof DEST_SELECT }>;
 const DEST_SELECT = { id: true, name: true, teamId: true, type: true, s3Endpoint: true, sftpHost: true, encryptionEnabled: true } as const;
-const SERVER_SELECT = { id: true, name: true, hostname: true, publicIp: true, publicIpv6: true, reportedIps: true } as const;
+const SERVER_SELECT = { id: true, name: true, hostname: true, publicIp: true, publicIpv6: true, reportedIps: true, status: true } as const;
 const RUN_SELECT = { createdAt: true, completedAt: true, status: true, destinationId: true, sizeBytes: true } as const;
 const at = (r: Run) => r.completedAt ?? r.createdAt;
 const later = (a: Run | undefined, b: Run | undefined) => (a && b ? (at(a) >= at(b) ? a : b) : (a ?? b));
@@ -161,6 +163,7 @@ export class BackupHealthService {
           engine: d.engine,
           teamId: d.teamId,
           serverName: serverById.get(d.serverId)?.name ?? null,
+          serverOnline: serverById.get(d.serverId)?.status === "ONLINE",
           stopped: d.status === "STOPPED",
           ...stored(d, ok, schedules, state ? none : verdict, !!p?.has("backups") && !!p.has("databases")),
           ...(state ? { state } : {}),
@@ -175,7 +178,7 @@ export class BackupHealthService {
 
     const volumes: VolumeHealth[] = [];
     for (const a of apps) {
-      const base = { appId: a.id, appName: a.name, teamId: a.teamId, serverName: serverById.get(a.serverId)?.name ?? null };
+      const base = { appId: a.id, appName: a.name, teamId: a.teamId, serverName: serverById.get(a.serverId)?.name ?? null, serverOnline: serverById.get(a.serverId)?.status === "ONLINE" };
       const canWrite = !!perms.get(a.teamId)?.has("backups");
       let names: string[];
       let covered: Set<string>;

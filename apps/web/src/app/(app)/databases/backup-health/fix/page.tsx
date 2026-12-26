@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,6 +15,7 @@ import { ErrorState } from "../../../../../components/error-state";
 import { Field, Select } from "../../../../../components/form";
 import { PageHeader } from "../../../../../components/page-header";
 import { SkeletonTable } from "../../../../../components/skeleton";
+import { StaleNote } from "../../../../../components/stale-note";
 import { NoteBox, SeverityMark } from "../../../../../components/status-parts";
 import { Btn, EmptyState, LinkBtn, SectionCard } from "../../../../../components/ui";
 
@@ -23,8 +25,9 @@ export default function FixBackupsPage() {
   const t = useT();
   const qc = useQueryClient();
   const ids = [...new Set((useSearchParams().get("ids") ?? "").split(",").filter(Boolean))];
-  const { data, isError, refetch } = useQuery({ queryKey: ["backupHealth"], queryFn: () => api.getBackupHealth() });
-  const { data: allDestinations = [], isError: noDestinations } = useQuery({ queryKey: ["destinations"], queryFn: () => api.listDestinations() });
+  const health = useQuery({ queryKey: ["backupHealth"], queryFn: () => api.getBackupHealth() });
+  const { data } = health;
+  const { data: allDestinations = [], isSuccess: destinationsRead, isError: noDestinations } = useQuery({ queryKey: ["destinations"], queryFn: () => api.listDestinations() });
   const [time, setTime] = useState(() => testTimeFrom(null));
   const [destinationId, setDestinationId] = useState(KEEP);
   const rows = (data?.databases ?? []).filter((d) => ids.includes(d.databaseId) && d.canWrite && d.state !== "not_supported");
@@ -46,6 +49,7 @@ export default function FixBackupsPage() {
         breadcrumb={[{ label: t("nav.databases"), href: "/databases" }, { label: t("backupHealth.title"), href: BACKUP_HEALTH_PATH }, { label: t("backupHealth.fixCrumb") }]}
         title={t("backupHealth.fixTitle", { n: results?.length ?? rows.length })}
       />
+      {!results && <StaleNote query={health} />}
       {results ? (
         <SectionCard title={t("backupHealth.fixResults")}>
           <ul style={{ margin: 0, padding: 0 }} aria-label={t("backupHealth.fixResults")}>
@@ -60,7 +64,7 @@ export default function FixBackupsPage() {
           <div style={{ marginTop: 14 }}><LinkBtn href={BACKUP_HEALTH_PATH}>{t("backupHealth.back")}</LinkBtn></div>
         </SectionCard>
       ) : !data ? (
-        isError ? <ErrorState onRetry={() => refetch()} /> : <SkeletonTable rows={4} />
+        health.isError ? <ErrorState title={t("backupHealth.loadFailed")} error={health.error} onRetry={() => health.refetch()} /> : <SkeletonTable rows={4} />
       ) : !rows.length ? (
         <EmptyState title={t("backupHealth.fixNone")} action={<LinkBtn variant="ghost" href={BACKUP_HEALTH_PATH}>{t("backupHealth.back")}</LinkBtn>} />
       ) : (
@@ -73,6 +77,7 @@ export default function FixBackupsPage() {
               <Select value={destinationId} onChange={setDestinationId} options={[{ value: KEEP, label: t("backupHealth.keep") }, ...destinations.map((d) => ({ value: d.id, label: d.name }))]} />
             </Field>
             {noDestinations && <p role="alert" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-r)" }}>{t("backupHealth.destinationsUnread")}</p>}
+            {destinationsRead && !destinations.length && <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{t("backupHealth.noDestinations")} <Link href="/destinations" className="tg-link">{t("backupHealth.addDestination")}</Link></p>}
           </SectionCard>
           <SectionCard title={t("backupHealth.databases")}>
             <ul style={{ margin: 0, padding: 0 }} aria-label={t("backupHealth.databases")}>
@@ -80,7 +85,7 @@ export default function FixBackupsPage() {
             </ul>
           </SectionCard>
           {apply.isError && <NoteBox tone="danger">{(apply.error as Error).message}</NoteBox>}
-          <div><Btn type="submit" loading={apply.isPending} disabled={!changes || (newTime && !fields)}>{t("backupHealth.apply")}</Btn></div>
+          <div className="tg-bottom-bar"><Btn type="submit" loading={apply.isPending} disabled={!changes || (newTime && !fields)}>{t("backupHealth.apply")}</Btn></div>
         </form>
       )}
     </div>

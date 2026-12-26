@@ -83,6 +83,7 @@ export interface RestoreTestStep {
 
 export interface RestoreTestDetail extends RestoreTestRun {
   database: { id: string; name: string; engine: string };
+  serverOnline: boolean;
   backup: { id: string; filename: string; sizeBytes: string | null; createdAt: string; place: "local" | "remote" | "removed"; destination: string | null } | null;
   steps: RestoreTestStep[];
   checked: { compared: boolean; databases: number | null; tables: number | null } | null;

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../../../../../i18n/provider";
-import { api } from "../../../../../../lib/api";
+import { api, ApiError } from "../../../../../../lib/api";
 import type { RestoreTestDetail, RestoreTestRun } from "../../../../../../lib/restore-tests";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
@@ -15,6 +15,7 @@ const base: RestoreTestRun = { id: "r1", result: "passed", reason: null, needByt
 const run = (o: Partial<RestoreTestDetail> = {}): RestoreTestDetail => ({
   ...base,
   database: { id: "d1", name: "orders-pg", engine: "POSTGRES" },
+  serverOnline: true,
   backup: { id: "b1", filename: "orders.dump.gz", sizeBytes: "1048576", createdAt: "2026-12-20T02:00:00.000Z", place: "remote", destination: "offsite" },
   steps: [
     { key: "start", state: "done", ms: 10_000 },
@@ -27,8 +28,8 @@ const run = (o: Partial<RestoreTestDetail> = {}): RestoreTestDetail => ({
   output: null,
   ...o,
 });
-const show = (detail: RestoreTestDetail, runs: RestoreTestRun[] = [base]) => {
-  vi.spyOn(api, "getRestoreTestRun").mockResolvedValue(detail);
+const show = (detail: RestoreTestDetail | Error, runs: RestoreTestRun[] = [base]) => {
+  vi.spyOn(api, "getRestoreTestRun").mockImplementation(async () => { if (detail instanceof Error) throw detail; return detail; });
   vi.spyOn(api, "listRestoreTestRuns").mockResolvedValue(runs);
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -73,6 +74,32 @@ describe("the result of a restore test", () => {
     expect(await screen.findByText(/Your role can view this but not change it/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("Raw output")).toBeNull();
+  });
+
+  it("still running: the time so far, and no button to press", async () => {
+    show(run({ result: "running", durationMs: null, startedAt: new Date(Date.now() - 65_000).toISOString() }));
+    expect(await screen.findByText("Testing the newest backup")).toBeInTheDocument();
+    expect(screen.getByText(/1m \d+s/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Test again" })).toBeNull();
+  });
+
+  it("while the server is offline neither a backup nor a test can start, and it says why", async () => {
+    show(run({ result: "failed", reason: "restore", serverOnline: false }));
+    for (const name of ["Back up now", "Test again"]) {
+      const button = await screen.findByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription("The server is offline. This can start when it is back.");
+    }
+  });
+
+  it("a result that does not exist is not an error to try again", async () => {
+    show(new ApiError(404, "restore test not found"));
+    expect(await screen.findByText("This test result does not exist.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    cleanup();
+    show(new ApiError(502, "bad gateway"));
+    expect(await screen.findByText("The test result could not be read.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("lists the past runs with the skipped ones, and testing again opens the new run", async () => {

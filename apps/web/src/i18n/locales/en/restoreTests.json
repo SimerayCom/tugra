@@ -33,7 +33,6 @@
   "notTested": "Not tested on a schedule",
   "databases": "Databases",
   "noDatabases": "No databases yet.",
-  "readOnly": "Your role can view this but not change it. Ask a team owner.",
   "saved": "Test restore settings saved",
   "offConfirm": "Turn test restores off? You will only learn that a backup does not restore on the day you need it.",
   "mode": {
@@ -137,5 +136,10 @@
   "bySchedule": "On schedule",
   "byPerson": "Started by hand",
   "lastResult": "Last test result",
-  "details": "Details"
+  "details": "Details",
+  "loadFailed": "The test restore settings could not be read.",
+  "resultLoadFailed": "The test result could not be read.",
+  "historyLoadFailed": "The past tests could not be read.",
+  "notFound": "This test result does not exist.",
+  "backToBackups": "Back to the backups"
 }

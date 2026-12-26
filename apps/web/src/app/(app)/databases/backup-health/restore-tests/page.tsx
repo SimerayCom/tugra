@@ -15,14 +15,16 @@ import { ErrorState } from "../../../../../components/error-state";
 import { Checkbox, ConfigCard } from "../../../../../components/form";
 import { PageHeader } from "../../../../../components/page-header";
 import { SkeletonTable } from "../../../../../components/skeleton";
+import { StaleNote } from "../../../../../components/stale-note";
 import { NoteBox } from "../../../../../components/status-parts";
 import { useTeamScope } from "../../../../../components/team-scope";
-import { Badge, EmptyState } from "../../../../../components/ui";
+import { Badge, EmptyState, LinkBtn } from "../../../../../components/ui";
 
 export default function RestoreTestsPage() {
   const t = useT();
   const { teamId } = useTeamScope();
-  const { data, isError, refetch } = useRestoreTests();
+  const settings = useRestoreTests();
+  const { data } = settings;
   const teams = scopeByTeam(data ?? [], teamId);
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 860 }}>
@@ -32,8 +34,9 @@ export default function RestoreTestsPage() {
       >
         <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--c-tx3)" }}>{t("restoreTests.subtitle")}</p>
       </PageHeader>
+      <StaleNote query={settings} />
       {!data ? (
-        isError ? <ErrorState onRetry={() => refetch()} /> : <SkeletonTable rows={4} />
+        settings.isError ? <ErrorState title={t("restoreTests.loadFailed")} error={settings.error} onRetry={() => settings.refetch()} /> : <SkeletonTable rows={4} />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           <NoteBox>{t("restoreTests.cost")}</NoteBox>
@@ -65,8 +68,8 @@ function TeamCard({ team, named }: { team: TeamRestoreTests; named: boolean }) {
       <Checkbox checked={enabled} onChange={setEnabled} disabled={!team.canWrite} label={t("restoreTests.switch")} />
       {enabled && <TestTimeField value={time} onChange={setTime} autoLabel={t("restoreTests.every.auto")} disabled={!team.canWrite} />}
       {team.enabled && team.nextRun && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("restoreTests.nextRun", { when: formatDateTime(team.nextRun) })}</span>}
-      {!team.canWrite && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("restoreTests.readOnly")}</span>}
-      <Databases rows={team.databases} />
+      {!team.canWrite && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("screenStates.readOnly")}</span>}
+      <Databases rows={team.databases} canAdd={team.canWrite} />
     </div>
   );
   return (
@@ -83,9 +86,9 @@ function TeamCard({ team, named }: { team: TeamRestoreTests; named: boolean }) {
 }
 
 /** What each database does: follows the team, or made its own choice. The choice is changed on the database's page. */
-function Databases({ rows }: { rows: RestoreTestSetting[] }) {
+function Databases({ rows, canAdd }: { rows: RestoreTestSetting[]; canAdd: boolean }) {
   const t = useT();
-  if (!rows.length) return <EmptyState title={t("restoreTests.noDatabases")} />;
+  if (!rows.length) return <EmptyState title={t("restoreTests.noDatabases")} action={canAdd ? <LinkBtn variant="ghost" href="/resources/new?kind=database">{t("databases.newDatabase")}</LinkBtn> : undefined} />;
   return (
     <ul style={{ margin: 0, padding: 0 }} aria-label={t("restoreTests.databases")}>
       {rows.map((d) => (

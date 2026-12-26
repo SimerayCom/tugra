@@ -7,15 +7,19 @@ import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { formatDateTime } from "../../lib/format-time";
 import { testTimeFields, testTimeFrom, type RestoreTestSetting } from "../../lib/restore-tests";
+import { ErrorState } from "../error-state";
+import { SkeletonTable } from "../skeleton";
 import { Field, FormActions, Select } from "../form";
 import { TestTimeField } from "./test-time-field";
 
 /** One database's own choice about scheduled restore tests: follow the team, on, or off. */
 export function RestoreTestSettingRow({ databaseId, lastVerified }: { databaseId: string; lastVerified: string }) {
-  const { data } = useQuery({ queryKey: ["restoreTest", databaseId], queryFn: () => api.getRestoreTest(databaseId) });
+  const t = useT();
+  const { data, isError, error, refetch } = useQuery({ queryKey: ["restoreTest", databaseId], queryFn: () => api.getRestoreTest(databaseId) });
   const { data: runs } = useQuery({ queryKey: ["restoreTestRuns", databaseId], queryFn: () => api.listRestoreTestRuns(databaseId) });
+  if (!data) return isError ? <ErrorState title={t("restoreTests.loadFailed")} error={error} onRetry={() => refetch()} /> : <SkeletonTable rows={1} />;
   // remount on a saved change, so the form starts from what the hub holds now
-  return data ? <Row key={`${data.mode}-${data.cron}-${data.intervalHours}`} setting={data} lastVerified={lastVerified} lastRun={runs?.[0]?.id} /> : null;
+  return <Row key={`${data.mode}-${data.cron}-${data.intervalHours}`} setting={data} lastVerified={lastVerified} lastRun={runs?.[0]?.id} />;
 }
 
 function Row({ setting, lastVerified, lastRun }: { setting: RestoreTestSetting; lastVerified: string; lastRun?: string }) {

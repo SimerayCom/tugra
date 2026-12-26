@@ -83,5 +83,8 @@
   "fixError": {
     "denied": "Your role cannot change this database.",
     "failed": "The change could not be saved. Try again."
-  }
+  },
+  "loadFailed": "The backups could not be read.",
+  "noDestinations": "There is no destination that all of these databases can use.",
+  "addDestination": "Add a destination"
 }

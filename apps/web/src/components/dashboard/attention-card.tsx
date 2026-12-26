@@ -11,6 +11,7 @@ import { relativeTime } from "../../lib/fleet";
 import { formatDateTime } from "../../lib/format-time";
 import type { AttentionItem, AttentionSeverity, Attention } from "../../lib/types";
 import { warningText } from "../../hooks/useHubHealth";
+import { useLoadError } from "../../hooks/useLoadError";
 import { useT } from "../../i18n/provider";
 import { Menu } from "../menu";
 import { SkeletonTable } from "../skeleton";
@@ -67,16 +68,17 @@ export function AttentionCard({ teamId }: { teamId: string | null }) {
     onSettled: () => qc.invalidateQueries({ queryKey: ["attention"] }),
   });
   const a = q.data;
+  const load = useLoadError(q);
   const title = t("attention.title");
 
   if (!a) {
     return (
       <DashCard id="attention" title={title}>
-        {q.isError ? (
+        {load.error ? (
           <Card style={{ padding: 14, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 12px", fontSize: 13 }}>
             <SeverityMark severity="unknown" />
             <span role="alert" style={{ flex: "1 1 220px" }}>{t("attention.error")}</span>
-            <Btn variant="ghost" loading={q.isFetching} onClick={() => void q.refetch()}>{t("attention.retry")}</Btn>
+            <Btn variant="ghost" onClick={load.retry}>{t("attention.retry")}</Btn>
           </Card>
         ) : (
           <SkeletonTable rows={2} />

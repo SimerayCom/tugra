@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../../../../../lib/api";
+import { api, ApiError } from "../../../../../../lib/api";
 import { useT } from "../../../../../../i18n/provider";
 import { formatDuration, formatSize } from "../../../../../../lib/backups";
 import { formatDateTime } from "../../../../../../lib/format-time";
@@ -13,9 +13,11 @@ import { ErrorState } from "../../../../../../components/error-state";
 import { PageHeader } from "../../../../../../components/page-header";
 import { OpProgress } from "../../../../../../components/progress-view";
 import { SkeletonTable } from "../../../../../../components/skeleton";
+import { StaleNote } from "../../../../../../components/stale-note";
+import { OfflineWhy } from "../../../../../../components/backups/offline-why";
 import { CopyBtn } from "../../../../../../components/copy-row";
 import { NoteBox, SeverityMark, type Severity } from "../../../../../../components/status-parts";
-import { Btn, LinkBtn, SectionCard } from "../../../../../../components/ui";
+import { Btn, EmptyState, LinkBtn, SectionCard } from "../../../../../../components/ui";
 
 const SEVERITY: Record<RestoreTestRun["result"], Severity> = { running: "run", passed: "ok", failed: "danger", skipped: "warn", interrupted: "unknown" };
 const STEP: Record<RestoreTestStep["state"], Severity> = { done: "ok", failed: "danger", running: "run", pending: "unknown", unknown: "unknown", none: "unknown" };
@@ -25,11 +27,13 @@ export default function RestoreTestRunPage() {
   const params = useParams();
   const id = String(params.id);
   const runId = String(params.runId);
-  const { data: run, isError, refetch } = useQuery({
+  const query = useQuery({
     queryKey: ["restoreTestRun", id, runId],
     queryFn: () => api.getRestoreTestRun(id, runId),
-    refetchInterval: (q) => (q.state.data?.result === "running" ? 3000 : false),
+    // also when the test is over: the buttons follow the server going away and coming back
+    refetchInterval: (q) => (!q.state.data ? false : q.state.data.result === "running" ? 3000 : 15_000),
   });
+  const { data: run, error } = query;
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 860 }}>
       <PageHeader
@@ -40,7 +44,16 @@ export default function RestoreTestRunPage() {
         ]}
         title={run ? t(`restoreTests.resultTitle.${run.result}`) : t("restoreTests.result")}
       />
-      {!run ? isError ? <ErrorState onRetry={() => refetch()} /> : <SkeletonTable rows={5} /> : <Result key={run.id} run={run} />}
+      <StaleNote query={query} />
+      {run ? (
+        <Result key={run.id} run={run} />
+      ) : error instanceof ApiError && error.status === 404 ? (
+        <EmptyState title={t("restoreTests.notFound")} action={<LinkBtn variant="ghost" href={`/databases/${id}?tab=backups`}>{t("restoreTests.backToBackups")}</LinkBtn>} />
+      ) : query.isError ? (
+        <ErrorState title={t("restoreTests.resultLoadFailed")} error={error} onRetry={() => query.refetch()} />
+      ) : (
+        <SkeletonTable rows={5} />
+      )}
     </div>
   );
 }
@@ -59,7 +72,8 @@ function Result({ run }: { run: RestoreTestDetail }) {
     onSettled: refresh, // a test that could not start answers with an error and is in the list below
   });
   const backUp = useMutation({ mutationFn: () => api.backupNow(dbId), onSettled: refresh, onSuccess: () => router.push(`/databases/${dbId}?tab=backups`) });
-  const busy = again.isPending || backUp.isPending;
+  const busy = again.isPending || backUp.isPending || !run.serverOnline;
+  const why = run.serverOnline ? undefined : "offline-why";
   const failed = run.result === "failed";
   const fact = (label: string, value: ReactNode) => (
     <div style={{ flex: "1 1 150px", minWidth: 0 }}>
@@ -84,13 +98,14 @@ function Result({ run }: { run: RestoreTestDetail }) {
           </dl>
           {run.canWrite && run.result !== "running" && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {failed && <Btn variant="primary" loading={backUp.isPending} disabled={busy} onClick={() => backUp.mutate()}>{t("restoreTests.backUpNow")}</Btn>}
-              <Btn variant={failed ? "ghost" : "primary"} loading={again.isPending} disabled={busy} onClick={() => again.mutate()}>{t("restoreTests.testAgain")}</Btn>
+              {failed && <Btn variant="primary" loading={backUp.isPending} disabled={busy} aria-describedby={why} onClick={() => backUp.mutate()}>{t("restoreTests.backUpNow")}</Btn>}
+              <Btn variant={failed ? "ghost" : "primary"} loading={again.isPending} disabled={busy} aria-describedby={why} onClick={() => again.mutate()}>{t("restoreTests.testAgain")}</Btn>
               {run.result === "passed" && run.backup && <LinkBtn variant="ghost" href={`/databases/${dbId}?tab=backups`}>{t("restoreTests.restoreThis")}</LinkBtn>}
             </div>
           )}
-          {again.isPending && <OpProgress title={t("restoreTests.testing")} since={again.submittedAt} />}
-          {!run.canWrite && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("restoreTests.readOnly")}</span>}
+          {run.canWrite && run.result !== "running" && why && <OfflineWhy id={why} />}
+          {(again.isPending || run.result === "running") && <OpProgress title={t("restoreTests.testing")} since={again.isPending ? again.submittedAt : run.startedAt} />}
+          {!run.canWrite && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("screenStates.readOnly")}</span>}
         </div>
       </SectionCard>
 
@@ -161,15 +176,17 @@ const STRIP: Partial<Record<RestoreTestRun["result"], string>> = { passed: "var(
 
 function History({ databaseId, current, watching }: { databaseId: string; current: string; watching: boolean }) {
   const t = useT();
-  const { data, isError, refetch } = useQuery({
+  const runs = useQuery({
     queryKey: ["restoreTestRuns", databaseId],
     queryFn: () => api.listRestoreTestRuns(databaseId),
     refetchInterval: (q) => (watching || q.state.data?.some((r) => r.result === "running") ? 5000 : false),
   });
+  const { data } = runs;
   return (
     <SectionCard title={t("restoreTests.history")}>
+      <StaleNote query={runs} />
       {!data ? (
-        isError ? <ErrorState onRetry={() => refetch()} /> : <SkeletonTable rows={3} />
+        runs.isError ? <ErrorState title={t("restoreTests.historyLoadFailed")} error={runs.error} onRetry={() => runs.refetch()} /> : <SkeletonTable rows={3} />
       ) : (
         <>
           <div role="img" aria-label={t("restoreTests.strip", { passed: data.filter((r) => r.result === "passed").length, failed: data.filter((r) => r.result === "failed").length, other: data.filter((r) => !STRIP[r.result]).length })} style={{ display: "flex", flexWrap: "wrap", gap: 3, marginBottom: 10 }}>

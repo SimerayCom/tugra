@@ -27,6 +27,8 @@ export type RestoreTestRun = z.infer<typeof RestoreTestRunSchema>;
 
 export const RestoreTestDetailSchema = RestoreTestRunSchema.extend({
   database: z.object({ id: z.string(), name: z.string(), engine: z.string() }),
+  /** The database's server is connected now: without it neither a test nor a backup can start. */
+  serverOnline: z.boolean(),
   /** Null when the backup was deleted since. */
   backup: z.object({ id: z.string(), filename: z.string(), sizeBytes: z.string().nullable(), createdAt: z.string(), place: z.enum(["local", "remote", "removed"]), destination: z.string().nullable() }).nullable(),
   /** Empty for a run from before steps were kept, and for a skipped one. */

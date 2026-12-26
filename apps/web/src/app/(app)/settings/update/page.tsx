@@ -11,10 +11,12 @@ import { formatDateTime } from "../../../../lib/format-time";
 import { heldFromError } from "../../../../lib/in-flight";
 import type { InstanceUpdatePreflight, InstanceUpdateStatus } from "../../../../lib/types";
 import { UPDATE_SETTINGS_HREF, formatBytes, goBackSteps, updateReviewHref } from "../../../../lib/update-review";
+import { useLoadError } from "../../../../hooks/useLoadError";
 import { ErrorState } from "../../../../components/error-state";
 import { InFlightList } from "../../../../components/in-flight-list";
 import { PageHeader } from "../../../../components/page-header";
 import { SkeletonTable } from "../../../../components/skeleton";
+import { StaleNote } from "../../../../components/stale-note";
 import { NoteBox, ProblemRow, SeverityMark } from "../../../../components/status-parts";
 import { AffectedAppsCard } from "../../../../components/update/affected-apps";
 import { CommandSteps } from "../../../../components/update/command-steps";
@@ -70,9 +72,11 @@ function Review() {
     const s = await api.checkInstanceUpdate().catch(() => null);
     if (s) qc.setQueryData(["instanceUpdate"], s);
     const d = await pre.refetch();
-    if (d.data?.status === "ready") check.mutate();
+    if (!d.isError && d.data?.status === "ready") check.mutate(); // its answer would pass for a fresh one
   };
   const again = useMutation({ mutationFn: lookAgain });
+
+  const load = useLoadError(pre);
 
   const p = pre.data;
   const title = p?.target ? t("instanceUpdate.titleTo", { version: p.target }) : t("instanceUpdate.title");
@@ -87,7 +91,7 @@ function Review() {
       )}
     </PageHeader>
   );
-  if (!p) return <>{header}{pre.isError ? <ErrorState onRetry={() => pre.refetch()} /> : <SkeletonTable rows={5} />}</>;
+  if (!p) return <>{header}{load.error ? <ErrorState title={t("instanceUpdate.loadFailed")} error={load.error} onRetry={load.retry} /> : <SkeletonTable rows={5} />}</>;
   if (p.status !== "ready" || !p.target) {
     const [head, hint] =
       p.status === "up-to-date"
@@ -100,6 +104,7 @@ function Review() {
     return (
       <>
         {header}
+        <StaleNote query={pre} />
         <SectionCard>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <SeverityMark severity={p.status === "up-to-date" ? "ok" : "unknown"} label={head} />
@@ -117,6 +122,7 @@ function Review() {
   return (
     <>
       {header}
+      <StaleNote query={pre} />
       <Answers p={p} checking={checking} />
       {checking ? (
         <SectionCard title={t("instanceUpdate.apps.title")}><Working text={t("instanceUpdate.apps.checking")} /></SectionCard>
@@ -132,7 +138,9 @@ function Review() {
       <GoingBack p={p} />
       <p style={{ ...text, color: "var(--c-tx3)", margin: "0 0 16px" }}>{t("instanceUpdate.limits")}</p>
       {/* keyed: an answer given to one state of things is not carried over to another */}
-      <Actions key={`${p.target}:${p.check.state}`} p={p} status={status.data} checking={checking} onCheckAgain={() => again.mutate()} againPending={again.isPending} />
+      <div className={status.data?.waiting && !status.data.waiting.ended ? undefined : "tg-bottom-bar"}>
+        <Actions key={`${p.target}:${p.check.state}`} p={p} status={status.data} checking={checking} onCheckAgain={() => again.mutate()} againPending={again.isPending} />
+      </div>
     </>
   );
 }
@@ -196,7 +204,7 @@ function Attention({ p }: { p: InstanceUpdatePreflight }) {
   if (!rows.length) return null;
   return (
     <SectionCard title={t("instanceUpdate.attention.title")}>
-      <ul aria-label={t("instanceUpdate.attention.title")} style={{ margin: 0, padding: 0 }}>{rows}</ul>
+      <ul className="tg-phone-cards" aria-label={t("instanceUpdate.attention.title")} style={{ margin: 0, padding: 0 }}>{rows}</ul>
     </SectionCard>
   );
 }
@@ -367,7 +375,7 @@ function Actions({ p, status, checking, onCheckAgain, againPending }: { p: Insta
                     <Btn disabled={!settled} loading={start.isPending} onClick={() => start.mutate({})}>{label}</Btn>
                   )}
                   {settled && !unchecked && <Btn variant="ghost" loading={againPending} onClick={onCheckAgain}>{t("instanceUpdate.checkAgain")}</Btn>}
-                  <LinkBtn variant="ghost" href={UPDATE_SETTINGS_HREF}>{t("instanceUpdate.backToSettings")}</LinkBtn>
+                  <span className="tg-way-back"><LinkBtn variant="ghost" href={UPDATE_SETTINGS_HREF}>{t("instanceUpdate.backToSettings")}</LinkBtn></span>
                 </>,
               )}
       </div>

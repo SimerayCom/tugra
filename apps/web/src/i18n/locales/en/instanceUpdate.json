@@ -219,7 +219,8 @@
     "recoveryUnknown": "The update helper did not say which version to put back. The technical details below name it.",
     "last": "Last update",
     "lastLink": "Open the report",
-    "failedLater": "The update to {version} failed."
+    "failedLater": "The update to {version} failed.",
+    "loadFailed": "The update report could not be read."
   },
   "cmd": {
     "folder": "Open the folder Tugra is installed in",

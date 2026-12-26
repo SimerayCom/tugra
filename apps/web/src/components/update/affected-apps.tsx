@@ -15,7 +15,7 @@ export function AffectedAppsCard({ apps }: { apps: UpdateAffectedApps }) {
       {stopping.length > 0 ? (
         <>
           <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("instanceUpdate.apps.lead")}</p>
-          <ul aria-label={t("instanceUpdate.apps.title")} style={{ margin: 0, padding: 0 }}>
+          <ul className="tg-phone-cards" aria-label={t("instanceUpdate.apps.title")} style={{ margin: 0, padding: 0 }}>
             {stopping.map((a) => (
               <ProblemRow
                 key={a.appId}
@@ -42,7 +42,7 @@ export function AffectedAppsCard({ apps }: { apps: UpdateAffectedApps }) {
         <div style={{ marginTop: stopping.length ? 16 : 0 }}>
           <strong style={{ fontSize: 13 }}>{t("instanceUpdate.apps.unreadTitle", { n: unread.length })}</strong>
           <p style={{ margin: "4px 0 12px", fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("instanceUpdate.apps.unreadLead")}</p>
-          <ul aria-label={t("instanceUpdate.apps.unreadTitle", { n: unread.length })} style={{ margin: 0, padding: 0 }}>
+          <ul className="tg-phone-cards" aria-label={t("instanceUpdate.apps.unreadTitle", { n: unread.length })} style={{ margin: 0, padding: 0 }}>
             {unread.map((a) => (
               <ProblemRow key={a.appId} severity="unknown" label={t("instanceUpdate.apps.unreadLabel")} name={t("instanceUpdate.apps.on", { app: a.name, server: a.server })}>
                 {t(`instanceUpdate.apps.why.${a.why}`)}

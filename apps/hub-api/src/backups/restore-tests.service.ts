@@ -137,11 +137,13 @@ export class RestoreTestsService {
     const skip = row ? null : await this.prisma.restoreSkip.findFirst({ where: { id: runId, databaseId } });
     const run = row ? restoreRun(row, this.drills.isTesting(db.serverId)) : skip ? skippedRun(skip) : null;
     if (!run) throw new NotFoundException("restore test not found");
+    const server = await this.prisma.server.findUnique({ where: { id: db.serverId }, select: { status: true } });
     const backup = run.backupId ? await this.prisma.backup.findFirst({ where: { id: run.backupId, databaseId } }) : null;
     const destination = backup?.destinationId ? await this.prisma.backupDestination.findUnique({ where: { id: backup.destinationId }, select: { name: true, teamId: true, type: true } }) : null;
     return {
       ...run,
       database: { id: db.id, name: db.name, engine: db.engine },
+      serverOnline: server?.status === "ONLINE",
       backup: backup && { id: backup.id, filename: backup.filename, sizeBytes: backup.sizeBytes?.toString() ?? null, createdAt: backup.createdAt.toISOString(), place: !backup.destinationId || destination?.type === "LOCAL" ? "local" : destination ? "remote" : "removed", destination: destination?.teamId === db.teamId ? destination.name : null },
       steps: readSteps(row?.steps),
       checked: readChecked(row?.checkSummary),

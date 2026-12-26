@@ -12,13 +12,16 @@ import { relativeTime } from "../../../../lib/fleet";
 import { formatDateTime } from "../../../../lib/format-time";
 import { scopeByTeam } from "../../../../lib/team-scope";
 import type { DbEngine } from "../../../../lib/types";
+import { useLoadError } from "../../../../hooks/useLoadError";
 import { useTabState } from "../../../../hooks/useTabState";
 import { useT } from "../../../../i18n/provider";
 import { BACKUP_HEALTH_PATH, DatabasesTabs } from "../../../../components/backups/databases-tabs";
+import { OfflineWhy } from "../../../../components/backups/offline-why";
 import { RESTORE_TESTS_PATH, RestoreTestNotice } from "../../../../components/backups/restore-test-notice";
 import { ErrorState } from "../../../../components/error-state";
 import { PageTitle } from "../../../../components/page-header";
 import { SkeletonTable } from "../../../../components/skeleton";
+import { StaleNote } from "../../../../components/stale-note";
 import { SeverityMark, type Severity } from "../../../../components/status-parts";
 import { Tabs } from "../../../../components/tabs-nav";
 import { useTeamScope } from "../../../../components/team-scope";
@@ -27,7 +30,9 @@ import { Badge, Btn, EmptyState, LinkBtn } from "../../../../components/ui";
 export default function BackupHealthPage() {
   const t = useT();
   const { teamId } = useTeamScope();
-  const { data, isError, refetch } = useQuery({ queryKey: ["backupHealth"], queryFn: () => api.getBackupHealth(), refetchInterval: 30_000 });
+  const health = useQuery({ queryKey: ["backupHealth"], queryFn: () => api.getBackupHealth(), refetchInterval: 30_000 });
+  const { data } = health;
+  const load = useLoadError(health);
   const [kind, setKind] = useTabState("databases", ["databases", "volumes"]);
   const [selected, setSelected] = useState<string[]>([]);
   return (
@@ -41,8 +46,9 @@ export default function BackupHealthPage() {
         onChange={setKind}
         tabs={[{ key: "databases", label: t("backupHealth.databases") }, { key: "volumes", label: t("backupHealth.volumes") }]}
       />
+      <StaleNote query={health} />
       {!data ? (
-        isError ? <ErrorState onRetry={() => refetch()} /> : <SkeletonTable rows={5} />
+        load.error ? <ErrorState title={t("backupHealth.loadFailed")} error={load.error} onRetry={load.retry} /> : <SkeletonTable rows={5} />
       ) : kind === "volumes" ? (
         <Volumes rows={scopeByTeam(data.volumes, teamId)} />
       ) : (
@@ -63,6 +69,7 @@ function Databases({ rows, selected, setSelected }: { rows: DatabaseHealth[]; se
   const of = (state: HealthRow["state"]) => rows.filter((r) => r.state === state);
   return (
     <>
+      <ReadOnly rows={rows} />
       <Tiles rows={rows} tiles={["no_schedule", "overdue", "same_server", "test"]} active={tile} onPick={(k) => { setTile(k); setSelected([]); }} />
       <Problems count={look.length} shown={shown.length} anyHealthy={of("healthy").length > 0} allGood={t("backupHealth.allGood")}>
         {shown.map((r) => (
@@ -85,7 +92,7 @@ function Databases({ rows, selected, setSelected }: { rows: DatabaseHealth[]; se
 function Volumes({ rows }: { rows: VolumeHealth[] }) {
   const t = useT();
   const [tile, setTile] = useState<HealthTile | null>(null);
-  if (!rows.length) return <EmptyState icon={HardDrive} title={t("backupHealth.emptyVolumes")} />;
+  if (!rows.length) return <EmptyState icon={HardDrive} title={t("backupHealth.emptyVolumes")} action={<LinkBtn variant="ghost" href="/apps">{t("nav.apps")}</LinkBtn>} />;
   const name = (r: VolumeHealth) => (r.volume ? `${r.appName} / ${r.volume}` : r.appName);
   const look = toLookAt(rows, name);
   const shown = tile ? look.filter((r) => inTile(r, tile)) : look;
@@ -99,6 +106,7 @@ function Volumes({ rows }: { rows: VolumeHealth[] }) {
   return (
     <>
       <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--c-tx3)" }}>{t("backupHealth.volumesNoTest")}</p>
+      <ReadOnly rows={rows} />
       <Tiles rows={rows} tiles={["no_schedule", "overdue", "same_server"]} active={tile} onPick={setTile} />
       <Problems count={look.length} shown={shown.length} anyHealthy={of("healthy").length > 0} allGood={t("backupHealth.allGoodVolumes")}>{shown.map(row)}</Problems>
       <Group title={t("backupHealth.healthy", { n: of("healthy").length })} rows={of("healthy")}>{row}</Group>
@@ -109,6 +117,12 @@ function Volumes({ rows }: { rows: VolumeHealth[] }) {
 }
 
 const appHref = (r: VolumeHealth) => `/apps/${r.appId}?section=storage`;
+
+/** Said once for the page, not on every row. */
+function ReadOnly({ rows }: { rows: HealthRow[] }) {
+  const t = useT();
+  return rows.some((r) => r.canWrite) ? null : <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--c-tx3)" }}>{t("screenStates.readOnly")}</p>;
+}
 
 /** The counts filter the list; pressing one again shows everything. */
 function Tiles({ rows, tiles, active, onPick }: { rows: HealthRow[]; tiles: HealthTile[]; active: HealthTile | null; onPick: (k: HealthTile | null) => void }) {
@@ -139,7 +153,7 @@ function Problems({ count, shown, anyHealthy, allGood, children }: { count: numb
   const t = useT();
   if (!count) return anyHealthy ? <div style={{ padding: "16px 0" }}><SeverityMark severity="ok" label={allGood} /></div> : null;
   if (!shown) return <EmptyState title={t("common.noResults")} />;
-  return <ul style={{ margin: 0, padding: 0 }} aria-label={t("backupHealth.needsLook")}>{children}</ul>;
+  return <ul className="tg-phone-cards" style={{ margin: 0, padding: 0 }} aria-label={t("backupHealth.needsLook")}>{children}</ul>;
 }
 
 function Group<T>({ title, note, rows, children }: { title: string; note?: string; rows: T[]; children: (r: T) => ReactNode }) {
@@ -170,9 +184,13 @@ function DatabaseRow({ row, checked, onCheck }: { row: DatabaseHealth; checked?:
   const test = useMutation({ mutationFn: () => api.verifyLatestBackup(row.databaseId), onSettled: refresh });
   const href = `/databases/${row.databaseId}?tab=backups`;
   const action = healthAction(row);
+  const whyId = `offline-${row.databaseId}`;
   const button =
     action === "backup" || action === "test" ? (
-      <Btn variant="ghost" loading={backUp.isPending || test.isPending} onClick={() => (action === "backup" ? backUp : test).mutate()}>{t(`backupHealth.action.${action}`)}</Btn>
+      <>
+        <Btn variant="ghost" loading={backUp.isPending || test.isPending} disabled={!row.serverOnline} aria-describedby={row.serverOnline ? undefined : whyId} onClick={() => (action === "backup" ? backUp : test).mutate()}>{t(`backupHealth.action.${action}`)}</Btn>
+        {!row.serverOnline && <OfflineWhy id={whyId} server={row.serverName} />}
+      </>
     ) : (
       <LinkBtn variant="ghost" href={href}>{t(`backupHealth.action.${action}`)}</LinkBtn>
     );
@@ -216,6 +234,7 @@ function Row({ row, href, name, what, check, badge, facts = [], action }: { row:
           <SeverityMark severity={severity} label={worst ? t(`backupHealth.problem.${worst}`) : row.state === "unknown" ? t("backupHealth.statusUnknown") : t("backupHealth.ok")} />
           <Link href={href} className="tg-link" style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>{name}</Link>
           {what && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{what}</span>}
+          {!row.serverOnline && <Badge>{t("screenStates.serverOffline")}</Badge>}
           {badge}
         </div>
         {(rest.length > 0 || row.unknown) && (
@@ -225,7 +244,7 @@ function Row({ row, href, name, what, check, badge, facts = [], action }: { row:
         )}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", fontSize: 12, color: "var(--c-tx3)" }}>{all.map((f, i) => <span key={i} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{f}</span>)}</div>
       </div>
-      {action && <div style={{ flexShrink: 0 }}>{action}</div>}
+      {action && <div className="tg-row-action" style={{ flexShrink: 0, maxWidth: "100%" }}>{action}</div>}
     </li>
   );
 }

@@ -10,6 +10,8 @@ export type BackupPlace = "local" | "same_server" | "other_server" | "remote" | 
 export interface HealthRow {
   teamId: string;
   serverName: string | null;
+  /** Without its server no backup and no test can start. */
+  serverOnline: boolean;
   place: BackupPlace | null;
   destination: string | null;
   encrypted: boolean | null;

@@ -16,9 +16,11 @@ const db = (o: Partial<RestoreTestSetting> = {}): RestoreTestSetting => ({ datab
 const team = (o: Partial<TeamRestoreTests> = {}): TeamRestoreTests => ({ teamId: "t1", teamName: "Acme", enabled: true, cron: null, canWrite: true, notice: false, nextRun: "2027-01-05T05:04:00.000Z", databases: [db(), db({ databaseId: "d2", name: "analytics-mysql", mode: "off", active: false, nextRun: null })], ...o });
 
 let put: ReturnType<typeof vi.spyOn>;
+/** the hub does not answer */
+let down = false;
 const show = (teams: TeamRestoreTests[], ui: React.ReactNode) => {
   let now = teams;
-  vi.spyOn(api, "listRestoreTests").mockImplementation(async () => now);
+  vi.spyOn(api, "listRestoreTests").mockImplementation(async () => { if (down) throw new Error("down"); return now; });
   put = vi.spyOn(api, "setTeamRestoreTests").mockImplementation(async (c) => { now = now.map((x) => ({ ...x, enabled: c.enabled, notice: false, nextRun: "2027-01-05T05:04:00.000Z" })); return now[0]; });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -27,6 +29,7 @@ const show = (teams: TeamRestoreTests[], ui: React.ReactNode) => {
   );
 };
 beforeEach(() => {
+  down = false;
   vi.spyOn(api, "listTeams").mockResolvedValue([]);
   vi.spyOn(api, "previewSchedule").mockResolvedValue({ valid: true, timezone: "UTC", nextRuns: [], minGapSeconds: 604800 });
 });
@@ -58,6 +61,20 @@ describe("test restore settings", () => {
     expect(await screen.findByText(/Your role can view this but not change it/)).toBeInTheDocument();
     expect(screen.getByRole("checkbox")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+});
+
+describe("settings that could not be read", () => {
+  it("says so on the page and on the database, never an empty list", async () => {
+    down = true;
+    show([], <RestoreTestsPage />);
+    expect(await screen.findByText("The test restore settings could not be read.")).toBeInTheDocument();
+    expect(screen.queryByText("No databases yet.")).toBeNull();
+    cleanup();
+    vi.spyOn(api, "getRestoreTest").mockRejectedValue(new Error("down"));
+    vi.spyOn(api, "listRestoreTestRuns").mockResolvedValue([]);
+    show([], <RestoreTestSettingRow databaseId="d1" lastVerified="never" />);
+    expect(await screen.findByText("The test restore settings could not be read.")).toBeInTheDocument();
   });
 });
 

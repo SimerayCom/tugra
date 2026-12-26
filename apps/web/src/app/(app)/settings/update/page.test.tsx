@@ -31,8 +31,10 @@ const RUN: InstanceUpdateRun = {
   code: null, error: null, needBytes: null, haveBytes: null, checkout: "/opt/tugra", snapshot: "/opt/tugra/backups/pre-update-0.1.0-to-0.2.0-x.dump", files: null, recovery: null,
   checkedBefore: true, apps: { total: 7, more: 0, stopping: [stop], unread: [] }, interrupted: [], notes: "- Faster lists", changelogUrl: null, agentsBehind: 0,
 };
-const show = (o: { pre?: Partial<InstanceUpdatePreflight>; status?: Partial<InstanceUpdateStatus>; run?: Partial<InstanceUpdateRun>; answer?: Partial<InstanceUpdatePreflight> } = {}) => {
-  vi.spyOn(api, "getUpdatePreflight").mockResolvedValue({ ...PRE, ...o.pre });
+const show = (o: { pre?: Partial<InstanceUpdatePreflight>; status?: Partial<InstanceUpdateStatus>; run?: Partial<InstanceUpdateRun>; fails?: Error; answer?: Partial<InstanceUpdatePreflight> } = {}) => {
+  const read = vi.spyOn(api, "getUpdatePreflight");
+  if (o.fails) read.mockRejectedValue(o.fails);
+  else read.mockResolvedValue({ ...PRE, ...o.pre });
   vi.spyOn(api, "getInstanceUpdate").mockResolvedValue({ ...STATUS, ...o.status });
   vi.spyOn(api, "getUpdateRun").mockResolvedValue({ ...RUN, ...o.run });
   const start = vi.spyOn(api, "startUpdatePreflight").mockResolvedValue({ ...PRE, ...o.pre, check: { ...PRE.check, state: "running" }, apps: null, ...o.answer });
@@ -41,7 +43,7 @@ const show = (o: { pre?: Partial<InstanceUpdatePreflight>; status?: Partial<Inst
       <I18nProvider><UpdateReviewPage /></I18nProvider>
     </QueryClientProvider>,
   );
-  return { start, ...view };
+  return { start, read, ...view };
 };
 const button = (name: string) => screen.getByRole("button", { name });
 beforeEach(() => { h.owner = true; h.search = ""; h.replace.mockClear(); });
@@ -91,6 +93,20 @@ describe("before the update", () => {
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole("group", { name: "Update without this check" })).getByRole("button", { name: "Update without this check" }));
     await waitFor(() => expect(apply).toHaveBeenCalledWith({ target: "0.2.0" }));
+  });
+
+  it("a failed look is an error with the way to try again, and an old answer is called old", async () => {
+    vi.spyOn(api, "checkInstanceUpdate").mockResolvedValue({ ...STATUS });
+    const { read, start } = show({ fails: new Error("bad gateway") });
+    expect(await screen.findByText("Could not check the new release.")).toBeInTheDocument();
+    expect(screen.getByText("bad gateway").closest("details")!.open).toBe(false);
+    read.mockResolvedValue({ ...PRE });
+    fireEvent.click(button("Try again"));
+    expect(await screen.findByRole("heading", { name: "Update to 0.2.0" })).toBeInTheDocument();
+    read.mockRejectedValue(new Error("bad gateway"));
+    fireEvent.click(button("Check again"));
+    expect(await screen.findByText(/could not be refreshed/)).toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled(); // nothing is asked of a release that could not be looked up
   });
 
   it("work is running: the update waits for it; stopping the work takes a second yes", async () => {

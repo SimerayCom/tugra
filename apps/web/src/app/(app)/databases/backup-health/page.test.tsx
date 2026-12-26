@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../../../i18n/provider";
@@ -12,7 +12,7 @@ import FixBackupsPage from "./fix/page";
 let query = "";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/databases/backup-health", useSearchParams: () => new URLSearchParams(query) }));
 
-const base = { teamId: "t1", serverName: "db-1", place: "remote" as const, destination: "offsite", encrypted: true, lastBackupAt: "2026-12-20T02:00:00.000Z", lastBackupBytes: "2048", nextBackupAt: null, state: "healthy" as const, problems: [], unknown: null, canWrite: true };
+const base = { teamId: "t1", serverName: "db-1", serverOnline: true, place: "remote" as const, destination: "offsite", encrypted: true, lastBackupAt: "2026-12-20T02:00:00.000Z", lastBackupBytes: "2048", nextBackupAt: null, state: "healthy" as const, problems: [], unknown: null, canWrite: true };
 const db = (name: string, o: Partial<DatabaseHealth> = {}): DatabaseHealth => ({ ...base, databaseId: name, name, engine: "POSTGRES", stopped: false, testsOn: true, testable: true, lastTest: { id: "r1", result: "passed", at: "2026-12-20T03:00:00.000Z" }, lastPassedAt: "2026-12-20T03:00:00.000Z", ...o });
 const vol = (volume: string, o: Partial<VolumeHealth> = {}): VolumeHealth => ({ ...base, appId: "a1", appName: "shop", volume, ...o });
 const SAMPLE: BackupHealth = {
@@ -28,13 +28,16 @@ const SAMPLE: BackupHealth = {
   ],
   volumes: [vol("data"), vol("files", { state: "problem", problems: ["no_schedule"] }), vol("cache", { state: "excluded" })],
 };
-const show = (data: BackupHealth, ui: React.ReactNode = <BackupHealthPage />) => {
-  vi.spyOn(api, "getBackupHealth").mockResolvedValue(data);
+let client: QueryClient;
+const show = (data: BackupHealth | Error, ui: React.ReactNode = <BackupHealthPage />) => {
+  const read = vi.spyOn(api, "getBackupHealth").mockImplementation(async () => { if (data instanceof Error) throw data; return data; });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <I18nProvider><ConfirmProvider>{ui}</ConfirmProvider></I18nProvider>
     </QueryClientProvider>,
   );
+  return read;
 };
 const list = async () => within(await screen.findByRole("list", { name: "Needs a look" })).getAllByRole("listitem");
 beforeEach(() => {
@@ -90,6 +93,46 @@ describe("backup health", () => {
     for (const name of ["Test now", "Back up now", "Set schedule"]) expect(screen.queryByText(name)).toBeNull();
   });
 
+  it("a role that may change none of it is told so once", async () => {
+    show({ databases: SAMPLE.databases.map((d) => ({ ...d, canWrite: false })), volumes: [] });
+    await list();
+    expect(screen.getAllByText("Your role can view this but not change it. Ask a team owner.")).toHaveLength(1);
+    cleanup();
+    show(SAMPLE);
+    await list();
+    expect(screen.queryByText(/Your role can view this/)).toBeNull();
+  });
+
+  it("on an offline server nothing can start: the button is off and says why, a setting can still be changed", async () => {
+    const off = { serverOnline: false };
+    show({ databases: [db("late", { ...off, state: "problem", problems: ["overdue"] }), db("bare", { ...off, state: "problem", problems: ["no_schedule"] })], volumes: [] });
+    const [bare, late] = await list();
+    expect(late).toHaveTextContent("Server offline");
+    const button = within(late).getByRole("button", { name: "Back up now" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("db-1 is offline. This can start when it is back.");
+    expect(within(bare).getByRole("link", { name: "Set schedule" })).toHaveAttribute("href", "/databases/bare?tab=backups");
+  });
+
+  it("empty, unreadable and no longer fresh are three different things", async () => {
+    show({ databases: [], volumes: [] });
+    expect(await screen.findByText("No databases yet.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /New database/i })).toBeInTheDocument();
+    cleanup();
+    const read = show(new Error("502 from the hub"));
+    expect(await screen.findByText("The backups could not be read.")).toBeInTheDocument();
+    expect(screen.queryByText("No databases yet.")).toBeNull();
+    const details = screen.getByText("502 from the hub").closest("details")!;
+    expect(details.open).toBe(false);
+    details.open = true;
+    await act(() => client.refetchQueries({ queryKey: ["backupHealth"] })); // the page asks again by itself
+    expect(screen.getByText("502 from the hub").closest("details")).toBe(details); // the same one, not drawn anew
+    read.mockResolvedValue(SAMPLE);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await list();
+    expect(screen.queryByText(/could not be refreshed/)).toBeNull();
+  });
+
   it("a database with only a base backup is not sent to a test that would be refused", async () => {
     show({ databases: [db("wal", { state: "problem", problems: ["test_missing"], testable: false })], volumes: [] });
     expect((await list())[0]).toHaveTextContent("Back up now");
@@ -135,6 +178,12 @@ describe("fix backups", () => {
     const rows = within(await screen.findByRole("list", { name: "Result" })).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent(/^Changed.*bare/);
     expect(rows[1]).toHaveTextContent(/^Not changed.*late.*destination cannot change/);
+  });
+  it("says so when no destination fits all of them", async () => {
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    show(SAMPLE, <FixBackupsPage />);
+    expect(await screen.findByText(/no destination that all of these databases can use/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add a destination" })).toHaveAttribute("href", "/destinations");
   });
   it("takes a backup schedule more frequent than a test may be", async () => {
     const fix = vi.spyOn(api, "fixBackups").mockResolvedValue([]);

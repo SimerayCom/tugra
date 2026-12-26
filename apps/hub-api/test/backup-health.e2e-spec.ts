@@ -36,7 +36,7 @@ describe("Backup health (e2e)", () => {
       users[who] = { id: r.body.user.id, token: r.body.tokens.accessToken, teamId: m.teamId };
     }
     teamId = users.owner.teamId;
-    const server = await prisma.server.create({ data: { name: "bh-node", teamId, publicIp: "203.0.113.7", enrollToken: `bh-${run}` } });
+    const server = await prisma.server.create({ data: { name: "bh-node", teamId, publicIp: "203.0.113.7", status: "ONLINE", lastSeenAt: new Date(), enrollToken: `bh-${run}` } });
     offsite = (await prisma.backupDestination.create({ data: { teamId, name: "offsite", type: "S3", s3Endpoint: "https://s3.example.com", encryptionEnabled: true } })).id;
     const onServer = (await prisma.backupDestination.create({ data: { teamId, name: "on-server", type: "S3", s3Endpoint: "http://203.0.113.7:9000" } })).id;
     const envs: Record<string, string> = {};
@@ -97,9 +97,16 @@ describe("Backup health (e2e)", () => {
       unstarted: ["not_started", [], null],
     });
     const good = databases.find((d: Row) => d.name === "good");
-    expect(good).toMatchObject({ place: "remote", destination: "offsite", encrypted: true, lastBackupBytes: "2048", serverName: "bh-node", lastTest: { result: "passed" }, testable: true, nextBackupAt: expect.any(String), canWrite: true });
+    expect(good).toMatchObject({ place: "remote", destination: "offsite", encrypted: true, lastBackupBytes: "2048", serverName: "bh-node", serverOnline: true, lastTest: { result: "passed" }, testable: true, nextBackupAt: expect.any(String), canWrite: true });
     expect(databases.find((d: Row) => d.name === "cut-test").lastTest.result).toBe("interrupted");
     expect(databases.find((d: Row) => d.name === "gone")).toMatchObject({ place: "removed", encrypted: null });
+  });
+
+  it("says when the server is not connected: nothing can start there", async () => {
+    await prisma.server.updateMany({ where: { name: "bh-node", teamId }, data: { status: "OFFLINE" } });
+    const { databases, volumes } = await health("owner");
+    expect([...databases, ...volumes].map((x: { serverOnline: boolean }) => x.serverOnline)).not.toContain(true);
+    await prisma.server.updateMany({ where: { name: "bh-node", teamId }, data: { status: "ONLINE" } });
   });
 
   it("the volumes of an app are judged one by one; one the owner left out is not a problem", async () => {

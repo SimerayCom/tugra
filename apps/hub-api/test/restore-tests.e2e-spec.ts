@@ -100,7 +100,7 @@ describe("Restore test settings (e2e)", () => {
       expect(list.map((r: { id: string; result: string }) => [r.id, r.result])).toEqual([[skip.id, "skipped"], [bad.id, "failed"]]);
       expect(JSON.stringify(list)).not.toContain("pg_restore");
       const one = (await call(who, "get", `/databases/${db.seen}/restore-tests/${bad.id}`).expect(200)).body;
-      expect(one).toMatchObject({ reason: "restore", canWrite: who === "owner", output: who === "owner" ? "pg_restore: error" : null, backup: { filename: "a.dump.gz", sizeBytes: "2048", destination: null } });
+      expect(one).toMatchObject({ reason: "restore", serverOnline: false, canWrite: who === "owner", output: who === "owner" ? "pg_restore: error" : null, backup: { filename: "a.dump.gz", sizeBytes: "2048", destination: null } });
     }
     expect((await call("viewer", "get", `/databases/${db.seen}/restore-tests/${skip.id}`).expect(200)).body).toMatchObject({ result: "skipped", reason: "no_disk", needBytes: 10, steps: [] });
     // another kind of restore is not a test, and a run is found only under its own database

@@ -54,7 +54,7 @@ export function ProblemRow({
         </div>
         <span style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{children}</span>
       </div>
-      {action && <div style={{ flexShrink: 0 }}>{action}</div>}
+      {action && <div className="tg-row-action" style={{ flexShrink: 0 }}>{action}</div>}
     </li>
   );
 }
