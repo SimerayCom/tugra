@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { isOffServerType } from "../backups/destination";
 import { randomUUID } from "crypto";
 import { z } from "zod";
@@ -17,6 +17,7 @@ import { composeProject } from "../deploy/compose-script";
 import { QUIESCE_STALE_MIN, VOLUME_BUSY_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService, overwriteTarget } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
+import { RestoreCommandsService } from "../backups/restore-commands.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { GIB, planRetention } from "../backups/retention";
 import { nextRuns } from "../common/cron";
@@ -108,7 +109,15 @@ export class VolumeBackupsService {
     private readonly runner: VolumeBackupRunnerService,
     private readonly scheduler: VolumeBackupSchedulerService,
     private readonly alerts: BackupAlertsService,
+    @Optional() private readonly commands?: RestoreCommandsService,
   ) {}
+
+  /** Send a script that overwrites `target`; it stays on the "in flight" list until the agent has said how it ended, across a restart of the hub too. */
+  private overwrite(app: Application, target: string, audit: { actor: string; action: string; meta: Record<string, unknown> }, command: string, timeoutMs: number) {
+    if (!this.commands) return this.agentWs.sendCommand(app.serverId, command, "backup", timeoutMs);
+    const item = { id: target, label: `${app.name}:${target}`, serverIds: [app.serverId], teamId: app.teamId };
+    return this.commands.run({ serverId: app.serverId, item, audit: { ...audit, failed: `${audit.action}_failed`, target: app.id } }, command, timeoutMs);
+  }
 
   async backupNow(userId: string, appId: string): Promise<VolumeBackupView[]> {
     const app = await this.requireWrite(userId, appId);
@@ -166,12 +175,13 @@ export class VolumeBackupsService {
       const timeoutMs = 600_000 + Math.ceil(Number(backup.sizeBytes ?? 0) / (100 * 1024 * 1024)) * 60_000;
       let r: { exitCode: number; output: string };
       try {
-        r = await this.agentWs.sendCommand(
-          app.serverId,
+        r = await this.overwrite(
+          app,
+          overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }),
+          { actor: userId, action: "app.volume_restore", meta: { backupId, restoreId, rbVolume } },
           item?.dump
             ? buildComposeDumpRestoreScript(app.id, backup.volumeName, composeProject(app), item.dump, backup.filename, dest)
             : buildVolumeRestoreScript(app.id, backup.volumeName, target as string, backup.filename, dest, restoreId, { stopContainers: !app.clusterId }),
-          "backup",
           timeoutMs,
         );
       } catch (e) {
@@ -272,15 +282,16 @@ export class VolumeBackupsService {
     // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
     const target = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === input.volumeName && !v.dump);
     if (!target) throw new BadRequestException("unknown volume for this app");
-    const r = await this.runner.whileOverwriting(app.serverId, target.dockerName, app, () => this.agentWs.sendCommand(
-      app.serverId,
+    const r = await this.runner.whileOverwriting(app.serverId, target.dockerName, app, () => this.overwrite(
+      app,
+      target.dockerName,
+      { actor: userId, action: "app.volume_import", meta: { volumeName: input.volumeName } },
       buildVolumeImportScript(target.dockerName, input.url, randomUUID().replace(/-/g, ""), {
         encrypted: input.encrypted,
         key: input.encryptionKey ?? "",
         gzip: input.gzip,
         maxDecodedBytes: opts.maxDecodedBytes, // untrusted-tarball decoded cap (migration ingest only)
       }),
-      "backup",
       opts.timeoutMs ?? 300_000,
     ));
     // sendCommand resolves even on a non-zero exit (it only rejects on agent offline/timeout). A failed

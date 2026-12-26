@@ -8,6 +8,7 @@ import { FleetBackupsController } from "./fleet-backups.controller";
 import { SchedulePreviewController } from "./schedule-preview.controller";
 import { BackupsService } from "./backups.service";
 import { BackupRunnerService } from "./backup-runner.service";
+import { RestoreCommandsService } from "./restore-commands.service";
 import { DrillService } from "./drill.service";
 import { BackupHealthController } from "./backup-health.controller";
 import { BackupHealthService } from "./backup-health.service";
@@ -28,6 +29,7 @@ import { PitrClaimsService } from "./pitr-claims.service";
   providers: [
     BackupsService,
     BackupRunnerService,
+    RestoreCommandsService,
     DrillService,
     RestoreTestsService,
     BackupHealthService,
@@ -40,6 +42,6 @@ import { PitrClaimsService } from "./pitr-claims.service";
     PitrRestoreService,
     PitrClaimsService,
   ],
-  exports: [BackupsService, BackupHealthService, BackupRunnerService, BaseBackupRunnerService, BackupAlertsService, WalShipperRunnerService, PitrService, PitrRestoreService],
+  exports: [BackupsService, RestoreCommandsService, BackupHealthService, BackupRunnerService, BaseBackupRunnerService, BackupAlertsService, WalShipperRunnerService, PitrService, PitrRestoreService],
 })
 export class BackupsModule {}

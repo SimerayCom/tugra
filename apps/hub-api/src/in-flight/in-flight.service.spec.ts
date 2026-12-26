@@ -531,6 +531,17 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
         await Promise.all(runs);
       }
     });
+    it("a restore an agent still does for the hub process before this one counts, however old, and once", async () => {
+      const kept = { reqId: "rst-1", serverId: "s1", item: { id: "db1", label: "shop", serverIds: ["s1"], teamId: "t1" }, since: T0.toISOString(), until: 0, audit: { actor: "u", action: "a", target: "db1", meta: {} } };
+      const db = { name: "shop", serverId: "s1", teamId: "t1" };
+      for (const createdAt of [new Date(Date.now() - 5 * 3_600_000), T0]) {
+        const { svc, registry } = make({ restore: [{ id: "r1", kind: "RESTORE", status: "RUNNING", createdAt, databaseId: "db1", targetDatabaseId: null, database: db }] });
+        jest.spyOn(registry, "kept").mockResolvedValue([kept]);
+        expect((await svc.listForServers(["s1"])).map((i) => i.kind)).toEqual(["restore"]);
+        registry.setAway("rst-1", true); // an agent that is gone for long can not be cut by an update
+        expect(await svc.list()).toHaveLength(createdAt === T0 ? 1 : 0);
+      }
+    });
     it("a registered call that throws is removed too", async () => {
       const { svc, registry } = make({});
       await expect(registry.track({ kind: "swarm", label: "c1", serverIds: [] }, async () => { throw new Error("boom"); })).rejects.toThrow("boom");

@@ -57,7 +57,7 @@ export function failedAfter(request: AgentUpdateRow, rows: readonly AgentUpdateR
  * they would hold every update forever, so they are not counted.
  */
 export const ORPHAN_MS = {
-  /** backups, restores, restore drills, hub backups. A database backup or restore of this process may take longer: it is in the registry until it ends */
+  /** backups, restores, restore drills, hub backups. A database backup of this process, and a restore, may take longer: it is in the registry until it ends */
   runner: 2 * 3_600_000,
   /** a point-in-time restore may replay for hours (the PITR service itself waits 14 h before it calls one orphaned) */
   pitr: 14 * 3_600_000,
@@ -283,7 +283,7 @@ export class InFlightService {
     const listed = new Set(dbBackups.map((b) => `backup:${b.databaseId}`));
     for (const r of restores) {
       const pitr = r.kind === "PITR";
-      if (!pitr && r.createdAt.getTime() < now - ORPHAN_MS.runner) continue; // left behind, or one of this process: that one is in the registry
+      if (!pitr && r.createdAt.getTime() < now - ORPHAN_MS.runner) continue; // left behind, or one that still runs: that one is in the registry
       if (!pitr && r.kind !== "VERIFY") listed.add(`restore:${r.databaseId}`);
       const target = r.targetDatabaseId ? targetServerOf.get(r.targetDatabaseId) : null;
       items.push({
@@ -316,8 +316,15 @@ export class InFlightService {
       const ids = uniq(o.tasks.map((t) => t.serverId));
       items.push({ kind: "bulk-command", id: o.id, label: o.id, serverIds: ids, teamId: teamOfServers(ids), since: iso(null, o.createdAt) });
     }
-    // Work that only exists in this process (a server patch, a swarm promote or ingress change), and its long backups and restores.
-    items.push(...this.registry.snapshot().filter((i) => !listed.has(`${i.kind}:${i.id}`)));
+    // Work that only exists in this process (a server patch, a swarm promote or ingress change), its long backups and restores, and the restores
+    // an agent still does for a hub process before this one.
+    for (const i of [...this.registry.snapshot(), ...(await this.registry.unfinished())]) {
+      if (i.kind === "restore" || i.kind === "backup") {
+        if (listed.has(`${i.kind}:${i.id}`)) continue;
+        if (i.kind === "restore") listed.add(`restore:${i.id}`); // one overwrites a target at a time: here and written down are the same one
+      }
+      items.push(i);
+    }
 
     return items.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
   }

@@ -4,6 +4,22 @@ import { RedisService } from "../redis/redis.service";
 import { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, mapStatus } from "../update/update-status";
 import type { InFlightItem, InFlightKind } from "./in-flight.dto";
 
+/** Work an agent does on its own once it has the command, written down so that it is found again after a restart of the hub. Holds no secret. */
+export interface KeptWork {
+  /** the id the agent journals the command under */
+  reqId: string;
+  serverId: string;
+  item: { id: string; label: string; serverIds: string[]; teamId: string | null };
+  since: string;
+  /** when the agent stops it by itself (ms) */
+  until: number;
+  /** the Restore row that waits for the outcome */
+  restoreId?: string;
+  audit: { actor: string; action: string; /** the action of a failure, when it has its own name */ failed?: string; target: string; meta: Record<string, unknown> };
+}
+/** Redis hash: reqId -> KeptWork. */
+export const KEPT_WORK_KEY = "inflight:restores";
+
 /**
  * Work that lives only in this process (a server patch run, a swarm promote or ingress change): there is no row to read, so the code that
  * does it wraps the call in `track`. An update restarts this very process, which is exactly the process that knows about it. The entry is
@@ -12,6 +28,8 @@ import type { InFlightItem, InFlightKind } from "./in-flight.dto";
 @Injectable()
 export class InFlightRegistry {
   private readonly active = new Map<string, InFlightItem>();
+  /** Kept work whose agent has been gone for long: nothing an update does can reach it. */
+  private readonly away = new Set<string>();
 
   constructor(@Optional() private readonly redis?: RedisService) {}
 
@@ -53,5 +71,43 @@ export class InFlightRegistry {
 
   snapshot(): InFlightItem[] {
     return [...this.active.values()];
+  }
+
+  /** Best effort: a restore is worth more than its place on the list. */
+  async keep(w: KeptWork): Promise<void> {
+    await this.redis?.client.hset(KEPT_WORK_KEY, w.reqId, JSON.stringify(w)).catch(() => undefined);
+  }
+
+  async forget(reqId: string): Promise<void> {
+    this.away.delete(reqId);
+    await this.redis?.client.hdel(KEPT_WORK_KEY, reqId).catch(() => undefined);
+  }
+
+  async kept(): Promise<KeptWork[]> {
+    if (!this.redis) return [];
+    try {
+      return Object.values(await this.redis.client.hgetall(KEPT_WORK_KEY)).flatMap((v) => {
+        try {
+          return [JSON.parse(v) as KeptWork];
+        } catch {
+          return [];
+        }
+      });
+    } catch {
+      return []; // without Redis no update is handed out either
+    }
+  }
+
+  setAway(reqId: string, away: boolean): void {
+    if (away) this.away.add(reqId);
+    else this.away.delete(reqId);
+  }
+  isAway(reqId: string): boolean {
+    return this.away.has(reqId);
+  }
+
+  /** The kept work as list items: also what a hub before this one started and an agent still does. */
+  async unfinished(): Promise<InFlightItem[]> {
+    return (await this.kept()).filter((w) => !this.away.has(w.reqId)).map((w) => ({ kind: "restore", ...w.item, since: w.since }));
   }
 }
