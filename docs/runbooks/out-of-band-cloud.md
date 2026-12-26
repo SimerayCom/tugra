@@ -4,8 +4,8 @@ When a server is dead (the operating system hangs, the agent is offline, SSH is 
 server that runs on a cloud VM, Tugra can still act **through the cloud provider's API** with the team's stored
 credential: power it on or off, hard-reset it, arm the provider's rescue system and open the provider's console.
 
-This works for **Hetzner Cloud** (everything below) and for **Contabo** (power only). DigitalOcean and Vultr credentials
-still provision servers only.
+This works for **Hetzner Cloud** (everything below) and for **Contabo** (power, snapshots, firewalls and
+upgrade offers; no rescue or console). DigitalOcean and Vultr credentials still provision servers only.
 
 ## What you get
 
@@ -76,9 +76,13 @@ control panel under Account, Security, API. Add them under **Cloud providers**; 
 hub trades them at `https://auth.contabo.com` for a short-lived access token, which it keeps in memory only.
 
 Endpoints used on `https://api.contabo.com/v1`: `GET /compute/instances`, `GET /compute/instances/{id}` and
-`POST /compute/instances/{id}/actions/` `start`, `stop`, `restart`, `shutdown`. Contabo confirms that it took the order, not
-that it was carried out: read the state again after a moment. Tugra never orders a server at Contabo and never cancels
-one, because both change a paid contract. Rescue and console are not offered: use Contabo's own control panel for them.
+`POST /compute/instances/{id}/actions/` `start`, `stop`, `restart`, `shutdown`; `GET` and `POST` on
+`/compute/instances/{id}/snapshots`, `GET`, `DELETE` and `POST .../rollback` on one snapshot; `GET /firewalls`,
+`GET /firewalls/{id}`, and `POST` and `DELETE` on `/firewalls/{id}/instances/{instanceId}`; and
+`GET /compute/instances/{id}/products/available` for the upgrade offers. Contabo confirms that it took an order, not that it
+was carried out: read the state again after a moment. Rolling back also deletes every newer snapshot. A firewall's rules are
+created and edited in Contabo's control panel. Tugra never orders, upgrades or cancels a server at Contabo, because each
+changes a paid contract. Rescue and console are not offered: use Contabo's own control panel for them.
 
 ## Errors you may see
 
@@ -89,7 +93,7 @@ one, because both change a paid contract. Rescue and console are not offered: us
 | `the server no longer exists at ...` (409, `oob_provider_server_missing`) | The link is stale (VM deleted, or another project). Link it again. |
 | `... is rate limiting requests` (429) | Hetzner allows 3600 requests per hour per project. |
 | `... did not answer in time` (504, `oob_provider_timeout`) | The request timed out. For an action the provider may still have carried it out: check the server's state before trying again. |
-| `does not offer ... through its API` (400, `oob_not_offered`) | The provider has power control only (Contabo). |
+| `does not offer ... through its API` (400, `oob_not_offered`) | The provider has no such operation here: rescue and console at Contabo, snapshots, firewalls and upgrade offers at Hetzner. |
 | `not linked` (409, `oob_not_linked`) | Link the server first. |
 | `confirmation name does not match` (400) | The typed name is not the server's exact name. |
 
