@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { IMAGE_NOT_YOURS_FMT, registryPull, repoHost, shellImageRepo } from "./private-images";
+import { IMAGE_NOT_YOURS_FMT, registryPull, repoHost, shellImageRepo, usedImageSteps, type UsedImageApp } from "./private-images";
 
 /**
  * What a build may read of other apps on the same server.
@@ -22,6 +22,11 @@ function shq(v: string): string {
 
 const image = (action: "DENY" | "ALLOW", name: string) => ({ action, selector: { identifier: `docker-image://${name}`, matchType: "WILDCARD" } });
 
+/** A repository as a policy names it, with Docker Hub's name written out. */
+const policyName = (r: string): string => (repoHost(r) ? r : `docker.io/${r}`);
+/** Stands for a repository in the text buildPolicyWriteSteps takes apart. */
+const REPO_SLOT = "tugra.invalid/repo";
+
 /** The policy text. The last rule that matches decides, so the app's own names come after the refusals. The names of `foreignOwnedImage`,
  *  and `tugra_...` in any registry. */
 export function buildSourcePolicy(appId: string, foreignRepos: readonly string[] = []): string {
@@ -31,7 +36,7 @@ export function buildSourcePolicy(appId: string, foreignRepos: readonly string[]
       // `docker.io/library/tugra_<id>:<version>`, and the same name under the registry the team pushes to (registryImageRef)
       image("DENY", "*/tugra_*"),
       image("DENY", "localhost/tugra-exact/*"),
-      ...foreignRepos.map((r) => (repoHost(r) ? r : `docker.io/${r}`)).flatMap((r) => [image("DENY", `${r}:*`), image("DENY", `${r}@*`)]),
+      ...foreignRepos.map(policyName).flatMap((r) => [image("DENY", `${r}:*`), image("DENY", `${r}@*`)]),
       // `tugra_<id>-<service>` is what compose names an image a stack builds
       ...["*/tugra_", "localhost/tugra-exact/app-"].flatMap((own) => [`${own}${appId}:*`, `${own}${appId}@*`, `${own}${appId}-*`]).map((n) => image("ALLOW", n)),
     ],
@@ -40,7 +45,15 @@ export function buildSourcePolicy(appId: string, foreignRepos: readonly string[]
 
 /** Write the policy to `path` (a folder only the agent writes); a link left there is replaced, not followed. */
 export function buildPolicyWriteSteps(appId: string, path: string, foreignRepos?: readonly string[]): string[] {
-  return [`rm -f ${shq(path)}`, `printf %s ${shq(buildSourcePolicy(appId, foreignRepos))} > ${shq(path)}`];
+  const out = shq(path);
+  if (!foreignRepos?.length) return [`rm -f ${out}`, `printf %s ${shq(buildSourcePolicy(appId))} > ${out}`];
+  // the text of buildSourcePolicy with these repositories; each name stands here once, the list may be long and a script has a limit
+  const [head, one, tail] = buildSourcePolicy(appId, [REPO_SLOT]).split(new RegExp(`(\\{[^{}]*\\{[^{}]*${REPO_SLOT}:.*${REPO_SLOT}@[^{}]*\\}\\},)`));
+  const rule = one.replaceAll(REPO_SLOT, "%s");
+  return [
+    `rm -f ${out}`,
+    `{ printf %s ${shq(head)}; for TUGRA_R in ${foreignRepos.map((r) => shq(policyName(r))).join(" ")}; do printf ${shq(rule)} "$TUGRA_R" "$TUGRA_R"; done; printf %s ${shq(tail)}; } > ${out}`,
+  ];
 }
 
 /** Builds of one deploy that may each stop at another private image. */
@@ -51,16 +64,23 @@ const PRIVATE_IMAGE_ROUNDS = 50;
  * image it names is pulled with the app's own login (`login`: registryLoginPrelude, in a subshell so that the build's `$sd` stays its own), and
  * only one the registry served is then allowed, by its exact name, for the next run. The refusal of everything else stays, so neither what a
  * build prints nor a build frontend of its own can read the server's copy. The exit code is that of the last run.
+ *
+ * `used`: the app, when it has a registry login. What the build then took from private repositories is said after it (usedImageSteps), read from
+ * the lines BuildKit writes for every image it looks up; an app without a login keeps the plain command.
  */
-export function privateImageBuild(cmd: string, o: { appId: string; policy: string; foreignRepos?: readonly string[]; login?: string[] }): string {
-  if (!o.foreignRepos?.length) return cmd;
+export function privateImageBuild(cmd: string, o: { appId: string; policy: string; foreignRepos?: readonly string[]; login?: string[]; used?: UsedImageApp }): string {
   const log = shq(`${o.policy}.log`);
-  const rules = buildSourcePolicy(o.appId, o.foreignRepos).replace(/\]\}$/, "");
+  const said = usedImageSteps(o.used, `LC_ALL=C sed -nE 's/^#[0-9]+ \\[[^]]*\\] load metadata for ([^[:space:]]+).*$/\\1/p' ${log}`);
+  const logged = `( { ${cmd}; } 2>&1 | tee ${log}; exit "\${PIPESTATUS[0]}" )`; // the build's own exit code: a log that cannot be written fails no build
+  if (!o.foreignRepos?.length) {
+    if (!said.length) return cmd;
+    return ["{ TUGRA_RC=0", `${logged} || TUGRA_RC=$?`, ...said, `rm -f ${log}; ( exit "$TUGRA_RC" ); }`].join("\n");
+  }
   return [
-    `{ TUGRA_OKS=""; TUGRA_RULES=""; TUGRA_N=0`,
+    `{ TUGRA_OKS=""; TUGRA_RULES=""; TUGRA_N=0; TUGRA_BASE=$(cat ${shq(o.policy)})`,
     "while :; do",
     "TUGRA_RC=0",
-    `( set -o pipefail; { ${cmd}; } 2>&1 | tee ${log} ) || TUGRA_RC=$?`,
+    `${logged} || TUGRA_RC=$?`,
     `if [ "$TUGRA_RC" = 0 ] || [ "$TUGRA_N" -ge ${PRIVATE_IMAGE_ROUNDS} ]; then break; fi`,
     'TUGRA_N=$((TUGRA_N + 1)); TUGRA_NEW=""',
     `for TUGRA_I in $(grep -F 'due to policy' ${log} | grep -oE 'docker-image://[A-Za-z0-9._/:@-]+' | sort -u | head -n 20); do`,
@@ -75,8 +95,9 @@ export function privateImageBuild(cmd: string, o: { appId: string; policy: strin
     "done",
     '[ -n "$TUGRA_NEW" ] || break',
     `echo "TUGRA: the registry serves the private image to this app; building again with it"`,
-    `rm -f ${shq(o.policy)}; printf '%s%s]}' ${shq(rules)} "$TUGRA_RULES" > ${shq(o.policy)}`,
+    `rm -f ${shq(o.policy)}; printf '%s%s]}' "\${TUGRA_BASE%]*}" "$TUGRA_RULES" > ${shq(o.policy)}`,
     "done",
+    ...said,
     `rm -f ${log}; ( exit "$TUGRA_RC" ); }`,
   ].join("\n");
 }
@@ -165,20 +186,27 @@ function versions(   a, b, w, x) {
 /**
  * A repository's `project.toml` may name buildpacks by image, also through the `package.toml` of a buildpack in a folder. Whatever in those
  * files reads as one of `foreignRepos` is asked of the registry with the app's own login. `file` is a shell word. Runs in the directory
- * `pack` runs in, which looks a folder up from there.
+ * `pack` runs in, which looks a folder up from there. `used` as in privateImageBuild: `pack` writes no such lines, so the files are read.
  */
-export function buildpackImageSteps(file: string, foreignRepos?: readonly string[], login?: string[]): string[] {
-  if (!foreignRepos?.length) return [];
+export function buildpackImageSteps(file: string, foreignRepos?: readonly string[], login?: string[], used?: UsedImageApp): string[] {
+  const names = "tugra_tomls | LC_ALL=C sed 's,docker:/*, ,g' | LC_ALL=C grep -aoE '[A-Za-z0-9._/:@-]+' | grep / | sort -u";
+  const said = usedImageSteps(used, names);
+  if (!foreignRepos?.length && !said.length) return [];
   return [
     `if [ -e ${file} ]; then`,
     `  tugra_toml() { cat "$1"; echo; LC_ALL=C awk '${TOML_AWK}' "$1"; }`,
     `  tugra_tomls() { tugra_toml ${file}; LC_ALL=C awk '${TOML_FOLDERS_AWK}' ${file} | while IFS= read -r TUGRA_D; do if [ "$TUGRA_D" = '!' ]; then echo tugra/too-much; continue; fi; case "$TUGRA_D" in *\\\\*) TUGRA_D=$(printf %b "$TUGRA_D");; esac; if [ -e "$TUGRA_D" ]; then tugra_toml "$TUGRA_D"; fi; done; }`,
-    `  for TUGRA_I in $(tugra_tomls | LC_ALL=C sed 's,docker:/*, ,g' | LC_ALL=C grep -aoE '[A-Za-z0-9._/:@-]+' | grep / | sort -u); do`,
-    `  if [ "$TUGRA_I" = tugra/too-much ]; then echo "TUGRA: project.toml has too many ids and versions to check the images it uses."; exit 1; fi`,
-    ...shellImageRepo(),
-    `  case "$TUGRA_R" in ${foreignRepos.map(shq).join("|")}) ;; *) continue;; esac`,
-    `  if ! ${askRegistry(login)}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi`,
-    "  done",
+    ...(foreignRepos?.length
+      ? [
+          `  for TUGRA_I in $(${names}); do`,
+          `  if [ "$TUGRA_I" = tugra/too-much ]; then echo "TUGRA: project.toml has too many ids and versions to check the images it uses."; exit 1; fi`,
+          ...shellImageRepo(),
+          `  case "$TUGRA_R" in ${foreignRepos.map(shq).join("|")}) ;; *) continue;; esac`,
+          `  if ! ${askRegistry(login)}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi`,
+          "  done",
+        ]
+      : []),
+    ...said,
     "fi",
   ];
 }

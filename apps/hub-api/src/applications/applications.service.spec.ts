@@ -136,6 +136,8 @@ function make(
       findMany: jest.fn().mockResolvedValue([]),
       ...(prisma as { volumeBackupPolicy?: object }).volumeBackupPolicy,
     },
+    // The private images deploys of other projects used: default to none recorded.
+    privateImage: { ...NO_ROWS, ...(prisma as { privateImage?: object }).privateImage },
     // The secret values of earlier runs, for the log mask: default to none recorded.
     appRunSecrets: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -12347,6 +12349,24 @@ describe("ApplicationsService.prebuild (guided-migration early build)", () => {
     expect(script).not.toMatch(/docker (run|stop|rm )/); // nothing is started or replaced
     expect((prisma as unknown as { deployment: { create: jest.Mock } }).deployment.create).not.toHaveBeenCalled();
     expect(audit.mock.calls[0][0]).toMatchObject({ action: "app.prebuild", target: "app1" });
+  });
+
+  it("records the private image the early build used, and a record that cannot be written changes nothing", async () => {
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const { svc, send, prisma } = deps(gitApp);
+    const db = (svc as unknown as { prisma: Record<string, Record<string, jest.Mock>> }).prisma;
+    db.privateImage = { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(0), createMany };
+    send.mockImplementation(async (...a: unknown[]) => {
+      const nonce = /TUGRA_BUILD_DONE=([0-9a-f]{32})/.exec(String(a[1]))![1];
+      (prisma as unknown as { application: { findUnique: jest.Mock } }).application.findUnique.mockResolvedValue({ environment: { projectId: "p1" } });
+      (a[4] as (c: string) => void)(`TUGRA_USED_IMAGE=${nonce}:private:ghcr.io/acme/base\nTUGRA_USED_IMAGE=${"f".repeat(32)}:private:ghcr.io/acme/forged\n`);
+      return { exitCode: 0, output: "" };
+    });
+    expect(await svc.prebuild("u1", "app1")).toEqual({ built: true });
+    await new Promise((r) => setImmediate(r));
+    expect(createMany.mock.calls.map((c) => c[0].data)).toEqual([[{ projectId: "p1", repo: "ghcr.io/acme/base" }]]);
+    createMany.mockRejectedValue(new Error("database is away"));
+    await expect(svc.onUsedImage("app1", { repo: "ghcr.io/acme/base", isPrivate: true })).resolves.toBeUndefined();
   });
 
   it("has nothing to build for an image app, a swarm service or an app with its own build server: no command is sent", async () => {

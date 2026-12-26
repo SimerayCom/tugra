@@ -1670,7 +1670,7 @@ describe("deploy-script", () => {
     ] as const)("%s: signed in before the build, out before the push", (buildType, command) => {
       const app = { ...git, buildType, registryAuth, markNonce: nonce, registryPush: { tag: "push.io/a:v1", auth: { url: "push.io", user: "p", token: "other" } } };
       const s = buildRunScript(app as AppSpec, "v1");
-      const order = ['TUGRA_LOGIN="$sd"', `docker --config "$sd" login 'reg.io' -u 'bot' --password-stdin`, `TUGRA_STEP=source:${nonce}`, `\n${command}`, `docker --config "$TUGRA_LOGIN" logout 'reg.io'`, "unset DOCKER_CONFIG", "login 'push.io'"].map((x) => s.indexOf(x));
+      const order = ['TUGRA_LOGIN="$sd"', `docker --config "$sd" login 'reg.io' -u 'bot' --password-stdin`, `TUGRA_STEP=source:${nonce}`, command, `docker --config "$TUGRA_LOGIN" logout 'reg.io'`, "unset DOCKER_CONFIG", "login 'push.io'"].map((x) => s.indexOf(x));
       expect(order).not.toContain(-1);
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(s).not.toContain("secret123");

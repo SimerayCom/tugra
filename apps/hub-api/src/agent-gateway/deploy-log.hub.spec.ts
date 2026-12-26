@@ -224,6 +224,25 @@ describe("DeployLogHub", () => {
     expect(seen).toEqual(["a"]);
   });
 
+  it("tells its listeners which images a deploy used, signed lines only and not without end", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const hub = new DeployLogHub();
+    const seen: string[] = [];
+    hub.onUsedImage(() => {
+      throw new Error("a listener never breaks the stream");
+    });
+    hub.onUsedImage((appId, used) => seen.push(`${appId} ${used.repo} ${used.isPrivate}`));
+    hub.begin("a", NONCE);
+    hub.push("a", `TUGRA_USED_IMAGE=${"f".repeat(32)}:private:acme/x\nTUGRA_USED_IMAGE=${NONCE}:priv`);
+    hub.push("a", `ate:acme/base\nTUGRA_USED_IMAGE=${NONCE}:public:acme/open\n`);
+    expect(seen).toEqual(["a acme/base true", "a acme/open false"]);
+    for (let i = 0; i < 300; i += 1) hub.push("a", `TUGRA_USED_IMAGE=${NONCE}:private:acme/x${i}\n`);
+    expect(seen).toHaveLength(100);
+    hub.begin("b"); // a stream with no nonce never says so
+    hub.push("b", `TUGRA_USED_IMAGE=${NONCE}:private:acme/base\n`);
+    expect(seen).toHaveLength(100);
+  });
+
   describe("the end of the stream", () => {
     const N = "0123456789abcdef0123456789abcdef";
     it("keeps the last lines and the step they belong to, however the chunks are cut", () => {
