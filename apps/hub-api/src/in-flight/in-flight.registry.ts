@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, Optional } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { RedisService } from "../redis/redis.service";
-import { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, mapStatus } from "../update/update-status";
+import { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_SCOPE_KEY, UPDATE_STATUS_KEY, mapStatus } from "../update/update-status";
 import type { InFlightItem, InFlightKind } from "./in-flight.dto";
 
 /**
@@ -33,15 +33,20 @@ export class InFlightRegistry {
    */
   overwriting<T>(spec: { id: string; label: string; serverIds: string[]; teamId: string | null }, fn: () => Promise<T>): Promise<T> {
     return this.track({ kind: "restore", ...spec }, async () => {
-      if (await this.updating()) throw new ConflictException("an update is running: nothing was changed, start this again when it is finished");
+      if (await this.updating(spec.serverIds)) throw new ConflictException("an update is running: nothing was changed, start this again when it is finished");
       return fn();
     });
   }
 
-  private async updating(): Promise<boolean> {
+  private async updating(serverIds: readonly string[]): Promise<boolean> {
     if (!this.redis) return false;
     try {
-      if (await this.redis.get(UPDATE_LOCK_KEY)) return true;
+      const lease = await this.redis.get(UPDATE_LOCK_KEY);
+      if (lease) {
+        // the refresh of the hub's own agent holds the lease too, and touches no other server: a move between two of them goes on
+        const [owner, server] = ((await this.redis.get(UPDATE_SCOPE_KEY)) ?? "").split(" ");
+        if (owner !== lease || server === undefined || serverIds.includes(server)) return true;
+      }
       const { phase } = mapStatus(await this.redis.get(UPDATE_STATUS_KEY));
       // without its lease a queued update counts only while the helper can still pick it up
       if (phase === "queued") return (await this.redis.client.llen(UPDATE_QUEUE_KEY)) > 0;

@@ -9,6 +9,7 @@ import { hubComposeProject } from "../hub-backup/hub-backup-script";
 import { InFlightService } from "../in-flight/in-flight.service";
 import { UpdateService } from "./update.service";
 import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, UPDATE_WATCHER_KEY, mapHalfState, mapStatus } from "./updater.service";
+import { UPDATE_SCOPE_KEY } from "./update-status";
 import type { UpdaterView } from "./dto";
 import {
   buildProbeScript,
@@ -583,6 +584,8 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         await this.writeRecord(blockAttempt(rec, "no_digest", "the signed release manifest has no digest for this agent's platform yet"));
         return "no-digest";
       }
+      // Only what is replaced has to be quiet: a restore on another server goes on. Not written = everything is refused, as before.
+      await this.redis.set(UPDATE_SCOPE_KEY, `${leaseTok} ${refreshAgent ? local.id : ""}`, LOCK_OPERATION_S + HELPER_LEASE_S).catch(() => undefined);
       const refresh = {
         project,
         version: own,

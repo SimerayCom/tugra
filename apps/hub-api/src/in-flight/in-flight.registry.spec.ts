@@ -8,6 +8,10 @@ const phase = (p: string) => ({ "instance:update:status": JSON.stringify({ phase
 describe("work that overwrites data, and an update", () => {
   it.each([
     ["the update holds its lease", { "instance:update:lock": "update:x" }],
+    ["the agent of this very server is refreshed", { "instance:update:lock": "converge:a", "instance:update:scope": "converge:a s1" }],
+    ["the scope is of an earlier lease", { "instance:update:lock": "converge:b", "instance:update:scope": "converge:a s9" }],
+    ["the scope can not be read", { "instance:update:lock": "converge:a", "instance:update:scope": "converge:a" }],
+    ["another agent is refreshed, but the hub is being replaced", { "instance:update:lock": "converge:a", "instance:update:scope": "converge:a s9", ...phase("recreating") }],
     ["the lease ran out under a slow update", phase("pulling")],
     ["the containers are being replaced", phase("recreating")],
     ["it is queued and the helper can still pick it up", phase("queued"), 1],
@@ -20,6 +24,8 @@ describe("work that overwrites data, and an update", () => {
   });
   it.each([
     ["none has run", {}],
+    ["only the agent of another server is refreshed", { "instance:update:lock": "converge:a", "instance:update:scope": "converge:a s9" }],
+    ["only the updater is refreshed", { "instance:update:lock": "converge:a", "instance:update:scope": "converge:a " }],
     ["the last one is over", phase("done")],
     ["the last one never reached the queue", phase("queued")],
     ["the last one failed: a restore may be what is needed now", phase("failed")],

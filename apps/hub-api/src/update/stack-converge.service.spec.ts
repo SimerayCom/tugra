@@ -6,6 +6,7 @@ import type { RedisService } from "../redis/redis.service";
 import type { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import type { LatestEntryResult, UpdateService } from "./update.service";
 import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_STATUS_KEY } from "./updater.service";
+import { UPDATE_SCOPE_KEY } from "./update-status";
 import { WATCHER_KEY } from "./stack-converge.service";
 import { BACKOFF_MS, MAX_ATTEMPTS, VERIFY_AFTER_MS, VERIFY_WINDOW_MS } from "./updater-converge-state";
 
@@ -354,6 +355,17 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(await r.svc.reconcile()).toBe("no-digest");
     expect(r.refreshCommands()).toHaveLength(0);
     expect(r.redis.data.has(UPDATE_LOCK_KEY)).toBe(false);
+  });
+
+  it.each([
+    ["the agent of the hub's own server is replaced", newWorld(), undefined, "srv1"],
+    ["only the updater is replaced", newWorld({ agent: { present: true, running: true, version: OWN } }), { id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] }, ""],
+  ])("%s: the lease says so before the refresh is sent, so that work elsewhere goes on", async (_n, world, local, server) => {
+    let scope: string | undefined;
+    const r = rig({ world, ...(local ? { local } : {}) });
+    world.onRefresh = () => void (scope = r.redis.data.get(UPDATE_SCOPE_KEY)?.v);
+    expect(await r.svc.reconcile()).toBe("scheduled");
+    expect(scope).toBe(`${r.redis.data.get(UPDATE_LOCK_KEY)!.v} ${server}`);
   });
 
   it("nothing lags: only the read-only probe runs", async () => {

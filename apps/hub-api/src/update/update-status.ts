@@ -4,6 +4,8 @@ export const UPDATE_STATUS_KEY = "instance:update:status";
 /** Held from the moment an update is queued until the helper's last word (its TTL is only a backstop, shorter than a slow update). */
 export const UPDATE_LOCK_KEY = "instance:update:lock";
 export const UPDATE_QUEUE_KEY = "instance:update:queue";
+/** `<token of the lease> <server id>`: that lease only replaces the agent of this server (none: only the updater). Absent or of another lease: everything may stop. */
+export const UPDATE_SCOPE_KEY = "instance:update:scope";
 
 const EMPTY_PROGRESS_FIELDS = { code: null, needBytes: null, haveBytes: null, path: null } as const;
 
