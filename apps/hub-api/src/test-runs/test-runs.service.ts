@@ -32,7 +32,7 @@ import { archOf, MAX_OPEN_RUNS, TestEngineService, waitedUntil } from "./test-en
 const HISTORY = 20;
 
 const LAST_LEASE = {
-  leases: { orderBy: { attempt: "desc" }, take: 1, select: { attempt: true, serverId: true, releasedAt: true, cleanTries: true, worker: { select: { server: { select: { name: true } } } } } },
+  leases: { orderBy: { attempt: "desc" }, take: 1, select: { attempt: true, serverId: true, releasedAt: true, cleanTries: true, worker: { select: { server: { select: { name: true, teamId: true } } } } } },
 } satisfies Prisma.TestRunInclude;
 type RunRow = Prisma.TestRunGetPayload<{ include: typeof LAST_LEASE }>;
 
@@ -371,6 +371,7 @@ function profileView(p: TestProfile): TestProfileView {
 
 function runView(r: RunRow, mayDeploy: boolean): TestRunView {
   const lease = r.leases[0];
+  const server = lease?.worker.server;
   return {
     id: r.id,
     teamId: r.teamId,
@@ -394,7 +395,7 @@ function runView(r: RunRow, mayDeploy: boolean): TestRunView {
     cancelRequested: !!r.cancelRequestedAt,
     requestedBy: r.requestedBy,
     serverId: lease?.serverId ?? null,
-    serverName: lease?.worker.server.name ?? null,
+    serverName: server?.teamId === r.teamId ? server.name : null, // one that went to another team since: its name is theirs
     cpuMilli: r.cpuMilli,
     memMb: r.memMb,
     timeoutSec: r.timeoutSec,

@@ -6,7 +6,7 @@ import { AuditService } from "../audit/audit.service";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
 import type { EndReason, RunResult, TestArch, WaitReason } from "./dto";
-import { TEST_EXECUTOR, type AttemptRef, type TestExecutor } from "./test-executor";
+import { TEST_CAPABILITY, TEST_EXECUTOR, type AttemptRef, type TestExecutor } from "./test-executor";
 
 const BUSY_TICK_MS = 5_000;
 const IDLE_TICK_MS = 30_000;
@@ -257,6 +257,8 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     }
     const at = { output, exitCode: s.exitCode };
     if (s.exitCode === null) return this.end(l, "ERROR", "container_lost", at);
+    // Past its limit it is no pass, also when it ended by itself before anybody stopped it.
+    if (s.pastDeadline && s.exitCode === 0) return this.end(l, "TIMED_OUT", null, at);
     if (s.exitCode === 0) return this.end(l, "PASSED", null, at);
     if (s.oom) return this.end(l, "FAILED", "out_of_memory", at);
     // killed at its limit by the worker's own watch
@@ -385,23 +387,20 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     const queue = await this.prisma.testRun.findMany({ where: { teamId, state: "QUEUED" }, orderBy: [{ priority: "asc" }, { createdAt: "asc" }, { id: "asc" }], take: MAX_OPEN_RUNS });
     const workers = await this.workersOf([teamId]);
     const seen = new Map<string, Promise<WaitReason | null>>();
-    let holding = false; // the oldest run waits for room that smaller ones must not take from under it
+    const kept = new Set<string>(); // servers a run that has waited long could go to: later ones must not take their room from under it
     for (const run of queue) {
-      let reason: WaitReason | null;
-      if (holding) reason = "waiting_turn";
-      else {
-        const waits = await this.waits(run, workers, seen);
-        reason = TestEngineService.reasonOf(waits);
-        if (reason === null) {
-          reason = "no_room";
-          for (const w of waits.filter((x) => x.wait === null).map((x) => x.worker)) {
-            const got = await this.reserve(run, w.serverId);
-            if (got === "full") continue;
-            reason = null; // taken, or no longer waiting
-            break;
-          }
-          if (reason && Date.now() - run.createdAt.getTime() > AGING_MS) holding = true;
+      const waits = await this.waits(run, workers, seen);
+      let reason = TestEngineService.reasonOf(waits);
+      if (reason === null) {
+        const able = waits.filter((x) => x.wait === null).map((x) => x.worker.serverId);
+        const open = able.filter((id) => !kept.has(id));
+        reason = open.length ? "no_room" : "waiting_turn";
+        for (const id of open) {
+          if ((await this.reserve(run, id)) === "full") continue;
+          reason = null; // taken, or no longer waiting
+          break;
         }
+        if (reason && Date.now() - run.createdAt.getTime() > AGING_MS) for (const id of able) kept.add(id);
       }
       if (reason === null) this.again = true; // go on with it at once
       else if (reason !== run.reason) await this.waitsFor(run, reason);
@@ -416,13 +415,15 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
 
   /**
    * Take the room for one attempt. The worker's row is locked while what is held on it is added up, so two reservations at the same moment
-   * cannot both see the last free place; the run is claimed in the same transaction, so it cannot be in two places either.
+   * cannot both see the last free place; the run is claimed in the same transaction, so it cannot be in two places either. The server's row is
+   * locked as well: taking the permission away (ServersService.setCapabilities) either sees this room or is seen here.
    */
   async reserve(run: Pick<TestRun, "id" | "attempt" | "cpuMilli" | "memMb"> & Waited, serverId: string): Promise<"taken" | "full" | "gone"> {
     return this.prisma.$transaction(async (tx) => {
       const [w] = await tx.$queryRaw<{ cpuMilli: number; memMb: number; maxRuns: number }[]>`
         SELECT w."cpuMilli", w."memMb", w."maxRuns" FROM "TestWorker" w JOIN "Server" s ON s."id" = w."serverId" AND s."teamId" = w."teamId"
-        WHERE w."serverId" = ${serverId} AND w."enabled" AND w."quarantinedAt" IS NULL FOR UPDATE OF w`;
+        WHERE w."serverId" = ${serverId} AND w."enabled" AND w."quarantinedAt" IS NULL AND ${TEST_CAPABILITY} = ANY(s."capabilities")
+        FOR UPDATE OF w FOR SHARE OF s`;
       if (!w) return "full";
       const held = await tx.testLease.aggregate({ where: { serverId, releasedAt: null }, _sum: { cpuMilli: true, memMb: true }, _count: true });
       if (held._count >= w.maxRuns || (held._sum.cpuMilli ?? 0) + run.cpuMilli > w.cpuMilli || (held._sum.memMb ?? 0) + run.memMb > w.memMb) return "full";

@@ -49,7 +49,7 @@ build a program there and run it. Tests that need a database or a network are no
 | `wrong_platform` | No open server has the system or processor the profile asks for. |
 | `too_large` | The profile asks for more than any open server may give. |
 | `no_room` | Other runs hold the room; it starts when one ends. |
-| `waiting_turn` | An older run of the team has waited long enough that later ones do not overtake it. |
+| `waiting_turn` | An older run has waited long for every server this one could go to, so it is not overtaken there. |
 | `server_busy` | The server has too little free memory or disk now, or has not reported lately. |
 | `offline`, `agent_outdated`, `not_granted` | The server's agent is away, too old, or was not granted `tests`. |
 | `quarantined` | A former run was not proven to be cleaned up there. |
@@ -69,7 +69,8 @@ The server's agent stops a test at its time limit by itself, so a test does not 
 A hub restart does not end a run: the hub finds it again. While a server cannot be reached, a run that ended there stays open and
 keeps its room, because nobody can say yet that nothing is left; removing the server from Tugra closes it.
 
-A server cannot move to another team while a test run holds room on it.
+A server cannot move to another team, and its `tests` capability cannot be taken away (`409`), while a test run holds room on it.
+Turn test runs off so that no new one starts, cancel what runs or wait for it, then do it.
 
 Tugra keeps the last 60 KB of the output for 30 days, as plain text: colours and other terminal control sequences are taken out, and
 credentials it recognises are masked. The MCP tool `get_test_run_results` hands over the last 8,000 characters. CPU and memory use are samples taken

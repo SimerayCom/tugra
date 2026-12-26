@@ -693,10 +693,27 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     if (next.includes("files_write") && !next.includes("files")) {
       throw new BadRequestException("files_write requires files");
     }
-    await this.prisma.server.update({ where: { id }, data: { capabilities: next } });
+    if (held.has("tests") && !next.includes("tests")) await this.revokeTests(id, next);
+    else await this.prisma.server.update({ where: { id }, data: { capabilities: next } });
     // Live-push the new set to the connected agent (fail-closed allowlist updates immediately).
     this.capabilityPusher?.(id, next);
     await this.audit.log({ actor: userId, action: "server.capabilities.update", target: id });
+  }
+
+  /**
+   * Without `tests` the agent can neither be asked about a test nor told to stop and remove it, so it is not taken away while one holds room
+   * on the server. The write comes first: it waits for a reservation that is being made, and the count then sees it.
+   */
+  private async revokeTests(id: string, capabilities: string[]): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.server.update({ where: { id }, data: { capabilities } });
+      if (await tx.testLease.count({ where: { serverId: id, releasedAt: null } })) {
+        throw new ConflictException({
+          message: "a test run still holds room on this server; cancel it or wait until it is cleaned up, then take the test runs permission away. To keep new ones from starting, turn test runs off first",
+          code: "SERVER_HAS_TEST_RUNS",
+        });
+      }
+    });
   }
 
   /**
