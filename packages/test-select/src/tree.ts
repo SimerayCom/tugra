@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { typesOf } from "./functions";
 import { sha } from "./util";
 
 const parent = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
@@ -66,6 +67,7 @@ export class Tree {
    *  e:path  whether there is a file, a folder or nothing
    *  d:path  the names in a folder
    *  s:path  names and contents of everything below a folder
+   *  y:path  the types a source file has for others
    *  b:path  the names an import of `path` could find, whatever the extension
    */
   value(key: string): string | null {
@@ -84,6 +86,8 @@ export class Tree {
         return this.isDir(path) ? sha([...this.children.get(path)!].map((c) => c + (this.isDir(c) ? "/" : "")).sort().join("\n")) : null;
       case "s":
         return this.isDir(path) ? sha(this.under(path).map((f) => `${f} ${this.files.get(f)}`).sort().join("\n")) : (this.files.get(path) ?? null);
+      case "y":
+        return this.has(path) ? sha(typesOf(this.text(path), path)) : null;
       case "b": {
         const name = path.slice(path.lastIndexOf("/") + 1);
         return [...(this.children.get(parent(path)) ?? [])].map((c) => c.slice(c.lastIndexOf("/") + 1)).filter((n) => n === name || (n.startsWith(name + ".") && /^\.[^.]+$/.test(n.slice(name.length)))).sort().join("\n");

@@ -1,4 +1,4 @@
-import { compare, compile, parse, Places, summarize } from "./functions";
+import { compare, compile, parse, Places, summarize, typesOf } from "./functions";
 
 const at = (text: string) => parse(compile(text, "a.ts"));
 /** "all": every test that loaded the file; otherwise the functions whose tests are concerned. */
@@ -66,6 +66,23 @@ describe("a function that appears or goes away", () => {
   it("a new method of an object is a change of what holds the object", () => {
     expect(change("export function f() { return { a() {} }; }", "export function f() { return { a() {}, then() {} }; }")).toEqual(["/f"]);
   });
+});
+
+describe("typesOf", () => {
+  const same = (a: string, b: string): boolean => typesOf(a, "a.ts") === typesOf(b, "a.ts");
+  it.each([
+    ["a comment", "export type A = 1;", "/** one */\nexport type A = 1; // 1"],
+    ["the body of a function that says what it returns", "export function f(): number { return 1; }", "export function f(): number { const a = 2; return a; }"],
+    ["the body of such an arrow function", "export const f = (): number => 1;", "export const f = (): number => 2;"],
+    ["the body of a constructor", "class A { constructor(readonly a: string) {} }", "class A { constructor(readonly a: string) { go(); } }"],
+  ])("%s tells other files nothing", (_, a, b) => expect(same(a, b)).toBe(true));
+  it.each([
+    ["a type", 'export type A = "a";', "export type A = 1;"],
+    ["a parameter", "export function f(a: string): void {}", "export function f(a: number): void {}"],
+    ["what a constructor takes", "class A { constructor(readonly a: string) {} }", "class A { constructor(readonly a: number) {} }"],
+    ["the body of a function whose type follows from it", "export function f() { return 1; }", 'export function f() { return "1"; }'],
+    ["such a function as an argument of a decorator", "class A { @p({ type: () => X }) x: X; }", "class A { @p({ type: () => Y }) x: X; }"],
+  ])("%s does", (_, a, b) => expect(same(a, b)).toBe(false));
 });
 
 describe("Places", () => {

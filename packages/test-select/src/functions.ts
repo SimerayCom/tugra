@@ -19,6 +19,24 @@ const OPTIONS: ts.CompilerOptions = {
 };
 export const compile = (text: string, file: string): string => ts.transpileModule(text, { compilerOptions: OPTIONS, fileName: file }).outputText;
 
+/**
+ * What the compiler can tell other files about this one: everything but comments and the bodies of functions that say themselves what
+ * they return. With full type information (decorator metadata, above all) this reaches the JavaScript of files that import it.
+ */
+export function typesOf(text: string, file: string): string {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
+  const says = (n: ts.Node): boolean => isFn(n) && (n.type !== undefined || ts.isConstructorDeclaration(n) || ts.isSetAccessor(n));
+  const done = ts.transform(sf, [
+    (context) => (root) => {
+      const visit = (n: ts.Node): ts.Node => (n.parent && n === (n.parent as Partial<Fn>).body && says(n.parent) ? ts.factory.createBlock([]) : ts.visitEachChild(n, visit, context));
+      return ts.visitEachChild(root, visit, context);
+    },
+  ]);
+  const out = ts.createPrinter({ removeComments: true }).printFile(done.transformed[0]);
+  done.dispose();
+  return out;
+}
+
 interface Unit {
   key: string;
   start: number;

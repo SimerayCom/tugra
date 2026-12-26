@@ -29,13 +29,13 @@ const after = (files: Record<string, string>): string[] => {
   return l;
 };
 
-const TS = '{ "^.+\\\\.ts$": ["ts-jest", { "isolatedModules": true, "diagnostics": false }] }';
+const TS = '{ "^.+\\\\.ts$": ["ts-jest", { "diagnostics": false, "tsconfig": { "experimentalDecorators": true, "emitDecoratorMetadata": true } }] }';
 const FILES: Record<string, string> = {
   ".gitignore": "node_modules\n",
   "package.json": "{}",
   "jest.config.js": `module.exports = { testEnvironment: "node", testRegex: "\\\\.spec\\\\.ts$", transform: ${TS} };`,
-  "test-select.json": JSON.stringify({ suites: [{ id: "s", tests: ["src/*.spec.ts"], careful: ["**/*safety*"], everything: ["package.json"] }] }),
-  "src/math.ts": "export function add(a: number, b: number) { return a + b; }\nexport function sub(a: number, b: number) { return a - b; }\n",
+  "test-select.json": JSON.stringify({ suites: [{ id: "s", tests: ["src/*.spec.ts"], careful: ["**/*safety*"], everything: ["package.json"], types: { run: "true", dir: "." }, ownTransform: ["src/schema.spec.ts"] }] }),
+  "src/math.ts": "export function add(a: number, b: number): number { return a + b; }\nexport function sub(a: number, b: number): number { return a - b; }\n",
   "src/add.spec.ts": 'import { add } from "./math";\nit("adds", () => expect(add(1, 2)).toBe(3));\n',
   "src/sub.spec.ts": 'import { sub } from "./math";\nit("subtracts", () => expect(sub(3, 2)).toBe(1));\n',
   "src/safety.spec.ts": 'import { add } from "./math";\nit("adds", () => expect(add(1, 2)).toBe(3));\n',
@@ -46,6 +46,10 @@ const FILES: Record<string, string> = {
   // half of it skipped, a stack trace written while the notes are on, and a program that is given data as long as no name can be
   "src/odd.spec.ts": 'import { execFileSync } from "node:child_process";\nit("reads a stack", () => expect(new Error("x").stack).toContain("odd.spec"));\nit("hands data over", () => expect(execFileSync("echo", ["A/".repeat(3) + "b".repeat(3000)]).length).toBeGreaterThan(3000));\nit("hands a zero byte over", () => expect(execFileSync("cat", [], { input: "a/\\0b" }).length).toBe(4));\nit.skip("later", () => {});\n',
   "src/skipped.spec.ts": 'it.skip("needs something that is not here", () => {});\n',
+  // needs the compiler to know a type of a file that is never loaded
+  "src/kinds.ts": 'export type Kind = "a" | "b";\n',
+  "src/item.ts": 'import { Kind } from "./kinds";\nconst field = (): PropertyDecorator => () => undefined;\nexport class Item { @field() kind?: Kind; }\n',
+  "src/schema.spec.ts": 'const seen: unknown[] = [];\n(Reflect as any).metadata = (_: string, v: unknown) => (seen.push(v), () => undefined);\nrequire("./item");\nit("knows the type of a field", () => expect(seen).toEqual([String]));\n',
   "scripts/run.sh": '. "$(dirname "$0")/part.sh"\n',
   "scripts/part.sh": "echo hi\n",
   "data/one.json": "{}",
@@ -62,9 +66,9 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("shadow", () => {
   it("runs everything the first time and remembers it", () => {
-    expect(planned()).toHaveLength(9);
+    expect(planned()).toHaveLength(10);
     const { status, out } = cli("shadow");
-    expect({ status, red: out.red, selected: out.selected, tests: out.tests, neverLeftOut: out.neverLeftOut }).toEqual({ status: 0, red: [], selected: 9, tests: 9, neverLeftOut: 1 });
+    expect({ status, red: out.red, selected: out.selected, tests: out.tests, neverLeftOut: out.neverLeftOut }).toEqual({ status: 0, red: [], selected: 10, tests: 10, neverLeftOut: 1 });
     expect(planned()).toEqual(["skipped"]); // a green run that checked nothing is no pass
   }, 120_000);
 
@@ -73,11 +77,12 @@ describe("shadow", () => {
     // a module that was only loaded is not taken for one that was read: add.spec stays out when sub changes, text.spec does not
     expect(after({ "src/math.ts": math.replace("a - b", "a - b - 0") })).toEqual(["safety", "sub", "text"]);
     expect(after({ "src/math.ts": math.replace("a + b", "b + a") })).toEqual(["add", "safety", "text"]);
-    expect(after({ "src/math.ts": math + "console.log(1);\n" })).toEqual(["add", "safety", "sub", "text"]);
+    expect(after({ "src/math.ts": math + "console.log(1);\n" })).toEqual(["add", "safety", "schema", "sub", "text"]);
     expect(after({ "scripts/part.sh": "echo ho\n" })).toEqual(["shell"]);
     expect(after({ "data/two.json": "{}" })).toEqual(["list"]);
     expect(after({ "src/alone.spec.ts": FILES["src/alone.spec.ts"] + "\n" })).toEqual(["alone"]);
-    expect(after({ "package.json": '{ "name": "x" }' })).toHaveLength(8);
+    expect(after({ "package.json": '{ "name": "x" }' })).toHaveLength(9);
+    expect(after({ "src/kinds.ts": "export type Kind = 1 | 2;\n" })).toEqual(["schema"]);
     expect(after({ "docs/readme.md": "x" })).toEqual([]);
     expect(planned()).toEqual(["skipped"]);
   }, 120_000);
@@ -88,7 +93,7 @@ describe("shadow", () => {
     writeFileSync(clock, "1");
     try {
       put({ "src/clock.spec.ts": `import { readFileSync } from "node:fs";\nit("reads the clock", () => expect(readFileSync(${JSON.stringify(clock)}, "utf8")).toBe("1"));\n` });
-      expect(cli("shadow").out).toMatchObject({ selected: 2, leftOut: 8, missed: [] });
+      expect(cli("shadow").out).toMatchObject({ selected: 2, leftOut: 9, missed: [] });
       expect(cli("report").out.clean).toBe(1);
       writeFileSync(clock, "2");
       const { status, out } = cli("shadow");
@@ -107,7 +112,7 @@ describe("shadow", () => {
     const f = join(root, "node_modules/.memory/s.json.gz");
     const was = readFileSync(f);
     writeFileSync(f, was.subarray(0, was.length / 2));
-    expect(planned()).toHaveLength(9);
+    expect(planned()).toHaveLength(10);
     writeFileSync(f, was);
   }, 60_000);
 });

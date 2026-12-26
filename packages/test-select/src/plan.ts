@@ -58,7 +58,7 @@ export function plan({ config, suite, tree, sources, store, shared, now = Date.n
       const path = key.slice(2);
       const ran = key.startsWith("m:") && !matches(test, suite.careful) ? r.ran.get(path) : undefined;
       const d = ran && differenceOf(path, was);
-      if (!d) return `${path} changed`;
+      if (!d) return key.startsWith("y:") ? `the types of ${path} changed` : `${path} changed`;
       if (d.load) return `${path} changed: ${d.load}`;
       const hit = [...d.functions].find((k) => ran!.has(k));
       if (hit) return `${path} changed in ${hit.slice(1)}`;

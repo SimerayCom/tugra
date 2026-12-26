@@ -71,6 +71,19 @@ interface JestOutput {
   testResults: { name: string; status: string; startTime: number; endTime: number; message: string; assertionResults: { status: string; fullName: string; failureMessages?: string[] }[] }[];
 }
 
+/** With the project's own transform the compiled code can follow types of files that are never loaded: all sources of the packages a test loaded from count. */
+export function typeInputs(inputs: readonly string[], tree: Tree): string[] {
+  const packages = new Set<string>();
+  for (const k of inputs) {
+    if (!/^[mf]:.*\.[cm]?tsx?$/.test(k)) continue;
+    let d = dirname(k.slice(2));
+    while (d !== "." && !tree.has(`${d}/package.json`)) d = dirname(d);
+    packages.add(d === "." ? "" : d);
+  }
+  const files = new Set([...packages].flatMap((p) => tree.under(p)));
+  return [...files].filter((f) => /\.[cm]?tsx?$/.test(f) && !/[.-](?:spec|test)\.[cm]?tsx?$/.test(f)).sort().map((f) => `y:${f}`);
+}
+
 interface RunOptions {
   root: string;
   config: Config;
@@ -151,6 +164,7 @@ module.exports = async () => {
         // the two compilers disagree about a function: the file is compared as a whole
         if ([...keys].every((k) => now.units[k] !== undefined)) ran.set(m, keys);
       }
+      if (!typesOnce) inputs.push(...typeInputs(inputs, tree));
       const cpus = mine.map((x) => x.cpu);
       const green = r !== undefined && GREEN.has(r.status);
       out.set(t, {
