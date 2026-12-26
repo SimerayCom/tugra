@@ -286,7 +286,7 @@ export function UploadQueuePanel({
                 aria-valuenow={pct}
                 style={{ height: 4, borderRadius: 2, background: "var(--c-bd)", margin: "4px 0", overflow: "hidden" }}
               >
-                <div style={{ width: `${pct}%`, height: "100%", background: it.status === "failed" ? "var(--c-r)" : "var(--c-a)", transition: "width .15s" }} />
+                <div style={{ width: `${pct}%`, height: "100%", background: it.status === "failed" ? "var(--c-r-mark)" : it.status === "done" ? "var(--c-g-mark)" : "var(--c-run)", transition: "width .15s" }} />
               </div>
               <div style={{ color: it.status === "failed" ? "var(--c-r)" : "var(--c-tx3)" }}>{it.error ?? label}</div>
             </li>

@@ -5,11 +5,11 @@ describe("backup helpers", () => {
   it("maps backup status to a color", () => {
     expect(backupColor("SUCCESS")).toContain("--c-g");
     expect(backupColor("FAILED")).toContain("--c-r");
-    expect(backupColor("RUNNING")).toContain("--c-am");
-    expect(backupColor("PENDING")).toContain("--c-am");
+    expect(backupColor("RUNNING")).toContain("--c-run");
+    expect(backupColor("PENDING")).toContain("--c-run");
     expect(restoreColor("SUCCESS")).toContain("--c-g");
     expect(restoreColor("FAILED")).toContain("--c-r");
-    expect(restoreColor("RUNNING")).toContain("--c-am");
+    expect(restoreColor("RUNNING")).toContain("--c-run");
   });
 
   it("formats byte sizes", () => {

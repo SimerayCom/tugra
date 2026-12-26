@@ -21,8 +21,14 @@
   --c-tile: rgba(255, 255, 255, 0.06); /* subtle icon-tile surface */
   --c-lapis: #5588f5; /* brand kit blue */
   --c-g: #34c759; /* brand kit green */
-  --c-am: #f5a623; /* brand kit amber */
+  --c-am: #ff8a3d; /* warning — orange, told apart from the gold accent */
   --c-r: #ff4d4f; /* brand kit red */
+  --c-run: #7aa5ff; /* in progress (queued, building, updating, checking): always with a spinner or a word, never the warning colour */
+  /* Dots, bars and other large marks of a status. In the dark theme they equal the word colours above; the light theme needs darker words. */
+  --c-g-mark: #34c759;
+  --c-am-mark: #ff8a3d;
+  --c-r-mark: #ff4d4f;
+  --c-ctl: #6b6b7a; /* outline of a control (input, checkbox, radio card, empty track): 3:1 on every surface; --c-bd is only a divider */
   /* Chart categorical slots 1-5 (fixed order, never cycled) — blue/orange/aqua/yellow/magenta stepped for the
      dark surface; validated (dataviz validate_palette --mode dark, surface #121218): adjacent CVD dE >= 8.4,
      normal-vision >= 19.3, all >= 3:1 contrast. */
@@ -81,13 +87,17 @@
   --c-on-a: #ffffff; /* text/icon on a gold fill (fill is dark-gold in light → white text) */
   --c-on-danger: #ffffff; /* text/icon on a solid --c-r danger fill */
   --c-tile: #eaedf2; /* icon-tile surface on white cards (dark theme uses a translucent white wash) */
-  /* Status/accent colors re-tuned for the light surface — the dark-theme values (green #34c759,
-     amber #f5a623, red #ff4d4f, blue #5588f5) fail WCAG AA badly on white (2–3.4:1). These 600/700
-     shades clear AA (≥4.5:1) both as text (pills, links, errors) and as fills with white text. */
-  --c-g: #15803d;
-  --c-am: #b45309;
-  --c-r: #dc2626;
-  --c-lapis: #2563eb;
+  /* Status/accent colors for the light surfaces. The plain names are the WORD colours: they clear AA (4.5:1) on the
+     card, the canvas and the inset. The -mark names are the lighter shades for dots, bars and other large marks. */
+  --c-g: #166534;
+  --c-am: #92400e;
+  --c-r: #b91c1c;
+  --c-lapis: #1d4ed8;
+  --c-run: #1d4ed8;
+  --c-g-mark: #15803d;
+  --c-am-mark: #b45309;
+  --c-r-mark: #dc2626;
+  --c-ctl: #6f7784;
   /* Chart categorical slots 1-5, light steps (validate_palette --mode light, surface #ffffff): adjacent CVD
      dE >= 9.1, normal-vision >= 19.6. Slots 3-5 sit below 3:1 on white, so multi-series charts ALWAYS carry a
      non-colour encoding too (a per-slot stroke dash on lines + legend swatch) plus legend and tooltip values —
@@ -324,10 +334,10 @@ body {
   background: var(--tg-dot-c);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--tg-dot-c) 14%, transparent);
 }
-.tg-dot-online { --tg-dot-c: var(--c-g); }
-.tg-dot-stale { --tg-dot-c: var(--c-am); }
-.tg-dot-pending { --tg-dot-c: var(--c-am); background: transparent; box-shadow: inset 0 0 0 2px var(--tg-dot-c); }
-.tg-dot-offline { --tg-dot-c: var(--c-r); }
+.tg-dot-online { --tg-dot-c: var(--c-g-mark); }
+.tg-dot-stale { --tg-dot-c: var(--c-am-mark); }
+.tg-dot-pending { --tg-dot-c: var(--c-am-mark); background: transparent; box-shadow: inset 0 0 0 2px var(--tg-dot-c); }
+.tg-dot-offline { --tg-dot-c: var(--c-r-mark); }
 .tg-dot-online::after {
   content: "";
   position: absolute;

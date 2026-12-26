@@ -167,7 +167,7 @@ export function Spinner() {
         width: 18,
         height: 18,
         border: "2px solid var(--c-bd)",
-        borderTopColor: "var(--c-a)",
+        borderTopColor: "var(--c-run)",
         borderRadius: "50%",
         animation: "spin 0.7s linear infinite",
       }}
@@ -295,15 +295,17 @@ export function Badge({
   tone = "muted",
 }: {
   children: ReactNode;
-  tone?: "muted" | "gold" | "lapis" | "danger" | "warn" | "ok";
+  /** `run` = in progress (queued, building, checking): never the warning tone */
+  tone?: "muted" | "gold" | "lapis" | "danger" | "warn" | "ok" | "run";
 }) {
   const tones: Record<string, CSSProperties> = {
     muted: { background: "var(--c-el)", color: "var(--c-tx3)" },
     gold: { background: "var(--c-ad)", color: "var(--c-a)" },
-    lapis: { background: "color-mix(in srgb, var(--c-lapis) 15%, transparent)", color: "var(--c-lapis)" },
-    danger: { background: "color-mix(in srgb, var(--c-r) 15%, transparent)", color: "var(--c-r)" },
-    warn: { background: "color-mix(in srgb, var(--c-am) 15%, transparent)", color: "var(--c-am)" },
-    ok: { background: "color-mix(in srgb, var(--c-g) 15%, transparent)", color: "var(--c-g)" },
+    lapis: { background: "color-mix(in srgb, var(--c-lapis) 10%, transparent)", color: "var(--c-lapis)" },
+    danger: { background: "color-mix(in srgb, var(--c-r) 10%, transparent)", color: "var(--c-r)" },
+    warn: { background: "color-mix(in srgb, var(--c-am) 10%, transparent)", color: "var(--c-am)" },
+    ok: { background: "color-mix(in srgb, var(--c-g) 10%, transparent)", color: "var(--c-g)" },
+    run: { background: "color-mix(in srgb, var(--c-run) 10%, transparent)", color: "var(--c-run)" },
   };
   return (
     <span

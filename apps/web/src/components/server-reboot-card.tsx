@@ -29,10 +29,10 @@ import {
 import { TypedConfirmField } from "./typed-confirm-field";
 import { useTimeZone } from "./time-zone";
 
-type Tone = "ok" | "warn" | "danger" | "muted";
+type Tone = "run" | "ok" | "warn" | "danger" | "muted";
 const RESULT_TONE: Record<RebootResult, Tone> = { ok: "ok", degraded: "warn", failed: "danger", cancelled: "muted" };
-const CONTAINER_TONE: Record<RebootContainerVerdict, Tone> = { ok: "ok", missing: "danger", unhealthy: "danger", pending: "warn", skipped: "muted" };
-const DOMAIN_TONE: Record<RebootDomainVerdict, Tone> = { ok: "ok", not_answering: "danger", not_answering_before: "muted", pending: "warn", unverified: "muted" };
+const CONTAINER_TONE: Record<RebootContainerVerdict, Tone> = { ok: "ok", missing: "danger", unhealthy: "danger", pending: "run", skipped: "muted" };
+const DOMAIN_TONE: Record<RebootDomainVerdict, Tone> = { ok: "ok", not_answering: "danger", not_answering_before: "muted", pending: "run", unverified: "muted" };
 
 export const REBOOT_QUERY_KEY = (id: string) => ["server-reboot", id] as const;
 

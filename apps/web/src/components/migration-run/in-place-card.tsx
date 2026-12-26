@@ -33,7 +33,7 @@ export function useRunInPlace(run: Pick<MigrationRunView, "id" | "inPlace">) {
   });
 }
 
-const STATE_COLOR = { ok: "var(--c-g)", warn: "var(--c-a)", danger: "var(--c-r)", muted: "var(--c-tx3)" } as const;
+const STATE_COLOR = { ok: "var(--c-g)", run: "var(--c-run)", danger: "var(--c-r)", muted: "var(--c-tx3)" } as const;
 
 function StateMark({ state }: { state: AppState }) {
   const tone = appStateTone(state);
@@ -41,7 +41,7 @@ function StateMark({ state }: { state: AppState }) {
   if (state === "needs_look") return <AlertTriangle {...common} />;
   if (state === "given_back") return <Undo2 {...common} />;
   if (tone === "ok") return <CheckCircle2 {...common} />;
-  if (tone === "warn") return <Loader {...common} />;
+  if (tone === "run") return <Loader {...common} />;
   return null;
 }
 

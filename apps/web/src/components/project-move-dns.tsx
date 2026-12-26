@@ -13,7 +13,7 @@ const row: React.CSSProperties = { display: "flex", gap: "4px 10px", flexWrap: "
 
 const OUTCOME_TONE = { repointed: "ok", already_target: "ok", repointed_back: "ok", manual: "warn", failed: "danger", points_at_target: "danger", review: "warn" } as const;
 const TEMP_TONE = { same: "ok", similar: "ok", differs: "danger", unknown: "muted" } as const;
-const CERT_TONE = { issued: "ok", pending: "warn", waiting_dns: "warn", failed: "danger", skipped: "muted", expired: "muted" } as const;
+const CERT_TONE = { issued: "ok", pending: "run", waiting_dns: "warn", failed: "danger", skipped: "muted", expired: "muted" } as const;
 
 function RecordLine({ r }: { r: MoveDnsRecord }) {
   const t = useT();

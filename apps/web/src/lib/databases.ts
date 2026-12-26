@@ -10,7 +10,7 @@ export function dbColor(s: DbStatus | string): string {
   if (s === "RUNNING") return "var(--c-g)";
   if (s === "FAILED") return "var(--c-r)";
   if (s === "STOPPED") return "var(--c-am)";
-  if (isDbTransitional(s)) return "var(--c-am)"; // amber; callers add a pulse while transitional
+  if (isDbTransitional(s)) return "var(--c-run)"; // callers add a pulse while transitional
   return "var(--c-tx3)";
 }
 

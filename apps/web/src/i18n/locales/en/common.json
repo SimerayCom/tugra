@@ -58,6 +58,13 @@
     "STARTING": "Starting",
     "DEPLOYING": "Deploying"
   },
+  "severity": {
+    "danger": "Problem",
+    "warn": "Warning",
+    "unknown": "Could not check",
+    "run": "In progress",
+    "ok": "OK"
+  },
   "noResults": "No results",
   "noResultsHint": "Nothing matches your search or filters.",
   "clearFilters": "Clear filters",

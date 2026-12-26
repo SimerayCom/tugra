@@ -294,7 +294,7 @@ export default function AppDetailPage() {
   const isRunning = appData.status === "RUNNING";
   const logServices = linkServices(appData.links); // compose services that serve a link: the log tab starts on one of them
   const statusDisplay = appStatusDisplay(appData);
-  const headerStatus = deployingNow && appData.status !== "RUNNING" ? { label: statusLabel(t, "DEPLOYING"), color: "var(--c-am)" } : { label: statusLabel(t, statusDisplay.key), color: statusDisplay.color };
+  const headerStatus = deployingNow && appData.status !== "RUNNING" ? { label: statusLabel(t, "DEPLOYING"), color: "var(--c-run)" } : { label: statusLabel(t, statusDisplay.key), color: statusDisplay.color };
   const primary: "deploy" | "restart" | "start" = appData.status === "RUNNING" ? "restart" : appData.status === "STOPPED" ? "start" : "deploy";
 
   // Configuration tab is a Coolify-style left sub-nav: group gating lives in config-groups.ts,

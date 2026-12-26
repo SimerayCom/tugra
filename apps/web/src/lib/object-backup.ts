@@ -136,7 +136,7 @@ const STATUS_KEYS = {
   FAILED: "objectBackups.status.FAILED",
 } as const;
 export const statusKey = (s: ObkRunView["status"] | null): string => (s ? STATUS_KEYS[s] : "objectBackups.status.none");
-export const statusTone = (s: ObkRunView["status"] | null): string => (s === "SUCCESS" ? "var(--c-g)" : s === "FAILED" ? "var(--c-r)" : s === "PARTIAL" || s === "RUNNING" ? "var(--c-am)" : "var(--c-tx3)");
+export const statusTone = (s: ObkRunView["status"] | null): string => (s === "SUCCESS" ? "var(--c-g)" : s === "FAILED" ? "var(--c-r)" : s === "PARTIAL" ? "var(--c-am)" : s === "RUNNING" ? "var(--c-run)" : "var(--c-tx3)");
 
 const BUCKET_STATUS_KEYS = { ok: "objectBackups.bucketStatus.ok", partial: "objectBackups.bucketStatus.partial", failed: "objectBackups.bucketStatus.failed" } as const;
 export const bucketStatusKey = (s: "ok" | "partial" | "failed"): string => BUCKET_STATUS_KEYS[s];

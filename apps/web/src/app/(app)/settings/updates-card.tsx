@@ -121,7 +121,7 @@ function UpdateProgress({ upd }: { upd: ReturnType<typeof useUpdateStream> }) {
       </div>
       {working && (
         <div className="tg-upd-bar" aria-hidden style={{ position: "relative", height: 4, borderRadius: 2, background: "var(--c-bd)", overflow: "hidden" }}>
-          <span style={{ position: "absolute", top: 0, bottom: 0, width: "40%", borderRadius: 2, background: "var(--c-a)" }} />
+          <span style={{ position: "absolute", top: 0, bottom: 0, width: "40%", borderRadius: 2, background: "var(--c-run)" }} />
         </div>
       )}
       <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
@@ -246,7 +246,7 @@ function UpdaterPanel({ updater, updateRunning }: { updater: InstanceUpdaterStat
           {refreshing ? (
             <>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Loader2 size={14} aria-hidden style={{ color: "var(--c-a)", animation: "spin 0.9s linear infinite" }} />
+                <Loader2 size={14} aria-hidden style={{ color: "var(--c-run)", animation: "spin 0.9s linear infinite" }} />
                 <span data-testid="updater-step">{t(updater.step === "restarting" ? "settings.updaterStepRestarting" : "settings.updaterStepPreparing")}</span>
               </span>
               {Number.isFinite(startedMs) && <span style={{ display: "block", color: "var(--c-tx3)", marginTop: 2 }}>{t("settings.updaterElapsed", { time: formatElapsed(elapsed) })}</span>}

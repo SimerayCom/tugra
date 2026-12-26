@@ -170,7 +170,7 @@ export function CutoverPanel({ opId }: { opId: string }) {
         <SectionCard
           title={t("cutover.entries.title")}
           desc={t("cutover.summary", { total: view.summary.total, ready: view.summary.ready, switched: view.summary.switched, verified: view.summary.verified, blocked: view.summary.blocked + view.summary.conflict })}
-          right={running ? <Badge tone="warn">{t("cutover.run.running")}</Badge> : undefined}
+          right={running ? <Badge tone="run">{t("cutover.run.running")}</Badge> : undefined}
           style={{ padding: 16, marginBottom: 0 }}
         >
           {view.run && (

@@ -31,7 +31,7 @@ export function RunPanel({ run }: { run: ObkRunView }) {
           {prog ? (
             <>
               <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })}</div>
-              <ProgressBar value={pct ?? 0} max={100} color="var(--c-a)" fillTestId="obk-progress-bar" label={t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })} />
+              <ProgressBar value={pct ?? 0} max={100} color="var(--c-run)" fillTestId="obk-progress-bar" label={t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })} />
             </>
           ) : (
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.detail.progressWaiting")}</div>

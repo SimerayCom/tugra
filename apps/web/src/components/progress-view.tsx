@@ -153,7 +153,7 @@ export function ProgressView({ data, title, indeterminate, keepOrder, footer }: 
           {fmtDur(seconds(data.startedAt, data.finishedAt))}
         </span>
       </div>
-      <ProgressBar value={data.done} max={data.total} indeterminate={indeterminate} label={title ?? t("progressRun.progress", count)} color={data.failed > 0 ? "var(--c-am)" : "var(--c-g)"} style={{ marginBottom: 10 }} />
+      <ProgressBar value={data.done} max={data.total} indeterminate={indeterminate} label={title ?? t("progressRun.progress", count)} color={data.failed > 0 || data.haltedReason ? "var(--c-am-mark)" : data.finishedAt ? "var(--c-g-mark)" : "var(--c-run)"} style={{ marginBottom: 10 }} />
       {data.haltedReason && (
         <div role="alert" data-testid="progress-halted" style={{ fontSize: 12, color: "var(--c-r)", marginBottom: 8 }}>{t("progressRun.halted", { reason: data.haltedReason })}</div>
       )}
@@ -162,7 +162,7 @@ export function ProgressView({ data, title, indeterminate, keepOrder, footer }: 
           {items.map((it) => {
             const r = it.result;
             const Icon = it.state === "running" ? Loader2 : it.state === "done" ? CheckCircle2 : it.state === "failed" ? XCircle : CircleDashed;
-            const color = it.state === "done" ? "var(--c-g)" : it.state === "failed" ? "var(--c-r)" : it.state === "running" ? "var(--c-lapis)" : "var(--c-tx3)";
+            const color = it.state === "done" ? "var(--c-g)" : it.state === "failed" ? "var(--c-r)" : it.state === "running" ? "var(--c-run)" : "var(--c-tx3)";
             const first = staged && it.stage !== undefined && items.find((x) => x.stage === it.stage) === it;
             return (
               <div key={it.id}>

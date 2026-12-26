@@ -40,10 +40,10 @@ export function overallTone(s: StatusOverall): "ok" | "warn" | "danger" | "muted
   return "muted";
 }
 
-export function monitorTone(s: StatusMonitorState): "ok" | "warn" | "danger" | "muted" {
+export function monitorTone(s: StatusMonitorState): "run" | "ok" | "warn" | "danger" | "muted" {
   if (s === "up") return "ok";
   if (s === "down") return "danger";
-  if (s === "checking") return "warn";
+  if (s === "checking") return "run";
   return "muted";
 }
 

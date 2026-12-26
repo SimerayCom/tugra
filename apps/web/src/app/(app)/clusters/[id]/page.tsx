@@ -20,11 +20,11 @@ import type { ClusterDetail, SwarmStatus, SwarmView } from "../../../../lib/type
 
 const SWARM_COLOR: Record<SwarmStatus, string> = {
   NONE: "var(--c-tx3)",
-  FORMING: "var(--c-am)",
+  FORMING: "var(--c-run)",
   ACTIVE: "var(--c-g)",
   DEGRADED: "var(--c-am)",
-  DISSOLVING: "var(--c-am)",
-  JOINING: "var(--c-am)",
+  DISSOLVING: "var(--c-run)",
+  JOINING: "var(--c-run)",
 };
 
 function StatCard({ label, value, sub, warn }: { label: string; value: string; sub?: string; warn?: boolean }) {

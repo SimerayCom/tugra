@@ -11,7 +11,7 @@ const monoStyle: CSSProperties = { fontFamily: "var(--font-mono, monospace)" };
 export const fieldStyle: CSSProperties = {
   padding: "8px 10px",
   background: "var(--c-el)",
-  border: "1px solid var(--c-bd)",
+  border: "1px solid var(--c-ctl)",
   borderRadius: "var(--r1)",
   color: "var(--c-tx)",
   fontSize: 13,

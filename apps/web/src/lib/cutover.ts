@@ -6,7 +6,7 @@ import { formatDateTime } from "./format-time";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
-export type BadgeTone = "muted" | "gold" | "lapis" | "danger" | "warn" | "ok";
+export type BadgeTone = "muted" | "gold" | "lapis" | "danger" | "warn" | "ok" | "run";
 
 export const STATE_KEY: Record<string, string> = {
   PLANNED: "cutover.state.planned",
@@ -26,14 +26,14 @@ export const STATE_KEY: Record<string, string> = {
 
 export const STATE_TONE: Record<string, BadgeTone> = {
   PLANNED: "muted",
-  CERT_PENDING: "warn",
+  CERT_PENDING: "run",
   CERT_READY: "lapis",
   READY: "gold",
-  SWITCHING: "warn",
+  SWITCHING: "run",
   SWITCHED: "lapis",
   VERIFIED: "ok",
   VERIFY_FAILED: "danger",
-  REVERTING: "warn",
+  REVERTING: "run",
   ROLLED_BACK: "muted",
   BLOCKED: "danger",
   EXCLUDED: "muted",

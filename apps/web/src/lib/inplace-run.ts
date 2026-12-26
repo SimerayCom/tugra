@@ -39,14 +39,15 @@ export const OUTCOME_KEY: Record<AppOutcome, string> = {
   database: "inPlaceRun.outcome.database",
 };
 
-/** Good (green), still going (amber), or a problem the owner should look at (red). */
-export function outcomeTone(o: AppOutcome): "ok" | "warn" | "danger" | "muted" {
+/** Good (green), still going (blue), declined (orange), or a problem the owner should look at (red). */
+export function outcomeTone(o: AppOutcome): "run" | "ok" | "warn" | "danger" | "muted" {
   switch (o) {
     case "rebuilt_verified":
     case "reused":
     case "database":
       return "ok";
     case "rebuilding":
+      return "run";
     case "rebuild_declined":
       return "warn";
     case "rebuilt_check_failed":
@@ -179,8 +180,8 @@ export const APP_STATE_KEY: Record<AppState, string> = {
   given_back: "inPlaceRun.app.given_back",
 };
 
-/** Good (green), still going (amber), a problem (red), or nothing to say (muted). */
-export function appStateTone(s: AppState): "ok" | "warn" | "danger" | "muted" {
+/** Good (green), still going (blue), a problem (red), or nothing to say (muted). */
+export function appStateTone(s: AppState): "ok" | "run" | "danger" | "muted" {
   switch (s) {
     case "same":
     case "live":
@@ -189,7 +190,7 @@ export function appStateTone(s: AppState): "ok" | "warn" | "danger" | "muted" {
     case "checking":
     case "switching":
     case "live_cert":
-      return "warn";
+      return "run";
     case "needs_look":
       return "danger";
     default:

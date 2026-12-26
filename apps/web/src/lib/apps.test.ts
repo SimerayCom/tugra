@@ -13,8 +13,8 @@ describe("app helpers", () => {
   it("maps deployment status to a color", () => {
     expect(deploymentColor("SUCCESS")).toContain("--c-g");
     expect(deploymentColor("FAILED")).toContain("--c-r");
-    expect(deploymentColor("RUNNING")).toContain("--c-am");
-    expect(deploymentColor("QUEUED")).toContain("--c-am"); // waiting to start
+    expect(deploymentColor("RUNNING")).toContain("--c-run");
+    expect(deploymentColor("QUEUED")).toContain("--c-run"); // waiting to start
     expect(deploymentColor("CANCELLED")).toContain("--c-tx3"); // muted — never ran
   });
 
@@ -68,7 +68,7 @@ describe("appStatusDisplay", () => {
 
   it("refines RUNNING by container health", () => {
     expect(d("RUNNING", h("unhealthy", "CMD"))).toEqual({ key: "RUNNING_UNHEALTHY", color: "var(--c-r)" });
-    expect(d("RUNNING", h("starting", "CMD"))).toEqual({ key: "STARTING", color: "var(--c-am)" });
+    expect(d("RUNNING", h("starting", "CMD"))).toEqual({ key: "STARTING", color: "var(--c-run)" });
     expect(d("RUNNING", h("healthy", "CMD"))).toEqual({ key: "RUNNING", color: "var(--c-g)" });
   });
 

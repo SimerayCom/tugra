@@ -11,7 +11,7 @@ export type ContainerBadgeKey = "restarts" | "exit" | "oom" | "unhealthy" | "sta
 
 export interface ContainerBadge {
   key: ContainerBadgeKey;
-  tone: "danger" | "warn";
+  tone: "danger" | "warn" | "run";
   vars?: Record<string, string | number>;
 }
 
@@ -36,7 +36,7 @@ export function containerBadges(c: BadgeableContainer): ContainerBadge[] {
   // a container that is up.
   const health = (c.health ?? "").toLowerCase();
   if (running && health === "unhealthy") badges.push({ key: "unhealthy", tone: "warn" });
-  if (running && health === "starting") badges.push({ key: "starting", tone: "warn" });
+  if (running && health === "starting") badges.push({ key: "starting", tone: "run" });
 
   return badges;
 }

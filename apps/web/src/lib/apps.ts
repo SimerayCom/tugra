@@ -15,7 +15,7 @@ export function appStatusDisplay(app: { status: AppStatus; containerHealth: AppC
   if (app.status !== "RUNNING") return { key: app.status, color: appColor(app.status) };
   const h = app.containerHealth;
   if (h.state === "unhealthy") return { key: "RUNNING_UNHEALTHY", color: "var(--c-r)" };
-  if (h.state === "starting") return { key: "STARTING", color: "var(--c-am)" };
+  if (h.state === "starting") return { key: "STARTING", color: "var(--c-run)" };
   if (h.state === "none" && (app.source === "COMPOSE" || h.checkType === "NONE")) return { key: "RUNNING_NO_HEALTHCHECK", color: "var(--c-g)" };
   return { key: "RUNNING", color: "var(--c-g)" };
 }
@@ -35,7 +35,7 @@ export function deploymentColor(s: DeploymentStatus): string {
   if (s === "SUCCESS") return "var(--c-g)";
   if (s === "FAILED") return "var(--c-r)";
   if (s === "CANCELLED") return "var(--c-tx3)"; // muted — the deploy never ran / was dropped
-  return "var(--c-am)"; // RUNNING / QUEUED — in progress / waiting to start
+  return "var(--c-run)"; // RUNNING / QUEUED — in progress / waiting to start
 }
 
 export function appUrl(app: { domain: string | null; https: boolean }): string | null {

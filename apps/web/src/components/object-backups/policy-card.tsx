@@ -8,7 +8,7 @@ import { dailyTime, errorKey, latestBackupBuckets, statusKey, utcStamp } from ".
 import type { ObkPolicyView } from "../../lib/types";
 import { BucketResults } from "./bucket-results";
 
-const badgeTone = (s: ObkPolicyView["lastStatus"]): "ok" | "warn" | "danger" | "muted" => (s === "SUCCESS" ? "ok" : s === "FAILED" ? "danger" : s === "PARTIAL" || s === "RUNNING" ? "warn" : "muted");
+const badgeTone = (s: ObkPolicyView["lastStatus"]): "ok" | "warn" | "danger" | "muted" | "run" => (s === "SUCCESS" ? "ok" : s === "FAILED" ? "danger" : s === "PARTIAL" ? "warn" : s === "RUNNING" ? "run" : "muted");
 
 /** "Every day at 01:00 UTC" for a plain daily cron, else the raw cron. */
 export function scheduleText(t: (k: string, v?: Record<string, string | number>) => string, cron: string): string {

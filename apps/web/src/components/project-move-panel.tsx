@@ -20,7 +20,7 @@ import { MoveRollbackReport } from "./move-rollback-report";
 import { ProjectMoveDns } from "./project-move-dns";
 import { SponsorThanks } from "./sponsor-thanks";
 
-const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "warn", ROLLED_BACK: "muted", FAILED: "danger" } as const;
+const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "run", ROLLED_BACK: "muted", FAILED: "danger" } as const;
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
 const dim: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" };
 const note = (color: string): React.CSSProperties => ({ margin: "8px 0 0", fontSize: 12.5, color });

@@ -4,5 +4,5 @@ import type { DeliveryStatus } from "./types";
 export function deliveryColor(s: DeliveryStatus): string {
   if (s === "SENT") return "var(--c-g)";
   if (s === "FAILED" || s === "DEAD") return "var(--c-r)";
-  return "var(--c-am)"; // PENDING
+  return "var(--c-run)"; // PENDING
 }

@@ -22,6 +22,6 @@ describe("LevelLog", () => {
     const { container } = render(<pre style={TERMINAL_PRE_STYLE}><LevelLog text="[ERROR] boom" /></pre>);
     const pre = container.querySelector("pre")!;
     expect(pre.style.getPropertyValue("--c-r")).toBe("#ff4d4f");
-    expect(pre.style.getPropertyValue("--c-am")).toBe("#f5a623");
+    expect(pre.style.getPropertyValue("--c-am")).toBe("#ff8a3d");
   });
 });

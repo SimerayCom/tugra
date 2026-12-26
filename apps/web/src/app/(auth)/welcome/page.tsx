@@ -623,7 +623,7 @@ function LocalServerStep({ t, serverId, onNext, onSkip }: { t: Tr; serverId: str
     <>
       <p style={{ fontSize: 14, color: "var(--c-tx2)", margin: "0 0 16px" }}>{t("onboarding.localServerBody")}</p>
       <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 18px", fontSize: 14 }}>
-        <span style={{ width: 9, height: 9, borderRadius: "50%", background: online ? "var(--c-g)" : "var(--c-am)" }} />
+        <span style={{ width: 9, height: 9, borderRadius: "50%", background: online ? "var(--c-g-mark)" : "var(--c-run)" }} />
         {online ? t("onboarding.localServerConnected") : t("onboarding.localServerConnecting")}
       </div>
       <div style={{ display: "flex", gap: 10 }}>

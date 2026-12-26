@@ -17,7 +17,7 @@ describe("monitor helpers", () => {
   it("maps status to a color", () => {
     expect(monitorColor("UP")).toContain("--c-g");
     expect(monitorColor("DOWN")).toContain("--c-r");
-    expect(monitorColor("PENDING")).toContain("--c-am");
+    expect(monitorColor("PENDING")).toContain("--c-run");
   });
 
   it("formats uptime text", () => {

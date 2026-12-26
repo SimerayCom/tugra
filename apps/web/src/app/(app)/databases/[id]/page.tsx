@@ -792,7 +792,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
     if (!(await confirm({ body: t(purging ? "databases.pitrDisablePurgeConfirm" : "databases.pitrDisableConfirm"), danger: true }))) return;
     set.mutate(false);
   };
-  const stateColor = state === "ACTIVE" ? "var(--c-g)" : state === "ARMING" ? "var(--c-am)" : "var(--c-tx3)";
+  const stateColor = state === "ACTIVE" ? "var(--c-g)" : state === "ARMING" ? "var(--c-run)" : "var(--c-tx3)";
   const stateLabel = state === "ACTIVE" ? t("databases.pitrStateActive") : state === "ARMING" ? t("databases.pitrStateArming") : t("databases.pitrStateOff");
   const busyLabel = set.isPending ? (set.variables ? t("databases.pitrEnabling") : t("databases.pitrDisabling")) : null;
   // the destination row answers at once; the polled status is the fallback
@@ -838,7 +838,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
           {state === "ACTIVE" && status?.enabledAt && <span>{t("databases.pitrEnabledSince", { date: formatDateTime(status.enabledAt) })}</span>}
           {destLabel && <span style={{ color: "var(--c-tx3)" }}>{t("databases.pitrDestination", { type: destLabel })}</span>}
         </div>
-        {state === "ARMING" && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrArmingHint")}</div>}
+        {state === "ARMING" && <div role="status" style={{ color: "var(--c-run)" }}>{t("databases.pitrArmingHint")}</div>}
         {statusError && !status && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrStatusUnavailable")}</div>}
         {sftp && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrNoSftp")}</div>}
         {destType === "LOCAL" && (
