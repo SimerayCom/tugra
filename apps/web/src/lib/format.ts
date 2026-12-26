@@ -36,7 +36,7 @@ export const formatNumber = (n: number): string => numbers().format(n);
 /** A measured value with a fixed number of decimals and no thousands separator: "12.5". */
 export function formatFixed(n: number, digits: number): string {
   const text = n.toFixed(digits);
-  if (digits === 0) return text;
+  if (digits === 0 || activeLanguage() === "en") return text;
   const mark = numbers().formatToParts(1.5).find((p) => p.type === "decimal")?.value ?? ".";
   return mark === "." ? text : text.replace(".", mark);
 }

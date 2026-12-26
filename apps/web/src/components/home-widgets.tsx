@@ -10,6 +10,7 @@ import { metricTone } from "../lib/fleet-view";
 import { backupSummary, serverStatusSummary, storageSummary, uptimeParts } from "../lib/home-mode";
 import type { WidgetId } from "../lib/home-layout";
 import type { Database, MetricsSample, ServerView } from "../lib/types";
+import { formatPercent } from "../lib/format";
 
 function Widget({ title, value, detail, children }: { title: string; value: ReactNode; detail?: ReactNode; children?: ReactNode }) {
   return (
@@ -68,12 +69,12 @@ export function HomeWidgets({
       <Widget
         key="storage"
         title={t("home.widgetStorage")}
-        value={storage ? `${Math.round(storage.pct)}%` : "—"}
+        value={storage ? formatPercent(Math.round(storage.pct)) : "—"}
         detail={storage ? t("home.widgetStorageUsed", { used: fmtBytes(storage.used), total: fmtBytes(storage.total) }) : t("home.noData")}
       >
         {storage && (
           <div style={{ marginTop: 8 }}>
-            <MeterBar grow value={storage.pct} tone={metricTone(storage.pct)} text={`${Math.round(storage.pct)}%`} label={t("home.widgetStorage")} showToneIcon />
+            <MeterBar grow value={storage.pct} tone={metricTone(storage.pct)} text={formatPercent(Math.round(storage.pct))} label={t("home.widgetStorage")} showToneIcon />
           </div>
         )}
       </Widget>,

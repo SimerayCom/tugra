@@ -1,3 +1,4 @@
+import { formatPercent } from "./format";
 /** Costs, size advice and rescale: wire types (mirror the hub's costs DTOs) and the pure helpers the screens share. */
 
 export type CostSource = "provider" | "manual" | "estimate" | "unknown";
@@ -181,7 +182,7 @@ export function rescaleStep(phase: RescalePhase): number {
 export const rescaleActive = (phase: RescalePhase | undefined): boolean => phase === "SHUTTING_DOWN" || phase === "RESIZING" || phase === "POWERING_ON";
 
 /** Percent rounded for display ("12%"), clamped to 0..100+. */
-export const pct = (n: number): string => `${Math.max(0, Math.round(n))}%`;
+export const pct = (n: number): string => formatPercent(Math.max(0, Math.round(n)));
 
 /** Parse what a person typed as a monthly price ("12.5", "12,50"); null when it is not a usable non-negative number. */
 export function parseMoneyInput(raw: string): number | null {

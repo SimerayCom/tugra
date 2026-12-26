@@ -27,6 +27,7 @@ import { GateChecks } from "./gate-checks";
 import { isSimpleInPlace, stepNoteKey } from "../../lib/inplace-run";
 import type { TakeoverStatus } from "@tugra/shared";
 import { formatDateTime } from "../../lib/format-time";
+import { formatPercent } from "../../lib/format";
 
 const DRY_COLOR = { block: "var(--c-r)", unknown: "var(--c-am)", warn: "var(--c-am)", info: "var(--c-tx3)" } as const;
 
@@ -53,7 +54,7 @@ function StepBody({ step, note }: { step: MigrationRunStepView; note: string | n
       {step.lastError && <div role="alert" style={{ fontSize: 13, color: "var(--c-r)", wordBreak: "break-word" }}>{codeText(t, step.lastError, step.lastErrorParams)}</div>}
       {step.progress && step.progress.total > 0 && (
         <div>
-          <MeterBar value={pct} text={pct === null ? "" : `${pct}%`} grow label={t(STEP_TITLE_KEY[step.key])} />
+          <MeterBar value={pct} text={pct === null ? "" : formatPercent(pct)} grow label={t(STEP_TITLE_KEY[step.key])} />
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>
             {progressText(t, step.progress)}
             {step.progress.etaSec != null && step.status === "RUNNING" && <> · {t("migrationRun.step.eta", { time: formatDuration(step.progress.etaSec) ?? "-" })}</>}

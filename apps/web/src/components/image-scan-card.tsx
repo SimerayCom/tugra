@@ -10,6 +10,7 @@ import { relativeTime } from "../lib/fleet";
 import { SEVERITIES, advisoryUrl, distroName, totalOf, type AppImageScan, type ImageScanRow, type Severity, type SeverityCounts } from "../lib/image-scan";
 import { useToast } from "./toast";
 import { Btn, SectionCard } from "./ui";
+import { formatFixed } from "../lib/format";
 
 const COLOR: Record<Severity, string> = { critical: "var(--c-r)", high: "var(--c-am)", medium: "var(--c-tx2)", low: "var(--c-tx3)", unknown: "var(--c-tx3)" };
 
@@ -76,7 +77,7 @@ function ImageRow({ row, named }: { row: ImageScanRow; named: boolean }) {
                               {url ? <a href={url} target="_blank" rel="noopener noreferrer">{f.id}</a> : f.id}
                               <div style={{ color: COLOR[f.severity] }}>
                                 {t(`imageScan.${f.severity}`)}
-                                {f.score !== null && ` ${f.score.toFixed(1)}`}
+                                {f.score !== null && ` ${formatFixed(f.score, 1)}`}
                                 {f.estimated && ` (${t("imageScan.estimated")})`}
                               </div>
                             </td>

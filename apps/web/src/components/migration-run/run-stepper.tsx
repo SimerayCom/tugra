@@ -12,6 +12,7 @@ import { isSimpleInPlace, stageLine, stepNoteKey, stepTitleKey } from "../../lib
 import { STATE_COLOR, STATE_KEY, stepElapsedSec, stepperModel, type StepperRow, type StepperState } from "../../lib/run-stepper";
 import type { MigrationRunView } from "../../lib/types";
 import { useRunInPlace } from "./in-place-card";
+import { formatPercent } from "../../lib/format";
 
 /** Re-render once a second while something is moving, so the elapsed times count. */
 function useNow(active: boolean): number {
@@ -96,7 +97,7 @@ function Row({ run, row, note, now, index, total }: { run: MigrationRunView; row
         )}
         {step.progress && step.progress.total > 0 && state === "working" && (
           <div style={{ marginTop: 6 }}>
-            <MeterBar value={pct} text={pct === null ? "" : `${pct}%`} grow label={t(stepTitleKey(run, step.key))} />
+            <MeterBar value={pct} text={pct === null ? "" : formatPercent(pct)} grow label={t(stepTitleKey(run, step.key))} />
             <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{progressText(t, step.progress)}</div>
           </div>
         )}

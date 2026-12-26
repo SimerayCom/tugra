@@ -22,6 +22,7 @@ import { TeamPicker } from "../../../components/team-picker";
 import { SkeletonTable } from "../../../components/skeleton";
 import { useToast } from "../../../components/toast";
 import { useCan } from "../../../hooks/useCan";
+import { formatPercent } from "../../../lib/format";
 
 export default function RolloutsPage() {
   const t = useT();
@@ -70,7 +71,7 @@ function RolloutRow({ r, index, onOpen }: { r: Rollout; index: number; onOpen: (
             {t("rollouts.waveOf", { n: Math.min(r.currentWave + 1, r.waveCount), total: r.waveCount })} · {t("rollouts.targetsSummary", { ok: r.summary.succeeded, failed: r.summary.failed, pending: r.summary.pending + r.summary.deploying })}
           </div>
         </div>
-        <MeterBar value={pct} tone={tone} text={`${pct}%`} width={120} label={t("rollouts.colProgress")} />
+        <MeterBar value={pct} tone={tone} text={formatPercent(pct)} width={120} label={t("rollouts.colProgress")} />
         <StatusPill label={t(`rollouts.status_${r.status}`)} color={rolloutStatusColor(r.status)} />
         <span style={{ fontSize: 12, color: "var(--c-tx3)", minWidth: 80, textAlign: "right" }}>{relativeTime(r.createdAt)}</span>
       </div>

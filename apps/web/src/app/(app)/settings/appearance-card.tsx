@@ -24,6 +24,7 @@ import {
   type UiStyle,
 } from "../../../lib/appearance";
 import { CUSTOM_PRESETS } from "../../../lib/theme-custom";
+import { formatPercent } from "../../../lib/format";
 
 /** One preference: a label, a hint and a wrapping row of mutually-exclusive options (a radio group). */
 function OptionGroup<T extends string>({
@@ -211,7 +212,7 @@ export function AppearanceCard() {
         label={t("settings.appearanceScale")}
         hint={t("settings.appearanceScaleHint")}
         value={ap.uiScale}
-        options={UI_SCALES.map((v) => ({ value: v, label: `${v}%` }))}
+        options={UI_SCALES.map((v) => ({ value: v, label: formatPercent(v) }))}
         onChange={ap.setUiScale}
       />
 

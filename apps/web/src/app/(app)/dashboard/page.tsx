@@ -31,6 +31,7 @@ import { ProjectsCard } from "../../../components/dashboard/projects-card";
 import { ServersCard } from "../../../components/dashboard/servers-card";
 import { BackupsCard, CertsCard, DeploysCard, DiskForecastCard, MigrationsCard, UpdatesCard, UptimeCard } from "../../../components/dashboard/insight-cards";
 import { useCan } from "../../../hooks/useCan";
+import { formatPercent } from "../../../lib/format";
 /** Window of the fleet trend (the shared useFleetTrend hook asks /fleet/metrics/trend for 30 minutes). */
 const TREND_MINUTES = 30;
 const EMPTY_METRICS: FleetLatestRow[] = []; // stable identity → keeps the memos below from re-running every render
@@ -241,11 +242,11 @@ export default function DashboardPage() {
           {statusTile("OFFLINE", t("dashboard.offline"), counts.OFFLINE, counts.OFFLINE > 0 ? "var(--c-r)" : "var(--c-tx3)", counts.OFFLINE > 0 && !serversDown ? <AlertTriangle size={13} color="var(--c-r)" aria-hidden="true" /> : null)}
           {/* Always rendered (placeholder value until the metrics land) so the row keeps one height from first paint. */}
           {healthTile({
-            label: t("dashboard.fleetCpu"), value: snap.cpu !== null ? `${Math.round(snap.cpu)}%` : "—", color: snap.cpu !== null ? toneColor(metricTone(snap.cpu)) : "var(--c-tx3)",
+            label: t("dashboard.fleetCpu"), value: snap.cpu !== null ? formatPercent(Math.round(snap.cpu)) : "—", color: snap.cpu !== null ? toneColor(metricTone(snap.cpu)) : "var(--c-tx3)",
             series: cpuSeries, sparkColor: "var(--c-a)", sparkLabel: t("dashboard.fleetCpuTrend", { n: TREND_MINUTES }),
           })}
           {healthTile({
-            label: t("dashboard.fleetRam"), value: snap.mem !== null ? `${Math.round(snap.mem)}%` : "—", color: snap.mem !== null ? toneColor(metricTone(snap.mem)) : "var(--c-tx3)",
+            label: t("dashboard.fleetRam"), value: snap.mem !== null ? formatPercent(Math.round(snap.mem)) : "—", color: snap.mem !== null ? toneColor(metricTone(snap.mem)) : "var(--c-tx3)",
             series: memSeries, sparkColor: "var(--c-lapis)", sparkLabel: t("dashboard.fleetRamTrend", { n: TREND_MINUTES }),
           })}
           <div style={{ borderRadius: "var(--r2)", display: "block" }}>

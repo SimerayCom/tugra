@@ -23,6 +23,7 @@ import { MeterBar } from "./meter-bar";
 import { RetryNote } from "./retry-note";
 import { Skeleton } from "./skeleton";
 import { Btn, SectionCard } from "./ui";
+import { formatPercent } from "../lib/format";
 
 const LEVEL: Record<RoomLevel, { color: string; icon: LucideIcon }> = {
   ok: { color: "var(--c-g)", icon: CircleCheck },
@@ -163,7 +164,7 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
           <Block title={t("servers.room.disk")}>
             {disk ? (
               <>
-                <MeterBar grow value={disk.pct} tone={level} text={`${disk.pct}%`} stale={stale} label={t("servers.room.disk")} />
+                <MeterBar grow value={disk.pct} tone={level} text={formatPercent(disk.pct)} stale={stale} label={t("servers.room.disk")} />
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", fontSize: 13, color: "var(--c-tx2)" }}>
                   {!stale && (
                     <span data-testid="disk-level" style={{ display: "inline-flex", alignItems: "center", gap: 5, color, fontWeight: 600 }}>
@@ -206,7 +207,7 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
 
         {sample && (
           <Block title={t("servers.room.memory")}>
-            {mem ? <MeterBar grow value={mem.pct} tone={mem.pct >= 90 ? "crit" : mem.pct >= 80 ? "warn" : "ok"} text={`${mem.pct}%`} stale={stale} label={t("servers.room.memory")} showToneIcon /> : <p style={note}>{t("servers.room.notMeasured")}</p>}
+            {mem ? <MeterBar grow value={mem.pct} tone={mem.pct >= 90 ? "crit" : mem.pct >= 80 ? "warn" : "ok"} text={formatPercent(mem.pct)} stale={stale} label={t("servers.room.memory")} showToneIcon /> : <p style={note}>{t("servers.room.notMeasured")}</p>}
             <Facts
               rows={[
                 ...(mem ? [[t("servers.room.memoryUse"), amount(mem.used, mem.free)] as [string, string]] : []),
