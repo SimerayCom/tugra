@@ -1,0 +1,8 @@
+{
+  "details": "Teknik ayrıntılar",
+  "stale": "Bu bilgi yenilenemedi. Gördüğünüz, {when} bilinen hali.",
+  "readOnly": "Rolünüz bunu görebilir ama değiştiremez. Bir ekip sahibine sorun.",
+  "serverOffline": "Sunucu çevrimdışı",
+  "offlineWhy": "{server} çevrimdışı. Bu işlem, sunucu geri gelince başlatılabilir.",
+  "offlineWhyPlain": "Sunucu çevrimdışı. Bu işlem, sunucu geri gelince başlatılabilir."
+}
