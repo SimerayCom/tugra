@@ -226,6 +226,7 @@ import type {
   SecretsKeyStatus,
   DeploymentDetail,
   DeploymentFailure,
+  LogSearch,
   MigrationRunView,
   MigrationRunSummary,
   MigrationRunStatus,
@@ -2354,10 +2355,14 @@ export const api = {
   analyzeDeployment(id: string, deploymentId: string) {
     return apiFetch<{ analysis: string }>(`/apps/${id}/deployments/${deploymentId}/analyze`, { method: "POST" });
   },
-  getAppLogHistory(id: string, q: { since?: string; until?: string; q?: string; limit?: number }) {
+  searchAppLogs(id: string, q: { since?: string; until?: string; q?: string; limit?: number; source?: string; deployment?: string; container?: string; mask?: number }) {
     const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-    const query = qs.toString();
-    return apiFetch<{ output: string; stored: boolean }>(`/apps/${id}/logs/history${query ? `?${query}` : ""}`);
+    return apiFetch<LogSearch>(`/apps/${id}/logs/history?${qs.toString()}`);
+  },
+  /** The lines around one a log search found: a stored line by its time, a build line by its deployment and place. */
+  getAppLogContext(id: string, q: { at?: string; container?: string; deployment?: string; line?: number; mask?: number }) {
+    const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+    return apiFetch<{ lines: string[]; match: number | null }>(`/apps/${id}/logs/history/context?${qs.toString()}`);
   },
   getAppLogs(id: string, tail?: number) {
     return apiFetch<{ output: string }>(`/apps/${id}/logs${tail ? `?tail=${tail}` : ""}`);

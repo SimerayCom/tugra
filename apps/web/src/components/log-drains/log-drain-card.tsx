@@ -44,7 +44,7 @@ function ServerAppDrains({ serverId }: { serverId: string }) {
  * only, compose-service filter, `allowPrivate`). The scope picks the API routes and query key; everything else is
  * shared. A server scope also lists the app drains shipping from the server, read-only.
  */
-export function LogDrainCard({ scope }: { scope: DrainScope }) {
+export function LogDrainCard({ scope, quiet = false }: { scope: DrainScope; /** Another card on the page holds the primary button. */ quiet?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const key = drainsKey(scope);
@@ -79,14 +79,14 @@ export function LogDrainCard({ scope }: { scope: DrainScope }) {
     <SectionCard title={t("logdrains.title")} desc={scope.kind === "app" ? t("logdrains.descApp") : t("logdrains.desc")} style={{ marginTop: 20 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
         {drains.map((d) => (
-          <DrainRow key={d.id} scope={scope} drain={d} onChanged={invalidate} />
+          <DrainRow key={d.id} quiet={quiet} scope={scope} drain={d} onChanged={invalidate} />
         ))}
         {drains.length === 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("logdrains.empty")}</div>}
       </div>
 
       <DrainForm scope={scope} draft={draft} onChange={setDraft} mode="create" />
       <div style={{ marginTop: 10 }}>
-        <Btn onClick={submit} disabled={add.isPending}>{t("logdrains.add")}</Btn>
+        <Btn variant={quiet ? "ghost" : "primary"} onClick={submit} disabled={add.isPending}>{t("logdrains.add")}</Btn>
       </div>
       {invalid && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{t(invalid)}</div>}
       {add.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(add.error as Error).message}</div>}

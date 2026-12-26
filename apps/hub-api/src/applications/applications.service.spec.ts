@@ -2611,7 +2611,7 @@ describe("ApplicationsService", () => {
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
       // "a" is in "gateway" (visible) and in "password" (hidden, newer): limit=1 must still give the visible line
       expect((await svc.appLogHistory("u1", id, { q: "a", limit: 1 }, { mask: true })).output).toBe("2026-12-01T00:00:00Z stdout bad gateway\n");
-      expect(sendCommand.mock.calls[0][1]).toContain(`tail -n ${5000}`);
+      expect(sendCommand.mock.calls[0][1]).toContain(`tail -n ${5000 + 1}`);
     });
 
     it("a masked read without a search never shows the half line the agent cut (a secret cut there could not be masked)", async () => {
@@ -2641,6 +2641,53 @@ describe("ApplicationsService", () => {
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
       expect((await svc.appLogHistory("u1", id, { q: "match" }, { mask: true })).output).toBe("2026-12-01T00:00:00Z stdout ok match\n");
       expect((await svc.appLogHistory("u1", id, { q: "trunc" }, { mask: true })).output).toBe("");
+    });
+
+    it("reads past matches that are only in hidden values, and says that there is more of visible matches only", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const head = "TUGRA_LOGSTORE_CONTAINERS=_ web-1\nTUGRA_LOGSTORE_OLDEST=2026-12-01\n";
+      const at = (n: number) => `2026-12-01T00:00:${String(n).padStart(2, "0")}Z`;
+      const all = (match: (n: number) => string) => Array.from({ length: 40 }, (_, n) => `${at(n)} stdout ${match(n)}`);
+      let stored = all((n) => (n < 5 ? `visible pass ${n}` : "connected with s3cr3t-password"));
+      // the agent side: the text, the page before an answer, and answers of at most 10 lines (the byte cap)
+      const sendCommand = jest.fn().mockImplementation((_h: string, cmd: string) => {
+        const q = /grep -F -- '([^']*)'/.exec(cmd)?.[1];
+        const before = /\$1 < "([^"]+)"/.exec(cmd)?.[1];
+        const found = stored.filter((l) => (q === undefined || l.includes(q)) && (!before || l.split(" ")[0] < before));
+        return Promise.resolve({ exitCode: 0, output: `${head}TUGRA_LOGSTORE_MORE=${found.length > 10 ? 1 : 0}\n${found.slice(-10).map((l) => `${l}\n`).join("")}` });
+      });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      expect(await svc.storedLogs("u1", id, { q: "s3cr3t-pa" }, { mask: true })).toMatchObject({ output: "", more: false });
+      // "pass" is in 5 visible lines and in 35 newer hidden values: the visible ones are found, and nothing tells about the others
+      expect(await svc.storedLogs("u1", id, { q: "pass" }, { mask: true })).toMatchObject({ output: `${stored.slice(0, 5).join("\n")}\n`, more: false, containers: ["_", "web-1"], oldestDay: "2026-12-01" });
+      expect(await svc.storedLogs("u1", id, { q: "pass", limit: 3 }, { mask: true })).toMatchObject({ output: `${stored.slice(2, 5).join("\n")}\n`, more: true });
+      const connected = await svc.storedLogs("u1", id, { q: "connected", limit: 12 }, { mask: true });
+      expect(connected).toMatchObject({ more: true });
+      expect(connected.output.trimEnd().split("\n")).toEqual(Array.from({ length: 12 }, (_, i) => `${at(28 + i)} stdout connected with ••••`));
+      // a text copied off the screen, with a hidden value's dots in it
+      expect((await svc.storedLogs("u1", id, { q: "with ••••", limit: 1 }, { mask: true })).output).toBe(`${at(39)} stdout connected with ••••\n`);
+      // what does not fit in one answer is left out as whole lines, and said
+      stored = all((n) => `visible ${n} ${"x".repeat(10_000)}`);
+      const wide = await svc.storedLogs("u1", id, { q: "visible" }, { mask: true });
+      expect(wide.more).toBe(true);
+      expect(wide.output).toBe(stored.slice(-26).map((l) => `${l}\n`).join(""));
+      // the reading ends, however many hidden matches there are
+      sendCommand.mockClear();
+      stored = Array.from({ length: 400 }, (_, n) => `2026-12-01T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z stdout connected with s3cr3t-password`);
+      expect(await svc.storedLogs("u1", id, { q: "s3cr3t-pa" }, { mask: true })).toMatchObject({ output: "", more: false });
+      expect(sendCommand).toHaveBeenCalledTimes(8);
+      // the control lines never reach the older callers either
+      stored = [`${at(1)} stdout connected with s3cr3t-password`];
+      expect(await svc.appLogHistory("u1", id, {}, { mask: true })).toEqual({ output: "2026-12-01T00:00:01Z stdout connected with ••••\n", stored: true });
+      await expect(svc.storedLogs("u1", id, { container: "a b" })).rejects.toThrow(/container name/);
+      // the lines around a match hide the same values
+      sendCommand.mockResolvedValue({ exitCode: 0, output: "TUGRA_LOGSTORE_CONTAINERS=_\nTUGRA_LOGSTORE_OLDEST=2026-12-01\nTUGRA_LOGSTORE_AT=1\n2026-12-01T00:00:00Z stdout pw s3cr3t-password\n2026-12-01T00:00:01Z stdout hit\n" });
+      expect(await svc.storedLogContext("u1", id, "2026-12-01T00:00:01Z", undefined, { mask: true })).toEqual({ lines: ["2026-12-01T00:00:00Z stdout pw ••••", "2026-12-01T00:00:01Z stdout hit"], match: 1 });
     });
   });
 

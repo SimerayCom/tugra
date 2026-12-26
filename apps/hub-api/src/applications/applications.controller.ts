@@ -26,6 +26,7 @@ import { ComposePreviewResultSchema } from "../deploy/compose-preview";
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import { DeploymentLogsService } from "./deployment-logs.service";
+import { LOG_SOURCES, LogContextSchema, LogSearchSchema } from "./log-search";
 import { FaviconService } from "./favicon.service";
 import { CreateSecretRefInput, CreateSecretRefSchema, SecretPathFieldsInput, SecretPathFieldsSchema } from "../secret-providers/dto";
 import { RequireEdition, RequireEditionGuard } from "../common/edition";
@@ -303,9 +304,22 @@ export class ApplicationsController {
     return this.apps.appLogs(user.userId, id, tail ? Number(tail) : undefined, { mask: !canReadSecrets(user.scopes) });
   }
 
-  /** The app's stored logs across deploys and restarts (kept 7 days on its server): a time window, a literal text, the newest N lines. */
+  /**
+   * The app's logs across deploys and restarts (what its containers wrote is kept 7 days on its server): a time window, a literal text, the
+   * newest N lines, each under the deployment it belongs to. `source`: `run` (default), `build` or `run,build`. `mask=1` hides secret values
+   * from a caller who may read them.
+   */
   @Get(":id/logs/history")
   @RequireScopes("read:logs") // stored logs: raw with read:secrets, the app's secret values masked with read:logs alone
+  @ApiZodResponse(LogSearchSchema)
+  @ApiQuery({ name: "since", required: false })
+  @ApiQuery({ name: "until", required: false })
+  @ApiQuery({ name: "q", required: false })
+  @ApiQuery({ name: "limit", required: false })
+  @ApiQuery({ name: "source", required: false })
+  @ApiQuery({ name: "deployment", required: false })
+  @ApiQuery({ name: "container", required: false })
+  @ApiQuery({ name: "mask", required: false })
   appLogHistory(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -313,8 +327,45 @@ export class ApplicationsController {
     @Query("until") until?: string,
     @Query("q") q?: string,
     @Query("limit") limit?: string,
+    @Query("source") source?: string,
+    @Query("deployment") deployment?: string,
+    @Query("container") container?: string,
+    @Query("mask") mask?: string,
   ) {
-    return this.apps.appLogHistory(user.userId, id, { since, until, q, limit: limit ? Number(limit) : undefined }, { mask: !canReadSecrets(user.scopes) });
+    const asked = (source ?? "").split(",");
+    const sources = LOG_SOURCES.filter((s) => asked.includes(s));
+    return this.deploymentLogs.search(
+      user.userId,
+      id,
+      { since, until, q, limit: limit ? Number(limit) : undefined, sources: sources.length ? sources : ["run"], deployment: deployment || undefined, container: container || undefined },
+      { mask: queryFlag(mask) || !canReadSecrets(user.scopes) },
+    );
+  }
+
+  /** The lines around one a log search found: `at` (its time, and `container` when the search had one), or `deployment` and `line` for a build line. */
+  @Get(":id/logs/history/context")
+  @RequireScopes("read:logs") // the same lines and the same masking as the search
+  @ApiZodResponse(LogContextSchema)
+  @ApiQuery({ name: "at", required: false })
+  @ApiQuery({ name: "container", required: false })
+  @ApiQuery({ name: "deployment", required: false })
+  @ApiQuery({ name: "line", required: false })
+  @ApiQuery({ name: "mask", required: false })
+  appLogContext(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Query("at") at?: string,
+    @Query("container") container?: string,
+    @Query("deployment") deployment?: string,
+    @Query("line") line?: string,
+    @Query("mask") mask?: string,
+  ) {
+    return this.deploymentLogs.context(
+      user.userId,
+      id,
+      { at: at || undefined, container: container || undefined, deployment: deployment || undefined, line: line && /^\d{1,7}$/.test(line) ? Number(line) : undefined },
+      { mask: queryFlag(mask) || !canReadSecrets(user.scopes) },
+    );
   }
 
   /** List files in one of the app's declared volumes (read-only metadata). */

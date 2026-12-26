@@ -192,15 +192,15 @@ export function LogsTab({ id, canWrite, isCompose, clustered = false, neverDeplo
       {/* During a deploy the BUILD log belongs up top; runtime container logs sit below it. */}
       {streamActive && <LiveLogCard lines={liveLines} />}
       {canWrite && <LiveContainerLogsCard id={id} isCompose={isCompose} neverDeployed={neverDeployed} clustered={clustered} appName={appName} services={services} />}
-      {canWrite && !clustered && <LogHistoryCard id={id} />}
-      {canWrite && <LogDrainCard scope={{ kind: "app", id, isCompose, clustered }} />}
+      {canWrite && !clustered && <LogHistoryCard id={id} appName={appName} quiet={!!failure} />}
+      {canWrite && <LogDrainCard quiet={!clustered || !!failure} scope={{ kind: "app", id, isCompose, clustered }} />}
       {!streamActive &&
         (lastDeployLog ? (
           <SectionCard title={t("apps.lastDeployLog")} style={{ marginBottom: 0 }}>
             <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(lastDeployLog)} /></pre>
           </SectionCard>
         ) : (
-          !canWrite && <Card style={{ padding: 16 }}><EmptyState>{t("apps.noLogs")}</EmptyState></Card>
+          !canWrite && <Card style={{ padding: 16 }}><EmptyState>{t("apps.logFinder.noPermission")}</EmptyState></Card>
         ))}
     </>
   );

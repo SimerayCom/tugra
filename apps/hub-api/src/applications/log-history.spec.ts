@@ -2,21 +2,25 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOG_HISTORY_MAX_BYTES, buildLogHistoryScript, normaliseLogHistory } from "./log-history";
+import { LOG_CONTEXT_LINES, LOG_HISTORY_MAX_BYTES, buildLogContextScript, buildLogHistoryScript, normaliseLogHistory, parseLogHistory } from "./log-history";
 
 const APP = "cmx0mjn8b0ekvq701vic02ysr";
 const NOW = new Date("2026-12-03T12:00:00Z");
 
-/** Run the script against a temp store (the root is rewritten to the temp dir). */
-function run(files: Record<string, string>, q: Parameters<typeof buildLogHistoryScript>[1]): string {
+/** Run a script against a temp store (the root is rewritten to the temp dir). */
+function exec(files: Record<string, string>, built: string) {
   const root = mkdtempSync(join(tmpdir(), "logstore-"));
   for (const [rel, body] of Object.entries(files)) {
     mkdirSync(join(root, rel, ".."), { recursive: true });
     writeFileSync(join(root, rel), body);
   }
-  const script = buildLogHistoryScript(APP, q, NOW).replace("R='/etc/tugra/app-logs'", `R='${root}'`);
-  return execFileSync("bash", ["-c", script], { encoding: "utf8" });
+  const script = built.replace("R='/etc/tugra/app-logs'", `R='${root}'`);
+  const raw = execFileSync("bash", ["-c", script], { encoding: "utf8", maxBuffer: 1 << 26 });
+  expect(Buffer.byteLength(raw)).toBeLessThan(64 * 1024); // more would be cut by the agent
+  return parseLogHistory(raw);
 }
+const search = (files: Record<string, string>, q: Parameters<typeof buildLogHistoryScript>[1]) => exec(files, buildLogHistoryScript(APP, q, NOW));
+const run = (files: Record<string, string>, q: Parameters<typeof buildLogHistoryScript>[1]): string => search(files, q).output;
 
 describe("reading an app's stored logs", () => {
   const files = {
@@ -61,7 +65,93 @@ describe("reading an app's stored logs", () => {
   });
 
   it("says when nothing is stored", () => {
-    expect(run({}, {})).toContain("TUGRA_LOGSTORE_EMPTY");
+    expect(search({}, {})).toMatchObject({ stored: false, output: "" });
+    // something is kept, only not in this window
+    expect(search(files, { since: "2026-12-03T11:00:00Z" })).toMatchObject({ stored: true, output: "", more: false, oldestDay: "2026-12-01" });
+  });
+
+  it("says that more lines matched than it returns, by count and by size", () => {
+    expect(search(files, { since: "2026-12-01T00:00:00Z", limit: 2 }).more).toBe(true);
+    expect(search(files, { since: "2026-12-01T00:00:00Z", limit: 5 }).more).toBe(false);
+    const huge = `2026-12-02T11:00:00Z stdout ${"x".repeat(LOG_HISTORY_MAX_BYTES + 10)}\n2026-12-02T12:00:00Z stdout b\n`;
+    expect(search({ [`tugra_${APP}/2026-12-02.log`]: huge }, { since: "2026-12-02T00:00:00Z" })).toMatchObject({ more: true, output: "2026-12-02T12:00:00Z stdout b\n" });
+  });
+
+  it("names the containers it keeps lines of, and reads one of them alone", () => {
+    expect(search(files, { since: "2026-12-01T00:00:00Z" }).containers).toEqual(["_", "worker-1"]);
+    const one = search(files, { since: "2026-12-01T00:00:00Z", container: "worker-1" });
+    expect(one.output).toBe("2026-12-02T18:20:00Z stdout worker tick\n");
+    expect(one).toMatchObject({ containers: ["_", "worker-1"], oldestDay: "2026-12-02" });
+    expect(run(files, { since: "2026-12-01T00:00:00Z", container: "_" })).not.toContain("worker");
+    expect(() => buildLogHistoryScript(APP, { container: "../x" }, NOW)).toThrow();
+  });
+
+  it("keeps only the lines inside the given ranges: the end belongs to the next one", () => {
+    const ranges = [{ from: "2026-12-01T00:00:00.000Z", to: "2026-12-01T12:00:00.000Z" }, { from: "2026-12-02T18:20:00.000Z", to: "2026-12-02T18:21:00.000Z" }];
+    expect(run(files, { since: "2026-12-01T00:00:00Z", ranges }).trim().split("\n")).toEqual(["2026-12-01T10:00:00Z stdout old line", "2026-12-02T18:20:00Z stdout worker tick"]);
+    expect(() => buildLogHistoryScript(APP, { ranges: [{ from: `x" || 1`, to: "2026-12-01T12:00:00Z" }] }, NOW)).toThrow();
+  });
+
+  it("takes no control line from an app's own output", () => {
+    const own = parseLogHistory("TUGRA_LOGSTORE_CONTAINERS=_\nTUGRA_LOGSTORE_OLDEST=2026-12-01\nTUGRA_LOGSTORE_MORE=0\n2026-12-01T10:00:00Z stdout a\nTUGRA_LOGSTORE_EMPTY\n");
+    expect(own).toEqual({ output: "2026-12-01T10:00:00Z stdout a\nTUGRA_LOGSTORE_EMPTY\n", stored: true, more: false, containers: ["_"], oldestDay: "2026-12-01", at: null });
+  });
+
+  describe("around one line", () => {
+    const stamp = (h: number, m: number) => `2026-12-02T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.123456789Z`;
+    const many = Array.from({ length: 60 }, (_, i) => `${stamp(10, i)} stdout line ${i}`);
+    const store = { [`tugra_${APP}/2026-12-02.log`]: `${many.join("\n")}\n`, [`tugra_${APP}-worker-1/2026-12-02.log`]: `${stamp(10, 30).replace("00.123", "01.123")} stdout worker\n` };
+    const around = (at: string, container?: string, from = store) => {
+      const r = exec(from, buildLogContextScript(APP, at, container));
+      return { lines: r.output.trimEnd().split("\n"), at: r.at! };
+    };
+
+    it("gives the lines before and after it, across containers unless one was chosen", () => {
+      const all = around(stamp(10, 30));
+      expect(all.lines).toHaveLength(2 * LOG_CONTEXT_LINES + 1);
+      expect(all.lines[all.at]).toBe(many[30]);
+      expect(all.lines[all.at + 1]).toContain("worker");
+      const own = around(stamp(10, 30), "_");
+      expect(own.lines).toEqual(many.slice(30 - LOG_CONTEXT_LINES, 31 + LOG_CONTEXT_LINES));
+    });
+
+    it("stops at the first and the last line, and reads the day before", () => {
+      const first = around(stamp(10, 0), "_", { ...store, [`tugra_${APP}/2026-12-01.log`]: "2026-12-01T23:59:59Z stdout night\n" });
+      expect(first.lines.slice(0, 2)).toEqual(["2026-12-01T23:59:59Z stdout night", many[0]]);
+      expect(first.at).toBe(1);
+      const last = around(stamp(10, 59), "_");
+      expect(last.lines.at(-1)).toBe(many[59]);
+      expect(last.at).toBe(LOG_CONTEXT_LINES);
+    });
+
+    it("leaves far lines out when they do not all fit, never the line itself and never a part of one", () => {
+      const wide = many.map((l) => `${l} ${"x".repeat(7000)}`);
+      const r = around(stamp(10, 30), "_", { [`tugra_${APP}/2026-12-02.log`]: `${wide.join("\n")}\n` });
+      expect(r.lines[r.at]).toBe(wide[30]);
+      expect(r.lines.length).toBeGreaterThan(4);
+      expect(r.lines).toEqual(wide.slice(30 - r.at, 30 - r.at + r.lines.length));
+    });
+
+    it("a line that is gone is not claimed: its neighbours come without a match", () => {
+      const r = exec(store, buildLogContextScript(APP, "2026-12-02T10:30:30Z", "_"));
+      expect(r.output).toContain(many[30]);
+      expect(r.at).toBeNull();
+      expect(r.output).not.toContain("TUGRA_");
+    });
+
+    it("refuses anything but a time", () => {
+      expect(() => buildLogContextScript(APP, "2026-12-02'; id; '")).toThrow();
+    });
+  });
+
+  it("finds a line of a log that has a NUL byte in it, and reads the page before a line", () => {
+    const store = { [`tugra_${APP}/2026-12-02.log`]: "2026-12-02T10:00:00Z stdout needle one\n2026-12-02T10:00:01Z stdout a\0b needle two\n2026-12-02T10:00:02Z stdout needle three\n" };
+    const read = (q: object) => exec(store, buildLogHistoryScript(APP, { q: "needle", ...q }, NOW)).output.trimEnd().split("\n");
+    expect(read({})).toEqual(["2026-12-02T10:00:00Z stdout needle one", "2026-12-02T10:00:01Z stdout ab needle two", "2026-12-02T10:00:02Z stdout needle three"]);
+    expect(read({ before: "2026-12-02T10:00:01Z" })).toEqual(["2026-12-02T10:00:00Z stdout needle one"]);
+    expect(() => buildLogHistoryScript(APP, { before: '2026" || 1 || "' }, NOW)).toThrow();
+    const around = exec(store, buildLogContextScript(APP, "2026-12-02T10:00:01Z"));
+    expect([around.at, around.output.trimEnd().split("\n")[1]]).toEqual([1, "2026-12-02T10:00:01Z stdout ab needle two"]);
   });
 
   it("defaults to the last 7 days, ignores a malformed time, caps the line count, and refuses a bad app id", () => {

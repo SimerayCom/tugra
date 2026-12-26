@@ -60,7 +60,7 @@ export function drainApi(scope: DrainScope) {
  * One drain: a compact row (enabled toggle, name, type badge, endpoint, delivery state, edit, delete) that flips
  * into the inline edit form. A blank token / shared key on save means "keep the stored one" (never wiped blindly).
  */
-export function DrainRow({ scope, drain, onChanged }: { scope: DrainScope; drain: LogDrain; onChanged: () => void }) {
+export function DrainRow({ scope, drain, quiet = false, onChanged }: { scope: DrainScope; drain: LogDrain; quiet?: boolean; onChanged: () => void }) {
   const t = useT();
   const confirm = useConfirm();
   const toast = useToast();
@@ -99,7 +99,7 @@ export function DrainRow({ scope, drain, onChanged }: { scope: DrainScope; drain
       <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 0", borderTop: "1px solid var(--c-bd)" }}>
         <DrainForm scope={scope} draft={draft} onChange={setDraft} hasToken={drain.hasToken} originalType={drain.type} mode="edit" />
         <div style={{ display: "flex", gap: 8 }}>
-          <Btn onClick={submit} loading={save.isPending}>{save.isPending ? t("common.saving") : t("common.save")}</Btn>
+          <Btn variant={quiet ? "ghost" : "primary"} onClick={submit} loading={save.isPending}>{save.isPending ? t("common.saving") : t("common.save")}</Btn>
           <Btn variant="ghost" onClick={reset} disabled={save.isPending}>{t("common.cancel")}</Btn>
         </div>
         {invalid && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12 }}>{t(invalid)}</div>}

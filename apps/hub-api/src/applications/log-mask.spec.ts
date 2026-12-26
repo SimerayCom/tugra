@@ -15,6 +15,8 @@ describe("masking an app's logs for a token that may read logs but not secrets",
   it("hides credentials in any URL and bearer tokens, even when the value is not a known secret", () => {
     expect(maskLogText("connect redis://default:hunter2xyz@cache:6379 ok", [])).toBe(`connect redis://default:${MASK}@cache:6379 ok`);
     expect(maskLogText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc.def", [])).toBe(`Authorization: Bearer ${MASK}`);
+    // the next line is not the token
+    expect(maskLogText("scheme Bearer\n2026-12-01T00:00:00Z stdout ok", [])).toBe("scheme Bearer\n2026-12-01T00:00:00Z stdout ok");
     expect(maskLogText("plain line, nothing to hide", [])).toBe("plain line, nothing to hide");
   });
 

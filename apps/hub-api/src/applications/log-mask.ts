@@ -35,8 +35,8 @@ export function maskableValues(values: Iterable<string | null | undefined>): str
 // `scheme://user:password@` — the password part, whatever it is. The scheme is bounded (real ones are a few characters): an
 // unbounded `[a-z0-9+.-]*` rescans the whole run from every word boundary inside it, quadratic on a long `a.a.a.…` line.
 const URL_CREDENTIAL = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)[^\s@/]+@/gi;
-// `Bearer <token>`
-const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g;
+// `Bearer <token>`, on one line: the next line of a log is not the token (its time would be hidden instead)
+const BEARER = /\b(Bearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}/g;
 
 /** The log text with every known value, URL credential and bearer token replaced by MASK. */
 export function maskLogText(text: string, values: readonly string[]): string {

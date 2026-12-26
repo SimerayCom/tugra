@@ -2672,6 +2672,33 @@ export interface Deployment {
   hasLogs?: boolean;
 }
 
+/** A deployment the log search names. */
+export interface LogSearchDeployment {
+  id: string;
+  status: DeploymentStatus;
+  kind: string;
+  commitSha: string | null;
+  commitMessage: string | null;
+  /** When it ended (ISO). */
+  at: string;
+}
+
+/** What a log search answers: the running lines as one text, and by deployment how the build and running lines follow each other in time. */
+export interface LogSearch {
+  output: string;
+  /** The server keeps lines of this app. */
+  stored: boolean;
+  /** More lines matched than were returned. */
+  more: boolean;
+  /** The server could not be asked: only build lines are here. */
+  offline: boolean;
+  containers: string[];
+  /** Set when the search reaches back further than what is kept; `removed` = older lines are known to be gone. */
+  keptFrom: { at: string; removed: boolean } | null;
+  sections: { deploymentId: string | null; build: { line: number; text: string }[]; run: number }[];
+  deployments: LogSearchDeployment[];
+}
+
 /** GET /apps/:id/deployments/:depId/failure: why a FAILED deployment failed, for the box above its log. */
 export interface DeploymentFailure {
   code: "build_oom" | "build_failed" | "app_exited" | "source_not_found" | "registry_login" | "health_check" | "port_problem" | "missing_env" | "disk_full" | "interrupted" | null;

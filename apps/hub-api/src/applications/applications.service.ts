@@ -64,7 +64,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
-import { buildLogHistoryScript, LOG_HISTORY_MAX_LINES, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
+import { buildLogContextScript, buildLogHistoryScript, isLogTime, isStoredContainer, LOG_HISTORY_MAX_LINES, normaliseLogHistory, parseLogHistory, type LogHistoryAnswer, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { NO_REPOSITORY, assertDockerfileAppBuild, isDockerfileApp } from "./dockerfile-app";
 import { moveImagePull } from "./move-image-pin";
@@ -604,6 +604,10 @@ export class AppBusyException extends ConflictException {
  *  settles as interrupted. Generous — the agent itself kills the command at ITS timeout, long before. */
 export const DISPATCH_DEADLINE_SLACK_MS = 120_000;
 /** Build-server phase output kept in the dispatch plan (head: the commit marker is printed right after the clone). */
+/** Answers one masked log search reads at most, each up to 60 KB of matching lines. */
+const MASKED_SEARCH_PAGES = 8;
+/** Characters one masked log search returns at most. */
+const MASKED_SEARCH_CHARS = 262_144;
 const BUILD_LOG_HEAD_BYTES = 16 * 1024;
 
 /** What the cancel of a zero-downtime deploy left serving (buildRollingCancelSettleScript), for the deploy log. */
@@ -4780,7 +4784,14 @@ export class ApplicationsService {
    * from before the store, or an app with no output since).
    */
   async appLogHistory(userId: string, id: string, query: LogHistoryQuery, opts: { mask?: boolean } = {}): Promise<{ output: string; stored: boolean }> {
+    const { output, stored } = await this.storedLogs(userId, id, query, opts);
+    return { output, stored };
+  }
+
+  /** {@link appLogHistory} with what else the server said: the containers it keeps lines of, its oldest day, whether more lines matched. */
+  async storedLogs(userId: string, id: string, query: LogHistoryQuery, opts: { mask?: boolean } = {}): Promise<LogHistoryAnswer> {
     const app = await this.requireWrite(userId, id);
+    if (query.container && !isStoredContainer(query.container)) throw new BadRequestException("bad container name");
     const hide = opts.mask ? await this.logSecretValues(app) : null;
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
     // A masked caller's text filter must see what the caller sees. The agent still narrows the window by `q` on the RAW lines (so the
@@ -4792,8 +4803,47 @@ export class ApplicationsService {
     // The agent always returns its full quota of raw matches here, not the caller's `limit`: lines that match only inside a secret must not
     // take the places of visible matches (with `limit=1` an empty answer would say the guess is in the secret). The caller's limit is applied
     // below, after masking.
-    const asked = filterAfterMask ? { ...query, limit: LOG_HISTORY_MAX_LINES } : query;
-    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, asked), "deploy", 60_000);
+    // A text copied off the screen may have a hidden value's dots in it; the server's lines have the value there, so its longest other part
+    // is sent.
+    const narrow = wanted.text.split(/•+/).reduce((a, b) => (b.length > a.length ? b : a));
+    const asked = filterAfterMask ? { ...query, q: narrow, limit: LOG_HISTORY_MAX_LINES } : query;
+    const read = async (page: LogHistoryQuery) => {
+      const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, page), "deploy", 60_000);
+      if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
+      return parseLogHistory(r.output);
+    };
+    const answer = await read(asked);
+    if (!answer.stored) return { ...answer, output: "" };
+    if (!filterAfterMask) return { ...answer, output: masked(answer.output, hide).slice(-262144) };
+    // Lines that match only inside a secret fill the server's answer too. The older ones are read until there are enough visible matches or
+    // no lines left, so they never take the place of a visible match, and never show in `more`. After that many answers full of them the
+    // rest is left unread, and that is not said: it would tell that the text is in a hidden value.
+    const lines: string[] = [];
+    let before: string | null = null;
+    for (let page = answer, n = 1; ; n++) {
+      // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
+      // nothing the caller may know)
+      const cut = page.output.lastIndexOf("\n…(truncated)");
+      const whole = cut >= 0 ? page.output.slice(0, page.output.lastIndexOf("\n", cut - 1) + 1) : page.output;
+      lines.unshift(...masked(whole, hide).split("\n").filter((l) => l.includes(wanted.text)));
+      const oldest = whole.slice(0, Math.max(0, whole.indexOf(" ")));
+      if (!page.more || lines.length > wanted.limit || !isLogTime(oldest) || (before !== null && oldest >= before) || n === MASKED_SEARCH_PAGES) break;
+      before = oldest;
+      page = await read({ ...asked, before });
+    }
+    // the newest whole lines that fit
+    let from = lines.length;
+    for (let size = 0; from > 0 && lines.length - from < wanted.limit; from--) if ((size += lines[from - 1].length + 1) > MASKED_SEARCH_CHARS) break;
+    return { ...answer, more: from > 0, output: lines.slice(from).map((l) => `${l}\n`).join("") };
+  }
+
+  /** The stored lines around the one written at `at` (a time exactly as a stored line has it), and that line's place among them. */
+  async storedLogContext(userId: string, id: string, at: string, container: string | undefined, opts: { mask?: boolean } = {}): Promise<{ lines: string[]; match: number | null }> {
+    const app = await this.requireWrite(userId, id);
+    if (container && !isStoredContainer(container)) throw new BadRequestException("bad container name");
+    const hide = opts.mask ? await this.logSecretValues(app) : null;
+    if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
+    const r = await this.agentWs.sendCommand(app.serverId, buildLogContextScript(app.id, at, container), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
     const answer = parseLogHistory(r.output);
     const text = masked(answer.output, hide).replace(/\n$/, "");

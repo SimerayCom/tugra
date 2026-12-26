@@ -342,6 +342,84 @@ body {
   }
 }
 
+/* The log search: one row per line (time, text, the button that opens the lines around it) under a heading per deployment. On a phone the
+   time stands above the text. */
+.log-divider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 10px 0 4px;
+  padding: 6px 0;
+  border-top: 1px solid color-mix(in srgb, var(--c-term-fg) 18%, transparent);
+  font-weight: 600;
+  color: inherit;
+  text-decoration: none;
+}
+section:first-child > .log-divider {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+a.log-divider:hover {
+  text-decoration: underline;
+}
+.log-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 12px;
+}
+.log-line-time {
+  opacity: 0.65;
+  white-space: nowrap;
+}
+.log-line-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.log-line-text mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--c-lapis) 55%, transparent);
+  border-radius: 2px;
+}
+.log-line-more {
+  align-self: start;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.log-line-more:hover,
+.log-line-more:focus-visible,
+.log-line-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.log-around {
+  grid-column: 1 / -1;
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--c-lapis);
+  overflow-wrap: anywhere;
+}
+.log-around > [data-match] {
+  background: color-mix(in srgb, var(--c-lapis) 35%, transparent);
+}
+@media (max-width: 767px) {
+  .log-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .log-line-time {
+    grid-column: 1 / -1;
+    font-size: 11px;
+  }
+  .log-line-more {
+    min-width: 44px;
+    min-height: 32px;
+  }
+}
+
 /* Wide tables scroll sideways inside their own frame but never vertically: the page (.tg-main) is the only
    vertical scroll area, so a long list can't leave the page half-scrolled with a second scrollbar inside it. */
 .tg-tablewrap {
