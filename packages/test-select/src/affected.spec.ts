@@ -15,12 +15,16 @@ const FILES: Record<string, string> = {
   "packages/a/lib.js": "exports.mode = process.env.MODE;\n",
   "packages/a/one.test.js": 'test("mode", () => expect(require("./lib").mode).toBeUndefined());\n',
   "packages/a/two.test.js": 'test("b", () => expect(require("../b/dist/index").b).toBe(1));\n',
+  "packages/a/three.test.js": 'test("built", () => expect(require("node:fs").readdirSync(require("node:path").join(__dirname, "../b/dist"))).toHaveLength(1));\n',
   "packages/b/package.json": '{ "name": "b" }',
   "packages/b/src/index.js": "exports.b = 1;\n",
   "packages/b/dist/index.js": "exports.b = 1;\n",
   "packages/c/package.json": '{ "name": "c" }',
   "packages/c/jest.db.config.js": 'module.exports = { ...require("../../jest.shared"), testRegex: "\\\\.db\\\\.js$" };\n',
   "packages/c/rows.db.js": 'test("rows", () => {});\n',
+  "packages/d/package.json": '{ "name": "d" }',
+  "packages/d/jest.database.config.js": 'module.exports = { testRegex: "\\\\.rows\\\\.js$" };\n',
+  "packages/d/all.rows.js": 'test("rows", () => {});\n',
   "agent/go.mod": "module x\n",
   "agent/x_test.go": "package x\n",
   "odd/package.json": '{ "name": "odd", "jest": { "projects": ["x"] } }',
@@ -64,7 +68,7 @@ describe("affected", () => {
   it("finds the suites by itself, runs everything before the first recorded run, and names the tests it does not know", () => {
     const { suites, others } = ask();
     const never = "it has no recorded run yet";
-    expect(suites.map((s) => [s.suite, s.tests, s.run.length, s.all, s.last])).toEqual([["packages-c-db", 1, 1, never, null], ["packages-a", 2, 2, never, null]]);
+    expect(suites.map((s) => [s.suite, s.tests, s.run.length, s.all, s.last])).toEqual([["packages-c-db", 1, 1, never, null], ["packages-d-database", 1, 1, never, null], ["packages-a", 3, 3, never, null]]);
     expect(others.map((o) => [o.dir, o.tests, o.why])).toEqual([
       ["agent", 1, "Go is not recorded yet"],
       ["odd", 1, 'odd/package.json uses "projects", which is not supported'],
@@ -74,20 +78,20 @@ describe("affected", () => {
 
   it("after one recorded run says what a change can affect", () => {
     expect(run(["shadow"])).toMatchObject({ status: 0 });
-    expect(after("web/a.test.ts", "x")).toEqual({ "packages-a": [], "packages-c-db": [] });
-    expect(after("packages/a/lib.js", "exports.mode = undefined;\n")).toEqual({ "packages-a": ["packages/a/lib.js changed"], "packages-c-db": [] });
+    expect(after("web/a.test.ts", "x")).toEqual({ "packages-a": [], "packages-c-db": [], "packages-d-database": [] });
+    expect(after("packages/a/lib.js", "exports.mode = undefined;\n")).toEqual({ "packages-a": ["packages/a/lib.js changed"], "packages-c-db": [], "packages-d-database": [] });
     // the settings of a suite rest on a file of another folder
-    expect(after("jest.shared.js", FILES["jest.shared.js"] + "\n")).toEqual({ "packages-a": [], "packages-c-db": ["jest.shared.js changed, and every test depends on it"] });
+    expect(after("jest.shared.js", FILES["jest.shared.js"] + "\n")).toEqual({ "packages-a": [], "packages-c-db": ["jest.shared.js changed, and every test depends on it"], "packages-d-database": [] });
   }, 120_000);
 
-  it("a source that was changed and not built again selects the tests that used what was built from it", () => {
-    expect(after("packages/b/src/index.js", "exports.b = 2;\n")).toEqual({ "packages-a": ["packages/b changed"], "packages-c-db": [] });
+  it("a source that was changed and not built again selects the tests that used or only listed what was built from it", () => {
+    expect(after("packages/b/src/index.js", "exports.b = 2;\n")).toEqual({ "packages-a": ["packages/b changed", "packages/b changed"], "packages-c-db": [], "packages-d-database": [] });
   }, 60_000);
 
   it("whatever cannot be told selects everything", () => {
     const why = "there is no lock file in Git, so a changed package would not be noticed";
-    expect(after("pnpm-lock.yaml", null)).toEqual({ "packages-a": [why, why], "packages-c-db": [why] });
-    expect(ask({ MODE: "x" }).suites.map((s) => s.all)).toEqual(Array(2).fill("the variable MODE has another value"));
+    expect(after("pnpm-lock.yaml", null)).toEqual({ "packages-a": [why, why, why], "packages-c-db": [why], "packages-d-database": [why] });
+    expect(ask({ MODE: "x" }).suites.map((s) => s.all)).toEqual(Array(3).fill("the variable MODE has another value"));
   }, 60_000);
 
   it("an error says what is wrong and that all tests have to run", () => {

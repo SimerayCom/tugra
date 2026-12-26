@@ -1,5 +1,5 @@
 import { isCareful, parseConfig } from "./config";
-import { Sources } from "./jest";
+import { Sources, typeInputs } from "./jest";
 import { basics, doubt, plan, sharedInputs, type PlanInput } from "./plan";
 import { Store, type TestRecord } from "./store";
 import { streakOf } from "./shadow";
@@ -109,6 +109,14 @@ describe("doubt", () => {
     expect(["src/login-guard.spec.ts", "src/guard/list.spec.ts", "src/list.spec.ts"].map((t) => isCareful(t, { careful: [] }))).toEqual([true, false, false]);
     expect(isCareful("src/list.spec.ts", { careful: ["src/list*"] })).toBe(true);
   });
+});
+
+describe("typeInputs", () => {
+  const t = tree({ "packages/a/package.json": "{}", "packages/a/src/a.ts": "", "packages/a/src/a.spec.ts": "", "packages/b/package.json": "{}", "packages/b/src/x.ts": "", "db/schema.prisma": "" });
+  it("a test whose types are checked while it runs depends on the types of packages it never loads", () => {
+    expect(typeInputs(["m:packages/a/src/a.ts"], t)).toEqual(["y:packages/a/src/a.ts", "y:packages/b/src/x.ts", "f:db/schema.prisma"]);
+  });
+  it("a test without TypeScript has no types to depend on", () => expect(typeInputs(["m:packages/a/lib.js"], t)).toEqual([]));
 });
 
 describe("settings", () => {

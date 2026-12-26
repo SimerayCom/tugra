@@ -10,7 +10,7 @@ export interface SuiteAnswer {
   run: Pick<Decision, "test" | "why">[];
   /** The one reason why every test has to run, when there is one. */
   all: string | null;
-  /** Part of the last full run that the tests to run took; null when there is none to compare with. */
+  /** Part of the last full run that the tests to run took; null when there is none to compare with or one of them is new. */
   share: number | null;
   last: { at: string; commit: string | null } | null;
   /** The type check that belongs to the selection and has to run every time. */
@@ -40,7 +40,7 @@ export function affected(root: string, memory: string, only?: string): Answer {
         tests: decisions.length,
         run,
         all: decisions.length > 0 && run.length === decisions.length && run.every((r) => r.why === run[0].why) ? run[0].why : null,
-        share: full ? of(run.map((r) => r.test)) / full : null,
+        share: full && run.every((r) => store.tests.has(r.test)) ? of(run.map((r) => r.test)) / full : null,
         last: store.last,
         types: s.types ?? null,
       };

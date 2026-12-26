@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { typesOf } from "./functions";
 import { sha } from "./util";
@@ -70,6 +70,17 @@ export class Tree {
     return !st ? null : st.isDirectory() ? "dir" : st.isFile() ? sha(readFileSync(at)) : "other";
   }
 
+  /** The names in a folder as a test that lists it sees them, with those Git ignores; null when there is no folder. */
+  private listing(path: string): string | null {
+    const known = this.children.get(path);
+    const names = [...(known ?? [])].map((c) => c + (this.isDir(c) ? "/" : ""));
+    const at = this.disk === undefined ? undefined : join(this.disk, path);
+    const there = at !== undefined && statSync(at, { throwIfNoEntry: false })?.isDirectory();
+    if (!known && !there) return null;
+    if (there) for (const n of readdirSync(at)) if (n !== ".DS_Store" && !known?.has(path ? `${path}/${n}` : n)) names.push(n);
+    return sha(names.sort().join("\n"));
+  }
+
   /**
    * The present value of one recorded input, to compare with the value it had:
    *  m:path  content of a module (its functions can narrow a difference down)
@@ -93,7 +104,7 @@ export class Tree {
       case "e":
         return this.has(path) ? "file" : this.isDir(path) ? "dir" : this.ignored(path) === null ? null : "ignored";
       case "d":
-        return this.isDir(path) ? sha([...this.children.get(path)!].map((c) => c + (this.isDir(c) ? "/" : "")).sort().join("\n")) : null;
+        return this.listing(path);
       case "s":
         return this.isDir(path) ? sha(this.under(path).map((f) => `${f} ${this.files.get(f)}`).sort().join("\n")) : (this.files.get(path) ?? null);
       case "y":

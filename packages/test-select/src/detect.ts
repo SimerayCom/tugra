@@ -21,8 +21,8 @@ export interface Project {
 }
 
 const SETTINGS = /(?:^|\/)(?:jest(?:[.-][\w-]+)*\.config\.(?:[cm]?[jt]s|json)|jest-e2e\.json)$/;
-/** Settings that others build on and that have no tests of their own. */
-const PART = /(?:base|preset|shared|common)/i;
+/** Settings by the name of a part others build on; only taken for one when others really name it. */
+const PART = /(?:^|[.-])(?:base|preset|shared|common)(?=[.-])/i;
 const TEST = /(?:[._-](?:spec|test)\.[cm]?[jt]sx?|_test\.(?:go|py|rb|dart|exs)|(?:^|\/)test_[^/]*\.py|(?:Test|Tests|Spec)\.(?:java|kt|swift|cs|php|scala))$/;
 const CODE = /\.[cm]?[jt]sx?$/;
 
@@ -67,7 +67,9 @@ export function variables(tree: Tree): string[] {
 function find(root: string, tree: Tree): { suites: Suite[]; problems: Map<string, string>; loose: Others[] } {
   const files = [...tree.files.keys()].sort();
   const places: { dir: string; config: string }[] = [];
-  for (const f of files.filter((f) => SETTINGS.test(f) && !PART.test(posix.basename(f)))) {
+  const settings = files.filter((f) => SETTINGS.test(f));
+  const part = (f: string): boolean => PART.test(posix.basename(f)) && settings.some((o) => o !== f && tree.text(o).includes(posix.basename(f).replace(/\.[^.]+$/, "")));
+  for (const f of settings.filter((f) => !part(f))) {
     const dir = nearest(tree, parentOf(f), "package.json") ?? parentOf(f);
     places.push({ dir, config: dir === "." ? f : f.slice(dir.length + 1) });
   }

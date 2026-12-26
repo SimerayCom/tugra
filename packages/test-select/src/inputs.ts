@@ -88,6 +88,7 @@ export function toInputs(use: Iterable<string>, tree: Tree, config: Pick<Config,
         keys.add(tree.has(p) ? `f:${p}` : `e:${p}`);
         break;
       case "l":
+        if (!tree.isDir(p)) unlisted(p);
         keys.add(`d:${p}`);
         break;
       case "t":
