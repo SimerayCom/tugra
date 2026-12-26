@@ -235,10 +235,11 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
   // ───────────────────────────── start / poll ─────────────────────────────
 
   /** Mark the selected, startable buckets QUEUED for `phase` and start up to the slot cap. On a dispatch failure the
-   *  buckets go back to their previous status and the error propagates (an offline agent is a clean 503 for the caller). */
+   *  buckets go back to their previous status and full-check result (nothing was copied, so a difference it found still stands) and the
+   *  error propagates (an offline agent is a clean 503 for the caller). */
   async start(id: string, opts: { phase: "seed" | "final"; remove: boolean; bucketIds: string[] }): Promise<void> {
     const before = (await this.load(id))?.buckets ?? [];
-    const prior = new Map(before.filter((b) => opts.bucketIds.includes(b.id)).map((b) => [b.id, b.status]));
+    const prior = new Map(before.filter((b) => opts.bucketIds.includes(b.id)).map((b) => [b.id, b]));
     await this.prisma.objectMigration.update({ where: { id }, data: { phase: opts.phase, removeExtraneous: opts.phase === "final" ? opts.remove : undefined, cancelRequested: false } });
     await this.prisma.objectMigrationBucket.updateMany({ where: { id: { in: opts.bucketIds } }, data: { status: "QUEUED", lastError: null, doneObjects: null, doneBytes: null, startedAt: null, finishedAt: null, ...CONTENT_RESET } });
     try {
@@ -246,7 +247,10 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       if (!m) return;
       await this.fillSlots(m.targetServerId, true);
     } catch (e) {
-      for (const [bid, status] of prior) await this.prisma.objectMigrationBucket.update({ where: { id: bid }, data: { status } });
+      for (const [bid, b] of prior) {
+        const check = b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus) ? CONTENT_CLEAR : { contentStatus: b.contentStatus, contentChecked: b.contentChecked, contentMismatched: b.contentMismatched, contentUnread: b.contentUnread, contentFinishedAt: b.contentFinishedAt };
+        await this.prisma.objectMigrationBucket.update({ where: { id: bid }, data: { status: b.status, ...check, contentDiffers: b.contentDiffers } });
+      }
       await this.refreshStatus(id, {});
       throw e;
     }
@@ -607,13 +611,14 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       clearTimeout(t);
       this.timers.delete(id);
     }
+    // the checks first: one that is starting right now finds its row taken back and removes its own helper (dispatchContent)
+    await this.prisma.objectMigrationBucket.updateMany({ where: { migrationId: id, contentStatus: { in: [...ACTIVE_CONTENT] } }, data: CONTENT_CLEAR });
     try {
       await this.run(m, buildObjCleanupScript(id), TIMEOUTS.clean);
     } catch {
       /* agent offline: the rows are reset below; any orphan helper is removed by the label sweep on the next start/cleanup */
     }
     for (const b of m.buckets) {
-      if (b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus)) await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: CONTENT_CLEAR });
       if (!ACTIVE_BUCKET.has(b.status)) continue;
       const back: ObjectBucketStatus = b.status === "FINALIZING" || (b.status === "QUEUED" && m.phase === "final") ? "SEEDED" : "PENDING";
       await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: back, startedAt: null, finishedAt: null } });

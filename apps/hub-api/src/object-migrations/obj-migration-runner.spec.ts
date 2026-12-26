@@ -655,6 +655,30 @@ describe("full content check (every object read on both sides)", () => {
     expect(r.status).toBe("FINAL");
   });
 
+  it("a new final pass that cannot start keeps the difference the full check found: a sample that misses it does not verify the bucket", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 1, { status: "DIFFERS", contentStatus: "DIFFERS", contentChecked: 3n, contentMismatched: 1n, contentDiffers: true });
+    h.agent.state.offline = true;
+    await expect(h.runner.start(m.id, { phase: "final", remove: false, bucketIds: ids(await h.reload(m.id)) })).rejects.toThrow(/offline/);
+    expect((await h.reload(m.id)).buckets[0]).toMatchObject({ status: "DIFFERS", contentStatus: "DIFFERS", contentChecked: 3n, contentMismatched: 1n, contentDiffers: true });
+    h.agent.state.offline = false;
+    await h.runner.verify(m.id);
+    expect((await h.reload(m.id)).buckets[0].status).toBe("DIFFERS");
+  });
+
+  it("cancel takes the check back before it removes the helpers, so one that is just starting removes its own", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 1);
+    await h.runner.startContent(m.id);
+    let atCleanup: unknown = "no cleanup";
+    h.agent.sendCommand.mockImplementationOnce(async () => {
+      atCleanup = (await h.reload(m.id)).buckets[0].contentStatus;
+      return { exitCode: 0, output: "TUGRA_OBJ_CLEAN_END" };
+    });
+    await h.runner.cancel(m.id);
+    expect(atCleanup).toBeNull();
+  });
+
   it("a server runs one content check at a time, and it leaves a slot for a copy", async () => {
     const h = setup();
     const a = await finalBuckets(h, 1);
