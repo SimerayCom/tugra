@@ -3,7 +3,7 @@
   "subtitle": "Create teams, invite members and manage their roles.",
   "create": "Create",
   "name": "Team name",
-  "members": "{n} members",
+  "members": { "one": "{n} member", "other": "{n} members" },
   "emptyTitle": "No teams yet",
   "empty": "Create a team to invite members and share resources.",
   "yourInvitations": "Invitations for you",

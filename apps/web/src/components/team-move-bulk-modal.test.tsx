@@ -33,7 +33,7 @@ describe("TeamMoveBulkModal", () => {
     open();
     await screen.findByRole("option", { name: "Beta" });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "t2" } });
-    fireEvent.click(screen.getByRole("button", { name: /Move 1 servers/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Move 1 server$/ }));
     expect(await screen.findByRole("progressbar")).toBeTruthy();
     expect(screen.getByText("Running…")).toBeTruthy();
   });
@@ -49,7 +49,7 @@ describe("TeamMoveBulkModal", () => {
     await screen.findByRole("option", { name: "Beta" });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "t2" } });
     expect(screen.getAllByTestId("team-move-row").map((r) => r.textContent)).toEqual(["app-1Will move", "app-2Already in this team", "app-3No permission"]);
-    fireEvent.click(screen.getByRole("button", { name: /Move 1 servers/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Move 1 server$/ }));
     await waitFor(() => expect(spy).toHaveBeenCalledWith(["s1"], "t2"));
     expect(await screen.findByText("Moved 0 of 1.")).toBeTruthy();
     expect(screen.getByText("Stays: has 2 apps")).toBeTruthy();

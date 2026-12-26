@@ -193,7 +193,7 @@
     "consistencyEstimated": "{objects} compared by estimate (estimated)",
     "keyspaces": "Databases: {list}.",
     "definersRewritten": "{count} objects were defined by an account the new server does not have: they now belong to its administrator.",
-    "usersCarried": "{count} accounts",
+    "usersCarried": { "one": "{count} account", "other": "{count} accounts" },
     "dnsBackTitle": "These names still point at the new server",
     "dnsBackText": "The move did not finish and the app is on the old server. Point each name below back at the old server.",
     "actionTitle": "Action required: DNS",
@@ -405,8 +405,8 @@
       "cert_invalid": "The new server serves a certificate that is not valid for this name.",
       "proxy_unverified": "The name is behind a proxy and its record could not be checked at your DNS provider."
     },
-    "certTries": "Asked {n} times, next try {time}",
-    "certTriesDone": "Asked {n} times",
+    "certTries": { "one": "Asked {n} time, next try {time}", "other": "Asked {n} times, next try {time}" },
+    "certTriesDone": { "one": "Asked {n} time", "other": "Asked {n} times" },
     "probe": "The check address answered {status}",
     "reverse": "Points the name back at the old server",
     "observed": "Seen: {values}"
