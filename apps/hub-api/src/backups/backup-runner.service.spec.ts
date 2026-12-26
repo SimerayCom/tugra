@@ -1,5 +1,6 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
+import { RestoreStillOutException } from "./restore-commands.service";
 import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft, dispatchBudget, DEADLINE_MARGIN_SEC } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
@@ -548,9 +549,14 @@ describe("BackupRunnerService.runRestore — result verification", () => {
     await svc.runRestore({ ...opts, kind: "VERIFY" as never });
     expect(sendCommand).toHaveBeenCalledTimes(1);
 
+    // the agent went away in the middle: the row stays RUNNING, which keeps the data and the backup it reads, and the caller is told why
     update.mockClear();
+    run.mockRejectedValueOnce(new RestoreStillOutException());
+    await expect(svc.runRestore({ ...opts, kind: "RESTORE" as never })).rejects.toThrow(/may still be running/);
+    expect(update).not.toHaveBeenCalled();
+
     await commands.late!("r1", { exitCode: 0, output: "ok" });
-    expect(updateMany).toHaveBeenCalledWith({ where: { id: "r1", OR: [{ status: "RUNNING" }, { status: "FAILED", exitCode: null }] }, data: expect.objectContaining({ status: "SUCCESS", exitCode: 0 }) });
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: "r1", status: "RUNNING" }, data: expect.objectContaining({ status: "SUCCESS", exitCode: 0 }) });
     await commands.late!("r1", { exitCode: null, output: "the agent restarted" });
     expect(update).toHaveBeenCalledWith({ where: { id: "r1" }, data: expect.objectContaining({ status: "FAILED", exitCode: null, errorTail: expect.stringContaining("restarted") }) });
     update.mockClear();

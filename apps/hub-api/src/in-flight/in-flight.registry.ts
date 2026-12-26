@@ -29,7 +29,9 @@ export const KEPT_WORK_KEY = "inflight:restores";
 export class InFlightRegistry {
   private readonly active = new Map<string, InFlightItem>();
   /** Kept work whose agent has been gone for long: nothing an update does can reach it. */
-  private readonly away = new Set<string>();
+  private readonly away = new Map<string, string | undefined>();
+  /** Is an agent update on its way to one of these servers? Set by InFlightService, which can read it. */
+  agentUpdating?: (serverIds: readonly string[]) => Promise<boolean>;
 
   constructor(@Optional() private readonly redis?: RedisService) {}
 
@@ -51,9 +53,15 @@ export class InFlightRegistry {
    */
   overwriting<T>(spec: { id: string; label: string; serverIds: string[]; teamId: string | null }, fn: () => Promise<T>): Promise<T> {
     return this.track({ kind: "restore", ...spec }, async () => {
-      if (await this.updating()) throw new ConflictException("an update is running: nothing was changed, start this again when it is finished");
+      await this.refuseDuringUpdate(spec.serverIds);
       return fn();
     });
+  }
+
+  /** For work that registers itself in another way (a row): ask AFTER that, for the same reason. */
+  async refuseDuringUpdate(serverIds: readonly string[]): Promise<void> {
+    if (await this.updating()) throw new ConflictException("an update is running: nothing was changed, start this again when it is finished");
+    if (await this.agentUpdating?.(serverIds)) throw new ConflictException("the agent of this server is being updated: nothing was changed, start this again in a few minutes");
   }
 
   private async updating(): Promise<boolean> {
@@ -98,9 +106,13 @@ export class InFlightRegistry {
     }
   }
 
-  setAway(reqId: string, away: boolean): void {
-    if (away) this.away.add(reqId);
-    else this.away.delete(reqId);
+  setAway(w: Pick<KeptWork, "reqId" | "restoreId">, away: boolean): void {
+    if (away) this.away.set(w.reqId, w.restoreId);
+    else this.away.delete(w.reqId);
+  }
+  /** The Restore rows that are still open only because their agent is gone. */
+  awayRestores(): Set<string> {
+    return new Set([...this.away.values()].filter((id): id is string => !!id));
   }
   isAway(reqId: string): boolean {
     return this.away.has(reqId);

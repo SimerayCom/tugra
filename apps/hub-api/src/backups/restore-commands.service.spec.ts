@@ -1,7 +1,7 @@
-import { AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
+import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import type { AdoptedCommand } from "../agent-gateway/agent-ws.server";
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
-import { AWAY_MS, RestoreCommandsService } from "./restore-commands.service";
+import { AWAY_MS, RestoreCommandsService, RestoreStillOutException } from "./restore-commands.service";
 
 const HOUR = 3_600_000;
 const work = { serverId: "s1", item: { id: "db1", label: "shop", serverIds: ["s1"], teamId: "t1" }, restoreId: "r1", audit: { actor: "u1", action: "database.restore", target: "db1", meta: { backupId: "b1" } } };
@@ -70,6 +70,10 @@ describe("a script that overwrites data", () => {
     await expect(t.svc.run(work, "cmd", HOUR)).rejects.toThrow(why);
     expect(redis.h.size).toBe(0);
   });
+  it("the hub gave up on the answer before it came: the agent is asked", async () => {
+    const t = hub(redisHash(), { send: async () => Promise.reject(new AgentCommandTimeoutException()) });
+    expect(await t.svc.run(work, "cmd", HOUR)).toEqual({ exitCode: 0, output: "ok" });
+  });
   it("never sent (the agent was offline): thrown as it is, nothing is asked", async () => {
     const redis = redisHash();
     const t = hub(redis, { send: async () => Promise.reject(new AgentOfflineException()) });
@@ -82,7 +86,7 @@ describe("a script that overwrites data", () => {
     const redis = redisHash();
     const t = hub(redis, { online: () => up, send: async () => Promise.reject(new AgentDisconnectedException()) });
     const from = now;
-    await expect(t.svc.run(work, "cmd", 100 * HOUR)).rejects.toBeInstanceOf(AgentDisconnectedException);
+    await expect(t.svc.run(work, "cmd", 100 * HOUR)).rejects.toBeInstanceOf(RestoreStillOutException);
     expect(now - from).toBeGreaterThan(AWAY_MS);
     expect(await t.registry.unfinished()).toEqual([]);
     await t.svc.pickUp();
@@ -124,6 +128,27 @@ describe("the hub restarted while an agent was at it", () => {
     expect(next.late).toHaveBeenCalledWith("r1", { exitCode, output: "x" });
     expect(next.audit.log).toHaveBeenCalledWith({ actor: "u1", action: "database.restore", target: "db1", meta: { backupId: "b1", status, exitCode, foundLater: true } });
     expect(await next.registry.unfinished()).toEqual([]);
+  });
+  it("it ended while the hub was down, long past its own time limit: the agent is still asked, also when it takes a while to come back", async () => {
+    const redis = redisHash();
+    void hub(redis, { send: never }).svc.run(work, "cmd", 300_000);
+    await settled();
+    now += 5 * HOUR;
+    const back = now + 60_000;
+    const next = hub(redis, { online: () => now > back });
+    await next.svc.pickUp();
+    expect(next.late).toHaveBeenCalledWith("r1", { exitCode: 0, output: "ok" });
+  });
+  it("a server that never comes back is not waited for without end", async () => {
+    const redis = await gone();
+    const next = hub(redis, { online: () => false });
+    await next.svc.pickUp();
+    expect(await next.registry.unfinished()).toEqual([]); // away: no update is held
+    expect(redis.h.size).toBe(1);
+    now += 12 * 24 * HOUR;
+    await next.svc.pickUp();
+    expect(next.late).toHaveBeenCalledWith("r1", { exitCode: null, output: expect.stringContaining("did not come back") });
+    expect(redis.h.size).toBe(0);
   });
   it("the update restarted the agent as well: it is over, and says why", async () => {
     const next = hub(await gone(), { adopt: async () => ({ kind: "interrupted", output: "" }) });

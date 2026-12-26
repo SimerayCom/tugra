@@ -3,7 +3,7 @@ import type { VolumeTransferState } from "@prisma/client";
 import { APP_MOVE_ACTIVE_PHASES } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
-import type { InFlightItem } from "./in-flight.dto";
+import { isRestore, type InFlightItem } from "./in-flight.dto";
 import { InFlightRegistry } from "./in-flight.registry";
 import { hasOpenCertOrder, isSourceGone, isUnreadStale } from "../coolify-inplace/source-note";
 
@@ -88,7 +88,31 @@ export class InFlightService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: InFlightRegistry,
-  ) {}
+  ) {
+    registry.agentUpdating = (ids) => this.agentUpdating(ids);
+  }
+
+  /** An agent update the hub sent to one of these servers has not settled: the agent is about to be replaced. */
+  private async agentUpdating(serverIds: readonly string[]): Promise<boolean> {
+    const rows = await this.prisma.auditLog.findMany({
+      where: { action: { in: [AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION] }, target: { in: [...serverIds] }, createdAt: { gt: ago(Date.now(), ORPHAN_MS.agentUpdate) } },
+      select: { action: true, target: true, createdAt: true, meta: true },
+    });
+    const sent = rows.filter((r) => r.action === AGENT_UPDATE_ACTION && !failedAfter(r, rows));
+    if (sent.length === 0) return false;
+    const servers = await this.prisma.server.findMany({ where: { id: { in: uniq(sent.map((r) => r.target)) } }, select: { id: true, agentVersion: true } });
+    return sent.some((r) => {
+      const to = (r.meta as { to?: string } | null)?.to;
+      const s = servers.find((x) => x.id === r.target);
+      return !!to && !!s && s.agentVersion !== to;
+    });
+  }
+
+  /** The restores that can be told without the database (this process's, and the ones written down for an agent): for an update that is forced while the list can not be read. */
+  async restoresWithoutDb(): Promise<InFlightItem[]> {
+    const all = [...this.registry.snapshot(), ...(await this.registry.unfinished())].filter(isRestore);
+    return [...new Map(all.map((i) => [i.id, i])).values()];
+  }
 
   /** Everything in flight on the hub, oldest first. */
   async list(): Promise<InFlightItem[]> {
@@ -281,7 +305,9 @@ export class InFlightService {
       items.push({ kind: "backup", id: b.id, label: "hub", serverIds: [], teamId: null, since: iso(null, b.createdAt) });
     }
     const listed = new Set(dbBackups.map((b) => `backup:${b.databaseId}`));
+    const away = this.registry.awayRestores();
     for (const r of restores) {
+      if (away.has(r.id)) continue; // its agent has been gone for long: no update can cut it off
       const pitr = r.kind === "PITR";
       if (!pitr && r.createdAt.getTime() < now - ORPHAN_MS.runner) continue; // left behind, or one that still runs: that one is in the registry
       if (!pitr && r.kind !== "VERIFY") listed.add(`restore:${r.databaseId}`);

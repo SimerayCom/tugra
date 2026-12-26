@@ -532,15 +532,28 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
       }
     });
     it("a restore an agent still does for the hub process before this one counts, however old, and once", async () => {
-      const kept = { reqId: "rst-1", serverId: "s1", item: { id: "db1", label: "shop", serverIds: ["s1"], teamId: "t1" }, since: T0.toISOString(), until: 0, audit: { actor: "u", action: "a", target: "db1", meta: {} } };
+      const kept = { reqId: "rst-1", serverId: "s1", item: { id: "db1", label: "shop", serverIds: ["s1"], teamId: "t1" }, since: T0.toISOString(), until: 0, restoreId: "r1", audit: { actor: "u", action: "a", target: "db1", meta: {} } };
       const db = { name: "shop", serverId: "s1", teamId: "t1" };
       for (const createdAt of [new Date(Date.now() - 5 * 3_600_000), T0]) {
         const { svc, registry } = make({ restore: [{ id: "r1", kind: "RESTORE", status: "RUNNING", createdAt, databaseId: "db1", targetDatabaseId: null, database: db }] });
         jest.spyOn(registry, "kept").mockResolvedValue([kept]);
         expect((await svc.listForServers(["s1"])).map((i) => i.kind)).toEqual(["restore"]);
-        registry.setAway("rst-1", true); // an agent that is gone for long can not be cut by an update
-        expect(await svc.list()).toHaveLength(createdAt === T0 ? 1 : 0);
+        expect(await svc.restoresWithoutDb()).toEqual([{ kind: "restore", ...kept.item, since: kept.since }]);
+        registry.setAway(kept, true); // an agent that is gone for long can not be cut by an update
+        expect(await svc.list()).toEqual([]);
       }
+    });
+    it("nothing starts to overwrite data on a server whose agent is about to be replaced", async () => {
+      const sent = { id: "a1", action: "agent.update.request", target: "s1", createdAt: T1, meta: { to: "0.2.0" } };
+      const spec = { id: "db1", label: "shop", serverIds: ["s1"], teamId: "t1" };
+      const start = (audit: unknown[], agentVersion: string) => {
+        const { registry } = make({ audit, server: [{ id: "s1", agentVersion }] });
+        return registry.overwriting(spec, async () => "ran").catch((e) => e.getStatus());
+      };
+      expect(await start([sent], "0.1.0")).toBe(409);
+      expect(await start([sent], "0.2.0")).toBe("ran"); // it is back
+      expect(await start([sent, { ...sent, id: "a2", action: "agent.update.failed", createdAt: new Date(T1.getTime() + 1000) }], "0.1.0")).toBe("ran");
+      expect(await start([], "0.1.0")).toBe("ran");
     });
     it("a registered call that throws is removed too", async () => {
       const { svc, registry } = make({});

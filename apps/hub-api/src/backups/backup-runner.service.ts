@@ -32,7 +32,7 @@ import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 import { sweepDatabaseParts } from "./sftp-parts";
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
-import { RestoreCommandsService, type RestoreEnd } from "./restore-commands.service";
+import { RestoreCommandsService, RestoreStillOutException, type RestoreEnd } from "./restore-commands.service";
 import { ORPHAN_MS } from "../in-flight/in-flight.service";
 import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } from "./drill-steps";
 
@@ -124,6 +124,8 @@ export class BackupRunnerService {
           ? await this.commands.run({ serverId: db.serverId, item: this.asWork(db), restoreId: rec.id, audit: { actor: createdBy, action: auditAction, target: db.id, meta: auditMeta ?? {} } }, command, timeoutMs, true)
           : await this.agentWs.sendCommand(db.serverId, command, "backup", timeoutMs, undefined, undefined, { sensitive: true });
     } catch (e) {
+      // it may still be writing: the row stays RUNNING, so that neither the data nor the backup it reads is removed, until settleLate closes it
+      if (e instanceof RestoreStillOutException) throw e;
       await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e), told("", null));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });
       throw new ServiceUnavailableException("restore could not run (agent offline)");
@@ -140,14 +142,14 @@ export class BackupRunnerService {
     await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "SUCCESS" } });
   }
 
-  /** The outcome of a restore whose caller is gone (the hub restarted, or gave up on the agent). A row closed as "not known" may still turn out to be a success. */
+  /** The outcome of a restore whose caller is gone (the hub restarted, or gave up on the agent). */
   private async settleLate(id: string, end: RestoreEnd): Promise<void> {
     const row = await this.prisma.restore.findUnique({ where: { id }, include: { database: true } });
     if (!row) return;
     if (end.exitCode === 0) {
       await this.prisma.restore.updateMany({
-        where: { id, OR: [{ status: RestoreStatus.RUNNING }, { status: RestoreStatus.FAILED, exitCode: null }] },
-        data: { status: RestoreStatus.SUCCESS, exitCode: 0, errorTail: null, note: restoreNote(end.output), completedAt: new Date() },
+        where: { id, status: RestoreStatus.RUNNING },
+        data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(end.output), completedAt: new Date() },
       });
     } else if (row.status === RestoreStatus.RUNNING) await this.failRestore(id, row.database, end.exitCode, end.output);
   }
