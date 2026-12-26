@@ -568,8 +568,9 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         await this.clearRecord();
         return "current";
       }
-      // A refreshed agent ends what it runs: a restore cut in the middle leaves a database half filled (none can start under this lease), and one to a point in time may be hours in.
-      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some((i) => i.kind === "restore" || i.kind === "pitr-restore")) {
+      // A refreshed agent ends what it runs: a restore cut in the middle leaves a database half filled (none can start under this lease), one to a point in time may be hours in,
+      // and imported data that is being unpacked is listed as its transfer once the hub that sent it has restarted.
+      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some((i) => ["restore", "pitr-restore", "volume-transfer"].includes(i.kind))) {
         await this.writeRecord(blockAttempt(rec, "restore_running"));
         return "waiting";
       }
