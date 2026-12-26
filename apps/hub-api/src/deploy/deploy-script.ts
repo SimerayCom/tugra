@@ -1506,7 +1506,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     const noRepo = isDockerfileApp(app);
     const base = app.baseDirectory && !noRepo ? `${bd}/${app.baseDirectory}` : bd;
     const baseW = pathWord(base);
-    const steps = [...stepMark(app.markNonce, "source"), ...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...(noRepo ? [`rm -rf ${bd} && mkdir -p ${bd}`] : gitCloneSteps(app, bd))];
+    const login = buildLoginSteps(app);
+    const steps = [...login.open, ...stepMark(app.markNonce, "source"), ...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...(noRepo ? [`rm -rf ${bd} && mkdir -p ${bd}`] : gitCloneSteps(app, bd))];
     if (app.baseDirectory && !noRepo) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
       // docker/nixpacks would then use as the build context and `COPY . .` would bake host files into the
@@ -1689,6 +1690,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `rm -f ${plan} ${plan}.tmp`,
       );
     }
+    steps.push(...login.close);
     // Push the freshly-built image to the team registry when requested.
     if (app.registryPush) steps.push(...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
     // The image is built (and pushed); the clone is dead weight now. Reclaim the working tree + .git so a
@@ -1734,6 +1736,37 @@ export function registryLogoutSteps(auth?: RegistryAuth | null): string[] {
   if (!auth) return [];
   const host = auth.url ? ` ${shq(auth.url)}` : "";
   return [`docker --config "$sd" logout${host} || true`];
+}
+
+/**
+ * The app's registry login for the whole build of a Git app: a base image the Dockerfile (or a builder) names may be private. The login has a
+ * folder of its own, so the build's `$sd` stays free for its secrets, and the Docker CLI still finds the plugins and the settings (a proxy,
+ * another registry) of the usual folder. Settings that name a credential helper stay out: the login would be written to the server's own store.
+ * A refused login does not stop the build: it may need no private image, and says so itself when it does. `close` gives the environment back
+ * before anything else pulls or pushes. Nothing without a login: such a script stays as it was.
+ */
+export function buildLoginSteps(app: Pick<AppSpec, "registryAuth">): { open: string[]; close: string[] } {
+  const auth = app.registryAuth;
+  if (!auth) return { open: [], close: [] };
+  const prelude = registryLoginPrelude(auth, 60);
+  const signIn = prelude.pop()!;
+  return {
+    open: [
+      'TUGRA_DOCKER_CONFIG="${DOCKER_CONFIG:-}"',
+      'TUGRA_DOCKER_HOME="${DOCKER_CONFIG:-${HOME:-/root}/.docker}"',
+      ...prelude,
+      'TUGRA_LOGIN="$sd"',
+      // the plugins, the contexts the settings may name, and the chosen builder
+      'for TUGRA_L in cli-plugins contexts buildx; do if [ -d "$TUGRA_DOCKER_HOME/$TUGRA_L" ]; then ln -s "$TUGRA_DOCKER_HOME/$TUGRA_L" "$TUGRA_LOGIN/$TUGRA_L"; fi; done',
+      `if [ -f "$TUGRA_DOCKER_HOME/config.json" ] && ! grep -qE 'credsStore|credHelpers' "$TUGRA_DOCKER_HOME/config.json"; then cp "$TUGRA_DOCKER_HOME/config.json" "$TUGRA_LOGIN/config.json" || true; fi`,
+      `${signIn} || echo ${shq("TUGRA: the registry did not accept this app's login; building without it")}`,
+    ],
+    close: [
+      `docker --config "$TUGRA_LOGIN" logout${auth.url ? ` ${shq(auth.url)}` : ""} || true`,
+      'rm -rf "$TUGRA_LOGIN"',
+      'if [ -n "$TUGRA_DOCKER_CONFIG" ]; then export DOCKER_CONFIG="$TUGRA_DOCKER_CONFIG"; else unset DOCKER_CONFIG; fi',
+    ],
+  };
 }
 
 export const ENV_DIR = "/etc/tugra/env";

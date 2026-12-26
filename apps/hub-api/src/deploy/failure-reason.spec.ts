@@ -27,6 +27,7 @@ describe("why a deploy failed, from the step it stopped in", () => {
     ["an address that does not answer is only a hint", "source", "fatal: unable to access 'https://git.example.com/a/b.git/': Could not resolve host: git.example.com", hint("source_not_found")],
     ["disk before the build", "source", "TUGRA: not enough disk space to build: needs ~5.0 GB, 3.0 GB free after cleanup. Free some space on the server and deploy again.", proven("disk_full")],
     ["disk while cloning", "source", "fatal: write error: No space left on device", proven("disk_full")],
+    ["a login that ghcr.io refuses", "pull", "Error response from daemon: Get \"https://ghcr.io/v2/\": denied: denied", proven("registry_login")],
     ["wrong registry login", "pull", "Error response from daemon: Get \"https://reg.example.com/v2/\": unauthorized: incorrect username or password", proven("registry_login")],
     ["no registry login", "pull", "Error response from daemon: Head \"https://reg.example.com/v2/a/manifests/1\": no basic auth credentials", proven("registry_login")],
     ["Docker Hub does not say which of the two it is", "pull", "Error response from daemon: pull access denied for acme/app, repository does not exist or may require 'docker login': denied: requested access to the resource is denied", hint("registry_login")],

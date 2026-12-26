@@ -18,7 +18,7 @@ export interface FailureFix {
 
 /**
  * The one place that fixes a cause, or null when no setting does (the primary button is then Redeploy). A card the app does not have is
- * never linked: a compose app keeps its ports, health checks and build in its own file, a preview takes its settings from its parent.
+ * never linked: a compose app keeps its ports, health checks and build in its own file (its registry login is on its card), a preview takes its settings from its parent.
  */
 export function failureFix(code: DeploymentFailure["code"], app: FailureAppFacts): FailureFix | null {
   if (code === "disk_full") {
@@ -36,8 +36,7 @@ export function failureFix(code: DeploymentFailure["code"], app: FailureAppFacts
     case "source_not_found":
       return composeFile ?? { labelKey: "apps.depFix_source_not_found", href: section("build") };
     case "registry_login":
-      // an app with a repository has only the repository's own login on its card
-      return app.source === "GIT" || (compose && app.composePath) ? null : { labelKey: "apps.depFix_registry_login", href: section("build") };
+      return { labelKey: "apps.depFix_registry_login", href: section("build") };
     case "missing_env":
       return { labelKey: "apps.depFix_missing_env", href: section("environment") };
     case "health_check":

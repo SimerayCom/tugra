@@ -1,4 +1,24 @@
 {
+  "regLogin": {
+    "title": "Kayıt deposu girişi",
+    "hint_build": "Derleme özel bir temel imajla başlıyorsa gerekir. Giriş yalnız imaj derlenirken kullanılır.",
+    "hint_compose": "Compose dosyası özel bir imaj kullanıyorsa ya da ondan derleniyorsa gerekir.",
+    "hint_image": "Uygulama özel bir imajı çalıştırıyorsa gerekir.",
+    "current": "İmajlar {host} üzerinden {user} adıyla çekiliyor.",
+    "which": "Kullanılacak giriş",
+    "choose": "Kayıt deposu seçin",
+    "change": "Başka bir giriş kullan",
+    "byHand": "Girişi elle yaz",
+    "follows": "Bu kayıt deposunun parolası Tugra'da değiştirilince yeni parola bu uygulamaya da geçer.",
+    "use": "Bu girişi kullan",
+    "saved": "Kayıt deposu girişi kaydedildi. Sonraki dağıtım bunu kullanır.",
+    "remove": "Girişi kaldır",
+    "removeConfirm": "Kayıt deposu girişi kaldırılsın mı? Sonraki dağıtım özel imajları artık çekemez.",
+    "removed": "Kayıt deposu girişi kaldırıldı"
+  },
+  "registryUrl": "Kayıt deposu adresi (boşsa Docker Hub)",
+  "registryUser": "Kayıt deposu kullanıcı adı",
+  "registryToken": "Kayıt deposu belirteci ya da parolası",
   "healthSilent": {
     "title": "Çalışan sürüm sağlık denetiminden geçmedi",
     "body": "{date} tarihinde yine de yayına alındı, çünkü bu uygulama sıkı denetimden eski. Uygulamanın yanıt verdiği yolu ve portu yazın ya da denetimi kapatın. Bir sürüm denetimden geçtikten sonra, yanıt vermeyen sürüm geri alınır.",

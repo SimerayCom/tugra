@@ -13,7 +13,7 @@ const holes = (s: string) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) =
 
 // The panel ships in English. These are the Turkish texts of the screens that have them; they are not offered as a language until all are there.
 const FILES = [
-  { name: "apps", en: enApps, tr: trApps, whole: /^(dep(Fail|Serving_|NoRollback_|Fix_|Why_|Do_)|logFinder\.|healthSilent\.)/ },
+  { name: "apps", en: enApps, tr: trApps, whole: /^(dep(Fail|Serving_|NoRollback_|Fix_|Why_|Do_)|logFinder\.|healthSilent\.|regLogin\.|registry(Url|User|Token)$)/ },
   { name: "servers", en: enServers, tr: trServers, whole: /^(room\.|cleanupKind_)/ },
   { name: "monitors", en: enMonitors, tr: trMonitors, whole: /^(job\.|channels|kuma\.(push\.|(reason|warning)\.push_))/ },
 ];

@@ -153,7 +153,7 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "containerCommand", group: "build", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview && !a.clusterId },
   // Docker restart policy — classic docker-run apps only (compose/swarm declare their own), writer, not preview.
   { id: "restartPolicy", group: "build", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview && !a.clusterId },
-  { id: "credentials", group: "build", visible: (a) => !isDockerfileApp(a) },
+  { id: "credentials", group: "build", visible: () => true },
   // Environment
   { id: "env", group: "environment", visible: () => true },
   // Database links inject a managed DB's connection URI into the app's env; v1 is same-server, non-swarm apps: classic ones

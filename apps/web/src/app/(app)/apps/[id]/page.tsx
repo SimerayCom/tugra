@@ -326,7 +326,7 @@ export default function AppDetailPage() {
     restartPolicy: () => <RestartPolicyCard id={id} restartPolicy={appData.restartPolicy} restartMaxRetries={appData.restartMaxRetries} />,
     deployHooks: () => <DeployHooksCard id={id} pre={appData.preDeployCommand} post={appData.postDeployCommand} source={appData.source} composeHookService={appData.composeHookService} composeServices={appData.composeServices} />,
     credentials: () => (
-      <CredentialsCard id={id} source={appData.source} gitUrl={appData.gitUrl} composePath={appData.composePath} hasGitToken={appData.hasGitToken} hasGitSshKey={appData.hasGitSshKey} gitSshPublicKey={appData.gitSshPublicKey} registryUrl={appData.registryUrl} registryUser={appData.registryUser} />
+      <CredentialsCard id={id} teamId={appData.teamId} source={appData.source} gitUrl={appData.gitUrl} composePath={appData.composePath} hasGitToken={appData.hasGitToken} hasGitSshKey={appData.hasGitSshKey} gitSshPublicKey={appData.gitSshPublicKey} registryUrl={appData.registryUrl} registryUser={appData.registryUser} />
     ),
     env: () => <EnvCard id={id} clusterId={appData.clusterId} canWrite={appData.canWrite} flagsEnabled />,
     databaseLinks: () => <DatabaseLinksCard id={id} serverId={appData.serverId} canWrite={appData.canWrite} />,

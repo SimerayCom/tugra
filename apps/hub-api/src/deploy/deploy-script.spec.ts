@@ -27,6 +27,7 @@ import {
   buildProxyStopScript,
   buildRemoveScript,
   buildBuildCachePruneScript,
+  buildLoginSteps,
   buildRunScript,
   hostPortPublish,
   buildInvocationDirsRemoveScript,
@@ -1653,6 +1654,79 @@ describe("deploy-script", () => {
     expect(s).toContain("logout");
     expect(s).not.toContain("--password "); // never the inline flag
     expect(s).not.toContain("secret123");
+  });
+
+  describe("a Git build with the app's registry login (a private base image)", () => {
+    const git = { ...base, source: "GIT" as const, image: null, gitUrl: "https://x/y.git", buildSecrets: { NPM_TOKEN: "npm_s3cr3t" } };
+    const registryAuth = { url: "reg.io", user: "bot", token: "secret123" };
+    const nonce = "ab".repeat(16);
+
+    it.each([
+      ["DOCKERFILE", "docker build "],
+      ["STATIC", "docker build "],
+      ["RAILPACK", "railpack build "],
+      ["HEROKU", "pack build "],
+      ["NIXPACKS", "nixpacks build "],
+    ] as const)("%s: signed in before the build, out before the push", (buildType, command) => {
+      const app = { ...git, buildType, registryAuth, markNonce: nonce, registryPush: { tag: "push.io/a:v1", auth: { url: "push.io", user: "p", token: "other" } } };
+      const s = buildRunScript(app as AppSpec, "v1");
+      const order = ['TUGRA_LOGIN="$sd"', `docker --config "$sd" login 'reg.io' -u 'bot' --password-stdin`, `TUGRA_STEP=source:${nonce}`, `\n${command}`, `docker --config "$TUGRA_LOGIN" logout 'reg.io'`, "unset DOCKER_CONFIG", "login 'push.io'"].map((x) => s.indexOf(x));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(s).not.toContain("secret123");
+    });
+
+    it("the build's own secrets do not share the login's folder", () => {
+      const s = buildRunScript({ ...git, buildType: "DOCKERFILE", registryAuth }, "v1");
+      const made = [...s.matchAll(/^sd=\$\(mktemp/gm)].map((m) => m.index!);
+      expect(made).toHaveLength(2);
+      expect(made[1]).toBeGreaterThan(s.indexOf('TUGRA_LOGIN="$sd"'));
+      expect(made[1]).toBeLessThan(s.indexOf('"$sd/bs_NPM_TOKEN"'));
+    });
+
+    it("without a login the script says nothing of one", () => {
+      for (const buildType of ["DOCKERFILE", "STATIC", "RAILPACK", "HEROKU", "NIXPACKS"] as const) {
+        expect(buildRunScript({ ...git, buildType }, "v1")).not.toMatch(/DOCKER_CONFIG|TUGRA_LOGIN|TUGRA_DOCKER_HOME/);
+      }
+    });
+
+    it.each([
+      ["with a folder of its own", { own: true, config: '{"proxies":{}}', refused: false }],
+      ["with the usual folder", { own: false, config: '{"proxies":{}}', refused: false }],
+      ["whose settings name a credential helper", { own: true, config: '{"credsStore":"x"}', refused: false }],
+      ["whose login is refused", { own: true, config: '{"proxies":{}}', refused: true }],
+    ])("a shell %s builds with the login, the plugins and the settings, and has its own back after", (_n, { own, config: settings, refused }) => {
+      const work = mkdtempSync(join(tmpdir(), "tugra-login-"));
+      try {
+        const bin = join(work, "bin");
+        const home = join(work, "home");
+        const config = own ? join(work, "config") : join(home, ".docker");
+        for (const d of [bin, join(work, "builds"), join(config, "cli-plugins"), join(config, "contexts", "rootless")]) mkdirSync(d, { recursive: true });
+        writeFileSync(join(config, "cli-plugins", "docker-buildx"), "");
+        writeFileSync(join(config, "config.json"), settings);
+        writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$3" = login ] && { ${refused ? "cat >/dev/null; exit 1" : 'cat >> "$2/config.json"; exit 0'}; }\necho "docker $3"\n`);
+        chmodSync(join(bin, "docker"), 0o755);
+        const { open, close } = buildLoginSteps({ registryAuth });
+        const script = ["set -e", ...open, 'sd=other', 'echo "in=$(cat "$DOCKER_CONFIG/config.json")"', 'ls "$DOCKER_CONFIG/cli-plugins" && ls "$DOCKER_CONFIG/contexts"', ...close, 'echo "after=${DOCKER_CONFIG:-none}"', '[ ! -e "$TUGRA_LOGIN" ]'].join("\n").replaceAll("/etc/tugra/builds", join(work, "builds"));
+        const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` };
+        delete env.DOCKER_CONFIG;
+        const r = spawnSync("bash", ["-c", script], { env: own ? { ...env, DOCKER_CONFIG: config } : env, encoding: "utf8" });
+        expect(r.stderr).toBe("");
+        expect(r.stdout.trim().split("\n")).toEqual([
+          ...(refused ? ["TUGRA: the registry did not accept this app's login; building without it"] : []),
+          `in=${settings.includes("credsStore") ? "" : settings}${refused ? "" : "secret123"}`,
+          "docker-buildx",
+          "rootless",
+          "docker logout",
+          `after=${own ? config : "none"}`,
+        ]);
+        expect(r.status).toBe(0);
+        expect(existsSync(join(config, "cli-plugins", "docker-buildx"))).toBe(true); // only the link went
+        expect(readFileSync(join(config, "config.json"), "utf8")).toBe(settings); // the server's own settings never hold the app's login
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    });
   });
 
   it("IMAGE pull without registry auth stays unauthenticated (regression)", () => {

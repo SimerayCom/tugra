@@ -1931,6 +1931,7 @@ export class ApplicationsService {
             gitCommit: null, // a preview tracks the PR head, never a pinned commit
             containerPort: parent.containerPort,
             environmentId: parent.environmentId, // the parent may have moved: a preview inherits its variables from where the parent is now
+            registryAuthEnc: parent.registryAuthEnc, // a login added, changed or removed on the parent
             ...previewAccessRules(parent),
             ...this.previewEnvWithoutExcluded(found, parent, parent.previewExcludeKeys),
             ...(opts?.provider ? { prProvider: opts.provider } : {}),
@@ -6504,7 +6505,7 @@ export class ApplicationsService {
   async setCredentials(
     userId: string,
     id: string,
-    creds: { gitToken?: string | null; registry?: RegistryAuth | null },
+    creds: { gitToken?: string | null; registry?: RegistryAuth | { registryId: string } | null },
   ): Promise<void> {
     const app = await this.requireMutate(userId, id);
     if (creds.gitToken && isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: a Git token does not apply`);
@@ -6513,9 +6514,8 @@ export class ApplicationsService {
       data.gitTokenEnc = creds.gitToken ? this.crypto.encrypt(creds.gitToken) : null;
     }
     if (creds.registry !== undefined) {
-      data.registryAuthEnc = creds.registry
-        ? this.crypto.encrypt(JSON.stringify(creds.registry))
-        : null;
+      const login = creds.registry && "registryId" in creds.registry ? await this.teamRegistryLogin(app.teamId, creds.registry.registryId) : creds.registry;
+      data.registryAuthEnc = login ? this.crypto.encrypt(JSON.stringify(login)) : null;
       // New credentials invalidate a recorded auth failure: probe again right away (the good digest is kept).
       data.imageCheckError = null;
       data.imageUpstreamCheckedAt = null;
@@ -6525,16 +6525,16 @@ export class ApplicationsService {
     await this.audit.log({ actor: userId, action: "app.credentials.update", target: id });
   }
 
-  /**
-   * Pull this app's image with the login of one of the team's registries (a moved app whose image is private: the source server was
-   * logged in to it). The registry's password is decrypted here and stored as the app's pull credentials, exactly as the owner would
-   * set them; it is never returned or logged.
-   */
-  async usePullRegistry(userId: string, id: string, registryId: string): Promise<void> {
-    const app = await this.requireMutate(userId, id);
-    const reg = await this.prisma.registry.findFirst({ where: { id: registryId, teamId: app.teamId } });
+  /** The login of one of the team's registries, to be stored encrypted with an app; it is never returned to a caller or logged. */
+  private async teamRegistryLogin(teamId: string, registryId: string): Promise<RegistryAuth> {
+    const reg = await this.prisma.registry.findFirst({ where: { id: registryId, teamId } });
     if (!reg) throw new NotFoundException("registry not found");
-    await this.setCredentials(userId, id, { registry: { url: reg.url ?? undefined, user: reg.username, token: this.crypto.decrypt(reg.passwordEnc) } });
+    return { url: reg.url ?? undefined, user: reg.username, token: this.crypto.decrypt(reg.passwordEnc) };
+  }
+
+  /** Pull this app's image with the login of one of the team's registries (a moved app whose image is private: the source server was logged in to it). */
+  async usePullRegistry(userId: string, id: string, registryId: string): Promise<void> {
+    await this.setCredentials(userId, id, { registry: { registryId } });
   }
 
   /** Configure the build: which team registry to push to, whether to push, and an optional

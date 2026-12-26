@@ -531,12 +531,17 @@ export type SetHealthCheckInput = z.infer<typeof SetHealthCheckSchema>;
 export const SetCredentialsSchema = z
   .object({
     gitToken: z.string().min(1).nullable().optional(),
+    // The login the app's images are pulled with, for any kind of app (a Git build: its base images): one of the team's registries, or one
+    // written by hand. null removes it.
     registry: z
-      .object({
-        url: z.string().min(1).optional(),
-        user: z.string().min(1),
-        token: z.string().min(1),
-      })
+      .union([
+        z.object({ registryId: z.string().min(1) }).strict(),
+        z.object({
+          url: z.string().min(1).optional(),
+          user: z.string().min(1),
+          token: z.string().min(1),
+        }),
+      ])
       .nullable()
       .optional(),
   })

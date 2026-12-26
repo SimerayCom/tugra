@@ -25,6 +25,12 @@ require that one file and fail without it, set the path to `./docker-compose.yml
 `compose.override.yaml`, `docker-compose.override.yml` and the like are **not** picked up: Tugra passes one repository file to Docker Compose.
 Put what you need into that file, or use `extends`.
 
+## Private images
+
+When a service uses a private image, or is built from one, give the app a login under *Configuration > Build > Source credentials > Registry login*:
+one of the team's registries, or a user name and password for this app alone. The password is stored encrypted and is never shown again. A Git
+app has the same setting for a private base image.
+
 ## Checks
 
 The file found this way goes through the same checks as a path you set: symbolic links that leave the repository are refused, the file and

@@ -1099,6 +1099,28 @@ describe("Applications / deploy (e2e)", () => {
     expect(sent).not.toContain("supersecret");
   });
 
+  it("a Git app builds with the login of a team registry, and no answer or script shows its password", async () => {
+    const http = () => request(app.getHttpServer());
+    const auth = { Authorization: `Bearer ${token}` };
+    const registry = (await http().post("/registries").set(auth).send({ name: "basereg", teamId, type: "generic", url: "base.example.com", username: "puller", password: "basesecret-1" }).expect(201)).body;
+    const id = (await http().post("/apps").set(auth).send({ name: "privbase", serverId, source: "GIT", gitUrl: "https://github.com/acme/public.git", gitBranch: "main" }).expect(201)).body.id;
+    await http().put(`/apps/${id}/credentials`).set(auth).send({ registry: { registryId: "nope" } }).expect(404);
+    const saved = await http().put(`/apps/${id}/credentials`).set(auth).send({ registry: { registryId: registry.id } }).expect(200);
+    const detail = await http().get(`/apps/${id}`).set(auth).expect(200);
+    expect(detail.body).toMatchObject({ registryUrl: "base.example.com", registryUser: "puller" });
+    expect(JSON.stringify([saved.body, detail.body])).not.toContain("basesecret-1");
+    // a new password of the registry is the app's too
+    await http().put(`/registries/${registry.id}`).set(auth).send({ password: "basesecret-2" }).expect(200);
+
+    commands.length = 0;
+    await http().post(`/apps/${id}/deploy`).set(auth).expect(200);
+    await sleep(150);
+    const sent = commands.join("\n");
+    expect(sent).toContain("login 'base.example.com' -u 'puller' --password-stdin");
+    expect(sent).toContain(Buffer.from("basesecret-2").toString("base64"));
+    expect(sent).not.toMatch(/basesecret-[12]/);
+  });
+
   it("stores a private git token and uses GIT_ASKPASS on deploy", async () => {
     const appRes = await request(app.getHttpServer())
       .post("/apps")
