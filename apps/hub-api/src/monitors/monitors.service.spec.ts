@@ -19,10 +19,13 @@ const ALL_PERMS = new Set<string>([
   "servers:ops", "terminal", "bulk", "monitors", "projects", "integrations", "variables",
 ]);
 
+/** A member who reaches everything in the team. */
+const FULL = { role: Role.OWNER, teamRoleId: null as string | null, teamRole: null as { portal: boolean } | null, restrictedAccess: false, accessedProjects: [] as string[], accessedResources: [] as string[] };
+
 function make(prisma: Partial<PrismaService>, access: Partial<TeamAccessService>, scheduler: Partial<MonitorSchedulerService>) {
   return new MonitorsService(
     prisma as PrismaService,
-    access as TeamAccessService,
+    { teamRole: jest.fn().mockResolvedValue(Role.OWNER), requireResourceAccess: jest.fn().mockResolvedValue(undefined), ...access } as TeamAccessService,
     audit,
     {} as MonitorRunnerService,
     scheduler as MonitorSchedulerService,
@@ -267,6 +270,7 @@ describe("MonitorsService.setChannelsBulk (fleet alert)", () => {
         ["t2", new Set<string>()],
         ["t3", new Set(ALL_PERMS)],
       ])),
+      accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", FULL], ["t2", FULL], ["t3", FULL]])),
     } as unknown as TeamAccessService;
 
     const res = await make(prisma, access, {}).setChannelsBulk("u1", ["m1", "m2", "m3"], ["c1"]);
@@ -285,11 +289,65 @@ describe("MonitorsService.setChannelsBulk (fleet alert)", () => {
       monitorChannel: { deleteMany: jest.fn(), createMany: jest.fn() },
       $transaction,
     } as unknown as PrismaService;
-    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t2", new Set<string>()]])) } as unknown as TeamAccessService;
+    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t2", new Set<string>()]])), accessByTeam: jest.fn().mockResolvedValue(new Map([["t2", FULL]])) } as unknown as TeamAccessService;
     const res = await make(prisma, access, {}).setChannelsBulk("u1", ["m2"], ["c2"]);
     expect(res.applied).toEqual([]);
     expect(res.skipped).toEqual(["m2"]);
     expect($transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("MonitorsService writes stay inside a member's own scope", () => {
+  const appMonitor = { ...monitor, appId: "a1" };
+  const scoped = { ...FULL, role: Role.VIEWER, teamRoleId: "r1", teamRole: { portal: true }, restrictedAccess: true, accessedProjects: ["p-mine"] };
+  const setup = (over: Partial<TeamAccessService> = {}) => {
+    const monitorDb = {
+      findUnique: jest.fn().mockResolvedValue(appMonitor),
+      findMany: jest.fn().mockResolvedValue([{ id: "m1", teamId: "t1", appId: "a1" }, { id: "m2", teamId: "t1", appId: "a2" }, { id: "m3", teamId: "t1", appId: null }]),
+      update: jest.fn().mockResolvedValue(appMonitor),
+      delete: jest.fn().mockResolvedValue(appMonitor),
+    };
+    const prisma = {
+      monitor: monitorDb,
+      application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1" }, { id: "a2", environmentId: "e2" }]) },
+      environment: { findMany: jest.fn().mockResolvedValue([
+        { id: "e1", name: "prod", project: { id: "p-other", name: "Other" } },
+        { id: "e2", name: "prod", project: { id: "p-mine", name: "Mine" } },
+      ]) },
+      notificationChannel: { findMany: jest.fn().mockResolvedValue([{ id: "c1", teamId: "t1" }]) },
+      monitorChannel: { deleteMany: jest.fn().mockReturnValue({}), createMany: jest.fn().mockReturnValue({}) },
+      $transaction: jest.fn().mockResolvedValue([]),
+    };
+    const access = {
+      requirePermission: jest.fn().mockResolvedValue(undefined),
+      requireResourceAccess: jest.fn().mockRejectedValue(new ForbiddenException("no access to this resource")),
+      permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])),
+      accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", scoped]])),
+      ...over,
+    } as unknown as TeamAccessService;
+    const unschedule = jest.fn();
+    return { svc: make(prisma as unknown as PrismaService, access, { schedule: jest.fn(), unschedule }), db: monitorDb, unschedule };
+  };
+
+  it("a monitor out of reach is neither changed nor deleted", async () => {
+    const { svc, db, unschedule } = setup();
+    await expect(svc.update("u1", "m1", { enabled: false })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(ForbiddenException);
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.delete).not.toHaveBeenCalled();
+    expect(unschedule).not.toHaveBeenCalled();
+  });
+
+  it("the channels of many monitors change only for those in reach", async () => {
+    const { svc } = setup();
+    expect(await svc.setChannelsBulk("u1", ["m1", "m2", "m3"], ["c1"])).toEqual({ applied: ["m2"], skipped: ["m1", "m3"] });
+  });
+
+  it("a deleted monitor is in the audit log", async () => {
+    const { svc, db } = setup({ requireResourceAccess: jest.fn().mockResolvedValue(undefined) });
+    await svc.remove("u1", "m1");
+    expect(db.delete).toHaveBeenCalledWith({ where: { id: "m1" } });
+    expect(audit.log).toHaveBeenCalledWith({ actor: "u1", action: "monitor.delete", target: "m1" });
   });
 });
 

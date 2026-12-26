@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Prisma, Role } from "@prisma/client";
-import { AppBusyException, ApplicationsService } from "./applications.service";
+import { AppBusyException, ApplicationsService, MASKED_SEARCH_PAGES } from "./applications.service";
 import { SetEnvironmentSchema } from "./dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -2678,9 +2678,12 @@ describe("ApplicationsService", () => {
       expect(wide.output).toBe(stored.slice(-26).map((l) => `${l}\n`).join(""));
       // the reading ends, however many hidden matches there are
       sendCommand.mockClear();
-      stored = Array.from({ length: 400 }, (_, n) => `2026-12-01T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z stdout connected with s3cr3t-password`);
+      stored = Array.from({ length: 600 }, (_, n) => `2026-12-01T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z stdout connected with s3cr3t-password`);
       expect(await svc.storedLogs("u1", id, { q: "s3cr3t-pa" }, { mask: true })).toMatchObject({ output: "", more: false });
-      expect(sendCommand).toHaveBeenCalledTimes(8);
+      expect(sendCommand).toHaveBeenCalledTimes(MASKED_SEARCH_PAGES);
+      // an older visible match is still reached past a long run of hidden ones
+      stored = [`${at(0)} stdout visible pass`, ...stored.slice(300)];
+      expect(await svc.storedLogs("u1", id, { q: "pass" }, { mask: true })).toMatchObject({ output: `${at(0)} stdout visible pass\n`, more: false });
       // the control lines never reach the older callers either
       stored = [`${at(1)} stdout connected with s3cr3t-password`];
       expect(await svc.appLogHistory("u1", id, {}, { mask: true })).toEqual({ output: "2026-12-01T00:00:01Z stdout connected with ••••\n", stored: true });

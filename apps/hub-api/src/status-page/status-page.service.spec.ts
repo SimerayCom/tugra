@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, type MembershipAccess } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { StatusPageService } from "./status-page.service";
 import { StatusSubscribersService } from "./status-subscribers.service";
@@ -15,8 +15,10 @@ const subscribers = {
   notifyMaintenance: jest.fn().mockResolvedValue(undefined),
 } as unknown as StatusSubscribersService;
 
+const member = (over: Record<string, unknown> = {}) => ({ role: "OWNER", teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [], teamRole: null, ...over }) as unknown as MembershipAccess;
+
 function make(prisma: unknown, access: Partial<TeamAccessService> = {}) {
-  const acc = { teamRole: jest.fn().mockResolvedValue("OWNER"), requirePermission: jest.fn().mockResolvedValue(undefined), ...access } as unknown as TeamAccessService;
+  const acc = { teamRole: jest.fn().mockResolvedValue("OWNER"), requirePermission: jest.fn().mockResolvedValue(undefined), membershipAccess: jest.fn().mockResolvedValue(member()), ...access } as unknown as TeamAccessService;
   return new StatusPageService(prisma as PrismaService, acc, audit, config, subscribers);
 }
 
@@ -108,6 +110,12 @@ describe("StatusPageService management", () => {
     const prisma = { monitor: { count: jest.fn().mockResolvedValue(1) } };
     await expect(make(prisma).update("u1", "t1", input)).rejects.toThrow(BadRequestException);
     expect(prisma.monitor.count).toHaveBeenCalledWith({ where: { id: { in: ["m1", "m2"] }, teamId: "t1" } });
+  });
+
+  it("a member who may reach only some projects does not edit the team's page", async () => {
+    const svc = make({}, { membershipAccess: jest.fn().mockResolvedValue(member({ role: "VIEWER", teamRoleId: "r1", teamRole: { portal: true }, restrictedAccess: true, accessedProjects: ["p1"] })) });
+    await expect(svc.update("u1", "t1", input)).rejects.toThrow(ForbiddenException);
+    await expect(svc.remove("u1", "t1")).rejects.toThrow(ForbiddenException);
   });
 
   it("creates the page with its ordered monitors, and reports a taken address", async () => {

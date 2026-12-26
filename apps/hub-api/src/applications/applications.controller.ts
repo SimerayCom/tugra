@@ -307,7 +307,7 @@ export class ApplicationsController {
   /**
    * The app's logs across deploys and restarts (what its containers wrote is kept 7 days on its server): a time window, a literal text, the
    * newest N lines, each under the deployment it belongs to. `source`: `run` (default), `build` or `run,build`. `mask=1` hides secret values
-   * from a caller who may read them.
+   * from a caller who may read them. With hidden values a search for a text may leave out older lines of a very busy log.
    */
   @Get(":id/logs/history")
   @RequireScopes("read:logs") // stored logs: raw with read:secrets, the app's secret values masked with read:logs alone

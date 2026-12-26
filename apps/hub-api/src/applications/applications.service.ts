@@ -604,8 +604,9 @@ export class AppBusyException extends ConflictException {
  *  settles as interrupted. Generous — the agent itself kills the command at ITS timeout, long before. */
 export const DISPATCH_DEADLINE_SLACK_MS = 120_000;
 /** Build-server phase output kept in the dispatch plan (head: the commit marker is printed right after the clone). */
-/** Answers one masked log search reads at most, each up to 60 KB of matching lines. */
-const MASKED_SEARCH_PAGES = 8;
+/** Answers one masked log search reads at most, each up to 60 KB of matching lines, and for how long it starts another one. */
+export const MASKED_SEARCH_PAGES = 40;
+const MASKED_SEARCH_MS = 45_000;
 /** Characters one masked log search returns at most. */
 const MASKED_SEARCH_CHARS = 262_144;
 const BUILD_LOG_HEAD_BYTES = 16 * 1024;
@@ -4818,8 +4819,10 @@ export class ApplicationsService {
     if (!filterAfterMask) return { ...answer, output: masked(answer.output, hide).slice(-262144) };
     // Lines that match only inside a secret fill the server's answer too. The older ones are read until there are enough visible matches or
     // no lines left, so they never take the place of a visible match, and never show in `more`. After that many answers full of them the
-    // rest is left unread, and that is not said: it would tell that the text is in a hidden value.
+    // rest is left unread. The answer does not say so (it would tell that the text is in a hidden value); the API's description says it for
+    // every masked search alike.
     const lines: string[] = [];
+    const deadline = Date.now() + MASKED_SEARCH_MS;
     let before: string | null = null;
     for (let page = answer, n = 1; ; n++) {
       // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
@@ -4828,7 +4831,7 @@ export class ApplicationsService {
       const whole = cut >= 0 ? page.output.slice(0, page.output.lastIndexOf("\n", cut - 1) + 1) : page.output;
       lines.unshift(...masked(whole, hide).split("\n").filter((l) => l.includes(wanted.text)));
       const oldest = whole.slice(0, Math.max(0, whole.indexOf(" ")));
-      if (!page.more || lines.length > wanted.limit || !isLogTime(oldest) || (before !== null && oldest >= before) || n === MASKED_SEARCH_PAGES) break;
+      if (!page.more || lines.length > wanted.limit || !isLogTime(oldest) || (before !== null && oldest >= before) || n >= MASKED_SEARCH_PAGES || Date.now() > deadline) break;
       before = oldest;
       page = await read({ ...asked, before });
     }

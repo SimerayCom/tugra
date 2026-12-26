@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { webBaseUrl } from "../common/web-url";
 import { escapeHtml } from "../mail/templates";
@@ -85,6 +85,12 @@ export class StatusPageService {
     if (!(await this.access.teamRole(userId, teamId))) throw new NotFoundException("team not found");
   }
 
+  /** The page shows monitors of the whole team, so a member who may reach only some of its projects does not edit it. */
+  private async requireEditor(userId: string, teamId: string): Promise<void> {
+    await this.access.requirePermission(userId, teamId, "monitors");
+    if (isScoped(await this.access.membershipAccess(userId, teamId))) throw new ForbiddenException("your access is limited to some projects of this team");
+  }
+
   private pageUrl(slug: string): string {
     return `${webBaseUrl(this.config)}/status/${slug}`;
   }
@@ -121,7 +127,7 @@ export class StatusPageService {
   }
 
   async update(userId: string, teamId: string, input: UpdateStatusPageInput): Promise<StatusPageManageView> {
-    await this.access.requirePermission(userId, teamId, "monitors");
+    await this.requireEditor(userId, teamId);
     const ids = input.monitors.map((m) => m.monitorId);
     if (ids.length) {
       const owned = await this.prisma.monitor.count({ where: { id: { in: ids }, teamId } });
@@ -150,14 +156,14 @@ export class StatusPageService {
   }
 
   async remove(userId: string, teamId: string): Promise<void> {
-    await this.access.requirePermission(userId, teamId, "monitors");
+    await this.requireEditor(userId, teamId);
     await this.prisma.statusPage.deleteMany({ where: { teamId } });
     this.cache.clear();
     await this.audit.log({ actor: userId, action: "status_page.delete", target: teamId });
   }
 
   async addMaintenance(userId: string, teamId: string, input: CreateMaintenanceInput): Promise<StatusPageManageView> {
-    await this.access.requirePermission(userId, teamId, "monitors");
+    await this.requireEditor(userId, teamId);
     const page = await this.prisma.statusPage.findUnique({ where: { teamId }, select: { id: true, slug: true, title: true, enabled: true } });
     if (!page) throw new NotFoundException("create the status page first");
     const m = await this.prisma.statusMaintenance.create({
@@ -172,7 +178,7 @@ export class StatusPageService {
   }
 
   async removeMaintenance(userId: string, teamId: string, id: string): Promise<StatusPageManageView> {
-    await this.access.requirePermission(userId, teamId, "monitors");
+    await this.requireEditor(userId, teamId);
     await this.prisma.statusMaintenance.deleteMany({ where: { id, page: { teamId } } });
     this.cache.clear();
     await this.audit.log({ actor: userId, action: "status_page.maintenance.delete", target: teamId, meta: { id } });

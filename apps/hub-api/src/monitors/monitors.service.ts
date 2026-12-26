@@ -363,8 +363,7 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   /** Edit an existing monitor; re-schedules when the cadence/enabled changes. */
   async update(userId: string, id: string, dto: UpdateMonitorInput): Promise<MonitorView> {
-    const m = await this.prisma.monitor.findUnique({ where: { id }, include: { jobPing: true } });
-    if (!m) throw new NotFoundException("monitor not found");
+    const m = await this.require(userId, id);
     await this.access.requirePermission(userId, m.teamId, 'monitors');
     await this.assertTeamOwnsTargets(m.teamId, undefined, dto.channelIds);
     if (m.jobPing) return this.updateJob(userId, m, m.jobPing, dto);
@@ -458,7 +457,7 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   /**
    * Set the same notification channels on many monitors (fleet alert op). Each
-   * monitor is role-gated; channels are team-scoped, so a monitor only receives
+   * monitor is gated by role and by the member's own scope; channels are team-scoped, so a monitor only receives
    * the picked channels that belong to ITS team. A writable monitor with no
    * matching-team channel is SKIPPED (its existing channels are left intact).
    */
@@ -469,14 +468,17 @@ export class MonitorsService implements OnApplicationBootstrap {
   ): Promise<{ applied: string[]; skipped: string[] }> {
     const monitors = await this.prisma.monitor.findMany({
       where: { id: { in: monitorIds } },
-      select: { id: true, teamId: true },
+      select: { id: true, teamId: true, appId: true },
     });
     const channels = await this.prisma.notificationChannel.findMany({
       where: { id: { in: channelIds } },
       select: { id: true, teamId: true },
     });
     const permsByTeam = await this.access.permissionsByTeam(userId);
-    const plan = planTargets(monitorIds, monitors, permsByTeam, "monitors");
+    const access = await this.access.accessByTeam(userId);
+    const projectByApp = await this.projectIdsForApps(monitors.map((m) => m.appId));
+    const reachable = monitors.filter((m) => canAccessResource(access.get(m.teamId), m.appId ?? m.id, m.appId ? projectByApp.get(m.appId) ?? null : null));
+    const plan = planTargets(monitorIds, reachable, permsByTeam, "monitors");
 
     const applied: string[] = [];
     const skipped: string[] = [];
@@ -660,11 +662,11 @@ export class MonitorsService implements OnApplicationBootstrap {
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    const m = await this.prisma.monitor.findUnique({ where: { id } });
-    if (!m) throw new NotFoundException("monitor not found");
+    const m = await this.require(userId, id);
     await this.access.requirePermission(userId, m.teamId, 'monitors');
     await this.scheduler.unschedule(id);
     await this.prisma.monitor.delete({ where: { id } });
+    await this.audit.log({ actor: userId, action: "monitor.delete", target: id });
   }
 
   async heartbeats(userId: string, id: string, limit: number) {

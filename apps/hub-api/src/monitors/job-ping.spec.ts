@@ -101,6 +101,7 @@ describe("the output that is kept", () => {
     expect(keptOutput({ text: "  \n", cut: false })).toBeNull();
     expect(keptOutput(null)).toBeNull();
     expect(keptOutput({ text: "+ curl https://hub.example.com/webhooks/heartbeat/q8Zt_the-token", cut: false }, ["q8Zt_the-token"])).not.toContain("q8Zt_the-token");
+    expect(keptOutput({ text: "at q8Zt\u001b(B_the-\u001b[38:5:1mtoken now", cut: false }, ["q8Zt_the-token"])).toBe("at •••• now");
   });
   it("drops the first line of a cut output: it can be the rest of a secret", () => {
     expect(keptOutput({ text: "ter2hunter2\ndone", cut: true })).toBe("done");

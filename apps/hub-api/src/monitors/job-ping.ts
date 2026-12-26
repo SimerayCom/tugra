@@ -113,15 +113,13 @@ export function jobState(status: string, nextExpectedAt: Date | null, now: Date)
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
 const OUTPUT_MAX = 2000;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /\u001b\[[0-9;?]*[A-Za-z]|[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 /** The end of a job's output as it is kept in the history: masked first (`secrets` too), cut after, whole lines where it can be. */
 export function keptOutput(out: JobOutput | null, secrets: readonly string[] = []): string | null {
   if (!out) return null;
   // the first line of a cut output may be the second half of a secret whose name was cut off
   const whole = out.cut ? out.text.slice(out.text.indexOf("\n") + 1 || out.text.length) : out.text;
-  const text = maskDeploymentText(whole.replace(/\r\n?/g, "\n").replace(CONTROL, ""), secrets).trim();
+  const text = maskDeploymentText(whole.replace(/\r\n?/g, "\n"), secrets).trim();
   if (text.length <= OUTPUT_MAX) return text || null;
   const end = text.slice(-OUTPUT_MAX);
   const line = end.indexOf("\n");

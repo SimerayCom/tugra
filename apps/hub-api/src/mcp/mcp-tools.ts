@@ -306,7 +306,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "search_app_logs",
     description:
-      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:logs; without read:secrets the app's known secret values are shown as ••••.",
+      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:logs; without read:secrets the app's known secret values are shown as ••••, and a search for `q` may leave out older lines of a very busy log.",
     scope: "read:logs",
     inputSchema: {
       type: "object",

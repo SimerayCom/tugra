@@ -1,4 +1,4 @@
-import { MASK, maskLogText, maskableValues } from "./log-mask";
+import { MASK, maskLogText, maskableValues, plainLogText } from "./log-mask";
 
 describe("masking an app's logs for a token that may read logs but not secrets", () => {
   it("hides every known secret value, longest first, wherever it appears", () => {
@@ -31,6 +31,44 @@ describe("masking an app's logs for a token that may read logs but not secrets",
 
   it("treats a value as text, not a pattern", () => {
     expect(maskLogText("a.b*c+d(e)f a-b-c", maskableValues(["a.b*c+d(e)f"]))).toBe(`${MASK} a-b-c`);
+  });
+});
+
+describe("masking text that a terminal would draw", () => {
+  const E = "\u001b";
+  const values = maskableValues(["s3cr3t-password"]);
+
+  it.each([
+    ["a colour inside", `pw s3cr3t-${E}[31mpass${E}[0mword end`],
+    ["a colour with parameters", `pw s3cr${E}[38;5;196;1m3t-password end`],
+    ["the 8-bit form", "pw s3cr3t\u009b31m-password end"],
+    ["a link", `pw s3cr3t-${E}]8;;https://x.test${E}\\password${E}]8;;${E}\\ end`],
+    ["a character set code", `pw s3cr3t${E}(B-password end`],
+    ["control characters", "pw s3cr3t\u0000-pass\u0007word end"],
+    ["a colour written out by a JSON logger", "pw s3cr3t-\\u001b[31mpass\\x1b[0mword end"],
+  ])("a value is hidden with %s", (_name, text) => {
+    expect(maskLogText(text, values)).toBe(`pw ${MASK} end`);
+  });
+
+  it("the credential of a URL and a bearer token too, and a value that itself has such a code", () => {
+    expect(maskLogText(`redis://default:hunt${E}[1mer2xyz@cache`, [])).toBe(`redis://default:${MASK}@cache`);
+    expect(maskLogText(`Bearer ${E}[33meyJhbGciOi${E}[0mJIUzI1NiJ9`, [])).toBe(`Bearer ${MASK}`);
+    expect(maskLogText(`a key${E}[1mvalue-123 b`, maskableValues([`key${E}[1mvalue-123`]))).toBe(`a ${MASK} b`);
+  });
+
+  it("a long value that a code splits right after a shorter one is hidden whole", () => {
+    expect(maskLogText(`hunter2xyz${E}[0m-ABCDEFGH`, maskableValues(["hunter2xyz", "hunter2xyz-ABCDEFGH"]))).toBe(MASK);
+  });
+
+  it("the rest reads as on a screen: tabs, line ends and other languages stay", () => {
+    expect(plainLogText(`${E}[32mok${E}[0m\tçalıştı ✓\r\nnext`)).toBe("ok\tçalıştı ✓\r\nnext");
+    expect(plainLogText("C:\\new\\x [31m \\e")).toBe("C:\\new\\x [31m \\e");
+  });
+
+  it.each([`${E}]`.repeat(131072), `${E}[`.repeat(131072), `${E}]${"a".repeat(262144)}`, `${E}[${"1".repeat(262144)}`, "\\u001b[".repeat(43691)].map((t, i) => [i, t] as const))("256 KiB of codes (#%i) are read in well under a second", (_i, text) => {
+    const t0 = performance.now();
+    maskLogText(text, values);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });
 
