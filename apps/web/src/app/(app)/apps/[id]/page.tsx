@@ -66,7 +66,7 @@ import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
 import { AppImageScanCard } from "../../../../components/image-scan-card";
 import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
 import { DeployChecks } from "../../../../components/deploy-checks";
-import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
+import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, HealthSilentNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
 
 export default function AppDetailPage() {
@@ -618,6 +618,7 @@ export default function AppDetailPage() {
             <GitComposeSourceCard app={appData} />
           ) : (
             <>
+              <HealthSilentNotice at={appData.healthSilentAt} onOpen={appData.canWrite ? () => goToSection("health-resources") : undefined} />
               <AppOverview app={appData} deployments={deployments} />
               {appData.composeAdopt && <AdoptedStackCard adopt={appData.composeAdopt} appId={id} canWrite={appData.canWrite} />}
               {appData.source === "COMPOSE" && appData.composePath && appData.canWrite && <ComposePreviewPanel id={id} />}

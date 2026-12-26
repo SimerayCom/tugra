@@ -15,6 +15,7 @@ import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
 import { stepMark } from "./failure-reason";
+import { healthAnswerLines, steadyTest } from "./health-answer";
 import { diagnoseCall, diagnoseFunction } from "./health-diagnosis";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
 import type { ComposeCarry } from "./compose-carry";
@@ -138,6 +139,8 @@ export interface AppSpec {
   healthRetries?: number | null;
   healthStartPeriod?: number | null;
   healthExpectedStatus?: number | null;
+  /** An app older than the strict check: a version that gives it no answer goes live with a warning (health-answer.ts). */
+  healthSilentAllowed?: boolean;
   /** ROLLING path only: seconds to keep the PREVIOUS container (stopped, renamed <name>__prev) after the
    *  gate passes and traffic switches, re-probing the NEW container; a sustained failure in that window
    *  auto-reverts to the previous version (exit 4). 0/null = off (byte-identical to no soak). */
@@ -2364,7 +2367,7 @@ function gracefulStopLines(app: AppSpec, name: string): string[] {
 /** How to health-check a container before treating a deploy as live. */
 export type HealthProbe =
   | { kind: "native" } // the container has a --health-cmd; poll docker's health status
-  | { kind: "httpExternal"; port: number; path: string; onHost?: boolean; expectedStatus?: number | null; timeoutSec?: number; method?: string | null; scheme?: string | null; responseText?: string | null } // pinned probe container; onHost → host network + localhost (host-port apps), else tugra-proxy + container name
+  | { kind: "httpExternal"; port: number; path: string; onHost?: boolean; expectedStatus?: number | null; timeoutSec?: number; method?: string | null; scheme?: string | null; responseText?: string | null; silentAllowed?: boolean } // pinned probe container; onHost → host network + localhost (host-port apps), else tugra-proxy + container name
   | { kind: "stableWait" }; // no port/health-cmd → require it to stay Running
 
 /** Timing knobs for the health gate. */
@@ -2445,11 +2448,13 @@ export function resolveHealthProbe(app: AppSpec): HealthProbe {
   if (type === "CMD") return { kind: "native" };
   if (type === "HTTP") {
     const path = app.healthCheckPath || "/";
+    // an exact status or a text in the answer was never met by silence, so there is nothing to keep for those
+    const silent = app.healthSilentAllowed ? { silentAllowed: !app.healthExpectedStatus && !app.healthCheckResponseText } : {};
     // Routed app: probe its own container on the proxy network (a custom port still only
     // reaches this app's container). Host-port app: probe localhost over the host network —
     // pinned to the app's OWN published port, never an arbitrary one, so it can't be turned
     // into a host-wide localhost port scanner.
-    const extra = { expectedStatus: app.healthExpectedStatus ?? null, timeoutSec: app.healthTimeout ?? 5, method: app.healthCheckMethod ?? null, scheme: app.healthCheckScheme ?? null, responseText: app.healthCheckResponseText ?? null };
+    const extra = { expectedStatus: app.healthExpectedStatus ?? null, timeoutSec: app.healthTimeout ?? 5, method: app.healthCheckMethod ?? null, scheme: app.healthCheckScheme ?? null, responseText: app.healthCheckResponseText ?? null, ...silent };
     if (app.domain) return { kind: "httpExternal", port: app.healthCheckPort ?? app.containerPort ?? 80, path, ...extra };
     if (app.hostPort) return { kind: "httpExternal", port: app.hostPort, path, onHost: true, ...extra };
     return { kind: "stableWait" }; // HTTP configured but no reachable endpoint
@@ -2537,13 +2542,15 @@ function buildProbeStep(target: string, probe: HealthProbe): ProbeStep {
   };
 }
 
+const silentAllowed = (p: HealthProbe): boolean => p.kind === "httpExternal" && p.silentAllowed === true;
+
 /**
  * Shell fragment (runs under `set +e`) that sets `healthy=1` iff the target container
  * passes its probe within the bounded window, else leaves it 0. Guards every probe
  * with `if` so a failed check never aborts the surrounding script.
  */
-export function buildHealthGateFragment(target: string, probe: HealthProbe, t: HealthGate): string[] {
-  const lines = ["healthy=0", `sleep ${t.startPeriodSec}`];
+export function buildHealthGateFragment(target: string, probe: HealthProbe, t: HealthGate, nonce?: string | null): string[] {
+  const lines = ["healthy=0", ...(silentAllowed(probe) ? ["silent=0"] : []), `sleep ${t.startPeriodSec}`];
   const step = buildProbeStep(target, probe);
   if (probe.kind === "stableWait") {
     // already slept the start period; require the container still Running (no retry loop).
@@ -2554,7 +2561,9 @@ export function buildHealthGateFragment(target: string, probe: HealthProbe, t: H
   for (const c of step.capture) lines.push(`  ${c}`);
   lines.push(`  if ${step.pass}; then healthy=1; break; fi`);
   if (step.failFast) lines.push(`  if ${step.failFast}; then break; fi`); // native: fail fast on unhealthy
+  if (silentAllowed(probe)) lines.push('  if [ "$code" = 000 ]; then silent=1; fi');
   lines.push(`  sleep ${t.intervalSec}`, "done");
+  if (probe.kind === "httpExternal" && probe.silentAllowed !== undefined) lines.push(...healthAnswerLines(target, nonce, probe.silentAllowed)); // an older app, until its first pass
   return lines;
 }
 
@@ -2571,6 +2580,8 @@ export function buildSoakWatchFragment(target: string, probe: HealthProbe, soak:
   const lines = ["soak_ok=1", "fails=0", `for i in $(seq 1 ${retries}); do`, `  sleep ${soak.intervalSec}`];
   for (const c of step.capture) lines.push(`  ${c}`);
   lines.push(`  if ${step.pass}; then probe_ok=1; else probe_ok=0; fi`);
+  // the same rule as the gate: silence alone never takes such an app back to its previous version
+  if (silentAllowed(probe)) lines.push(`  if [ "$code" = 000 ] && ${steadyTest(target)}; then probe_ok=1; fi`);
   lines.push(
     `  if [ "$probe_ok" = 1 ]; then fails=0; else fails=$((fails+1)); if [ "$fails" -ge ${SOAK_FAIL_THRESHOLD} ]; then soak_ok=0; break; fi; fi`,
     "done",
@@ -2675,7 +2686,7 @@ export function buildRollingDeployScript(
     "set +e", // the health gate must not abort the script on a failed probe
     ...diagnoseFunction(app.markNonce, { port: diagnosedPort(app, opts.probe), probeImage: HEALTH_PROBE_IMAGE }),
     ...stepMark(app.markNonce, "health"),
-    ...buildHealthGateFragment(rollout, opts.probe, opts),
+    ...buildHealthGateFragment(rollout, opts.probe, opts, app.markNonce),
   ];
   // Gate FAILED (pre-cutover): the old container was never touched → drop the new, keep the old, exit 3.
   const gateFailBranch = [
@@ -2829,7 +2840,7 @@ export function buildRecreateDeployScript(
     // bare `set -e` it would abort the script and leave the app down with the old container
     // already removed and the previous image never restored.
     `if ${runContainerArgs(app, version, canonical)}; then`,
-    ...[...stepMark(app.markNonce, "health"), ...buildHealthGateFragment(canonical, opts.probe, opts)].map((l) => "  " + l),
+    ...[...stepMark(app.markNonce, "health"), ...buildHealthGateFragment(canonical, opts.probe, opts, app.markNonce)].map((l) => "  " + l),
     "else",
     "  healthy=0", // new container failed to even start → treat as unhealthy
     "fi",

@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
 import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
 import { AGENT_CUT_MARK, parseStepLine, type DeployStep } from "../deploy/failure-reason";
+import { HEALTH_ANSWER_RE, type HealthAnswer } from "../deploy/health-answer";
 
 /** A live build-log event for a deployment. */
 export type DeployLogEvent =
@@ -50,6 +51,8 @@ export interface DeployBuildMarks {
   buildDone?: boolean;
   /** The LAST `TUGRA_ROLLOUT: <state>` line of the live stream (the agent's own result keeps only the head of a long output). */
   rolloutState?: string | null;
+  /** What the health check of an older app got (`TUGRA_HEALTH=`, same nonce rule). */
+  healthAnswer?: HealthAnswer | null;
 }
 
 const TRUNCATED_NOTE = `\n${AGENT_CUT_MARK}`;
@@ -158,6 +161,11 @@ export class DeployLogHub {
             }
           }
         }
+        continue;
+      }
+      const ha = HEALTH_ANSWER_RE.exec(clean);
+      if (ha) {
+        if (s.nonce !== null && ha[2] === s.nonce) s.marks.healthAnswer = ha[1] as HealthAnswer;
         continue;
       }
       const ro = ROLLOUT_RE.exec(clean);

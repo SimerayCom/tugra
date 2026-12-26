@@ -2429,6 +2429,8 @@ export interface Application {
   healthRetries: number | null;
   healthStartPeriod: number | null;
   healthExpectedStatus: number | null;
+  /** When the running version went live although it did not pass the health check (only an app older than the strict check). */
+  healthSilentAt?: string | null;
   memoryMb: number | null;
   cpus: number | null;
   reserveMemoryMb: number | null;

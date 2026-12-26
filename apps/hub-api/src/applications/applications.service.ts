@@ -192,6 +192,7 @@ import {
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
+import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
@@ -327,6 +328,7 @@ export const AppViewSchema = z.object({
   healthRetries: z.number().nullable(),
   healthStartPeriod: z.number().nullable(),
   healthExpectedStatus: z.number().nullable(),
+  healthSilentAt: z.date().nullable(), // the running version went live although it gave the health check no answer (apps older than the strict check)
   memoryMb: z.number().nullable(),
   cpus: z.number().nullable(),
   reserveMemoryMb: z.number().nullable(),
@@ -1169,6 +1171,7 @@ export class ApplicationsService {
           healthRetries: src.healthRetries,
           healthStartPeriod: src.healthStartPeriod,
           healthExpectedStatus: src.healthExpectedStatus,
+          healthSilentAllowed: src.healthSilentAllowed, // the same settings keep the same outcome
           memoryMb: src.memoryMb,
           cpus: src.cpus,
           reserveMemoryMb: src.reserveMemoryMb,
@@ -2015,6 +2018,7 @@ export class ApplicationsService {
           healthCheckMethod: parent.healthCheckMethod,
           healthCheckScheme: parent.healthCheckScheme,
           healthCheckResponseText: parent.healthCheckResponseText,
+          healthSilentAllowed: parent.healthSilentAllowed, // a parent that deploys keeps having previews that deploy
           memoryMb: parent.memoryMb,
           cpus: parent.cpus,
           reserveMemoryMb: parent.reserveMemoryMb,
@@ -2969,6 +2973,11 @@ export class ApplicationsService {
     return this.deployLogs.marks?.(appId)?.rolloutState ?? parseRolloutState(output);
   }
 
+  /** What a deploy that went live says about an older app's health check, as app row data (health-answer.ts). */
+  private healthAnswerData(app: Application, output: string, nonce: string | null | undefined) {
+    return healthAnswerRecord(this.deployLogs.marks?.(app.id)?.healthAnswer ?? parseHealthAnswer(output, nonce), !!app.healthSilentAt);
+  }
+
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
   private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
@@ -3406,7 +3415,7 @@ export class ApplicationsService {
           where: { id: app.id },
           data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED },
         });
-          if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
+          if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...healthAnswerRecord(null, !!app.healthSilentAt) } }); // serving from now on
           else if (rolledBack) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
         });
         this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: sd.exitCode, deploymentId: dep.id });
@@ -3533,7 +3542,7 @@ export class ApplicationsService {
       // watch mid-soak → ambiguous state (new live, __prev stopped, no revert decision). Zero for every other
       // path, so their timeout is unchanged.
       // The drain sleep and graceful stops (stopGracePeriodSec) also run inside this one command → budget them too.
-      const mainTimeoutMs = this.deployTimeoutMs(app) + (rolling ? this.soakBudgetMs(spec) : 0) + this.opsBudgetMs(spec, rolling);
+      const mainTimeoutMs = this.deployTimeoutMs(app) + (rolling ? this.soakBudgetMs(spec) : 0) + this.opsBudgetMs(spec, rolling) + (rolling || recreate ? this.silentGateBudgetMs(spec) : 0);
       // DURABLE dispatch (hub-crash recovery): when the agent journals commands (cmd_journal_v1), persist the
       // command's reqId + a frozen outcome plan on the row with a compare-and-set BEFORE the frame goes out, so a
       // hub that dies mid-deploy can re-adopt this exact command (DeployRecoveryService) instead of failing it
@@ -3675,7 +3684,7 @@ export class ApplicationsService {
         // A version kept running after a failed watch (keptUnhealthy) is still what serves: the app stays RUNNING, no recorded spec describes it.
         data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
-        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...this.healthAnswerData(app, combinedOutput, markNonce) } }); // serving from now on
           else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id, recreate || keptUnhealthy ? { originPull: originPullTag(originPullOf(spec)) } : undefined); // the previous version runs again, with today's settings: no recorded spec describes it
       });
       // Post-deploy hook (classic path only): run the user command inside the now-live container. Issued as a
@@ -3867,7 +3876,7 @@ export class ApplicationsService {
     // The main command always ran on the live server (swapAttempted), so — exactly like the live path — the app
     // reflects the verdict: ok or rolled back → RUNNING, else FAILED.
       await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED } });
-      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}) } });
+      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}), ...this.healthAnswerData(app, fullOutput, plan.markNonce) } });
       else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id, plan.recreate || keptUnhealthy ? { originPull: plan.originPull } : undefined);
       return true;
     });
@@ -4129,7 +4138,7 @@ export class ApplicationsService {
         where: { id: app.id },
         data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
-        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // a rollback is serving from its end
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...healthAnswerRecord(null, !!app.healthSilentAt) } }); // a rollback is serving from its end
       });
       this.deployLogs.finish(app.id, {
         status: ok ? "SUCCESS" : "FAILED",
@@ -4222,7 +4231,7 @@ export class ApplicationsService {
         },
       });
       await tx.application.update({ where: { id: app.id }, data: { status: ok ? AppStatus.RUNNING : AppStatus.FAILED } });
-        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } });
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...healthAnswerRecord(null, !!app.healthSilentAt) } });
       });
       this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: sd.exitCode, deploymentId: dep.id });
       this.notifyDeploy(app, dep, ok ? "deploy_success" : "deploy_failed").catch(() => {});
@@ -6358,6 +6367,15 @@ export class ApplicationsService {
     return (soakRetries(soak) * (soak.intervalSec + probeSec) + 30) * 1000;
   }
 
+  /** An app that may go live without an answer used to pass at the first attempt; it now waits for the whole gate, which must not cost it
+   *  the deploy timeout its owner chose. 0 for every other app. */
+  private silentGateBudgetMs(spec: AppSpec): number {
+    const probe = resolveHealthProbe(spec);
+    if (probe.kind !== "httpExternal" || !probe.silentAllowed) return 0;
+    const gate = resolveHealthGate(spec);
+    return (gate.startPeriodSec + gate.retries * (gate.intervalSec + (probe.timeoutSec ?? 5) + 1)) * 1000;
+  }
+
   async setLimits(userId: string, id: string, limits: SetLimitsInput): Promise<void> {
     const app = await this.requireMutate(userId, id);
     const cpuset = limits.cpusetCpus === undefined ? undefined : limits.cpusetCpus || null; // "" (cleared) → null
@@ -6417,10 +6435,17 @@ export class ApplicationsService {
       interval?: number | null; timeout?: number | null; retries?: number | null; startPeriod?: number | null; expectedStatus?: number | null;
     },
   ): Promise<void> {
-    await this.requireMutate(userId, id);
+    const app = await this.requireMutate(userId, id);
+    // An HTTP check that is turned on now is a new check, so it is strict; a check that is no longer HTTP has nothing to warn about.
+    const next = hc.type === undefined ? resolveHealthCheckType(app) : resolveHealthCheckType({ ...app, healthCheckType: hc.type, healthCmd: hc.type === null ? null : app.healthCmd });
+    const silent = {
+      ...(app.healthSilentAllowed && next === "HTTP" && resolveHealthCheckType(app) !== "HTTP" ? { healthSilentAllowed: false } : {}),
+      ...(app.healthSilentAt && next !== "HTTP" ? { healthSilentAt: null } : {}),
+    };
     await this.prisma.application.update({
       where: { id },
       data: {
+        ...silent,
         // Every field is undefined-means-keep (null clears to auto/default), so an API/MCP caller that
         // sends only e.g. {interval} no longer silently wipes the type/path/port. The web card always
         // sends the full object, so its behaviour is unchanged.
@@ -7861,6 +7886,7 @@ export class ApplicationsService {
       healthRetries: app.healthRetries,
       healthStartPeriod: app.healthStartPeriod,
       healthExpectedStatus: app.healthExpectedStatus,
+      ...(app.healthSilentAllowed ? { healthSilentAllowed: true } : {}),
       memoryMb: app.memoryMb,
       cpus: app.cpus,
       reserveMemoryMb: app.reserveMemoryMb,
@@ -8291,6 +8317,7 @@ export class ApplicationsService {
       healthRetries: app.healthRetries,
       healthStartPeriod: app.healthStartPeriod,
       healthExpectedStatus: app.healthExpectedStatus,
+      healthSilentAt: app.healthSilentAt ?? null,
       memoryMb: app.memoryMb,
       cpus: app.cpus,
       reserveMemoryMb: app.reserveMemoryMb,

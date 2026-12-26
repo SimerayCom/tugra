@@ -6,7 +6,7 @@ import { I18nProvider } from "../../../../i18n/provider";
 import type { Application, AppLink } from "../../../../lib/types";
 import { ConfirmProvider } from "../../../../components/confirm";
 import { api, ApiError } from "../../../../lib/api";
-import { TaskRow, AdoptedStackCard, ComposeEditorCard, ComposeOpenPortsNotice, formatComposeOpenPorts, ComposePreviewPanel, GitComposeSourceCard, AppOverview, PreviewBadge, PreviewCard, WebhookEventHelp } from "./app-detail-misc-cards";
+import { TaskRow, AdoptedStackCard, ComposeEditorCard, ComposeOpenPortsNotice, HealthSilentNotice, formatComposeOpenPorts, ComposePreviewPanel, GitComposeSourceCard, AppOverview, PreviewBadge, PreviewCard, WebhookEventHelp } from "./app-detail-misc-cards";
 
 afterEach(cleanup);
 afterEach(() => vi.restoreAllMocks());
@@ -264,6 +264,26 @@ describe("AdoptedStackCard", () => {
     expect(screen.getByText("/srv/shop")).toBeTruthy();
     expect(screen.getByText("web, db")).toBeTruthy();
     expect(screen.getByText(/do not apply/)).toBeTruthy();
+  });
+});
+
+describe("HealthSilentNotice", () => {
+  it("says that the running version never passed its check, what follows, and leads to the setting", () => {
+    const open = vi.fn();
+    render(<I18nProvider><HealthSilentNotice at="2026-12-26T10:00:00Z" onOpen={open} /></I18nProvider>);
+    const text = screen.getByRole("status").textContent ?? "";
+    expect(text).toContain("The running version did not pass its health check");
+    expect(text).toMatch(/rolled back/);
+    expect(text).not.toMatch(/healthSilent|\{date\}/);
+    fireEvent.click(screen.getByRole("button", { name: "Open health check" }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not there without a warning, and has no button for a reader", () => {
+    const { container, rerender } = render(<I18nProvider><HealthSilentNotice at={null} /></I18nProvider>);
+    expect(container.textContent).toBe("");
+    rerender(<I18nProvider><HealthSilentNotice at="2026-12-26T10:00:00Z" /></I18nProvider>);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 

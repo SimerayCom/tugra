@@ -130,6 +130,15 @@ describe("DeployLogHub", () => {
     expect(hub.marks("a").rolloutState).toBe("soak_failed_no_prev");
   });
 
+  it("remembers what the health check got, from this deploy's own line only", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a", "ab".repeat(16));
+    hub.push("a", `TUGRA_HEALTH=answered:${"cd".repeat(16)}\nTUGRA_HEALTH=answered\n`);
+    expect(hub.marks("a").healthAnswer).toBeUndefined();
+    hub.push("a", `TUGRA_HEALTH=silent:${"ab".repeat(16)}\n`);
+    expect(hub.marks("a").healthAnswer).toBe("silent");
+  });
+
   it("cleans up the stream entry a while after finish", () => {
     jest.useFakeTimers();
     const hub = new DeployLogHub();

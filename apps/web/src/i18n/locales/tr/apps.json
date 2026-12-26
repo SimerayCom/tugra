@@ -1,4 +1,9 @@
 {
+  "healthSilent": {
+    "title": "Çalışan sürüm sağlık denetiminden geçmedi",
+    "body": "{date} tarihinde yine de yayına alındı, çünkü bu uygulama sıkı denetimden eski. Uygulamanın yanıt verdiği yolu ve portu yazın ya da denetimi kapatın. Bir sürüm denetimden geçtikten sonra, yanıt vermeyen sürüm geri alınır.",
+    "open": "Sağlık denetimini aç"
+  },
   "redeploy": "Yeniden dağıt",
   "analyzeAi": "Yapay zekâ ile incele",
   "analyzing": "İnceleniyor…",

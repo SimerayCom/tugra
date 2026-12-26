@@ -1121,6 +1121,10 @@ describe("ApplicationsService", () => {
       expect(data.inputFingerprint ?? null).toBeNull();
       expect(queryRaw).toHaveBeenCalled();
       expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { servingDeploymentId: "roll1" } });
+      // no check judges a rollback: a warning about the version it replaced is over
+      (prisma.application.findUnique as jest.Mock).mockResolvedValue({ ...app, status: "RUNNING", healthSilentAllowed: true, healthSilentAt: new Date() });
+      await make(prisma, access, agentWs).rollback("u1", "app1", "target");
+      expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { servingDeploymentId: "roll1", healthSilentAt: null } });
     });
   });
 
@@ -3950,6 +3954,24 @@ describe("ApplicationsService", () => {
     expect("healthCheckPort" in data).toBe(false);
   });
 
+  it("an HTTP check turned on now is strict from the start; editing the one an older app has is not", async () => {
+    const save = async (row: object, hc: object) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, ...row }), update } } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      await make(prisma, access, {} as AgentWsServer).setHealthCheck("u1", "app1", hc);
+      return update.mock.calls[0][0].data;
+    };
+    const old = { healthSilentAllowed: true, healthSilentAt: new Date() };
+    expect(await save({ ...old, healthCheckType: "NONE" }, { type: "HTTP", path: "/up" })).toMatchObject({ healthSilentAllowed: false });
+    expect(await save({ ...old, domain: "x.com" }, { type: "HTTP", port: 3000 })).not.toHaveProperty("healthSilentAllowed");
+    expect(await save({ ...old, domain: "x.com" }, { type: "NONE" })).toMatchObject({ healthSilentAt: null });
+    // Automatic is an HTTP check for an app with a domain, and none for one without
+    expect(await save({ ...old, domain: "x.com", healthCheckType: "NONE" }, { type: null })).toMatchObject({ healthSilentAllowed: false });
+    expect(await save({ ...old, domain: "x.com", healthCheckType: "HTTP" }, { type: null })).not.toHaveProperty("healthSilentAllowed");
+    expect(await save({ ...old, domain: null, healthCheckType: "HTTP" }, { type: null })).toMatchObject({ healthSilentAt: null });
+  });
+
   it("persists swarm resource reservations", async () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = {
@@ -5470,11 +5492,12 @@ describe("ApplicationsService", () => {
       }),
     } as unknown as AgentWsServer;
     const svc = make(prisma, {} as TeamAccessService, agentWs);
-    await svc.upsertPreview({ ...parentApp, gitSourceId: "gs1", nixpacksBuildCmd: "npm run build" } as never, 5, "feature-x");
+    await svc.upsertPreview({ ...parentApp, gitSourceId: "gs1", nixpacksBuildCmd: "npm run build", healthSilentAllowed: true } as never, 5, "feature-x");
 
     const data = create.mock.calls[0][0].data;
     expect(data.isPreview).toBe(true);
     expect(data.nixpacksBuildCmd).toBe("npm run build"); // a preview builds the same way as its parent
+    expect(data.healthSilentAllowed).toBe(true); // and its health check is judged the same way
     expect(data.parentAppId).toBe("parent1");
     expect(data.prNumber).toBe(5);
     expect(data.gitBranch).toBe("feature-x");
@@ -6943,6 +6966,15 @@ describe("ApplicationsService.clone", () => {
     } as unknown as PrismaService;
     return { prisma, create };
   };
+
+  it("a copy of an app older than the strict health check deploys as its source does", async () => {
+    for (const allowed of [true, false]) {
+      const { prisma, create } = clonePrisma();
+      (prisma.application.findUnique as jest.Mock).mockResolvedValue({ ...src, healthSilentAllowed: allowed });
+      await make(prisma, {}, {} as AgentWsServer).clone("u1", "src1", {});
+      expect(create.mock.calls[0][0].data.healthSilentAllowed).toBe(allowed);
+    }
+  });
 
   it("copies the volume-backup cron/retention/size and per-volume policies, but the clone stays disabled", async () => {
     const createMany = jest.fn();
@@ -8442,6 +8474,23 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       return { svc, updateMany, appUpdate, deployLogs, sendCommand };
     }
     const guard = { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID };
+
+    it("an older app: a version without an answer leaves a warning, the first answer makes the check strict", async () => {
+      const nonce = "ab".repeat(16);
+      const after = async (output: string, exitCode = 0, over: Record<string, unknown> = {}) => {
+        const f = fx();
+        (f.svc as unknown as { prisma: { application: { findUnique: jest.Mock } } }).prisma.application.findUnique.mockResolvedValue({ ...app, healthSilentAllowed: true, ...over });
+        await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: nonce } }), { exitCode, output, killed: false });
+        return Object.assign({}, ...f.appUpdate.mock.calls.map((c: [{ data: object }]) => c[0].data)) as Record<string, unknown>;
+      };
+      const silent = await after(`x\nTUGRA_HEALTH=silent:${nonce}\nTUGRA_ROLLOUT: healthy`);
+      expect(silent).toMatchObject({ servingDeploymentId: "d1", healthSilentAt: expect.any(Date) });
+      expect(silent).not.toHaveProperty("healthSilentAllowed");
+      expect(await after(`TUGRA_HEALTH=answered:${nonce}`)).toMatchObject({ healthSilentAllowed: false, healthSilentAt: null });
+      expect(await after(`TUGRA_HEALTH=answered:${"cd".repeat(16)}`)).not.toHaveProperty("healthSilentAllowed"); // a line of the build's own
+      expect(await after(`TUGRA_HEALTH=answered:${nonce}`, 1)).not.toHaveProperty("healthSilentAllowed"); // it did not go live
+      expect(await after("ok", 0, { healthSilentAt: new Date() })).toMatchObject({ healthSilentAt: null }); // judged by another check since
+    });
 
     it("exit 0 → SUCCESS with the plan's tag, digest/commit parsed from the journaled output, app RUNNING, log finished, lease cleared", async () => {
       const f = fx();

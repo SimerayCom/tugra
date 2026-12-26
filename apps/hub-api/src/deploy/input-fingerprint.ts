@@ -32,10 +32,13 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   "imageUpdateNotifiedDigest",
   // what the serving container's Cloudflare lock was rendered with: written by the deploy that goes live, so it is never an input of one
   "originLockRanges",
+  // how a deploy without an answer to the health check is judged: a deploy writes them, they change nothing it builds or runs
+  "healthSilentAllowed",
+  "healthSilentAt",
 ]);
 
 /** Spec fields that differ per invocation without changing what a deploy builds or runs. */
-const PER_INVOCATION_SPEC_FIELDS: ReadonlySet<string> = new Set(["markNonce", "buildDiskNeedBytes", "buildMemoryLimitMb", "gitToken", "customLabelsScrub", "prebuilt"]);
+const PER_INVOCATION_SPEC_FIELDS: ReadonlySet<string> = new Set(["markNonce", "buildDiskNeedBytes", "buildMemoryLimitMb", "gitToken", "customLabelsScrub", "prebuilt", "healthSilentAllowed"]);
 
 /**
  * Whether the inline Dockerfile's COPY/ADD (or a bind-mounting RUN) can put the checkout's `.git` into the image or read it, or its use of

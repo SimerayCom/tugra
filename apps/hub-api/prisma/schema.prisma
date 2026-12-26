@@ -1799,6 +1799,8 @@ model Application {
   healthRetries                Int?
   healthStartPeriod            Int?
   healthExpectedStatus         Int? // HTTP check: require this exact status (else any code < 500)
+  healthSilentAllowed          Boolean              @default(false) // a version that gives the HTTP check no answer still goes live, with a warning: true only for apps older than the strict check, until a version answers
+  healthSilentAt               DateTime? // when a version last went live that way
   memoryMb                     Int?
   cpus                         Float?
   reserveMemoryMb              Int? // soft swarm scheduling hint (--reserve-memory); swarm-only, advisory
