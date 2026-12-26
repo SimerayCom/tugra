@@ -1,6 +1,7 @@
 "use client";
 
 import { BuildWaitNote } from "../../../../components/build-wait-note";
+import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowDown, ExternalLink, Lock } from "lucide-react";
 import { useToast } from "../../../../components/toast";
@@ -188,6 +189,13 @@ export function DeploymentDetailView({
       {d.note && !(failed && d.note === "interrupted") && (
         <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: d.note === "interrupted" ? "var(--c-r)" : d.note === "auto_rollback" ? "var(--c-am)" : "var(--c-tx2)" }}>
           {t(`apps.depNote_${d.note}`)}
+        </div>
+      )}
+
+      {d.rollout === "unverified" && d.status === "SUCCESS" && (
+        <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" }}>
+          {t("apps.depUnverified.text")}{" "}
+          {app.canWrite && <Link href={`/apps/${app.id}?section=health-resources`} style={{ color: "var(--c-lapis)" }}>{t("apps.depUnverified.action")}</Link>}
         </div>
       )}
 

@@ -562,6 +562,7 @@
   "fullLog": "Full log",
   "noBuildOutput": "No build output — image pulled and started.",
   "rollout_healthy": "Healthy",
+  "rollout_unverified": "Not verified",
   "rollout_converged": "Converged",
   "rollout_rolled_back": "Rolled back",
   "rollout_rollback_failed": "Rollback failed",
@@ -1205,6 +1206,10 @@
     "packed": "{size} compressed, {disk} on the server's disk",
     "dockerChanged": "The Docker of this server changed since the deployment before: {from} to {to}. The unpacked size means the same with both.",
     "olderMeasure": "Do not compare it with earlier deployments: what their size meant depended on the server's Docker version."
+  },
+  "depUnverified": {
+    "text": "The container kept running after it started, but this app has no health check, so nobody asked whether it answers.",
+    "action": "Set up a health check"
   },
   "depStages": {
     "title": "Time per stage",

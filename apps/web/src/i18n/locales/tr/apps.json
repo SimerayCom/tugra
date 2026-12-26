@@ -6,6 +6,16 @@
     "dockerChanged": "Bu sunucunun Docker sürümü önceki dağıtımdan beri değişti: {from}, şimdi {to}. Açılmış boyut ikisinde de aynı anlama gelir.",
     "olderMeasure": "Önceki dağıtımlarla karşılaştırmayın: onların boyutunun anlamı sunucunun Docker sürümüne göre değişiyordu."
   },
+  "rollout_healthy": "Sağlıklı",
+  "rollout_unverified": "Doğrulanmadı",
+  "rollout_converged": "Yerleşti",
+  "rollout_rolled_back": "Geri alındı",
+  "rollout_rollback_failed": "Geri alınamadı",
+  "rollout_failed": "Başarısız",
+  "depUnverified": {
+    "text": "Kapsayıcı başladıktan sonra çalışmayı sürdürdü, ama bu uygulamanın sağlık kontrolü yok; cevap verip vermediğine bakılmadı.",
+    "action": "Sağlık kontrolü ayarla"
+  },
   "depStages": {
     "title": "Aşama süreleri",
     "source": "Kaynak kodu alma",

@@ -1193,6 +1193,19 @@ describe("deploy-script", () => {
       expect(retries).toBeLessThan(SOAK_FAIL_THRESHOLD); // 1 < 3 → watch-only
     });
 
+    it("an app nothing was asked of is live but unverified, never healthy: rolling, with a soak, and recreate", () => {
+      const probe = { kind: "stableWait" } as const;
+      const scripts = [
+        buildRollingDeployScript(domained, "v2", { probe, ...gate }),
+        buildRollingDeployScript(domained, "v2", { probe, soak: { windowSec: 60, intervalSec: 5 }, ...gate }),
+        buildRecreateDeployScript(domained, "v2", { probe, ...gate }),
+      ];
+      for (const s of scripts) {
+        expect(s).toContain('echo "TUGRA_ROLLOUT: unverified"; exit 0');
+        expect(s).not.toContain("TUGRA_ROLLOUT: healthy");
+      }
+    });
+
     it("soak OFF (default) emits the BYTE-IDENTICAL pre-soak success block — no __prev / revert / exit 4", () => {
       const noSoak = buildRollingDeployScript(domained, "v2", { probe: httpProbe, ...gate });
       const explicitZero = buildRollingDeployScript(domained, "v2", { probe: httpProbe, soak: { windowSec: 0, intervalSec: 3 }, ...gate });
@@ -1363,7 +1376,7 @@ describe("deploy-script", () => {
     });
 
     it("on health-pass just keeps the new container (exit 0)", () => {
-      const s = buildRecreateDeployScript(hostPortApp, "v2", { prevVersion: "v1", probe: { kind: "stableWait" }, ...gate });
+      const s = buildRecreateDeployScript(hostPortApp, "v2", { prevVersion: "v1", probe: { kind: "native" }, ...gate });
       expect(s).toContain('if [ "$healthy" = 1 ]; then');
       expect(s).toContain('echo "TUGRA_ROLLOUT: healthy"; exit 0');
       // the gate runs under set +e so a failed probe doesn't abort the rollback logic

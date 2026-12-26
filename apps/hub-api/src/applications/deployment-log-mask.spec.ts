@@ -1,4 +1,4 @@
-import { maskDeploymentRow, maskDeploymentText, maskSecretAssignments } from "./deployment-log-mask";
+import { maskDeploymentRow, maskDeploymentText, maskSecretAssignments, storedDeploymentText } from "./deployment-log-mask";
 import { MASK } from "./log-mask";
 
 describe("values assigned to secret-looking names", () => {
@@ -19,6 +19,24 @@ describe("values assigned to secret-looking names", () => {
   it("leaves ordinary lines, variable references and already hidden values alone", () => {
     const text = `Step 1/4 : FROM node:22\nPORT=3000 compass=north\nTOKEN=\${TOKEN} PASSWORD=${MASK}\ncat x | docker login --password-stdin registry.example.com\nsee https://example.com/a`;
     expect(maskSecretAssignments(text)).toBe(text);
+  });
+});
+
+describe("a deployment log on its way into the database", () => {
+  const value = "sk_live_0123456789abcdef";
+
+  it("loses the values the app was started with, URL credentials and private keys", () => {
+    const out = storedDeploymentText(`\u001b[32musing\u001b[0m ${value}\npostgres://app:pw1@db/x\n-----BEGIN PRIVATE KEY-----\nMIIBVgIBADANBg\n-----END PRIVATE KEY-----\nTUGRA_ROLLOUT: healthy`, [value]);
+    expect(out).toBe(`using ${MASK}\npostgres://app:${MASK}@db/x\n${MASK}\nTUGRA_ROLLOUT: healthy`);
+  });
+
+  it("keeps a line that is only named like a secret, and the colours of a log with nothing to hide", () => {
+    const text = "\u001b[31mERR\u001b[0m token: expected a string\ndone";
+    expect(storedDeploymentText(text, [value])).toBe(text);
+  });
+
+  it("goes by the names when the values cannot be read", () => {
+    expect(storedDeploymentText("DB_PASSWORD=old-one\nok", null)).toBe(`DB_PASSWORD=${MASK}\nok`);
   });
 });
 

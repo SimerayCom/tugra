@@ -15,7 +15,7 @@ const ROLLOUT_MARKER = /^TUGRA_ROLLOUT:\s*(\S+)/;
 /** Every state the deploy scripts emit (deploy-script.ts / swarm). The log is user build output, so anything else
  *  after the marker is ignored — a build cannot inject an arbitrary token into API rows (or the MCP tool result). */
 export const ROLLOUT_STATES: ReadonlySet<string> = new Set([
-  "healthy", "converged", "paused", "failed", "rolled_back", "rollback_failed", "reverted", "revert_failed",
+  "healthy", "unverified", "converged", "paused", "failed", "rolled_back", "rollback_failed", "reverted", "revert_failed",
   "soak_failed_no_prev", "relabel_failed", "rename_failed", "create_failed",
 ]);
 

@@ -117,6 +117,13 @@ describe("DeploymentDetailPage", () => {
     expect(fact("Starting and switching")).toBe("2s");
   });
 
+  it("a deploy nothing was asked of is shown as not verified, with the way to a health check", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ rollout: "unverified" }));
+    wrap();
+    expect(await screen.findByText("Not verified")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Set up a health check" }).getAttribute("href")).toContain("?section=health-resources");
+  });
+
   it("shows the size of the image, packed and unpacked, and why an earlier one cannot be compared", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ imageBytes: 1024 ** 3, imageContentBytes: 256 * 1024 ** 2, imageEngine: "29.1.3/containerd", imageBefore: { imageBytes: 206e6, imageEngine: null } }));
     wrap();

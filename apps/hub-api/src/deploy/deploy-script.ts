@@ -2701,6 +2701,9 @@ function lbDecisionLines(rollout: string, probe: HealthProbe): string[] {
   ];
 }
 
+/** What a deploy that went live says of itself: nothing was asked of the app when all the gate could see is a container that keeps running. */
+const passedState = (probe: HealthProbe): "healthy" | "unverified" => (probe.kind === "stableWait" ? "unverified" : "healthy");
+
 export function buildRollingDeployScript(
   app: AppSpec,
   version: string,
@@ -2781,7 +2784,7 @@ export function buildRollingDeployScript(
       ...relabel,
       // Gate success on the rename actually landing — otherwise the live container keeps
       // the temp name and every lifecycle command (stop/start/logs) would miss it.
-      `  if docker rename ${rollout} ${canonical}; then echo "TUGRA_ROLLOUT: healthy"; exit 0; else echo "TUGRA_ROLLOUT: rename_failed"; exit 1; fi`,
+      `  if docker rename ${rollout} ${canonical}; then echo "TUGRA_ROLLOUT: ${passedState(opts.probe)}"; exit 0; else echo "TUGRA_ROLLOUT: rename_failed"; exit 1; fi`,
       ...gateFailBranch,
     ].join("\n"));
   }
@@ -2828,7 +2831,7 @@ export function buildRollingDeployScript(
     `  else soak_ok=1; fi`,
     `  if [ "$soak_ok" = 1 ]; then`,
     `    docker rm -f ${prev} 2>/dev/null || true`, // survived the window → drop the retained old generation
-    `    echo "TUGRA_ROLLOUT: healthy"; exit 0`,
+    `    echo "TUGRA_ROLLOUT: ${passedState(opts.probe)}"; exit 0`,
     `  else`,
     // AUTO-REVERT — only when we actually have a __prev to go back to. Remove the broken new FIRST (so Traefik
     // never round-robins to it), then bring __prev back; a docker start event re-registers it with the proxy's
@@ -2904,7 +2907,7 @@ export function buildRecreateDeployScript(
     "  healthy=0", // new container failed to even start → treat as unhealthy
     "fi",
     `if [ "$healthy" = 1 ]; then`,
-    `  echo "TUGRA_ROLLOUT: healthy"; exit 0`,
+    `  echo "TUGRA_ROLLOUT: ${passedState(opts.probe)}"; exit 0`,
     "else",
     ...diagnoseCall(app.markNonce, canonical).map((l) => `  ${l}`),
     `  docker rm -f ${canonical} 2>/dev/null || true`, // drop the unhealthy/failed new container

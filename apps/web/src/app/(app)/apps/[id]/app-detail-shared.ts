@@ -9,12 +9,13 @@ export const CONFIG_GROUP_ICONS: Record<string, LucideIcon> = {
 };
 
 // Post-deploy rollout states the agent reports via the TUGRA_ROLLOUT marker, mapped to a chip colour.
-// `healthy`/`converged` are good outcomes; `rolled_back` is a caution; anything else (rollback_failed,
+// `healthy`/`converged` are good outcomes; `unverified` is live, but nothing asked the app; `rolled_back` is a caution; anything else (rollback_failed,
 // failed, unexpected) is an error. Known states get a translated label; an unknown one shows verbatim.
-export const ROLLOUT_KNOWN = new Set(["healthy", "converged", "rolled_back", "rollback_failed", "failed"]);
+export const ROLLOUT_KNOWN = new Set(["healthy", "unverified", "converged", "rolled_back", "rollback_failed", "failed"]);
 
 export function rolloutColor(state: string): string {
   if (state === "healthy" || state === "converged") return "var(--c-g)";
+  if (state === "unverified") return "var(--c-tx2)";
   if (state === "rolled_back") return "var(--c-am)";
   return "var(--c-r)";
 }

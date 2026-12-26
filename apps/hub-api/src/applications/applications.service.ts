@@ -193,6 +193,7 @@ import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
+import { storedDeploymentText } from "./deployment-log-mask";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
 import { AiService } from "./ai.service";
@@ -3392,13 +3393,14 @@ export class ApplicationsService {
         const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce, sd.exitCode);
         // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
         // change together, so nothing that holds the lock ever sees one without the other.
+        const stored = await this.logForStorage(app.id);
         await this.underAppLock(app.id, async (tx) => {
         await tx.deployment.update({
           where: { id: dep.id },
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-            logs: withFailureNote(this.failedLog(app.id, ok, sd.output), swarmFailure, markNonce),
+            logs: stored(withFailureNote(this.failedLog(app.id, ok, sd.output), swarmFailure, markNonce)),
             exitCode: sd.exitCode,
             failureReason: swarmFailure.reason,
             failureEvidence: swarmFailure.evidence,
@@ -3609,7 +3611,7 @@ export class ApplicationsService {
           where: { id: dep.id },
           data: {
             status: "CANCELLED",
-            logs: `${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user${settled}`.slice(0, 65536),
+            logs: (await this.logForStorage(app.id))(`${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user${settled}`.slice(0, 65536)),
             exitCode: r.exitCode,
             ...this.stageData(app.id),
             ...this.finishStamp(dep),
@@ -3650,6 +3652,7 @@ export class ApplicationsService {
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = isGitSourced(app) ? parseCommit(combinedOutput) : null;
       const failure = this.failureOf(app.id, ok, combinedOutput, markNonce, code);
+      const stored = await this.logForStorage(app.id);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
       await this.underAppLock(app.id, async (tx) => {
@@ -3659,7 +3662,7 @@ export class ApplicationsService {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, combinedOutput), failure, markNonce), keptUnhealthy),
+          logs: stored(withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, combinedOutput), failure, markNonce), keptUnhealthy)),
           exitCode: code,
           failureReason: failure.reason,
           failureEvidence: failure.evidence,
@@ -3702,7 +3705,7 @@ export class ApplicationsService {
         // is post-success, so it never changes the SUCCESS status or triggers a rollback).
         if (pr?.output) {
           await this.prisma.deployment
-            .update({ where: { id: dep.id }, data: { logs: appendHookOutput(combinedOutput, pr.output) } })
+            .update({ where: { id: dep.id }, data: { logs: stored(appendHookOutput(combinedOutput, pr.output)) } })
             .catch(() => undefined);
         }
       }
@@ -3759,7 +3762,7 @@ export class ApplicationsService {
           where: { id: dep.id },
           data: {
             status: "CANCELLED",
-            logs: `${e instanceof Error ? e.message : "cancelled"}\nCancelled by user`.slice(0, 65536),
+            logs: (await this.logForStorage(app.id))(`${e instanceof Error ? e.message : "cancelled"}\nCancelled by user`.slice(0, 65536)),
             ...this.stageData(app.id),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
@@ -3775,7 +3778,7 @@ export class ApplicationsService {
           where: { id: dep.id },
           data: {
             status: "FAILED",
-            logs: withFailureNote(e instanceof BuildFailedError ? this.failedLog(app.id, false, thrown) : thrown, failure, markNonce),
+            logs: (await this.logForStorage(app.id))(withFailureNote(e instanceof BuildFailedError ? this.failedLog(app.id, false, thrown) : thrown, failure, markNonce)),
             failureReason: failure.reason,
             failureEvidence: failure.evidence,
             ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
@@ -3844,7 +3847,7 @@ export class ApplicationsService {
       const settled = plan.rolling ? await this.settleCancelledRolling(app) : "";
       const { count } = await this.prisma.deployment.updateMany({
         where: ownerGuard,
-        data: { status: "CANCELLED", logs: `${output}\nCancelled by user${settled}`.slice(0, 65536), exitCode: result.exitCode, ...this.finishStamp(dep), ...clear },
+        data: { status: "CANCELLED", logs: (await this.logForStorage(app.id))(`${output}\nCancelled by user${settled}`.slice(0, 65536)), exitCode: result.exitCode, ...this.finishStamp(dep), ...clear },
       });
       if (count !== 1) return;
       this.deployLogs.finish(app.id, { status: "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
@@ -3856,6 +3859,7 @@ export class ApplicationsService {
     const { ok, rolledBack, keptUnhealthy } = decideDeployOutcome(result.exitCode, plan, this.rolloutStateOf(app.id, result.output));
     const cc = plan.gitSourced ? parseCommit(output) : null;
     const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce, result.exitCode); // read from the whole output, before it is cut for display
+    const stored = await this.logForStorage(app.id);
     // One transaction under the app's lock: the CAS on the row, the app's status and the serving pointer change together.
     const settled = await this.underAppLock(app.id, async (tx) => {
       const { count } = await tx.deployment.updateMany({
@@ -3863,7 +3867,7 @@ export class ApplicationsService {
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, fullOutput), failure, plan.markNonce), keptUnhealthy),
+        logs: stored(withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, fullOutput), failure, plan.markNonce), keptUnhealthy)),
         exitCode: result.exitCode,
         failureReason: failure.reason,
         failureEvidence: failure.evidence,
@@ -3875,6 +3879,7 @@ export class ApplicationsService {
         treeSha: cc ? parseTree(fullOutput, plan.markNonce) : null,
         inputFingerprint: ok ? plan.inputFingerprint ?? null : null,
         ...(ok ? { liveAt: new Date() } : {}),
+        ...this.buildMarksData(app.id, fullOutput),
         ...this.stageData(app.id, stageTimingsOf([plan.buildLogHead, result.output], plan.markNonce)), // the hub was away: the servers' own clocks say
         ...this.finishStamp(dep),
         ...clear,
@@ -3895,7 +3900,7 @@ export class ApplicationsService {
       const pr = await this.agentWs
         .sendCommand(app.serverId, buildPostDeployScript(this.toSpec(app)), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk))
         .catch((e) => ({ output: e instanceof Error ? e.message : "post-deploy hook failed to run", exitCode: -1 }));
-      if (pr?.output) await this.prisma.deployment.update({ where: { id: dep.id }, data: { logs: appendHookOutput(output, pr.output) } }).catch(() => undefined);
+      if (pr?.output) await this.prisma.deployment.update({ where: { id: dep.id }, data: { logs: stored(appendHookOutput(output, pr.output)) } }).catch(() => undefined);
     }
     this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
     this.notifyDeploy(app, dep, ok ? "deploy_success" : rolledBack ? "deploy_rolled_back" : "deploy_failed").catch(() => {});
@@ -4117,6 +4122,7 @@ export class ApplicationsService {
       if (ok && isCompose) {
         await this.prisma.application.update({ where: { id: app.id }, data: { composeFile: composeFile! } });
       }
+      const stored = await this.logForStorage(app.id);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
       await this.underAppLock(app.id, async (tx) => {
@@ -4124,7 +4130,7 @@ export class ApplicationsService {
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
-          logs: `${refusedImageGone ? "Not applied: the target's image is no longer on the server, so nothing changed and the running version kept serving.\n" : ""}rolled back to ${target.id}\n${r.output.slice(0, 65000)}`,
+          logs: `${refusedImageGone ? "Not applied: the target's image is no longer on the server, so nothing changed and the running version kept serving.\n" : ""}rolled back to ${target.id}\n${stored(r.output.slice(0, 65000))}`,
           exitCode: r.exitCode,
           // Compose has no single rollback tag; record a snapshot so the rollback is itself a future
           // rollback target (mirrors the imageTag an IMAGE rollback records).
@@ -4219,13 +4225,14 @@ export class ApplicationsService {
         onChunk: (chunk) => this.deployLogs.push(app.id, chunk),
       });
       const ok = sd.exitCode === 0;
+      const stored = await this.logForStorage(app.id);
       // One transaction under the app's lock: the deployment row and the serving pointer change together.
       await this.underAppLock(app.id, async (tx) => {
       await tx.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
-          logs: `rolled back to ${target.id}\n${sd.output.slice(0, 65000)}`,
+          logs: `rolled back to ${target.id}\n${stored(sd.output.slice(0, 65000))}`,
           exitCode: sd.exitCode,
           imageTag: null,
           registryImage: ok ? ref : null,
@@ -7661,10 +7668,17 @@ export class ApplicationsService {
 
   /** Remember the secret values a container is about to be started with, for the log mask (run-secrets.ts). A failure never stops the run. */
   private async rememberRunSecrets(app: Application, spec: AppSpec): Promise<void> {
-    const values = [...Object.values(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token];
+    const values = [...Object.values(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token, spec.registryPush?.auth.token];
     await recordRunSecrets(this.prisma, this.crypto, app, values).catch((e: unknown) =>
       this.logger.warn(`app ${app.id}: the values to hide in its logs could not be recorded (${e instanceof Error ? e.name : "error"})`),
     );
+  }
+
+  /** What a deployment log of the app goes through before it is stored: the values its runs were started with are hidden. Never throws. */
+  private async logForStorage(appId: string): Promise<(text: string) => string> {
+    const known = await readRunSecrets(this.prisma, this.crypto, appId).catch(() => null);
+    const values = known && maskableValues(known.map((s) => s.value));
+    return (text) => storedDeploymentText(text, values);
   }
 
   /** One deploy-log line per value that was delivered as multiline without the flag (legacy data). Key names only. */

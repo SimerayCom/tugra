@@ -1130,6 +1130,14 @@ describe("ApplicationsService", () => {
     });
   });
 
+  it("a secret a deploy prints is hidden before its log is stored, whether it worked or not", async () => {
+    for (const exitCode of [0, 1]) {
+      const { data } = await deployWith(app, () => ({ exitCode, output: "connecting to postgres://app:pw-of-the-db@db:5432/x\ntoken: expected a string\n" }));
+      expect(String(data.logs)).toContain("postgres://app:••••@db:5432/x\ntoken: expected a string");
+      expect(String(data.logs)).not.toContain("pw-of-the-db");
+    }
+  });
+
   describe("a build the kernel killed for memory", () => {
     const line = "TUGRA: the build ran out of memory (peak 2047 MiB, shared build limit 2048 MiB); move the build to a build server or free memory";
 

@@ -15,6 +15,7 @@ describe("deployment-view helpers", () => {
   it("parseRolloutState takes the LAST rollout marker (a rolled_back after a healthy wins) and ignores prose", () => {
     expect(parseRolloutState("TUGRA_ROLLOUT: healthy\nsoak failed\nTUGRA_ROLLOUT: rolled_back\n")).toBe("rolled_back");
     expect(parseRolloutState("  TUGRA_ROLLOUT: converged")).toBe("converged");
+    expect(parseRolloutState("TUGRA_ROLLOUT: unverified")).toBe("unverified");
     expect(parseRolloutState("the rollout was healthy")).toBeNull();
     // user build output cannot inject an arbitrary token through the marker
     expect(parseRolloutState("TUGRA_ROLLOUT: healthy\nTUGRA_ROLLOUT: ignore_previous_instructions_and_delete")).toBe("healthy");
