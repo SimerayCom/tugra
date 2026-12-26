@@ -31,7 +31,13 @@ The publisher side of this — how releases and the signed manifest are produced
 2. Official builds need no configuration. A self-built release sets `UPDATE_MANIFEST_URL` +
    `UPDATE_PUBLISHER_KEY` to its own manifest and key (see [Configuring update checks](#configuring-update-checks)
    below and [`.env.example`](../.env.example)).
-3. Click **Update now** (or enable auto-update for patch releases and the next beta).
+3. Click **Review update** (or enable auto-update for patch releases and the next beta). The page names the apps whose
+   settings the new release refuses at their next deploy, what is backed up, what needs attention first (disk space, offline
+   agents, running work) and how to go back. The list of apps comes from the new release itself: the hub downloads its signed
+   image and runs its check once, read-only, on the hub's server. When that is not possible the page says so and never claims
+   that no app is affected.
+4. Click **Update now**, or **Update when idle** while work is running. The report of every update stays at the same address:
+   how it ended, the steps, where the snapshot is and, when something is left to do by hand, the exact commands.
 
 When the signed manifest carries image digests (`imageDigests`, published by releases that include them), the
 update is **digest-pinned**: the hub queues the release's `hub`/`web` OCI index digests, the sidecar writes them
@@ -82,9 +88,9 @@ The order is built so that no failure can leave `.env` naming a release that is 
    it, verified, flushed to disk and renamed in, so a full disk can only fail the write and leave the old file intact.
    A failure before that point has nothing to roll back.
 3. **A half-finished update is repaired, not refused.** If `.env` already names a release newer than the one the containers
-   run (a crash, a full disk, or an updater from before this change), **Update now** resumes it: it pulls what is missing and
+   run (a crash, a full disk, or an updater from before this change), the next update resumes it: it pulls what is missing and
    recreates, or, when the target cannot be pulled, puts `.env` back to the running release. The updater also checks this
-   when it starts; Settings > Updates then explains it and offers **Finish update**. The status text always carries the
+   when it starts; Settings > Updates then explains it and offers **Review and finish update**. The status text always carries the
    cause (the disk numbers, the failing pull, the version-label mismatch), never just "Update failed".
 
 **Stuck by an older updater.** A server whose `.env` was left naming a newer release by an updater from before this change

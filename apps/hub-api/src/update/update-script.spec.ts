@@ -394,6 +394,41 @@ exec ${REAL_DF} "$@"
       expect(out).not.toContain('"phase":"done"');
     });
   });
+  describe("what the hub's update report is made of", () => {
+    const dir = mkdtempSync(join(tmpdir(), "update-sh-report-"));
+    const envFile = join(dir, ".env");
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const statuses = (health?: string): Record<string, unknown>[] => {
+      writeFileSync(envFile, "TUGRA_VERSION=0.1.0\n");
+      const out = execFileSync("bash", [UPDATE_SH, "--dry-run", "--target", "0.2.0"], {
+        stdio: "pipe",
+        env: { PATH: process.env.PATH, ENV_FILE: envFile, ...(health ? { DRY_HEALTH: health } : {}) } as NodeJS.ProcessEnv,
+      }).toString();
+      return out.split("\n").filter((l) => l.includes("SET instance:update:status ")).map((l) => JSON.parse(l.slice(l.indexOf("{"), l.lastIndexOf("}") + 1)) as Record<string, unknown>);
+    };
+    const names = (s: Record<string, unknown>) => ((s.steps ?? []) as { step: string; at: string }[]).map((x) => x.step);
+
+    it("every status names the release it started from and the steps so far, with their times", () => {
+      const all = statuses();
+      const last = all[all.length - 1];
+      expect(last).toMatchObject({ phase: "done", targetVersion: "0.2.0", error: null, from: "0.1.0" });
+      expect(names(last)).toEqual(["snapshot", "pull", "recreate"]);
+      for (const s of last.steps as { at: string }[]) expect(Date.parse(s.at)).not.toBeNaN();
+      expect(names(all.find((s) => s.phase === "pulling")!)).toEqual(["snapshot"]);
+      expect(names(all.find((s) => s.phase === "recreating")!)).toEqual(["snapshot", "pull", "recreate"]);
+    });
+    it("a failure after which the previous release runs again says so, one that needs hands says what to put back", () => {
+      expect(statuses("fail-once").pop()).toMatchObject({ phase: "failed", result: "rolled_back", from: "0.1.0" });
+      expect(statuses("fail").pop()).toMatchObject({ phase: "recovery_required", recovery: { version: "0.1.0", hubDigest: "", webDigest: "", filesDir: "" } });
+    });
+    it("a refusal before anything changed has no result to report", () => {
+      writeFileSync(envFile, "TUGRA_VERSION=0.1.0\n");
+      const out = execFileSync("bash", [UPDATE_SH, "--dry-run", "--target", "0.0.9"], { stdio: "pipe", env: { PATH: process.env.PATH, ENV_FILE: envFile } as NodeJS.ProcessEnv }).toString();
+      expect(out).toContain('"phase":"failed"');
+      expect(out).not.toMatch(/"result"|"steps"/);
+    });
+  });
+
   describe("digest-pinned updates (job parsing, pins, label check, digest-aware rollback)", () => {
     const H = "a".repeat(64);
     const W = "b".repeat(64);

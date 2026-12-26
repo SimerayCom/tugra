@@ -35,7 +35,6 @@
     "bulk-command": "Fleet command"
   },
   "updateAnywayTitle": "Update while work is running?",
-  "updateAnywayBody": "The work listed here is still running. An update restarts Tugra, so a run that is cut off may need to be resumed or rolled back afterwards. Waiting until it finishes is safer.",
   "updateAnywayAgentBody": "The work listed here is still running on this server. An update restarts its agent, so a run that is cut off may need to be resumed or rolled back afterwards. Waiting until it finishes is safer.",
   "updateAnyway": "Update anyway",
   "wait": "Wait",

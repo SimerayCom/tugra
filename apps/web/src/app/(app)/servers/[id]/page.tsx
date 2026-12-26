@@ -621,7 +621,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
         </div>
       )}
       {askForce && heldNow && (
-        <UpdateAnywayDialog scope="agent" items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(true)} />
+        <UpdateAnywayDialog items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(true)} />
       )}
       {failure && failureStep && !restarting && (
         <div role="alert" data-testid="agent-update-failed" style={{ fontSize: 13, color: "var(--c-r)" }}>

@@ -3956,3 +3956,32 @@ model TestLease {
   @@unique([runId, attempt])
   @@index([serverId, releasedAt])
 }
+
+// One update of the hub itself. It outlives the restart in the middle of the update, so its result can be read later.
+model UpdateRun {
+  id            String    @id @default(cuid())
+  fromVersion   String
+  toVersion     String
+  actor         String // user id | "auto-update"
+  auto          Boolean   @default(false)
+  status        String    @default("running") // running | succeeded | rolled_back | failed (nothing changed) | recovery
+  code          String?
+  error         String?
+  needBytes     BigInt?
+  haveBytes     BigInt?
+  steps         Json? // [{ step: "snapshot" | "pull" | "recreate", at }]
+  snapshotPath  String? // as the update helper names it
+  filesPath     String? // the compose file and scripts it replaced
+  checkout      String? // the install folder on the server
+  recovery      Json? // { version, hubDigest, webDigest, pins, filesDir }: what to put back by hand
+  checkedBefore Boolean   @default(false)
+  apps          Json? // the affected apps (next-deploy.ts report)
+  interrupted   Json? // the work the owner chose to update through
+  notes         String?
+  changelogUrl  String?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+
+  @@index([startedAt])
+  @@index([status])
+}

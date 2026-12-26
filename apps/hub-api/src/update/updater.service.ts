@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { appVersion, isAutoApplicable, isNewer, parseVersion } from "@tugra/shared";
 import { RedisService } from "../redis/redis.service";
@@ -6,6 +6,9 @@ import { UpdateService } from "./update.service";
 import { InFlightService } from "../in-flight/in-flight.service";
 import type { InFlightItem } from "../in-flight/in-flight.dto";
 import { SHA256_HEX } from "./update-manifest";
+import { UPDATE_STATUS_KEY, mapStatus } from "./update-status";
+import { UpdateRunsService } from "./update-runs.service";
+import { UpdatePreflightService } from "./update-preflight.service";
 import type { HalfUpdateView, UpdateApplyResult, UpdateHoldView, UpdateProgress } from "./dto";
 
 // The hub cannot recreate its own container, so it never runs docker. Instead it takes a cross-process
@@ -13,7 +16,7 @@ import type { HalfUpdateView, UpdateApplyResult, UpdateHoldView, UpdateProgress 
 // sidecar reports progress back into the status key. All three keys live in Redis so they survive the
 // hub-api container being recreated mid-update.
 export const UPDATE_LOCK_KEY = "instance:update:lock";
-export const UPDATE_STATUS_KEY = "instance:update:status";
+export { UPDATE_STATUS_KEY, mapStatus } from "./update-status";
 const LOCK_KEY = UPDATE_LOCK_KEY;
 const STATUS_KEY = UPDATE_STATUS_KEY;
 export const UPDATE_QUEUE_KEY = "instance:update:queue";
@@ -33,30 +36,6 @@ const TERMINAL_PHASES: readonly UpdateProgress["phase"][] = ["done", "failed", "
 /** Whether a progress phase is terminal (the SSE completes here). Pure — unit-tested directly. */
 export function isTerminalPhase(phase: UpdateProgress["phase"]): boolean {
   return TERMINAL_PHASES.includes(phase);
-}
-
-const EMPTY_PROGRESS_FIELDS = { code: null, needBytes: null, haveBytes: null, path: null } as const;
-
-/** Parse the Redis status blob into a UpdateProgress; "idle" when absent or unparseable. Pure. */
-export function mapStatus(raw: string | null): UpdateProgress {
-  if (!raw) return { phase: "idle", targetVersion: null, error: null, ...EMPTY_PROGRESS_FIELDS };
-  try {
-    const p = JSON.parse(raw) as Partial<Record<keyof UpdateProgress, unknown>>;
-    const phases: UpdateProgress["phase"][] = ["idle", "queued", "pulling", "recreating", "done", "failed", "recovery_required"];
-    const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
-    return {
-      phase: typeof p.phase === "string" && (phases as string[]).includes(p.phase) ? (p.phase as UpdateProgress["phase"]) : "idle",
-      targetVersion: str(p.targetVersion),
-      error: str(p.error),
-      code: str(p.code),
-      needBytes: num(p.needBytes),
-      haveBytes: num(p.haveBytes),
-      path: str(p.path),
-    };
-  } catch {
-    return { phase: "idle", targetVersion: null, error: null, ...EMPTY_PROGRESS_FIELDS };
-  }
 }
 
 /** Parse the sidecar's half-state marker; null when absent/garbled or when the running hub already is on `envVersion`. Pure. */
@@ -131,13 +110,16 @@ export class UpdaterService {
     private readonly redis: RedisService,
     private readonly update: UpdateService,
     private readonly inFlight: InFlightService,
+    @Optional() private readonly runs?: UpdateRunsService,
+    @Optional() private readonly preflight?: UpdatePreflightService,
   ) {}
 
   /**
    * `force` updates through work in flight (the caller must already be an instance owner; the controller audits it). Without it, a
    * hub update never starts while a migration, takeover, cutover, move, transfer or cleanup is running: the answer is `held` with the list.
+   * `claim` is asked once, when nothing else stands in the way: an update that waited and was taken back meanwhile answers false.
    */
-  async requestUpdate({ actor, auto, force = false }: { actor: string; auto: boolean; force?: boolean }): Promise<UpdateApplyResult> {
+  async requestUpdate({ actor, auto, force = false, expect, claim }: { actor: string; auto: boolean; force?: boolean; expect?: string; claim?: () => Promise<boolean> }): Promise<UpdateApplyResult> {
     // Re-verify the signed manifest at apply time — never trust a possibly-stale cache.
     const verified = await this.update.verifyLatestEntry();
     if (verified.status !== "ok") return { status: verified.status, targetVersion: null };
@@ -147,6 +129,11 @@ export class UpdaterService {
 
     // Downgrade guard — the anchor is the RUNNING build. A signed-but-older manifest never applies.
     if (!isNewer(latest, current)) return { status: "up-to-date", targetVersion: latest };
+    // the owner agreed to a release and what it affects, not to whatever is newest by the time the hub is idle
+    if (expect && expect !== latest) {
+      this.preflight?.forgetLatest();
+      return { status: "superseded", targetVersion: latest };
+    }
     // Refuse to skip past a required intermediate release. A present-but-unparseable minUpgradeFrom (a
     // publisher typo like "v1.9") fails SAFE — we cannot confirm the instance is new enough to jump directly,
     // so we refuse, matching every other version gate rather than silently skipping the bridge.
@@ -180,6 +167,8 @@ export class UpdaterService {
     // "legacy" watcher with this marker to tell apart, so the marker alone is the readiness signal (no version tag is added to it).
     if (!(await this.redis.get(UPDATE_WATCHER_KEY))) return { status: "updater-not-ready", targetVersion: latest };
 
+    if (claim && !(await claim())) return { status: "superseded", targetVersion: latest };
+
     // Take the lock LAST so a rejected request never leaves one behind. The TTL is a backstop if the sidecar dies.
     const lockToken = `update:${randomUUID()}`;
     const acquired = await this.redis.acquireLease(LOCK_KEY, lockToken, LOCK_TTL_S);
@@ -190,9 +179,14 @@ export class UpdaterService {
       JSON.stringify({ phase: "queued", targetVersion: latest, error: null, actor, startedAt: new Date().toISOString() }),
       STATUS_TTL_S,
     );
+    const check = await this.preflight?.checkedFor(verified.entry).catch(() => null);
+    const runId = await this.runs?.open({
+      from: current, to: latest, actor, auto, interrupted: running, notes: verified.entry.notes, changelogUrl: verified.entry.changelogUrl,
+      checked: check?.checked === true, checkout: check?.checkout ?? null,
+    });
     await this.redis.client.lpush(QUEUE_KEY, JSON.stringify(buildUpdateJob(latest, verified.entry.imageDigests, verified.entry.hostFilesDigest, verified.entry.agentSha256, lockToken)));
     this.logger.log(`update requested by ${actor} (auto=${auto}): ${current} → ${latest}`);
-    return { status: "started", targetVersion: latest, ...(running.length > 0 ? { overridden: running } : {}) };
+    return { status: "started", targetVersion: latest, ...(runId ? { runId } : {}), ...(running.length > 0 ? { overridden: running } : {}) };
   }
 
   /** The scheduler holds an automatic update back: remember since when and by what (never throws: this is bookkeeping). */

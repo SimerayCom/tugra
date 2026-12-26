@@ -90,6 +90,19 @@ export type HalfUpdateView = z.infer<typeof HalfUpdateViewSchema>;
 export const UpdateHoldViewSchema = z.object({ since: z.string(), checkedAt: z.string(), items: z.array(InFlightItemSchema) });
 export type UpdateHoldView = z.infer<typeof UpdateHoldViewSchema>;
 
+/** `ended`: `expired`, or the status the update answered with (see UpdateApplyResult). */
+export const UpdateWaitViewSchema = z.object({ target: z.string(), since: z.string(), until: z.string(), ended: z.string().nullable() });
+export type UpdateWaitView = z.infer<typeof UpdateWaitViewSchema>;
+
+export const UPDATE_STEPS = ["snapshot", "pull", "recreate"] as const;
+export type UpdateStep = (typeof UPDATE_STEPS)[number];
+/** `rolled_back`: the previous release was put back and is healthy. `failed`: nothing was changed. `recovery`: steps are needed by hand. */
+export const UPDATE_RUN_STATUSES = ["running", "succeeded", "rolled_back", "failed", "recovery"] as const;
+export const UpdateRunBriefSchema = z.object({
+  id: z.string(), from: z.string(), to: z.string(), status: z.enum(UPDATE_RUN_STATUSES), startedAt: z.string(), finishedAt: z.string().nullable(),
+});
+export type UpdateRunBrief = z.infer<typeof UpdateRunBriefSchema>;
+
 /** The apps a release refuses at their next deploy. The running version of each stays up. */
 export const AffectedAppsSchema = z.object({
   /** How many apps were looked at. */
@@ -141,6 +154,36 @@ export const UpdatePreflightViewSchema = z.object({
 });
 export type UpdatePreflightView = z.infer<typeof UpdatePreflightViewSchema>;
 
+/** GET /instance/update/runs/:id: one update, while it runs and long after. */
+export const UpdateRunViewSchema = UpdateRunBriefSchema.extend({
+  /** The release that runs now. */
+  current: z.string(),
+  auto: z.boolean(),
+  phase: z.enum(["queued", "pulling", "recreating"]).nullable(),
+  /** Empty when the update helper was of a release that did not report them. */
+  steps: z.array(z.object({ step: z.enum(UPDATE_STEPS), at: z.string(), durationMs: z.number().nullable() })),
+  code: z.string().nullable(),
+  error: z.string().nullable(),
+  needBytes: z.number().nullable(),
+  haveBytes: z.number().nullable(),
+  /** The install's folder on the server; null when it is not known (paths then start inside it). */
+  checkout: z.string().nullable(),
+  /** The copy taken before anything changed; the settings file is next to it with the ending `.env`. */
+  snapshot: z.string().nullable(),
+  /** Where the replaced compose file and scripts were kept. */
+  files: z.string().nullable(),
+  recovery: z.object({ version: z.string(), hubDigest: z.string(), webDigest: z.string(), pins: z.boolean(), filesDir: z.string().nullable() }).nullable(),
+  checkedBefore: z.boolean(),
+  apps: AffectedAppsSchema.nullable(),
+  /** The work the owner chose to update through. */
+  interrupted: z.array(z.string()),
+  notes: z.string().nullable(),
+  changelogUrl: z.string().nullable(),
+  /** Agents that still run another release; only on the newest successful update. */
+  agentsBehind: z.number().int().nullable(),
+});
+export type UpdateRunView = z.infer<typeof UpdateRunViewSchema>;
+
 export const OwnerUpdateStatusViewSchema = UpdateStatusViewSchema.extend({
   updater: UpdaterViewSchema,
   halfUpdate: HalfUpdateViewSchema.nullable(),
@@ -148,6 +191,10 @@ export const OwnerUpdateStatusViewSchema = UpdateStatusViewSchema.extend({
   inFlight: z.array(InFlightItemSchema),
   /** Set while an automatic update is being held back by `inFlight`; null otherwise. */
   hold: UpdateHoldViewSchema.nullable(),
+  /** "Update when idle" was asked for (`ended` null: still waiting; else why it is over without an update). */
+  waiting: UpdateWaitViewSchema.nullable(),
+  /** The newest update this hub started; its report is GET /instance/update/runs/:id. */
+  lastRun: UpdateRunBriefSchema.nullable(),
 });
 export type OwnerUpdateStatusView = z.infer<typeof OwnerUpdateStatusViewSchema>;
 
@@ -169,12 +216,22 @@ export type MemberVersionView = z.infer<typeof MemberVersionViewSchema>;
  * Body of POST /instance/update. `force` updates even while a migration, takeover, cutover, move or transfer is running (the run may then
  * need to be resumed or rolled back). The route is instance-owner only; the override is audited with the list it went over.
  */
-export const ApplyUpdateInputSchema = z.object({ force: z.boolean().optional() });
+export const ApplyUpdateInputSchema = z
+  .object({
+    force: z.boolean().optional(),
+    /** Start as soon as nothing is running (at once when nothing is); taken back with DELETE /instance/update/wait. */
+    whenIdle: z.boolean().optional(),
+    /** The release that was reviewed. When another one is the newest by now, nothing starts: the answer is `superseded`. */
+    target: z.string().max(64).optional(),
+  })
+  .refine((b) => !(b.force && b.whenIdle), "force and whenIdle exclude each other");
 export type ApplyUpdateInput = z.infer<typeof ApplyUpdateInputSchema>;
 
 export const UpdateApplyResultSchema = z.object({
-  status: z.enum(["started", "up-to-date", "in-progress", "unconfigured", "error", "notify-only", "needs-intermediate", "held", "updater-not-ready"]),
+  status: z.enum(["started", "up-to-date", "in-progress", "unconfigured", "error", "notify-only", "needs-intermediate", "held", "updater-not-ready", "superseded", "waiting"]),
   targetVersion: z.string().nullable(),
+  /** `started`: the record of this update. */
+  runId: z.string().optional(),
   /** `held`: the work that is in flight (the manual route answers 409 `migration-active` with it). */
   inFlight: z.array(InFlightItemSchema).optional(),
   /** `started` with `force`: the in-flight work the owner chose to update through. */

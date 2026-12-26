@@ -7,7 +7,9 @@ import { StackConvergeService } from "./stack-converge.service";
 import { InFlightModule } from "../in-flight/in-flight.module";
 import { CatalogModule } from "../catalog/catalog.module";
 import { CryptoModule } from "../crypto/crypto.module";
+import { UpdateRunsService } from "./update-runs.service";
 import { UpdatePreflightService } from "./update-preflight.service";
+import { UpdateWaitService } from "./update-wait.service";
 
 /**
  * Self-update. UpdateService (CHECK) + UpdaterService (APPLY) depend only on @Global providers
@@ -18,7 +20,7 @@ import { UpdatePreflightService } from "./update-preflight.service";
  */
 @Module({
   imports: [AgentGatewayModule, InFlightModule, CatalogModule, CryptoModule],
-  providers: [UpdateService, UpdaterService, UpdateCheckSchedulerService, StackConvergeService, UpdatePreflightService],
-  exports: [UpdateService, UpdaterService, StackConvergeService, UpdatePreflightService, InFlightModule],
+  providers: [UpdateService, UpdaterService, UpdateCheckSchedulerService, StackConvergeService, UpdateRunsService, UpdatePreflightService, UpdateWaitService],
+  exports: [UpdateService, UpdaterService, StackConvergeService, UpdateRunsService, UpdatePreflightService, UpdateWaitService, InFlightModule],
 })
 export class UpdateModule {}

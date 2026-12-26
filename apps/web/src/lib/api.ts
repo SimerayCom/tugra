@@ -36,6 +36,8 @@ import type {
   InstanceUpdateApply,
   InstanceUpdaterRefreshResult,
   InstanceUpdateStatus,
+  InstanceUpdatePreflight,
+  InstanceUpdateRun,
   InstanceVersionSummary,
   HubHealth,
   TelemetryStatus,
@@ -882,8 +884,22 @@ export const api = {
   },
   // Start the updater (owner). Throws ApiError 409 when an update is already in progress, or 409 `migration-active`
   // (body.inFlight lists the work) while something is running; `force` updates anyway.
-  applyInstanceUpdate(force = false) {
-    return apiFetch<InstanceUpdateApply>("/instance/update", { method: "POST", ...(force ? { body: JSON.stringify({ force: true }) } : {}) });
+  applyInstanceUpdate(how: { force?: true; whenIdle?: true; target?: string } = {}) {
+    return apiFetch<InstanceUpdateApply>("/instance/update", { method: "POST", body: JSON.stringify(how) });
+  },
+  /** Takes "Update when idle" back. */
+  cancelWaitingUpdate() {
+    return apiFetch<{ cancelled: boolean }>("/instance/update/wait", { method: "DELETE" });
+  },
+  getUpdatePreflight() {
+    return apiFetch<InstanceUpdatePreflight>("/instance/update/preflight");
+  },
+  /** Ask the new release which apps it would refuse; the answer comes back in getUpdatePreflight(). */
+  startUpdatePreflight() {
+    return apiFetch<InstanceUpdatePreflight>("/instance/update/preflight", { method: "POST" });
+  },
+  getUpdateRun(id: string) {
+    return apiFetch<InstanceUpdateRun>(`/instance/update/runs/${encodeURIComponent(id)}`);
   },
   // Owner-only: refresh the update helper (tugra-updater) onto this hub's release. Answers at once; progress and the
   // failure reason come back in `updater` of getInstanceUpdate().

@@ -120,8 +120,10 @@ function make(current: CurrentSettings, opts: { env?: Record<string, string>; ow
   };
   const config = { get: jest.fn((k: string) => opts.env?.[k]) } as unknown as ConfigService;
   const auth = { me: jest.fn().mockResolvedValue({ id: "owner1", email: "owner@acme.test", twoFaEnabled: opts.ownerTwoFa ?? false }) } as unknown as AuthService;
+  const runs = { latest: jest.fn().mockResolvedValue(null), view: jest.fn().mockResolvedValue(null) };
   const preflight = { start: jest.fn().mockResolvedValue(undefined), view: jest.fn().mockResolvedValue({ status: "ready" }) };
-  return { preflight, ctrl: new InstanceSettingsController(settings, audit, update, updater, crypto, license, telemetry, mail, rotation as never, keyring as never, converge, config, auth, { invalidate: jest.fn() } as never, preflight as never), auth, converge, settings, audit, update, updater, crypto, license, telemetry, mail, rotation, keyring };
+  const wait = { request: jest.fn(), cancel: jest.fn().mockResolvedValue(true), view: jest.fn().mockResolvedValue(null) };
+  return { runs, preflight, wait, ctrl: new InstanceSettingsController(settings, audit, update, updater, crypto, license, telemetry, mail, rotation as never, keyring as never, converge, config, auth, { invalidate: jest.fn() } as never, runs as never, preflight as never, wait as never), auth, converge, settings, audit, update, updater, crypto, license, telemetry, mail, rotation, keyring };
 }
 
 const ORIGINAL_EDITION = process.env.TUGRA_EDITION;
@@ -681,5 +683,31 @@ describe("InstanceSettingsController — secrets key rotation (keyring)", () => 
   it(":keyId must be 16 lowercase hex chars", () => {
     expect(SecretsKeyIdParamSchema.safeParse(KID).success).toBe(true);
     for (const bad of ["", "xyz", KID.toUpperCase(), `${KID}0`, "../etc/passwd"]) expect(SecretsKeyIdParamSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("the update review", () => {
+  it("asks for a wait or a start, and writes which of the two it was", async () => {
+    const { ctrl, wait, audit, updater } = make({});
+    wait.request.mockResolvedValueOnce({ status: "waiting", targetVersion: "0.2.0" }).mockResolvedValueOnce({ status: "started", targetVersion: "0.2.0" }).mockResolvedValueOnce({ status: "in-progress", targetVersion: "0.2.0" });
+    expect(await ctrl.applyUpdate(OWNER, { whenIdle: true })).toMatchObject({ status: "waiting" });
+    await ctrl.applyUpdate(OWNER, { whenIdle: true });
+    expect((audit.log as jest.Mock).mock.calls.map(([e]) => e.action)).toEqual(["instance_update.wait", "instance_update.apply"]);
+    await expect(ctrl.applyUpdate(OWNER, { whenIdle: true })).rejects.toThrow("already in progress");
+    expect(updater.requestUpdate).not.toHaveBeenCalled();
+  });
+  it("an update started by hand ends a wait; taking a wait back is written once", async () => {
+    const { ctrl, wait, audit, updater } = make({});
+    (updater.requestUpdate as jest.Mock).mockResolvedValueOnce({ status: "started", targetVersion: "0.2.0" });
+    await ctrl.applyUpdate(OWNER, { force: true });
+    expect(wait.cancel).toHaveBeenCalledTimes(1);
+    (audit.log as jest.Mock).mockClear();
+    expect(await ctrl.cancelWaitingUpdate(OWNER)).toEqual({ cancelled: true });
+    wait.cancel.mockResolvedValueOnce(false);
+    expect(await ctrl.cancelWaitingUpdate(OWNER)).toEqual({ cancelled: false });
+    expect(audit.log).toHaveBeenCalledTimes(1);
+  });
+  it("a record that does not exist is a 404", async () => {
+    await expect(make({}).ctrl.updateRun("nope")).rejects.toThrow("update not found");
   });
 });

@@ -1,0 +1,27 @@
+import type { UpdateProgress } from "./dto";
+
+export const UPDATE_STATUS_KEY = "instance:update:status";
+
+const EMPTY_PROGRESS_FIELDS = { code: null, needBytes: null, haveBytes: null, path: null } as const;
+
+/** Parse the Redis status blob into a UpdateProgress; "idle" when absent or unparseable. Pure. */
+export function mapStatus(raw: string | null): UpdateProgress {
+  if (!raw) return { phase: "idle", targetVersion: null, error: null, ...EMPTY_PROGRESS_FIELDS };
+  try {
+    const p = JSON.parse(raw) as Partial<Record<keyof UpdateProgress, unknown>>;
+    const phases: UpdateProgress["phase"][] = ["idle", "queued", "pulling", "recreating", "done", "failed", "recovery_required"];
+    const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+    return {
+      phase: typeof p.phase === "string" && (phases as string[]).includes(p.phase) ? (p.phase as UpdateProgress["phase"]) : "idle",
+      targetVersion: str(p.targetVersion),
+      error: str(p.error),
+      code: str(p.code),
+      needBytes: num(p.needBytes),
+      haveBytes: num(p.haveBytes),
+      path: str(p.path),
+    };
+  } catch {
+    return { phase: "idle", targetVersion: null, error: null, ...EMPTY_PROGRESS_FIELDS };
+  }
+}

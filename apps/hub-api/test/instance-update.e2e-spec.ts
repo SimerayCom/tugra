@@ -69,6 +69,8 @@ describe("instance update status (e2e)", () => {
         halfUpdate: null, // no half-finished update in test
         inFlight: [], // nothing running in a fresh test hub
         hold: null,
+        waiting: null, // no "Update when idle"
+        lastRun: null, // no update has run
       });
 
       // a non-owner is forbidden
@@ -114,6 +116,28 @@ describe("instance update status (e2e)", () => {
     } finally {
       await prisma.instanceSettings.update({ where: { id: "singleton" }, data: { updateChannel: "auto", autoUpdate: false } }).catch(() => undefined);
       await prisma.user.update({ where: { id: userId }, data: { isInstanceOwner: false } }).catch(() => undefined);
+    }
+  });
+
+  it("the update review, its report and the wait are the owner's: read in a session, never by a member", async () => {
+    const run = await prisma.updateRun.create({ data: { fromVersion: "0.1.0", toVersion: "0.2.0", actor: userId, status: "rolled_back", error: "health", finishedAt: new Date(), snapshotPath: "/repo/backups/a.dump", checkout: "/opt/tugra" } });
+    const paths = ["/instance/update/preflight", `/instance/update/runs/${run.id}`];
+    const auth = { Authorization: `Bearer ${jwt}` };
+    try {
+      for (const p of paths) await request(srv()).get(p).set(auth).expect(403);
+      await request(srv()).post(paths[0]).set(auth).expect(403);
+      await request(srv()).delete("/instance/update/wait").set(auth).expect(403);
+      await prisma.user.update({ where: { id: userId }, data: { isInstanceOwner: true } });
+      // no release list is configured here: said as that, and no app is called unaffected
+      expect((await request(srv()).get(paths[0]).set(auth).expect(200)).body).toMatchObject({ status: "unconfigured", target: null, apps: null, check: { state: "none" } });
+      expect((await request(srv()).get(paths[1]).set(auth).expect(200)).body).toMatchObject({ status: "rolled_back", from: "0.1.0", to: "0.2.0", snapshot: "/opt/tugra/backups/a.dump", apps: null });
+      expect((await request(srv()).get("/instance/update").set(auth).expect(200)).body.lastRun).toMatchObject({ id: run.id, status: "rolled_back" });
+      await request(srv()).get("/instance/update/runs/nope").set(auth).expect(404);
+      expect((await request(srv()).delete("/instance/update/wait").set(auth).expect(200)).body).toEqual({ cancelled: false });
+      await request(srv()).post("/instance/update").set(auth).send({ force: true, whenIdle: true }).expect(400);
+    } finally {
+      await prisma.updateRun.delete({ where: { id: run.id } });
+      await prisma.user.update({ where: { id: userId }, data: { isInstanceOwner: false } });
     }
   });
 
