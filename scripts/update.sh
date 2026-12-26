@@ -735,8 +735,8 @@ REC_PREV=""; REC_PREV_HUB=""; REC_PREV_WEB=""; REC_NEW_HUB=""; REC_NEW_WEB=""
 persist_recovery() {
   [ -n "$JOB_STATE_DIR" ] || return 0
   local f="$JOB_STATE_DIR/recovery"
-  { printf 'prev=%s\nprevHub=%s\nprevWeb=%s\nnewHub=%s\nnewWeb=%s\nhfApplied=%s\nhfBackupDir=%s\npinsForce=%s\n' \
-      "$REC_PREV" "$REC_PREV_HUB" "$REC_PREV_WEB" "$REC_NEW_HUB" "$REC_NEW_WEB" "$HF_APPLIED" "$HF_BACKUP_DIR" "$PINS_TOUCH_FORCE" > "$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null || true
+  { printf 'prev=%s\nprevHub=%s\nprevWeb=%s\nnewHub=%s\nnewWeb=%s\nhfApplied=%s\nhfBackupDir=%s\npinsForce=%s\nsnapshot=%s\n' \
+      "$REC_PREV" "$REC_PREV_HUB" "$REC_PREV_WEB" "$REC_NEW_HUB" "$REC_NEW_WEB" "$HF_APPLIED" "$HF_BACKUP_DIR" "$PINS_TOUCH_FORCE" "$SNAPSHOT_PATH" > "$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null || true
 }
 # Called by hf_apply right before it replaces the first file: a job stopped half-way through that still leaves its rollback source on record.
 hf_on_applied() { persist_recovery; }
@@ -1163,9 +1163,10 @@ handle_job() {
       HF_APPLIED=0; HF_BACKUP_DIR=""
       if [ "$(recovery_field hfApplied)" = 1 ] && [ -n "$rhb" ]; then HF_APPLIED=1; HF_BACKUP_DIR="$rhb"; fi
       if [ "$(recovery_field pinsForce)" = 1 ]; then PINS_TOUCH_FORCE=1; fi
+      SNAPSHOT_PATH="$(recovery_field snapshot)"; [ -f "$SNAPSHOT_PATH" ] || SNAPSHOT_PATH="" # the restore point the stopped job took
       set_recovery_required "$target" "$rprev" "$rph" "$rpw" "$rnh" "$rnw"
       release_lock
-      HF_APPLIED=0; HF_BACKUP_DIR=""; PINS_TOUCH_FORCE=0
+      HF_APPLIED=0; HF_BACKUP_DIR=""; PINS_TOUCH_FORCE=0; SNAPSHOT_PATH=""
     fi
     rc=0
   fi
