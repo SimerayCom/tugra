@@ -123,7 +123,7 @@ function StatusPageEditor({ team, data }: { team: Team; data: StatusPageManage }
 
           <fieldset style={{ border: "none", margin: 0, padding: 0 }}>
             <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", marginBottom: 4 }}>{t("statusPage.settings.monitors")}</legend>
-            <p style={{ margin: "0 0 8px", fontSize: 11, color: "var(--c-tx3)" }}>{t("statusPage.settings.monitorsHint")}</p>
+            <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--c-tx3)" }}>{t("statusPage.settings.monitorsHint")}</p>
             {monitors.length === 0 ? (
               <p style={{ margin: 0, fontSize: 13, color: "var(--c-tx3)" }}>{t("statusPage.settings.noMonitors")}</p>
             ) : (
@@ -151,7 +151,7 @@ function StatusPageEditor({ team, data }: { team: Team; data: StatusPageManage }
 
           <div>
             <Checkbox checked={enabled} onChange={setEnabled} label={t("statusPage.settings.published")} />
-            <span style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: 26 }}>{t("statusPage.settings.publishedHint")}</span>
+            <span style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: 26 }}>{t("statusPage.settings.publishedHint")}</span>
           </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

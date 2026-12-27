@@ -68,7 +68,7 @@ export function ProjectsCard({ projects, teams, apps, databases, teamId }: { pro
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <Link href={`/projects/${p.id}`} style={{ fontWeight: 600, fontSize: 14, color: "var(--c-tx)", textDecoration: "none", overflowWrap: "anywhere" }}>{p.name}</Link>
                         {showTeam && team && (
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2, fontSize: 11, color: "var(--c-tx2)", minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2, fontSize: 12, color: "var(--c-tx2)", minWidth: 0 }}>
                             {tIcon ? (
                               <img src={tIcon} alt="" width={14} height={14} style={{ borderRadius: 4, objectFit: "cover", flexShrink: 0 }} />
                             ) : (

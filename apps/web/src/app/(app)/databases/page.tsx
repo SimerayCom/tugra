@@ -135,7 +135,7 @@ export default function DatabasesPage() {
                             {d.name}
                             <TagChips tags={d.tags} />
                           </div>
-                          <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{engineLabel(d.engine)} · {d.version}</div>
+                          <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{engineLabel(d.engine)} · {d.version}</div>
                         </div>
                         {showTeam && <TeamBadge teamId={d.teamId} teams={teams} />}
                         {d.projectName && (

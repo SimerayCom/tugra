@@ -67,7 +67,7 @@ export function RecoveryCodesDialog({ codes, onClose }: { codes: string[]; onClo
         <Btn variant="ghost" onClick={print}>{t("settings.recoveryPrint")}</Btn>
       </div>
       <Checkbox checked={ack} onChange={setAck} disabled={!saved} label={t("settings.recoveryAck")} />
-      {!saved && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("settings.recoveryAckHint")}</div>}
+      {!saved && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("settings.recoveryAckHint")}</div>}
       <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
         <Btn onClick={onClose} disabled={!ack}>{t("settings.recoveryDone")}</Btn>
       </div>

@@ -78,7 +78,7 @@ export default function RegistriesPage() {
 
       {canCreate && (
         <Card style={{ padding: 16 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("registries.create")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("registries.create")}</div>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("registries.howto")}</p>
           <form onSubmit={(e) => { e.preventDefault(); if (name && username && password && activeTeam) create.mutate(); }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
@@ -135,7 +135,7 @@ function RegistryRow({
             <span style={{ fontWeight: 600, fontSize: 14 }}>{name}</span>
             <Badge tone="gold">{t(`registries.type_${type}`)}</Badge>
           </div>
-          <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 3 }}>
+          <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 3 }}>
             {url || "docker.io"}{imagePrefix ? `/${imagePrefix}` : ""} · {username}
           </div>
         </div>

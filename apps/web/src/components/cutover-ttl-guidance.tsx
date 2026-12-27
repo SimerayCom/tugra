@@ -33,8 +33,8 @@ export function CutoverTtlGuidance({ guidance = [], records = [] }: { guidance?:
             const line = t("cutover.ttl.recordLine", { type: r.type, name: r.name, content: r.content, ttl: r.ttl });
             return (
               <div key={`${r.hostname}-${r.type}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <code className="mono" style={{ flex: "1 1 220px", fontSize: 11, wordBreak: "break-all", color: "var(--c-tx)" }}>{line}</code>
-                {r.lowerTtlBefore && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("cutover.ttl.lowerBefore", { when: fmtWhen(r.lowerTtlBefore) })}</span>}
+                <code className="mono" style={{ flex: "1 1 220px", fontSize: 12, wordBreak: "break-all", color: "var(--c-tx)" }}>{line}</code>
+                {r.lowerTtlBefore && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("cutover.ttl.lowerBefore", { when: fmtWhen(r.lowerTtlBefore) })}</span>}
                 <CopyBtn text={`${r.type}\t${r.name}\t${r.content}\t${r.ttl}`} />
               </div>
             );

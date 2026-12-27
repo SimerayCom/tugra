@@ -8,7 +8,7 @@ import { relativeTime } from "../lib/fleet";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 
-const NOTE = { fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" } as const;
+const NOTE = { fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" } as const;
 /** The states in which nothing moves until someone acts, shown in the warning colour. */
 const STUCK = new Set(["failed", "none", "no_permission", "expired"]);
 

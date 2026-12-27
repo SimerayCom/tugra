@@ -318,7 +318,7 @@ function Wizard() {
   );
   const lucide = (Icon: typeof Box) => <Icon size={26} color="var(--c-a)" />;
   const grid3: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12, marginBottom: 20 };
-  const groupTitle: React.CSSProperties = { fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "4px 0 10px" };
+  const groupTitle: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "4px 0 10px" };
   const subTitle: React.CSSProperties = { fontSize: 13, fontWeight: 600, color: "var(--c-tx)", margin: "0 0 8px" };
   const backLinkBtn: React.CSSProperties = { background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 13, cursor: "pointer", fontFamily: "inherit", padding: 0 };
 
@@ -384,7 +384,7 @@ function Wizard() {
                         onClick={() => done && goto(n)}
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "transparent", border: "none", padding: 0, cursor: done ? "pointer" : "default", fontFamily: "inherit", color: active || done ? "var(--c-a)" : "var(--c-tx3)", fontWeight: active ? 700 : 500, fontSize: 13 }}
                       >
-                        <span style={{ width: 20, height: 20, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700, background: active || done ? "var(--c-a)" : "var(--c-el)", color: active || done ? "var(--c-on-a)" : "var(--c-tx3)", border: "1px solid var(--c-bd)" }}>{n}</span>
+                        <span style={{ width: 20, height: 20, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, background: active || done ? "var(--c-a)" : "var(--c-el)", color: active || done ? "var(--c-on-a)" : "var(--c-tx3)", border: "1px solid var(--c-bd)" }}>{n}</span>
                         {label}
                       </button>
                       {n < 3 && <span style={{ width: 24, height: 1, background: "var(--c-bd)" }} />}
@@ -459,7 +459,7 @@ function Wizard() {
                 <>
                   <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "4px 0 10px" }}>
                     <div style={{ ...groupTitle, margin: 0 }}>{t("resources.services")}</div>
-                    <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>· {templates.length}</span>
+                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>· {templates.length}</span>
                   </div>
                   <TemplateGrid templates={templates} onPick={(tpl) => pick({ group: "template", slug: tpl.slug, name: tpl.name })} />
                 </>
@@ -487,7 +487,7 @@ function Wizard() {
                       <span style={logoBox}><Server size={22} color="var(--c-a)" /></span>
                       <span style={{ minWidth: 0, flex: 1 }}>
                         <span style={{ display: "block", fontWeight: 600, fontSize: 14 }}>{s.name}</span>
-                        {s.hostname && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{s.hostname}</span>}
+                        {s.hostname && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{s.hostname}</span>}
                       </span>
                       <StatusPill label={s.status} color={serverColor(s.status)} />
                     </button>

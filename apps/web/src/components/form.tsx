@@ -68,8 +68,8 @@ export function Field({
     <div style={{ display: "flex", flexDirection: "column", ...style }}>
       <label htmlFor={controlId} style={labelStyle}>{label}</label>
       {control}
-      {hint && !error && <span id={hintId} style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{hint}</span>}
-      {error && <span id={errorId} role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 4 }}>{error}</span>}
+      {hint && !error && <span id={hintId} style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{hint}</span>}
+      {error && <span id={errorId} role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 4 }}>{error}</span>}
     </div>
   );
 }

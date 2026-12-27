@@ -92,7 +92,7 @@ function AdviceCard({ a, snapshotDate, canManage }: { a: ServerAdvice; snapshotD
             </div>
           )}
           {a.usage && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("costs.advice.usage", { cpu: pct(a.usage.cpuP95Pct), mem: pct(a.usage.memP95Pct) })}</p>}
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(`costs.advice.priceBasis.${a.priceBasis}`, { date: snapshotDate })}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(`costs.advice.priceBasis.${a.priceBasis}`, { date: snapshotDate })}</p>
           {a.diskBlocked && <p style={{ fontSize: 12, color: "var(--c-am)", margin: "6px 0 0" }}>{t("costs.advice.diskBlocked")}</p>}
           {a.rescaleBlocked === "active" && !showMove && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("costs.advice.running")}</p>}
           {a.rescaleBlocked === "local_hub" && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("costs.advice.hubBox")}</p>}

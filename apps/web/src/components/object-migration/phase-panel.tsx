@@ -91,9 +91,9 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
         {(act.verifyContent || h.running === "content") && <Btn variant="ghost" onClick={h.onVerifyContent} disabled={h.busy} loading={h.running === "content"}>{t("objectMigration.phase.verifyContent")}</Btn>}
         {act.cancel && <Btn variant="ghost" onClick={h.onCancel} disabled={h.busy} loading={h.running === "cancel"}>{t("objectMigration.phase.cancel")}</Btn>}
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("objectMigration.phase.seedHint")} {t("objectMigration.phase.finalHint")}{act.verifyContent ? ` ${t("objectMigration.phase.verifyContentHint")}` : ""}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("objectMigration.phase.seedHint")} {t("objectMigration.phase.finalHint")}{act.verifyContent ? ` ${t("objectMigration.phase.verifyContentHint")}` : ""}</p>
       {progress && <ProgressView data={progress} summaryOnly bar={total !== null ? { value: total, max: 100 } : undefined} />}
-      {queued && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 8px" }}>{t("objectMigration.phase.retrying")}</p>}
+      {queued && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 8px" }}>{t("objectMigration.phase.retrying")}</p>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {selected.map((b) => {
           const pct = bucketPct(b);
@@ -109,15 +109,15 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
               {pct !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && (
                 <ProgressBar value={pct} max={100} label={b.srcBucket} height={5} track="var(--c-sur)" color="var(--c-run)" style={{ marginTop: 4 }} />
               )}
-              {b.lastError && <div role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 3 }}>{t(ERROR_KEY[b.lastError] ?? "objectMigration.error.mirror-failed")}</div>}
+              {b.lastError && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 3 }}>{t(ERROR_KEY[b.lastError] ?? "objectMigration.error.mirror-failed")}</div>}
               {b.diffMissing !== null && (
-                <div style={{ fontSize: 11, marginTop: 3, color: b.diffMissing === 0 && b.diffDiffer === 0 ? "var(--c-g)" : "var(--c-am)" }}>
+                <div style={{ fontSize: 12, marginTop: 3, color: b.diffMissing === 0 && b.diffDiffer === 0 ? "var(--c-g)" : "var(--c-am)" }}>
                   {b.diffMissing === 0 && b.diffDiffer === 0 ? t("objectMigration.verify.ok") : `${t("objectMigration.verify.missing", { n: b.diffMissing })} - ${t("objectMigration.verify.differ", { n: b.diffDiffer ?? 0 })}`}
                   {(b.diffExtra ?? 0) > 0 ? ` - ${t("objectMigration.verify.extra", { n: b.diffExtra ?? 0 })}` : ""}
                 </div>
               )}
               {b.sampleChecked != null && (
-                <div style={{ fontSize: 11, marginTop: 2, color: b.sampleChecked === 0 ? "var(--c-tx3)" : (b.sampleMismatched ?? 0) === 0 ? "var(--c-g)" : "var(--c-r)" }}>
+                <div style={{ fontSize: 12, marginTop: 2, color: b.sampleChecked === 0 ? "var(--c-tx3)" : (b.sampleMismatched ?? 0) === 0 ? "var(--c-g)" : "var(--c-r)" }}>
                   {b.sampleChecked === 0
                     ? t("objectMigration.verify.contentNone")
                     : (b.sampleMismatched ?? 0) === 0
@@ -125,12 +125,12 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
                     : t("objectMigration.verify.contentDiffer", { bad: b.sampleMismatched ?? 0, n: b.sampleChecked })}
                 </div>
               )}
-              {content && <div style={{ fontSize: 11, marginTop: 2, color: content.color }}>{content.text}</div>}
+              {content && <div style={{ fontSize: 12, marginTop: 2, color: content.color }}>{content.text}</div>}
             </div>
           );
         })}
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("objectMigration.verify.keysSizesOnly")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("objectMigration.verify.keysSizesOnly")}</p>
     </SectionCard>
   );
 }

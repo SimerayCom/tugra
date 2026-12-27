@@ -41,7 +41,7 @@ function Row({ run, t }: { run: CoolifySshRunView; t: T }) {
             </p>
           )}
           {x.manualCommand && <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("coolifyInstall.run.manualHint")}</p>}
-          {x.probe?.hostKeyPinned && <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInstall.run.hostKeyPinned")}</p>}
+          {x.probe?.hostKeyPinned && <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyInstall.run.hostKeyPinned")}</p>}
         </li>
       ))}
     </ul>
@@ -129,7 +129,7 @@ export function CoolifySshInstall({ serverId, rows, teams, ownerOfInventory }: {
           {!busy && phase === "done" && counts.online > 0 && <p role="status" style={{ margin: "0 0 6px", fontSize: 13, color: "var(--c-g)" }}>{t("coolifyInstall.run.finished", { online: counts.online })}</p>}
           {progress && <ProgressView data={progress} summaryOnly />}
           <Row run={run} t={t} />
-          {phase === "ready" && !run.finished && <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInstall.run.expires", { when: formatDateTime(run.expiresAt) })}</p>}
+          {phase === "ready" && !run.finished && <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyInstall.run.expires", { when: formatDateTime(run.expiresAt) })}</p>}
         </div>
       )}
 

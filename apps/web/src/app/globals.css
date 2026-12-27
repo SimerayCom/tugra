@@ -55,8 +55,8 @@
   --r1: 8px;
   --r2: 12px;
   --r3: 16px;
-  /* Type scale — nothing below 11px for readable text (chips/axes/meta use --fs-xs). */
-  --fs-xs: 11px; /* chips, badges, axis + meta labels (the floor for readable text) */
+  /* Type scale — nothing below 12px for readable text (chips/axes/meta use --fs-xs). */
+  --fs-xs: 12px; /* chips, badges, axis + meta labels (the floor for readable text) */
   --fs-sm: 12px; /* secondary / muted body */
   --fs-md: 13px; /* body text and controls */
   --fs-lg: 15px; /* card + section titles */
@@ -227,7 +227,9 @@ body {
 }
 /* A finger needs 44px whatever the density of the screen is. */
 @media (pointer: coarse) {
-  .tg-btn {
+  .tg-btn,
+  [data-slot="button"] {
+    min-width: 44px;
     min-height: 44px;
   }
 }
@@ -454,7 +456,7 @@ a.log-divider:hover {
   }
   .log-line-time {
     grid-column: 1 / -1;
-    font-size: 11px;
+    font-size: 12px;
   }
   .log-line-more {
     min-width: 44px;
@@ -758,7 +760,7 @@ a.log-divider:hover {
 .fleet-heat-axis {
   position: relative;
   height: 16px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--c-tx3);
 }
 .fleet-heat-axis > span {
@@ -772,7 +774,7 @@ a.log-divider:hover {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 10px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--c-tx3);
 }
 .fleet-heat-swatch {
@@ -840,24 +842,24 @@ a.log-divider:hover {
   background: color-mix(in srgb, var(--c-a) 16%, transparent);
 }
 
-/* Collapsible sidebar group header: same 10px uppercase label look as before, but a button (toggles, never navigates). */
+/* Collapsible sidebar group header: a quiet label that is a button (toggles, never navigates). */
 .tg-nav-group {
   display: flex;
   align-items: center;
   gap: 6px;
   width: 100%;
-  margin-top: 4px;
-  padding: 6px 10px 3px;
+  height: auto;
+  min-height: 28px;
+  margin-top: 8px;
+  padding: 4px 10px;
   border: none;
   border-radius: var(--r1);
   background: transparent;
   color: var(--c-tx3);
   font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 12px;
+  font-weight: 500;
   text-align: left;
-  text-transform: uppercase;
   cursor: pointer;
   transition:
     background 0.12s ease,
@@ -867,6 +869,11 @@ a.log-divider:hover {
   .tg-nav-group:hover {
     background: var(--tg-hover);
     color: var(--c-tx2);
+  }
+}
+@media (pointer: coarse) {
+  .tg-nav-group {
+    min-height: 44px;
   }
 }
 .tg-nav-group:active {
@@ -1136,7 +1143,7 @@ a.log-divider:hover {
   .tg-cutover-table td::before {
     content: attr(data-label);
     color: var(--c-tx3);
-    font-size: 11px;
+    font-size: 12px;
     text-align: left;
     flex-shrink: 0;
   }
@@ -1172,8 +1179,8 @@ html[data-page-width="centered"] .tg-main > * {
 }
 
 /* Navigation style "floating": the sidebar and the content column become framed panels on a dotted
-   backdrop. Desktop only — on a phone the sidebar is an off-canvas drawer and frames would waste space. */
-@media (min-width: 768px) {
+   backdrop. Desktop only: below 960px (DRAWER_MAX in lib/responsive.ts) the sidebar is a drawer and frames would waste space. */
+@media (min-width: 960px) {
   html[data-nav-style="floating"] body {
     background-color: var(--c-sur);
     background-image: radial-gradient(color-mix(in srgb, var(--c-tx3) 38%, transparent) 1px, transparent 1.2px);
@@ -1252,7 +1259,7 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
 }
 .tok-table th {
   text-align: left;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--c-tx3);
   padding: 6px 12px 6px 0;
@@ -1316,7 +1323,7 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
   .tok-table td::before {
     content: attr(data-label);
     flex: 0 0 84px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--c-tx3);
   }
   .tok-table .tok-usage-row {
@@ -1361,7 +1368,7 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
   border: 0;
   background: transparent;
   color: var(--c-tx3);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   cursor: help;
@@ -1461,6 +1468,16 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
   opacity: 0;
   transition: opacity 0.12s;
   z-index: 50;
+}
+/* In the top bar there is no room above; at its right end there is none to the right either. */
+.tg-hint-below[data-tip]::after {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.tg-hint-end[data-tip]::after {
+  right: 0;
+  left: auto;
+  transform: none;
 }
 .tg-hint[data-tip]:hover::after,
 .tg-hint[data-tip]:focus-visible::after {

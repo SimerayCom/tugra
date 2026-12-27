@@ -81,7 +81,7 @@ function Row({ run, row, note, now, index, total }: { run: MigrationRunView; row
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", alignItems: "baseline" }}>
           <span style={{ fontSize: 14, fontWeight: current || state === "needs-you" ? 700 : 600, color: state === "todo" ? "var(--c-tx2)" : "var(--c-tx)", flex: "1 1 160px", minWidth: 0, wordBreak: "break-word" }}>
-            <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 11, marginRight: 8 }}>{`${index + 1}/${total}`}</span>
+            <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 12, marginRight: 8 }}>{`${index + 1}/${total}`}</span>
             {t(stepTitleKey(run, step.key))}
           </span>
           <span style={{ fontSize: 12, fontWeight: 600, color: STATE_COLOR[state] }}>

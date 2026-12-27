@@ -20,7 +20,7 @@ export function ResourceGroup({ title, items, icon: Icon }: { title: string; ite
   if (!items.length) return null;
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "4px 0 6px" }}>{title}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "4px 0 6px" }}>{title}</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 8 }}>
         {items.map((r) => {
           const color = r.kind === "app" ? appColor(r.status as AppStatus) : dbColor(r.status as DbStatus);
@@ -51,7 +51,7 @@ export function ResourceGroup({ title, items, icon: Icon }: { title: string; ite
                   <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.name}</span>
                   <TagChips tags={r.tags} />
                 </div>
-                <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {r.url ? r.url : r.engine ?? ""}
                   {r.serverName ? ` · ${r.serverName}` : ""}
                 </div>

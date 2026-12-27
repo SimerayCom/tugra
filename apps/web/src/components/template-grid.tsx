@@ -21,14 +21,14 @@ const sectionHeading: React.CSSProperties = {
   display: "flex", alignItems: "center", gap: 8, margin: "0 0 12px",
   fontSize: 12, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", color: "var(--c-tx2)",
 };
-const openLink: React.CSSProperties = { fontSize: 11, fontWeight: 600, color: "var(--c-a)", display: "inline-flex", alignItems: "center", gap: 3 };
+const openLink: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--c-a)", display: "inline-flex", alignItems: "center", gap: 3 };
 const installedPill = (running: boolean): React.CSSProperties => ({
-  fontSize: 11, fontWeight: 600, padding: "1px 8px", borderRadius: 999, alignSelf: "flex-start", whiteSpace: "nowrap",
+  fontSize: 12, fontWeight: 600, padding: "1px 8px", borderRadius: 999, alignSelf: "flex-start", whiteSpace: "nowrap",
   color: running ? "var(--c-g)" : "var(--c-tx3)",
   background: running ? "color-mix(in srgb, var(--c-g) 15%, transparent)" : "color-mix(in srgb, var(--c-tx) 8%, transparent)",
 });
 const badgeChip: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
+  fontSize: 12, fontWeight: 600, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
   color: "var(--c-tx2)", background: "color-mix(in srgb, var(--c-tx) 8%, transparent)",
 };
 
@@ -152,7 +152,7 @@ export function TemplateGrid({
         <section style={{ marginBottom: 22 }}>
           <h2 style={sectionHeading}>
             {t("resources.featured")}
-            <span style={{ fontSize: 11, fontWeight: 500, color: "var(--c-tx3)" }}>{featured.length}</span>
+            <span style={{ fontSize: 12, fontWeight: 500, color: "var(--c-tx3)" }}>{featured.length}</span>
           </h2>
           <div style={grid3}>{featured.map(renderTile)}</div>
         </section>
@@ -165,7 +165,7 @@ export function TemplateGrid({
             <section key={g.category} style={{ marginBottom: 22 }}>
               <h2 style={sectionHeading}>
                 {t(`resources.cat_${g.category}`)}
-                <span style={{ fontSize: 11, fontWeight: 500, color: "var(--c-tx3)" }}>{g.items.length}</span>
+                <span style={{ fontSize: 12, fontWeight: 500, color: "var(--c-tx3)" }}>{g.items.length}</span>
               </h2>
               <div style={grid3}>{g.items.map(renderTile)}</div>
             </section>

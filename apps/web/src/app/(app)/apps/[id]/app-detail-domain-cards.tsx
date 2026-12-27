@@ -60,7 +60,7 @@ export function BasicAuthCard({ id, usernames }: { id: string; usernames: string
         <div style={{ flex: 1 }} />
         <Btn onClick={onSave} disabled={save.isPending || !canSaveBasicAuth(rows, usernames.length)}>{t("apps.save")}</Btn>
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.basicAuthReplaceNote")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.basicAuthReplaceNote")}</p>
     </SectionCard>
   );
 }
@@ -102,7 +102,7 @@ export function RedirectsCard({ id, redirects }: { id: string; redirects: { rege
         <div style={{ flex: 1 }} />
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.redirectsHint")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.redirectsHint")}</p>
     </SectionCard>
   );
 }
@@ -237,12 +237,12 @@ export function NetworkingCard({ id, internalHost, containerAlias, networks, loc
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.containerAlias")}</span>
           <input className="mono" style={field} disabled={locked} value={alias} spellCheck={false} placeholder="api" onChange={(e) => setAlias(e.target.value)} aria-label={t("apps.containerAlias")} />
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.containerAliasHint")}</span>
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.containerAliasRollingNote")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.containerAliasHint")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.containerAliasRollingNote")}</span>
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.extraNetworks")}</span>
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.extraNetworksDesc")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.extraNetworksDesc")}</span>
           <textarea
             className="mono"
             value={text}
@@ -253,8 +253,8 @@ export function NetworkingCard({ id, internalHost, containerAlias, networks, loc
             aria-label={t("apps.extraNetworks")}
             style={{ ...field, minHeight: 64, maxHeight: 160, resize: "vertical", fontSize: 12, lineHeight: 1.5, padding: 10 }}
           />
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.extraNetworksHint")}</span>
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.networksReserved")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.extraNetworksHint")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.networksReserved")}</span>
         </label>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Btn onClick={() => save.mutate()} disabled={locked || !dirty || save.isPending}>{t("apps.save")}</Btn>
@@ -292,7 +292,7 @@ export function NetworkAliasesCard({ id, aliases }: { id: string; aliases: strin
       />
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
         <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending}>{t("apps.save")}</Btn>
-        <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.networkAliasesHint")}</span>
+        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.networkAliasesHint")}</span>
       </div>
       {save.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(save.error as Error).message}</div>}
     </SectionCard>
@@ -417,7 +417,7 @@ export function DomainOptionsCard({
           onChange={(e) => setFa(e.target.value)}
           aria-label={t("apps.forwardAuth")}
         />
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.forwardAuthDesc")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.forwardAuthDesc")}</p>
       </div>
       <div style={{ marginTop: 10 }}>
         <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("apps.ipAllowlist")}</div>
@@ -430,20 +430,20 @@ export function DomainOptionsCard({
           aria-label={t("apps.ipAllowlist")}
           style={{ width: "100%", minHeight: 72, maxHeight: 180, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
         />
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.ipAllowlistDesc")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.ipAllowlistDesc")}</p>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 8 }}>
           <input type="checkbox" checked={cfLock} onChange={(e) => setCfLock(e.target.checked)} />
           {t("apps.cloudflareLock")}
         </label>
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(cfLock ? "apps.cloudflareLockOnDesc" : "apps.cloudflareLockDesc")}</p>
-        {cfLock && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareLockShared")}</p>}
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(cfLock ? "apps.cloudflareLockOnDesc" : "apps.cloudflareLockDesc")}</p>
+        {cfLock && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareLockShared")}</p>}
         {cfLock && (
           <>
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 8 }}>
               <input type="checkbox" checked={aop} onChange={(e) => setAop(e.target.checked)} />
               {t("apps.cloudflareAop")}
             </label>
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopDesc")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopDesc")}</p>
             {aop && (
               <div style={{ marginTop: 8 }}>
                 <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("apps.cloudflareAopCa")}</div>
@@ -456,7 +456,7 @@ export function DomainOptionsCard({
                   aria-label={t("apps.cloudflareAopCa")}
                   style={{ width: "100%", minHeight: 72, maxHeight: 180, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
                 />
-                <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopCaDesc")}</p>
+                <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopCaDesc")}</p>
               </div>
             )}
           </>
@@ -493,7 +493,7 @@ export function DomainOptionsCard({
             {t("apps.stripPrefix")}
           </label>
         </div>
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.pathPrefixDesc")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.pathPrefixDesc")}</p>
       </div>
       <div style={{ marginTop: 10 }}>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
@@ -511,7 +511,7 @@ export function DomainOptionsCard({
             </select>
           </div>
         )}
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.rateLimitDesc")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.rateLimitDesc")}</p>
       </div>
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
     </SectionCard>

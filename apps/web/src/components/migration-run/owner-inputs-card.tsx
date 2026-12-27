@@ -76,11 +76,11 @@ export function OwnerInputsCard({ run }: { run: MigrationRunView }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
           <div>
             <Checkbox checked={allowBind} onChange={setAllowBind} label={t(OWNER_INPUT_LABEL_KEY.allowBind)} />
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t(OWNER_INPUT_HINT_KEY.allowBind)}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t(OWNER_INPUT_HINT_KEY.allowBind)}</div>
           </div>
           <div>
             <Checkbox checked={probe} onChange={setProbe} label={t(OWNER_INPUT_LABEL_KEY.allowLiveShapeProbe)} />
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t(OWNER_INPUT_HINT_KEY.allowLiveShapeProbe)}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t(OWNER_INPUT_HINT_KEY.allowLiveShapeProbe)}</div>
           </div>
         </div>
         <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "18px 0 4px" }}>{t("migrationRun.inputs.policiesTitle")}</div>

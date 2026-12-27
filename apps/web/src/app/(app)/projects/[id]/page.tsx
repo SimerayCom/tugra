@@ -318,7 +318,7 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
             aria-busy={busy || undefined}
             title={t("projects.deleteEnvironment")}
             aria-label={t("projects.deleteEnvironment")}
-            style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 11, cursor: busy ? "default" : "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
+            style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 12, cursor: busy ? "default" : "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
           >
             {busy ? <ActivitySpinner /> : "×"}
           </button>

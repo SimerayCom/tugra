@@ -90,7 +90,7 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
                     <span className="mono" style={{ wordBreak: "break-all" }}>{c.name}</span>
                     {c.state !== "running" && <span style={{ marginLeft: 6 }}><Badge tone="muted">{c.state}</Badge></span>}
                     {firstOfStack && !stack.adoptable && !c.managedBy && (
-                      <div data-testid="stack-refusal" style={{ whiteSpace: "normal", fontSize: 11, color: "var(--c-am)", marginTop: 2 }}>
+                      <div data-testid="stack-refusal" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>
                         {t(`servers.stackRefusal.${stack.reason ?? "no_config"}`)}
                         {stack.reason === "managed" && stack.managedBy && (
                           <> <Link href="/import" onClick={() => openImport(stack.managedBy as "coolify" | "dokploy")} style={{ color: "var(--c-lapis)" }}>{t("servers.cta.openImport")}</Link></>
@@ -98,7 +98,7 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
                       </div>
                     )}
                     {firstOfStack && stack.adoptable && (
-                      <div data-testid="stack-preview" style={{ whiteSpace: "normal", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>
+                      <div data-testid="stack-preview" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>
                         {t("servers.stackPreview", { project: stack.project, n: stack.services.length, services: stack.services.map((s) => s.service).join(", ") })}
                       </div>
                     )}
@@ -116,14 +116,14 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
                       <span style={{ fontSize: 12, color: "var(--c-tx3)", whiteSpace: "normal" }}>{t("servers.cta.infraRow", { platform: PLATFORM[c.managedBy] })}</span>
                     ) : c.managedBy ? (
                       <span style={{ display: "grid", gap: 2, justifyItems: "end", whiteSpace: "normal" }}>
-                        <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("servers.cta.needsImport", { platform: PLATFORM[c.managedBy] })}</span>
+                        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.cta.needsImport", { platform: PLATFORM[c.managedBy] })}</span>
                         <Link href="/import" onClick={() => openImport(c.managedBy as "coolify" | "dokploy")} data-tip={t("servers.adoptManagedHint", { platform: PLATFORM[c.managedBy] })} style={{ fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", whiteSpace: "nowrap" }}>
                           {t("servers.cta.openImport")} →
                         </Link>
                       </span>
                     ) : c.swarm ? (
                       <span style={{ display: "grid", gap: 2, justifyItems: "end", whiteSpace: "normal" }}>
-                        <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("servers.cta.swarmRefused")}</span>
+                        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.cta.swarmRefused")}</span>
                         <Link href="/import" onClick={() => openImport("dokploy")} style={{ fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", whiteSpace: "nowrap" }}>
                           {t("servers.cta.openImport")} →
                         </Link>
@@ -189,7 +189,7 @@ function AdoptStackModal({ id, stack, onClose, onDone }: { id: string; stack: Di
       </ul>
 
       <div style={label}>{t("servers.stackFiles")}</div>
-      <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 12, wordBreak: "break-all" }}>
+      <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12, wordBreak: "break-all" }}>
         {stack.configFiles.map((f) => <div key={f}>{f}</div>)}
       </div>
       {stack.volumes.length > 0 && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("servers.stackVolumes", { n: stack.volumes.length })}</p>}

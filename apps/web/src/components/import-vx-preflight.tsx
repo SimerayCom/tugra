@@ -45,8 +45,8 @@ function PreflightCard({ v }: { v: VolumeTransferView }) {
     <Card style={{ padding: 14 }} aria-label={t("import.vx.a11y.row", { name: v.resourceName ?? v.itemRef })}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline" }}>
         <span className="mono" style={{ fontWeight: 600, fontSize: 13, wordBreak: "break-all" }}>{v.resourceName ?? v.itemRef}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{v.mountPath}</span>
-        <span style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: "auto" }}>{t("import.vx.evidence.reportedByMigrator")}</span>
+        <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{v.mountPath}</span>
+        <span style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: "auto" }}>{t("import.vx.evidence.reportedByMigrator")}</span>
       </div>
       {!inv ? (
         <p style={{ fontSize: 12, color: "var(--c-am)", margin: "8px 0 0" }}>{t("import.vx.preflight.noInventory")}</p>
@@ -101,7 +101,7 @@ export function ImportVxPreflight({ volumes }: { volumes: VolumeTransferView[] }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ fontWeight: 600, fontSize: 13 }}>{t("import.vx.preflight.title")}</div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("import.vx.evidence.note")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("import.vx.evidence.note")}</p>
       {volumes.length === 0 ? <EmptyState>{t("import.vx.empty")}</EmptyState> : volumes.map((v) => <PreflightCard key={v.itemRef} v={v} />)}
     </div>
   );

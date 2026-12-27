@@ -46,7 +46,7 @@ function Facts({ rows }: { rows: [string, string][] }) {
     <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: "10px 16px", margin: 0 }}>
       {rows.map(([k, v]) => (
         <div key={k}>
-          <dt style={{ fontSize: 11, color: "var(--c-tx3)" }}>{k}</dt>
+          <dt style={{ fontSize: 12, color: "var(--c-tx3)" }}>{k}</dt>
           <dd style={{ margin: "2px 0 0", fontSize: 13, color: "var(--c-tx2)", overflowWrap: "anywhere" }}>{v}</dd>
         </div>
       ))}

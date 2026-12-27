@@ -32,7 +32,7 @@ export function FleetAlertsPanel({ teamId }: { teamId: string | null }) {
         {down.slice(0, 20).map((m) => (
           <li key={m.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", fontSize: 12.5, minHeight: 28 }}>
             <Link href={`/monitors/${encodeURIComponent(m.id)}`} className="tg-link" style={{ fontWeight: 500 }}>{m.name}</Link>
-            <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 11.5, wordBreak: "break-all" }}>{m.target}</span>
+            <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 12, wordBreak: "break-all" }}>{m.target}</span>
           </li>
         ))}
       </ul>

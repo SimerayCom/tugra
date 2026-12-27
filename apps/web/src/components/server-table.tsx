@@ -297,7 +297,7 @@ export function ServerTable({
                         >
                           {hidden ? <ChevronRight size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
                           <TeamChip team={team} fallbackName={teamLabel(teams, s.teamId)} />
-                          <span style={{ fontSize: 11, color: "var(--c-tx3)", fontWeight: 400 }}>
+                          <span style={{ fontSize: 12, color: "var(--c-tx3)", fontWeight: 400 }}>
                             {t("servers.groupCount", { n: rows.filter((r) => r.teamId === s.teamId).length })}
                           </span>
                         </button>
@@ -322,7 +322,7 @@ export function ServerTable({
                             <PanelChips panels={s.panels} />
                             <TagChips tags={s.tags} onSelect={toggleTag} selected={tags} />
                           </div>
-                          <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+                          <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                             <HostIcons server={s} />
                             {s.hostname ?? "—"}
                             {s.agentVersion && (

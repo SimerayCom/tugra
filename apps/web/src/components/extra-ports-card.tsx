@@ -147,11 +147,11 @@ export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: n
                   />
                   <RowRemoveButton label={t("apps.remove")} confirm={isPersisted(r)} confirmBody={t("apps.extraPortRemoveConfirm")} onRemove={() => setRows((rs) => rs.filter((_, j) => j !== i))} />
                 </div>
-                {e && <span role="alert" style={{ fontSize: 11, color: "var(--c-r)" }}>{e.msg}</span>}
+                {e && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{e.msg}</span>}
               </div>
             );
           })}
-          {anyPublic && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.extraPortPublicWarning")}</span>}
+          {anyPublic && <span role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.extraPortPublicWarning")}</span>}
         </div>
       )}
     </ConfigCard>

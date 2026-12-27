@@ -58,7 +58,7 @@ export function PolicyCard({ p }: { p: ObkPolicyView }) {
 function Item({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <dt style={{ color: "var(--c-tx3)", fontSize: 11 }}>{label}</dt>
+      <dt style={{ color: "var(--c-tx3)", fontSize: 12 }}>{label}</dt>
       <dd className={mono ? "mono" : undefined} style={{ margin: 0, color: "var(--c-tx)", wordBreak: "break-all" }}>
         {value}
       </dd>

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { Button } from "@/components/shadcn/button";
 
 /**
  * Icon-only button with a required accessible label (was raw `×`/trash buttons
@@ -27,35 +28,24 @@ export function IconBtn({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon"
       aria-label={label}
       aria-pressed={pressed === undefined ? undefined : pressed}
       data-tip={label}
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className="tg-iconbtn tg-hint"
+      // Size (34px, 44px on touch) and the colours of rest, hover, active and pressed live in .tg-iconbtn (CSS).
+      className="tg-iconbtn tg-hint cursor-pointer p-1.5"
       data-danger={danger ? "" : undefined}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 6,
-        // min size (34px, 44px on touch) + background / border / colour (rest, hover, active, pressed) live in .tg-iconbtn (CSS).
-        borderRadius: "var(--r1)",
-        cursor: disabled || loading ? "default" : "pointer",
-        opacity: disabled ? 0.5 : 1,
-        fontFamily: "inherit",
-        fontSize: 14,
-        lineHeight: 1,
-      }}
     >
       {loading ? (
         <span aria-hidden style={{ width: 14, height: 14, flexShrink: 0, border: "2px solid currentColor", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", opacity: 0.85 }} />
       ) : (
         children
       )}
-    </button>
+    </Button>
   );
 }

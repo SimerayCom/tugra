@@ -611,7 +611,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
       style={{ marginTop: 20 }}
       right={
         <>
-          <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{version ?? "—"}</span>
+          <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{version ?? "—"}</span>
           <Btn variant="ghost" onClick={run} loading={update.isPending || restarting} disabled={update.isPending || restarting || (!online && !restarting)} title={online || restarting ? undefined : t("patching.updateOffline")}>
             {update.isPending ? t("patching.agentUpdating") : restarting ? t("patching.agentRestarting") : t("patching.agentUpdate")}
           </Btn>
@@ -632,7 +632,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
         <div role="alert" data-testid="agent-update-failed" style={{ fontSize: 13, color: "var(--c-r)" }}>
           {t("patching.agentUpdateFailed", { version: failure.to, step: t(`patching.agentUpdateFailedStep.${failureStep}`), current: version ?? "—" })}
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("patching.agentUpdateFailedHint")}</div>
-          {failure.error && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", marginTop: 4, wordBreak: "break-word" }}>{failure.error}</div>}
+          {failure.error && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", marginTop: 4, wordBreak: "break-word" }}>{failure.error}</div>}
         </div>
       )}
       {msg && <div style={{ fontSize: 13, color: toneColor }}>{msg.text}</div>}
@@ -743,14 +743,14 @@ function PatchWindowSetting({ id, serverName, current, timezone, protectedServer
         </select>
         <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending || (allowing && typed !== serverName)} loading={save.isPending}>{t("patching.window.save")}</Btn>
       </div>
-      <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.desc", { zone: timezone || "UTC" })}</span>
+      <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.desc", { zone: timezone || "UTC" })}</span>
       {on && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
           <input type="checkbox" checked={reboot} onChange={(e) => { setReboot(e.target.checked); setTyped(""); }} />
           {t("patching.window.reboot")}
         </label>
       )}
-      {on && reboot && <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.rebootDesc")}</span>}
+      {on && reboot && <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.rebootDesc")}</span>}
       {allowing && (
         <TextInput
           value={typed}
@@ -762,8 +762,8 @@ function PatchWindowSetting({ id, serverName, current, timezone, protectedServer
         />
       )}
       {save.isError && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{(save.error as Error).message}</span>}
-      {protectedServer && on && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("patching.window.protected")}</span>}
-      {current?.lastAppliedAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("patching.window.last", { when: formatDateTime(current.lastAppliedAt) })}</span>}
+      {protectedServer && on && <span role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("patching.window.protected")}</span>}
+      {current?.lastAppliedAt && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("patching.window.last", { when: formatDateTime(current.lastAppliedAt) })}</span>}
     </div>
   );
 }
@@ -985,7 +985,7 @@ function PatchCard({
       right={
         <>
           {list?.supported && list.manager && (
-            <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{list.manager}</span>
+            <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{list.manager}</span>
           )}
           <Btn variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || busy || !online} title={online ? undefined : t("patching.checkOffline")}>
             {check.isPending ? "…" : t("patching.check")}
@@ -1072,7 +1072,7 @@ function PatchCard({
                       {showHeadings && (
                         <div style={{ marginBottom: 6 }}>
                           <div style={{ fontSize: 12, fontWeight: 700 }}>{groupLabel(g)} <span style={{ color: "var(--c-tx3)", fontWeight: 400 }}>({groups[g].length})</span></div>
-                          {g !== "other" && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t(g === "engine" ? "patching.groupEngineHint" : "patching.groupKernelHint")}</div>}
+                          {g !== "other" && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(g === "engine" ? "patching.groupEngineHint" : "patching.groupKernelHint")}</div>}
                         </div>
                       )}
                       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1084,7 +1084,7 @@ function PatchCard({
                               onClick={() => runOne(p.name)}
                               disabled={busy || list.applyRunning}
                               aria-busy={(phase === "applying" && applyTarget === p.name) || undefined}
-                              style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-lapis)", fontSize: 11, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}
+                              style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}
                             >
                               {phase === "applying" && applyTarget === p.name ? t("patching.running") : t("patching.update")}
                             </button>
@@ -1111,7 +1111,7 @@ function PatchCard({
                       onClick={() => runPhased(p.name)}
                       disabled={busy || list.applyRunning}
                       aria-busy={(phase === "applying" && applyTarget === p.name) || undefined}
-                      style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-lapis)", fontSize: 11, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}
+                      style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}
                     >
                       {phase === "applying" && applyTarget === p.name ? t("patching.running") : t("patching.installNow")}
                     </button>
@@ -1124,7 +1124,7 @@ function PatchCard({
       )}
 
       {logText && (
-        <pre ref={logRef} className="mono" style={{ margin: "8px 0 0", fontSize: 11, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logText}</pre>
+        <pre ref={logRef} className="mono" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logText}</pre>
       )}
     </SectionCard>
   );
@@ -1178,7 +1178,7 @@ function PatchActions({
         )}
       </div>
       {hasEngine && (
-        <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>
+        <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>
           {keepBlocked ? t("patching.keepBlockedInterrupted") : t("patching.updateKeepHint")}
         </div>
       )}
@@ -1215,7 +1215,7 @@ function ServerDetailsCard({ id, server }: { id: string; server: ServerView }) {
         <input value={tz} onChange={(e) => setTz(e.target.value)} placeholder="Europe/Istanbul" aria-label={t("servers.timezone")} spellCheck={false} style={{ ...cleanupField, minWidth: 200 }} />
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("servers.save")}</Btn>
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.timezoneHint")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.timezoneHint")}</p>
     </SectionCard>
   );
 }
@@ -1241,7 +1241,7 @@ function ProtectionCard({ id, server }: { id: string; server: ServerView }) {
         <input type="checkbox" checked={on} disabled={save.isPending} onChange={(e) => void toggle(e.target.checked)} />
         {t("servers.protectionLabel")}
       </label>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.protectionHint")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.protectionHint")}</p>
     </SectionCard>
   );
 }
@@ -1271,7 +1271,7 @@ function BuildSlotsCard({ id, server }: { id: string; server: ServerView }) {
         </select>
         <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending || value === current}>{t("servers.save")}</Btn>
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.buildsHint")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.buildsHint")}</p>
     </SectionCard>
   );
 }
@@ -1373,9 +1373,9 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
         </label>
         <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending}>{t("servers.save")}</Btn>
       </div>
-      {cron.trim() && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("servers.cleanupCronHint")}</p>}
-      {threshold.trim() && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupThresholdHint")}</p>}
-      {images.trim() && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupImagesHint")}</p>}
+      {cron.trim() && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("servers.cleanupCronHint")}</p>}
+      {threshold.trim() && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupThresholdHint")}</p>}
+      {images.trim() && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupImagesHint")}</p>}
       {save.isError && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{(save.error as Error).message}</div>}
     </Card>
   );
@@ -1454,7 +1454,7 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
               <input type="checkbox" checked={destroyVm} onChange={(e) => setDestroyVm(e.target.checked)} style={{ marginTop: 3 }} />
               <span>
                 {t("servers.destroyVmLabel", { provider: server.provider ?? "" })}
-                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.destroyVmHint")}</span>
+                <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.destroyVmHint")}</span>
               </span>
             </label>
           )}
@@ -1463,7 +1463,7 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
               <input type="checkbox" checked={gone} onChange={(e) => setGone(e.target.checked)} style={{ marginTop: 3 }} />
               <span>
                 {t("servers.goneLabel")}
-                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.goneHint")}</span>
+                <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.goneHint")}</span>
               </span>
             </label>
           )}
@@ -1580,7 +1580,7 @@ function NetworkCard({ id, server }: { id: string; server: ServerView }) {
             <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 4 }}>
               {t("servers.dnsProvider")}
               <input style={netField} value={dnsProvider} placeholder="cloudflare" onChange={(e) => setDnsProvider(e.target.value)} />
-              <span style={{ fontSize: 11 }}>{t("servers.dnsProviderHint")}</span>
+              <span style={{ fontSize: 12 }}>{t("servers.dnsProviderHint")}</span>
             </label>
             <AcmeDnsCredentialPicker
               teamId={server.teamId}
@@ -1601,7 +1601,7 @@ function NetworkCard({ id, server }: { id: string; server: ServerView }) {
                 placeholder={t("servers.dnsCredsPlaceholder")}
                 onChange={(e) => setDnsCreds(e.target.value)}
               />
-              <span style={{ fontSize: 11 }}>{t("servers.dnsCredsHint")}</span>
+              <span style={{ fontSize: 12 }}>{t("servers.dnsCredsHint")}</span>
             </label>
           </>
         )}
@@ -1690,7 +1690,7 @@ function ProxyCard({ id, canWrite, online = true }: { id: string; canWrite: bool
       </Btn>
       <button onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} style={{ marginLeft: 8, background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", verticalAlign: "middle" }} className="tg-hint" data-tip={t("servers.proxyRefresh")}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></button>
       {logs && (
-        <pre className="mono" style={{ margin: "10px 0 0", fontSize: 11, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logs}</pre>
+        <pre className="mono" style={{ margin: "10px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logs}</pre>
       )}
     </SectionCard>
   );
@@ -1857,7 +1857,7 @@ function TunnelCard({ id, server }: { id: string; server: ServerView }) {
           <label style={tunLabel}>
             {t("servers.tunnelApiToken")}
             <input style={netField} type="password" value={apiToken} onChange={(e) => setApiToken(e.target.value)} />
-            <span style={{ fontSize: 11 }}>{t("servers.tunnelApiTokenHint")}</span>
+            <span style={{ fontSize: 12 }}>{t("servers.tunnelApiTokenHint")}</span>
           </label>
           <label style={tunLabel}>
             {t("servers.tunnelAccountId")}
@@ -1870,7 +1870,7 @@ function TunnelCard({ id, server }: { id: string; server: ServerView }) {
           <label style={tunLabel}>
             {t("servers.tunnelWildcardDomain")}
             <input style={netField} value={wildcardDomain} placeholder="apps.example.com" onChange={(e) => setWildcardDomain(e.target.value)} />
-            <span style={{ fontSize: 11 }}>{t("servers.tunnelWildcardHint")}</span>
+            <span style={{ fontSize: 12 }}>{t("servers.tunnelWildcardHint")}</span>
           </label>
           {setup.isError && <p style={{ fontSize: 12, color: "var(--c-r)", margin: 0 }}>{t("servers.tunnelSetupFailed")}</p>}
           <div>
@@ -1906,7 +1906,7 @@ const cleanupField: React.CSSProperties = {
 function Info({ label, value }: { label: ReactNode; value: ReactNode }) {
   return (
     <div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 3 }}>{label}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 3 }}>{label}</div>
       <div style={{ fontSize: 14, fontWeight: 600 }}>{value}</div>
     </div>
   );

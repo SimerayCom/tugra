@@ -340,7 +340,7 @@ function InstallProgress({ app, name, onClose }: { app: Application; name: strin
           <XCircle size={40} color="var(--c-r)" aria-hidden />
           <div style={{ fontWeight: 600 }}>{t("home.installProgressFailed", { name })}</div>
           {logs?.output && (
-            <pre tabIndex={0} aria-label={t("home.installLogs")} style={{ width: "100%", maxHeight: 160, overflow: "auto", textAlign: "left", fontSize: 11, lineHeight: 1.4, background: "var(--c-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            <pre tabIndex={0} aria-label={t("home.installLogs")} style={{ width: "100%", maxHeight: 160, overflow: "auto", textAlign: "left", fontSize: 12, lineHeight: 1.4, background: "var(--c-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
               {logs.output.slice(-2000)}
             </pre>
           )}

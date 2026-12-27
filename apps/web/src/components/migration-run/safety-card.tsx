@@ -149,7 +149,7 @@ function PinsSection({ runId, hints, closed }: { runId: string; hints: Migration
           {hints.imagePins.map((p) => (
             <li key={`${p.image}|${p.scope}`} style={{ display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", fontSize: 13, minWidth: 0 }}>
               <span className="mono" style={{ flex: "1 1 200px", minWidth: 0, wordBreak: "break-all" }}>{p.image}{p.scope ? ` @ ${p.scope}` : ""}</span>
-              <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all" }}>{p.digest.slice(0, 19)}</span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all" }}>{p.digest.slice(0, 19)}</span>
               <Btn variant="ghost" disabled={closed} loading={save.isPending} aria-label={t("migrationRun.safety.pinRemove", { image: p.image })} onClick={() => save.mutate({ image: p.image, scope: p.scope, digest: null })}>{t("common.remove")}</Btn>
             </li>
           ))}

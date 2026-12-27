@@ -352,7 +352,7 @@ export function CampaignReport({ campaign }: { campaign: string }) {
                           <Badge tone="danger">{t("migrationRun.campaign.outcome.failed")}</Badge>
                           <span style={{ flex: "1 1 160px", minWidth: 0, wordBreak: "break-word" }}>{r.failure.step ? t(STEP_TITLE_KEY[r.failure.step]) : t("migrationRun.campaign.runFailed")}</span>
                           <span style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-word" }}>{codeText(t, r.failure.code)}</span>
-                          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{r.sourceHost ?? dash}</span>
+                          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{r.sourceHost ?? dash}</span>
                         </li>,
                       ]
                     : []),
@@ -361,7 +361,7 @@ export function CampaignReport({ campaign }: { campaign: string }) {
                       <Badge tone={p.outcome === "failed" ? "danger" : "warn"}>{t(OUTCOME_KEY[p.outcome])}</Badge>
                       <span className="mono" style={{ wordBreak: "break-all", flex: "1 1 160px", minWidth: 0 }}>{p.name}</span>
                       {p.code && <span style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-word" }}>{codeText(t, p.code)}</span>}
-                      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{r.sourceHost ?? dash}</span>
+                      <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{r.sourceHost ?? dash}</span>
                     </li>
                   )),
                 ])}

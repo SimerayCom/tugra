@@ -146,7 +146,7 @@ function BulkForm() {
                 <Link href={`/servers/${c.server.id}`} style={{ fontWeight: 600, fontSize: 13, color: "var(--c-lapis)" }}>{c.server.name}</Link>
                 <CopyBtn text={c.installCommand} />
               </div>
-              <code className="mono" style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 6 }}>{c.installCommand}</code>
+              <code className="mono" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 6 }}>{c.installCommand}</code>
               <InstallTransportNote command={c.installCommand} />
             </div>
           ))}

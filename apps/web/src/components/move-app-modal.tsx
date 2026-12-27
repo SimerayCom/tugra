@@ -27,7 +27,7 @@ import { TypedConfirmField } from "./typed-confirm-field";
 type Step = "target" | "review" | "confirm";
 const STEPS: Step[] = ["target", "review", "confirm"];
 
-const sectionTitle = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", margin: "14px 0 6px" } as const;
+const sectionTitle = { fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", margin: "14px 0 6px" } as const;
 
 /**
  * Move an app to another server in three steps: (1) pick the target (same team, current excluded, offline disabled) and

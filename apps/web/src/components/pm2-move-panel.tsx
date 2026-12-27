@@ -475,7 +475,7 @@ function JobView({ job, onAgain }: { job: Pm2MoveJob | undefined; onAgain: () =>
           {(i.logTail.length > 0 || i.errTail.length > 0) && (
             <details style={dim}>
               <summary style={{ cursor: "pointer" }}>{i.errTail.length > 0 ? t("servers.pm2Move.job.errTitle") : t("servers.pm2Move.job.logTitle")}</summary>
-              <pre className="mono" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 11.5 }}>
+              <pre className="mono" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12 }}>
                 {[...i.errTail, ...i.logTail].join("\n")}
               </pre>
             </details>

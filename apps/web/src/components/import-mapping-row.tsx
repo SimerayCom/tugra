@@ -44,7 +44,7 @@ function Cell({ id, label, value, placeholder, error: serverError, check, hint, 
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 2 }}>
-        <label htmlFor={id} style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
+        <label htmlFor={id} style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
         {changed && onReset && (
           <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }} className="tg-hint" data-tip={t("import.review.resetField", { field: label })}>
             <RotateCcw size={12} aria-hidden />
@@ -75,11 +75,11 @@ function Cell({ id, label, value, placeholder, error: serverError, check, hint, 
         }}
       />
       {error ? (
-        <div id={`${id}-err`} style={{ display: "flex", gap: 4, alignItems: "flex-start", fontSize: 11, color: "var(--c-r)", marginTop: 2 }}>
+        <div id={`${id}-err`} style={{ display: "flex", gap: 4, alignItems: "flex-start", fontSize: 12, color: "var(--c-r)", marginTop: 2 }}>
           <CircleAlert size={12} aria-hidden style={{ flexShrink: 0, marginTop: 1 }} /> <span>{error}</span>
         </div>
       ) : hint ? (
-        <div id={`${id}-hint`} style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{hint}</div>
+        <div id={`${id}-hint`} style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{hint}</div>
       ) : null}
     </div>
   );
@@ -103,7 +103,7 @@ function ProjectCell({ id, label, value, noneLabel, projects, error, changed, di
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 2 }}>
-        <label htmlFor={id} style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
+        <label htmlFor={id} style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
         {changed && (
           <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }} className="tg-hint" data-tip={t("import.review.resetField", { field: label })}>
             <RotateCcw size={12} aria-hidden />
@@ -112,7 +112,7 @@ function ProjectCell({ id, label, value, noneLabel, projects, error, changed, di
       </div>
       <ProjectPicker id={id} value={value} projects={projects} noneLabel={noneLabel} disabled={disabled} invalid={!!error} describedBy={error ? `${id}-err` : undefined} onChange={onCommit} />
       {error && (
-        <div id={`${id}-err`} style={{ display: "flex", gap: 4, alignItems: "flex-start", fontSize: 11, color: "var(--c-r)", marginTop: 2 }}>
+        <div id={`${id}-err`} style={{ display: "flex", gap: 4, alignItems: "flex-start", fontSize: 12, color: "var(--c-r)", marginTop: 2 }}>
           <CircleAlert size={12} aria-hidden style={{ flexShrink: 0, marginTop: 1 }} /> <span>{error}</span>
         </div>
       )}
@@ -191,15 +191,15 @@ export function ImportMappingRow({
           <span className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>{kind === "database" ? t("import.review.kindDatabase") : t("import.review.kindApp")}</span>
         </label>
         <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all", flex: 1, minWidth: 120 }}>{item.name}</span>
-        {status && <span style={{ fontSize: 11, border: "1px solid var(--c-bd)", borderRadius: 10, padding: "2px 8px" }}>{status}</span>}
+        {status && <span style={{ fontSize: 12, border: "1px solid var(--c-bd)", borderRadius: 10, padding: "2px 8px" }}>{status}</span>}
         {(errs.length > 0 || warns.length > 0) && (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: errs.length ? "var(--c-r)" : "var(--c-am)" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: errs.length ? "var(--c-r)" : "var(--c-am)" }}>
             {errs.length ? <CircleAlert size={13} aria-hidden /> : <TriangleAlert size={13} aria-hidden />}
             {errs.length > 0 ? t("import.conflict.level.error") : t("import.conflict.level.warn")} {errs.length + warns.length}
           </span>
         )}
         {(entry && Object.keys(entry).length > 0) && (
-          <button type="button" onClick={onReset} style={{ all: "unset", cursor: "pointer", fontSize: 11, textDecoration: "underline", minHeight: 24 }}>{t("import.review.reset")}</button>
+          <button type="button" onClick={onReset} style={{ all: "unset", cursor: "pointer", fontSize: 12, textDecoration: "underline", minHeight: 24 }}>{t("import.review.reset")}</button>
         )}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8 }}>
@@ -271,7 +271,7 @@ export function ImportMappingRow({
       {conflicts.length > 0 && (
         <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {conflicts.map((c, i) => (
-            <li key={i} style={{ fontSize: 11, color: c.level === "error" ? "var(--c-r)" : c.level === "warn" ? "var(--c-am)" : "var(--c-tx3)" }}>
+            <li key={i} style={{ fontSize: 12, color: c.level === "error" ? "var(--c-r)" : c.level === "warn" ? "var(--c-am)" : "var(--c-tx3)" }}>
               {t(`import.conflict.level.${c.level}`)}: {t(`import.conflict.${c.code}`, c.params)}
             </li>
           ))}

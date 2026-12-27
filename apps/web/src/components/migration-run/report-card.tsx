@@ -100,7 +100,7 @@ export function ReportBody({ report, inPlace = false }: { report: MigrationRunRe
         <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 8 }}>
           {items.map((it, i) => (
             <li key={`${it.kind}:${it.name}:${i}`} style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", alignItems: "center", fontSize: 13, minWidth: 0 }}>
-              <span style={{ fontSize: 11, color: "var(--c-tx3)", minWidth: 64 }}>{t(KIND_KEY[it.kind])}</span>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)", minWidth: 64 }}>{t(KIND_KEY[it.kind])}</span>
               <span className="mono" style={{ flex: "1 1 160px", minWidth: 0, wordBreak: "break-all" }}>{it.name}</span>
               <Badge tone={OUTCOME_TONE[it.outcome]}>{t(OUTCOME_KEY[it.outcome])}</Badge>
               {it.code && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{codeText(t, it.code)}</span>}

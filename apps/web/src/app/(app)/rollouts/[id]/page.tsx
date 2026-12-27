@@ -131,16 +131,16 @@ function WaveCard({ r, index, targets }: { r: Rollout; index: number; targets: R
               </Link>
               <StatusPill label={t(`rollouts.target_${tg.status}`)} color={targetStatusColor(tg.status)} />
               {tg.dispatchedAt && (tg.finishedAt || tg.status === "DEPLOYING" || tg.status === "REVERTING") && (
-                <span style={{ fontSize: 11, color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>{fmtDur(seconds(tg.dispatchedAt, tg.finishedAt ?? undefined))}</span>
+                <span style={{ fontSize: 12, color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>{fmtDur(seconds(tg.dispatchedAt, tg.finishedAt ?? undefined))}</span>
               )}
-              {tg.attempt > 1 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("rollouts.attempt", { n: tg.attempt })}</span>}
+              {tg.attempt > 1 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("rollouts.attempt", { n: tg.attempt })}</span>}
               {tg.deploymentId && (
-                <Link href={`/apps/${tg.appId}/deployments/${tg.deploymentId}`} className="tg-link" style={{ fontSize: 11 }}>
+                <Link href={`/apps/${tg.appId}/deployments/${tg.deploymentId}`} className="tg-link" style={{ fontSize: 12 }}>
                   {t("rollouts.openDeploy")}
                 </Link>
               )}
               {tg.rollbackDeploymentId && (
-                <Link href={`/apps/${tg.appId}/deployments/${tg.rollbackDeploymentId}`} className="tg-link" style={{ fontSize: 11 }}>
+                <Link href={`/apps/${tg.appId}/deployments/${tg.rollbackDeploymentId}`} className="tg-link" style={{ fontSize: 12 }}>
                   {t("rollouts.openRollback")}
                 </Link>
               )}

@@ -41,7 +41,7 @@ export function HottestContainersCard({ teamId }: { teamId?: string | null }) {
     <section aria-labelledby="hottest-title" style={{ marginBottom: 28 }}>
       <div id="hottest-title" style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)" }}>{title}</div>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap", margin: "2px 0 10px" }}>
-        <div style={{ fontSize: 11, lineHeight: 1.4, color: "var(--c-tx3)" }}>
+        <div style={{ fontSize: 12, lineHeight: 1.4, color: "var(--c-tx3)" }}>
           {t("dashboard.hottestHint")}
           {!showSystem && system.count > 0 && (
             <span style={{ display: "block" }}>{t("servers.systemSummary", { count: system.count, cpu: system.cpu.toFixed(0), ram: fmtBytes(system.memUsed) })}</span>
@@ -136,14 +136,14 @@ function HottestRow({ row, rank }: { row: HottestContainerRow; rank: number }) {
           <RowIcon row={row} />
           <Link href={href} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{row.label}</Link>
         </div>
-        {where && <div style={{ fontSize: 11, color: "var(--c-tx2)", marginTop: 2 }}>{where}</div>}
-        {row.label !== row.containerName && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 2 }}>{row.containerName}</div>}
+        {where && <div style={{ fontSize: 12, color: "var(--c-tx2)", marginTop: 2 }}>{where}</div>}
+        {row.label !== row.containerName && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 2 }}>{row.containerName}</div>}
       </Td>
       <Td><Link href={`/servers/${row.serverId}`} style={{ color: "var(--c-tx2)", textDecoration: "none" }}>{row.serverName}</Link></Td>
       <Td><MeterBar value={row.cpu} tone={metricTone(row.cpu)} text={formatPercent(row.cpu)} label={t("servers.cpu")} /></Td>
       <Td>
         <MeterBar value={row.memPct} tone={metricTone(row.memPct)} text={formatPercent(row.memPct)} label={t("servers.ram")} />
-        <span style={{ display: "block", color: "var(--c-tx3)", fontSize: 11, marginTop: 3 }}>{fmtBytes(row.memUsed)} / {fmtBytes(row.memTotal)}</span>
+        <span style={{ display: "block", color: "var(--c-tx3)", fontSize: 12, marginTop: 3 }}>{fmtBytes(row.memUsed)} / {fmtBytes(row.memTotal)}</span>
       </Td>
       <Td className="mono" style={{ color: "var(--c-tx2)" }}>↓{fmtBytes(row.netRx)}/s ↑{fmtBytes(row.netTx)}/s</Td>
       <Td className="mono" style={{ color: "var(--c-tx2)" }}>r{fmtBytes(row.blkRead)}/s w{fmtBytes(row.blkWrite)}/s</Td>

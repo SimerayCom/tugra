@@ -29,20 +29,20 @@ export function GateChecks({ checks, dense = false, hideInputLinks = false, inPl
           <CheckIcon status={c.status} />
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ wordBreak: "break-word", color: "var(--c-tx)" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: checkStatusColor(c.status), marginRight: 6 }}>{t(CHECK_STATUS_KEY[c.status])}</span>
+              <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: checkStatusColor(c.status), marginRight: 6 }}>{t(CHECK_STATUS_KEY[c.status])}</span>
               {inPlaceServerHref && c.ownerInput === "acmeEmail" && c.status !== "pass" && !c.acked ? t("inPlaceRun.gate.acmeEmail") : codeText(t, c.code, c.params)}
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 3 }}>
-              {c.subject && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all" }}>{c.subject}</span>}
+              {c.subject && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all" }}>{c.subject}</span>}
               {c.evidence && <EvidenceBadge kind={c.evidence} />}
-              {c.acked && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("migrationRun.check.acked")}</span>}
+              {c.acked && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("migrationRun.check.acked")}</span>}
               {inPlaceServerHref && c.ownerInput === "acmeEmail" && c.status !== "pass" && !c.acked && (
                 <a href={inPlaceServerHref} className="tg-link" style={{ fontSize: 12 }}>
                   {t("inPlaceRun.gate.openServer")}
                 </a>
               )}
               {!hideInputLinks && c.ownerInput && !c.acked && c.status !== "pass" && (
-                <a href={`#${INPUTS_ANCHOR}`} className="tg-link" style={{ fontSize: 11 }}>
+                <a href={`#${INPUTS_ANCHOR}`} className="tg-link" style={{ fontSize: 12 }}>
                   {t("migrationRun.check.needsInput", { input: t(OWNER_INPUT_LABEL_KEY[c.ownerInput]) })}
                 </a>
               )}

@@ -21,7 +21,7 @@ function Row({ label, children, tone }: { label: string; children: ReactNode; to
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div style={{ marginTop: 14 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{title}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{title}</div>
       {children}
     </div>
   );
@@ -75,13 +75,13 @@ function HubHealthBody({ h, heapWarn, loopWarn }: { h: HubHealth; heapWarn: bool
       <Row label={t("settings.hubHealthRss")}>{t("settings.hubHealthMb", { n: Math.round(h.process.rssMb) })}</Row>
       <Row label={t("settings.hubHealthHeap")} tone={heapWarn ? "warn" : undefined}>
         {t("settings.hubHealthHeapVal", { used: Math.round(h.process.heapUsedMb), limit: Math.round(h.process.heapLimitMb) })}
-        <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", fontWeight: 400 }}>{t("settings.hubHealthHeapPct", { pct: Math.round(h.process.heapPct) })}</span>
+        <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", fontWeight: 400 }}>{t("settings.hubHealthHeapPct", { pct: Math.round(h.process.heapPct) })}</span>
       </Row>
       <Row label={t("settings.hubHealthLoop")} tone={loopWarn ? "warn" : undefined}>{t("settings.hubHealthLoopVal", { p50: h.eventLoop.p50Ms, p99: h.eventLoop.p99Ms })}</Row>
       <Row label={t("settings.hubHealthGc")}>{t("settings.hubHealthGcVal", { ms: h.process.gcMs })}</Row>
       {h.history.length >= 2 && (
         <div style={{ margin: "8px 0 0" }}>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 2 }}>{t("settings.hubHealthTrend")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 2 }}>{t("settings.hubHealthTrend")}</div>
           <Sparkline data={h.history.map((x) => x.rssMb)} times={h.history.map((x) => x.t)} width={300} height={36} label={t("settings.hubHealthTrend")} />
         </div>
       )}

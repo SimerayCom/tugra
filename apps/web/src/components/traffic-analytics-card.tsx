@@ -47,7 +47,7 @@ export function TrafficAnalyticsCard({ id, enabled, canWrite }: { id: string; en
         />
         {t("traffic.toggleLabel")}
       </label>
-      {!canWrite && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("traffic.toggleReadOnly")}</p>}
+      {!canWrite && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("traffic.toggleReadOnly")}</p>}
     </SectionCard>
   );
 }

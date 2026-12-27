@@ -201,7 +201,7 @@ export function SecretsKeyCard() {
               </ul>
             </details>
           )}
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("settings.secretsKeyBackupNote")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("settings.secretsKeyBackupNote")}</p>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Btn onClick={() => run.mutate()} disabled={run.isPending || data.running || !pending} loading={run.isPending || data.running}>
               {data.running ? t("settings.secretsKeyRunning") : t("settings.secretsKeyReencrypt")}

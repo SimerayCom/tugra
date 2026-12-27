@@ -21,7 +21,7 @@ export function ScanProgress({ job, nameOf, onClose }: { job: FleetJob; nameOf: 
               <Btn variant="ghost" onClick={onClose}>{t("bulk.close")}</Btn>
             </div>
           ) : (
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.keepsRunning")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.keepsRunning")}</p>
           )
         }
       />

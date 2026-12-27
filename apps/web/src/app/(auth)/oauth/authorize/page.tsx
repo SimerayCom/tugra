@@ -118,7 +118,7 @@ export default function OAuthAuthorizePage() {
                       onChange={(on) => toggle(s.key, on)}
                       label={<span style={{ opacity: ok ? 1 : 0.55 }}>{t(`settings.scope${s.stem}`)}</span>}
                     />
-                    <div style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: 24 }}>
+                    <div style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: 24 }}>
                       {t(`settings.scope${s.stem}Desc`)}
                       {team && !ok && <> · {t("oauth.scopeNotAllowed")}</>}
                     </div>
@@ -126,9 +126,9 @@ export default function OAuthAuthorizePage() {
                 );
               })}
             </div>
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 8 }}>{t("oauth.scopesHint")}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("oauth.scopesHint")}</div>
             {requested.length > 0 && (
-              <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>
                 {t("oauth.requested", { client: data.client.name, scopes: requested.map(scopeLabel).join(", ") })}
               </div>
             )}

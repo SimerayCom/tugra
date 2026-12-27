@@ -169,7 +169,7 @@ export function WorldMap({ rows }: { rows: { country: string; requests: number }
           </div>
         )}
       </div>
-      <figcaption aria-hidden="true" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 11, color: "var(--c-tx3)" }}>
+      <figcaption aria-hidden="true" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12, color: "var(--c-tx3)" }}>
         <span>{t("traffic.mapLegendFewer")}</span>
         <span style={{ display: "inline-flex", gap: 2 }}>
           {Array.from({ length: STEPS }, (_, i) => (

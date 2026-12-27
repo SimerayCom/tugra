@@ -202,7 +202,7 @@ export default function DashboardPage() {
               {hasTrend && <Sparkline data={o.series} width={SPARK_W} height={SPARK_H} color={o.sparkColor} fixedMax={100} label={o.sparkLabel} />}
             </span>
           </div>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6, display: "flex", alignItems: "center", gap: 4, minHeight: 16, whiteSpace: "nowrap" }}>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6, display: "flex", alignItems: "center", gap: 4, minHeight: 16, whiteSpace: "nowrap" }}>
             {d && (
               <span title={deltaText} style={{ display: "inline-flex", alignItems: "center", gap: 2, color: d.dir === "up" ? "var(--c-am)" : d.dir === "down" ? "var(--c-g)" : "var(--c-tx3)", fontWeight: 600 }}>
                 <Arrow size={12} aria-hidden="true" />
@@ -256,7 +256,7 @@ export default function DashboardPage() {
               <div style={{ fontSize: 26, fontWeight: 700, color: !snap.diskKnown ? "var(--c-tx3)" : snap.diskPressure > 0 ? "var(--c-r)" : "var(--c-g)", display: "flex", alignItems: "center", gap: 8 }}>
                 {snap.diskKnown && snap.diskPressure > 0 && <AlertTriangle size={18} aria-hidden />}{snap.diskKnown ? snap.diskPressure : "—"}
               </div>
-              <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("dashboard.diskPressureSub", { pct: DISK_PRESSURE_PCT })}</div>
+              <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("dashboard.diskPressureSub", { pct: DISK_PRESSURE_PCT })}</div>
             </Card>
           </div>
         </div>
@@ -283,7 +283,7 @@ export default function DashboardPage() {
             </ChartCard>
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)" }}>{t("dashboard.busiest")}</div>
-              <div style={{ fontSize: 11, lineHeight: 1.4, color: "var(--c-tx3)", margin: "2px 0 10px" }}>{t("dashboard.busiestHint")}</div>
+              <div style={{ fontSize: 12, lineHeight: 1.4, color: "var(--c-tx3)", margin: "2px 0 10px" }}>{t("dashboard.busiestHint")}</div>
               {busiest.length > 0 ? (
                 <ListCard>
                   {busiest.map((r, i) => (

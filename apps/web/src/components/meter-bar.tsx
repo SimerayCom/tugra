@@ -47,7 +47,7 @@ export function MeterBar({
         {value !== null && <div style={{ width: `${w}%`, height: "100%", background: fill, transition: "width .4s" }} />}
       </div>
       {toneIcon && <TriangleAlert size={13} color={FILL[tone]} aria-hidden style={{ flexShrink: 0 }} />}
-      <span className="mono" style={{ fontSize: 11.5, fontWeight: 600, color: muted ? "var(--c-tx3)" : "var(--c-tx2)" }}>{text}</span>
+      <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: muted ? "var(--c-tx3)" : "var(--c-tx2)" }}>{text}</span>
     </div>
   );
 }

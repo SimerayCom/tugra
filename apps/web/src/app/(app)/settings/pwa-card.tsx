@@ -123,7 +123,7 @@ export function PushDevicesCard() {
       )}
 
       <div style={{ marginTop: 18 }}>
-        <div id="push-devices-label" style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>
+        <div id="push-devices-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>
           {t("pwa.devices")}
         </div>
         {devices.length === 0 ? (
@@ -138,7 +138,7 @@ export function PushDevicesCard() {
                     <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>
                       {name} {d.id === thisId && <Badge tone="gold">{t("pwa.deviceThis")}</Badge>}
                     </div>
-                    <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("pwa.deviceAdded", { date: formatDate(d.createdAt) })}</div>
+                    <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("pwa.deviceAdded", { date: formatDate(d.createdAt) })}</div>
                   </div>
                   <IconBtn label={t("pwa.deviceRemove", { name })} danger onClick={() => remove.mutate(d.id)}><Trash2 size={15} /></IconBtn>
                 </li>

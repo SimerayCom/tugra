@@ -78,7 +78,7 @@ export default function SecretProvidersPage() {
 
       {canCreate && (
         <Card style={{ padding: 16 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 12 }}>{t("secretProviders.create")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 12 }}>{t("secretProviders.create")}</div>
           <form onSubmit={(e) => { e.preventDefault(); if (isPro && complete) create.mutate(); }}>
             <fieldset disabled={!isPro} style={{ border: "none", padding: 0, margin: 0, opacity: isPro ? 1 : 0.55 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
@@ -159,7 +159,7 @@ function SecretProviderRow({ provider, proReady, isPro }: { provider: SecretProv
             <Badge tone="gold">{kindLabel(provider.kind) ? t(kindLabel(provider.kind)!) : provider.kind}</Badge>
           </div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)", fontFamily: "var(--font-mono, monospace)", overflowWrap: "anywhere", marginTop: 4 }}>{provider.address}</div>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
             <span>{provider.lastVerifiedAt ? t("secretProviders.lastVerified", { date: formatDate(provider.lastVerifiedAt) }) : t("secretProviders.neverVerified")}</span>
             <span>{t("secretProviders.usedBy", { n: provider.refCount })}</span>
           </div>

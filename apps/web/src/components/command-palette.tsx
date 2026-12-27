@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
 import { useGuardedPush } from "../hooks/useUnsavedChanges";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -141,7 +143,7 @@ export function CommandPalette({
           let idx = -1;
           return groups.map((g) => (
             <div key={g.group} role="group" aria-labelledby={`cp-g-${g.group}`}>
-              <div id={`cp-g-${g.group}`} role="presentation" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--c-tx3)", padding: "8px 12px 4px" }}>
+              <div id={`cp-g-${g.group}`} role="presentation" className="px-3 pt-2 pb-1 text-xs font-medium text-(--c-tx3)">
                 {t(GROUP_LABEL_KEY[g.group])}
               </div>
               {g.items.map((r) => {
@@ -158,14 +160,14 @@ export function CommandPalette({
                     onPointerMove={() => { byKeyboard.current = false; setActive(rowIdx); }}
                     onPointerDown={(e) => e.preventDefault()}
                     onClick={() => go(r.item.href)}
-                    style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 40, padding: "7px 12px", borderRadius: "var(--r1)", cursor: "pointer", background: isActive ? "var(--c-el)" : "transparent", boxShadow: isActive ? "inset 2px 0 0 var(--c-lapis)" : "none" }}
+                    className={cn("flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg px-3 py-1.5 pointer-coarse:min-h-11", isActive && "bg-accent text-accent-foreground shadow-[inset_2px_0_0_var(--c-lapis)]")}
                   >
                     {r.item.icon && <PaletteIconView icon={r.item.icon} />}
                     {dot && <span aria-hidden style={{ width: 7, height: 7, borderRadius: "50%", background: dot, flexShrink: 0 }} />}
                     <span style={{ flex: 1, minWidth: 0, color: "var(--c-tx)", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {highlightParts(r.item.label, r.labelIdx).map((p, i) => (p.hit ? <mark key={i} style={{ background: "transparent", color: "var(--c-tx)", fontWeight: 700 }}>{p.s}</mark> : <span key={i}>{p.s}</span>))}
                     </span>
-                    {r.item.secondary && <span style={{ color: "var(--c-tx3)", fontSize: 11, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexShrink: 0 }}>{r.item.secondary}</span>}
+                    {r.item.secondary && <span style={{ color: "var(--c-tx3)", fontSize: 12, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexShrink: 0 }}>{r.item.secondary}</span>}
                   </div>
                 );
               })}
@@ -176,9 +178,9 @@ export function CommandPalette({
         {loading && <div style={{ padding: "8px 12px", color: "var(--c-tx3)", fontSize: 12 }}>{t("nav.paletteLoading")}</div>}
       </div>
       {!isMobile && (
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "7px 14px", borderTop: "1px solid var(--c-bd)", color: "var(--c-tx3)", fontSize: 11 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "7px 14px", borderTop: "1px solid var(--c-bd)", color: "var(--c-tx3)", fontSize: 12 }}>
           <span aria-hidden>{t("nav.paletteHint")}</span>
-          {onShortcuts && <button type="button" onClick={onShortcuts} style={{ background: "none", border: "none", padding: "5px 6px", margin: "-5px -6px", minHeight: 24, color: "var(--c-tx2)", font: "inherit", cursor: "pointer", textDecoration: "underline" }}>{t("nav.shortcuts")}</button>}
+          {onShortcuts && <Button variant="link" size="xs" className="-my-1 -mr-1.5 cursor-pointer px-1.5 text-muted-foreground underline" onClick={onShortcuts}>{t("nav.shortcuts")}</Button>}
         </div>
       )}
     </Modal>

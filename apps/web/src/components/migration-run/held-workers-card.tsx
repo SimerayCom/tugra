@@ -26,7 +26,7 @@ export function HeldWorkersCard({ run }: { run: MigrationRunView }) {
           <li key={`${n}:${i}`} className="mono" style={{ fontSize: 12, wordBreak: "break-all", minWidth: 0 }}>{n}</li>
         ))}
       </ul>
-      <p style={{ margin: "10px 0 0", fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.heldWorkers.hint")}</p>
+      <p style={{ margin: "10px 0 0", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.heldWorkers.hint")}</p>
     </SectionCard>
   );
 }

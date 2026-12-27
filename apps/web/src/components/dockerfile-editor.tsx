@@ -25,7 +25,7 @@ export function DockerfileEditor({ value, onChange, hint, placeholder = PLACEHOL
         placeholder={placeholder}
         style={{ width: "100%", minHeight: 160, maxHeight: 420, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: `1px solid ${flagged ? "var(--c-r)" : "var(--c-bd)"}`, borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
       />
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 11, color: bytes > INLINE_DOCKERFILE_MAX ? "var(--c-r)" : "var(--c-tx3)", marginTop: 4 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 12, color: bytes > INLINE_DOCKERFILE_MAX ? "var(--c-r)" : "var(--c-tx3)", marginTop: 4 }}>
         <span>{hint}</span>
         <span>{t("apps.buildInlineBytes", { used: bytes, max: INLINE_DOCKERFILE_MAX })}</span>
       </div>

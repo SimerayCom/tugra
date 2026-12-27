@@ -65,7 +65,7 @@ export function RemoteAccessCard({ serverId }: { serverId: string }) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
         <Globe size={18} color="var(--c-a)" />
         <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>{t("home.remoteAccessTitle")}</h2>
-        {configured && <span style={{ fontSize: 11, fontWeight: 600, color: "var(--c-g)", background: "color-mix(in srgb, var(--c-g) 15%, transparent)", padding: "1px 8px", borderRadius: 999 }}>{t("home.remoteAccessActive")}</span>}
+        {configured && <span style={{ fontSize: 12, fontWeight: 600, color: "var(--c-g)", background: "color-mix(in srgb, var(--c-g) 15%, transparent)", padding: "1px 8px", borderRadius: 999 }}>{t("home.remoteAccessActive")}</span>}
       </div>
       <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "0 0 14px", lineHeight: 1.4 }}>{t("home.remoteAccessBody")}</p>
 

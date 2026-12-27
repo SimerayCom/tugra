@@ -74,7 +74,7 @@ function ContainerChips({ scope, value, onChange }: { scope: DrainScope; value: 
         {value.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {value.map((c) => (
-              <span key={c} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, padding: "2px 4px 2px 8px", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)" }}>
+              <span key={c} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, padding: "2px 4px 2px 8px", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)" }}>
                 {c}
                 <IconBtn label={t("logdrains.containerRemove", { name: c })} onClick={() => onChange(value.filter((x) => x !== c))}>×</IconBtn>
               </span>
@@ -93,7 +93,7 @@ function HeaderRows({ value, onChange }: { value: DrainHeaderDraft[]; onChange: 
   return (
     <div style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
       <span style={{ fontSize: 13, fontWeight: 600 }}>{t("logdrains.headers")}</span>
-      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("logdrains.headersHelp")}</span>
+      <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("logdrains.headersHelp")}</span>
       {value.map((h, i) => (
         <div key={i} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", alignSelf: "stretch" }}>
           <div style={{ flex: "1 1 140px" }}>
@@ -265,7 +265,7 @@ export function DrainForm({
       {scope.kind === "app" && (
         <div style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: 4 }}>
           <Checkbox checked={draft.allowPrivate} onChange={(v) => set("allowPrivate", v)} label={t("logdrains.allowPrivate")} id={`priv-${uid}`} />
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("logdrains.allowPrivateHelp")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("logdrains.allowPrivateHelp")}</span>
         </div>
       )}
     </div>

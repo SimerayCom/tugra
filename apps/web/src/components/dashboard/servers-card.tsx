@@ -39,7 +39,7 @@ export function ServersCard({ rows, down, onRetry }: { rows: FleetRow[]; down: b
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 14, overflowWrap: "anywhere" }}>{s.name}</div>
                 {(host || s.os || s.runsOn) && (
-                  <div className="mono" title={host ? t("dashboard.serverHostname", { name: host }) : undefined} style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>
+                  <div className="mono" title={host ? t("dashboard.serverHostname", { name: host }) : undefined} style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>
                     <HostIcons server={s} />
                     {host}
                   </div>

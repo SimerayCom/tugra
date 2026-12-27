@@ -196,7 +196,7 @@ export default function ClusterDetailPage() {
                 <span style={{ width: 8, height: 8, borderRadius: 999, background: s.status === "ONLINE" ? "var(--c-g)" : s.status === "OFFLINE" ? "var(--c-r)" : "var(--c-am)" }} />
                 <Link href={`/servers/${s.id}`} style={{ fontWeight: 600, fontSize: 13, color: "inherit", textDecoration: "none" }}>{s.name}</Link>
                 {s.publicIp && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{s.publicIp}</span>}
-                <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
+                <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
               </div>
             ))}
           </div>
@@ -261,7 +261,7 @@ export default function ClusterDetailPage() {
               </div>
             )}
             {swarm.quorum && swarm.quorum.managers > 1 && swarm.quorum.hasQuorum && (
-              <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+              <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                 {t("clusters.quorumHealthy", { online: swarm.quorum.managersOnline, total: swarm.quorum.managers })}
               </div>
             )}
@@ -275,21 +275,21 @@ export default function ClusterDetailPage() {
                 const liveNode = swarm.live?.find((x) => x.id === n.swarmNodeId) ?? null;
                 return (
                 <div key={n.serverId} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: n.swarmRole === "MANAGER" ? "var(--c-a)" : n.swarmRole === "WORKER" ? "var(--c-tx2)" : "var(--c-tx3)", minWidth: 60 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: n.swarmRole === "MANAGER" ? "var(--c-a)" : n.swarmRole === "WORKER" ? "var(--c-tx2)" : "var(--c-tx3)", minWidth: 60 }}>
                     {n.swarmRole ?? "—"}
                   </span>
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{n.name}</span>
                   {n.swarmRole === "MANAGER" && n.serverId === swarm.managerServerId && (
-                    <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--c-a)", border: "1px solid var(--c-a)", borderRadius: 999, padding: "1px 7px" }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "var(--c-a)", border: "1px solid var(--c-a)", borderRadius: 999, padding: "1px 7px" }}>
                       {t("clusters.primaryManager")}
                     </span>
                   )}
                   {n.swarmError && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{n.swarmError}</span>}
-                  <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, n.status)}</span>
+                  <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{statusLabel(t, n.status)}</span>
                   {cluster.canWrite && n.swarmRole === "MANAGER" && n.serverId !== swarm.managerServerId && managerCount > 1 && (
                     <Btn
                       variant="ghost"
-                      style={{ fontSize: 11, padding: "4px 8px" }}
+                      style={{ fontSize: 12, padding: "4px 8px" }}
                       disabled={demotingIds.has(n.serverId)}
                       loading={demotingIds.has(n.serverId)}
                       onClick={async () => {
@@ -305,12 +305,12 @@ export default function ClusterDetailPage() {
                     </Btn>
                   )}
                   {liveNode?.availability === "drain" && (
-                    <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-am)", border: "1px solid var(--c-am)", borderRadius: 999, padding: "1px 7px" }}>{t("clusters.drained")}</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-am)", border: "1px solid var(--c-am)", borderRadius: 999, padding: "1px 7px" }}>{t("clusters.drained")}</span>
                   )}
                   {cluster.canWrite && n.swarmRole && liveNode && (liveNode.availability === "drain" ? (
                     <Btn
                       variant="ghost"
-                      style={{ fontSize: 11, padding: "4px 8px" }}
+                      style={{ fontSize: 12, padding: "4px 8px" }}
                       loading={activate.isPending && activate.variables?.serverId === n.serverId}
                       disabled={activate.isPending}
                       onClick={() => activate.mutate({ serverId: n.serverId, name: n.name })}
@@ -320,7 +320,7 @@ export default function ClusterDetailPage() {
                   ) : (
                     <Btn
                       variant="ghost"
-                      style={{ fontSize: 11, padding: "4px 8px" }}
+                      style={{ fontSize: 12, padding: "4px 8px" }}
                       disabled={emptying?.serverId === n.serverId}
                       onClick={() => setEmptying({ serverId: n.serverId, action: "drain" })}
                     >
@@ -330,7 +330,7 @@ export default function ClusterDetailPage() {
                   {cluster.canWrite && n.swarmRole === "WORKER" && (
                     <Btn
                       variant="dangerGhost"
-                      style={{ fontSize: 11, padding: "4px 8px" }}
+                      style={{ fontSize: 12, padding: "4px 8px" }}
                       disabled={emptying?.serverId === n.serverId}
                       onClick={() => setEmptying({ serverId: n.serverId, action: "remove" })}
                     >
@@ -354,7 +354,7 @@ export default function ClusterDetailPage() {
               })}
             </div>
             {swarm.live && swarm.live.length > 0 && (
-              <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+              <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                 {t("clusters.swarmLive")}: {swarm.live.map((l) => `${l.hostname} (${l.role}/${l.state})`).join(", ")}
               </div>
             )}
@@ -388,13 +388,13 @@ export default function ClusterDetailPage() {
               </div>
             )}
           </div>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 10 }}>{t("clusters.ingressReplicasHint")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 10 }}>{t("clusters.ingressReplicasHint")}</div>
           {cluster.canWrite && ingress && (
             <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginBottom: 10, cursor: "pointer" }}>
               <input type="checkbox" checked={ingress.clientIp === true} disabled={setClientIp.isPending} onChange={(e) => void toggleClientIp(e.target.checked)} style={{ marginTop: 2 }} />
               <span>
                 {t("clusters.ingressClientIp")}
-                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("clusters.ingressClientIpHint")}</span>
+                <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("clusters.ingressClientIpHint")}</span>
               </span>
             </label>
           )}
@@ -407,7 +407,7 @@ export default function ClusterDetailPage() {
                   <span className="mono" style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{n.ip ?? "—"}</span>
                 </div>
               ))}
-              <div style={{ fontSize: 11, color: "var(--c-am)" }}>{t("clusters.ingressDnsHint")}</div>
+              <div style={{ fontSize: 12, color: "var(--c-am)" }}>{t("clusters.ingressDnsHint")}</div>
             </div>
           )}
         </Card>
@@ -443,7 +443,7 @@ function ManageMembersModal({ cluster, onClose }: { cluster: ClusterDetail; onCl
           <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "6px 8px", borderRadius: "var(--r1)", fontSize: 13 }}>
             <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggle(s.id)} style={{ accentColor: "var(--c-a)" }} />
             <span style={{ fontWeight: 600 }}>{s.name}</span>
-            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
+            <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
           </label>
         ))}
       </div>
@@ -534,7 +534,7 @@ function FormSwarmModal({ cluster, onClose }: { cluster: ClusterDetail; onClose:
         <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.advertiseAddr")}</label>
         <TextInput value={advertiseAddr} onChange={(e) => setAdvertiseAddr(e.target.value)} placeholder={t("clusters.advertiseAddrPlaceholder")} />
       </div>
-      <div style={{ fontSize: 11, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
       {form.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{form.error instanceof Error ? form.error.message : t("clusters.swarmActionFailed")}</div>}
       {form.isPending && <OpProgress title={t("clusters.formingSwarm")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
@@ -625,7 +625,7 @@ function AddManagerModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; 
               <option key={n.serverId} value={n.serverId}>{n.name}</option>
             ))}
           </select>
-          <div style={{ fontSize: 11, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
         </>
       )}
       {errMsg && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{errMsg}</div>}

@@ -63,7 +63,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", paddingBottom: 14, marginBottom: 14, borderBottom: "1px solid var(--c-bd)" }}>
-        <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)" }}>{t("apps.ovLiveUrl")}</span>
+        <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)" }}>{t("apps.ovLiveUrl")}</span>
         {app.links.length > 0 ? (
           <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {app.links.map((l, i) => {
@@ -74,7 +74,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
                   <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)", fontSize: 14, wordBreak: "break-all" }}>
                     {l.url}<ExternalLink size={13} aria-hidden style={{ marginLeft: 4, verticalAlign: "middle" }} />
                   </a>
-                  {l.kind !== "primary" && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{linkKindText(t, l)}</span>}
+                  {l.kind !== "primary" && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{linkKindText(t, l)}</span>}
                 </span>
               );
             })}
@@ -86,7 +86,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 190px), 1fr))", gap: 14 }}>
         {stats.map((s) => (
           <div key={s.label} style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{s.label}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{s.label}</div>
             <div style={{ fontSize: 13, color: "var(--c-tx)", minWidth: 0, overflow: "hidden" }}>{s.node}</div>
           </div>
         ))}
@@ -194,7 +194,7 @@ export function ContainerPickerModal({ id, onClose, onPick }: { id: string; onCl
               style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left", padding: "8px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", cursor: "pointer", fontFamily: "inherit" }}
             >
               <span className="mono" style={{ fontSize: 12, flex: 1 }}>{c.name}</span>
-              <span style={{ fontSize: 11, color: c.state === "running" ? "var(--c-g)" : "var(--c-tx3)" }}>{c.state}</span>
+              <span style={{ fontSize: 12, color: c.state === "running" ? "var(--c-g)" : "var(--c-tx3)" }}>{c.state}</span>
             </button>
           ))}
         </div>
@@ -291,7 +291,7 @@ export function GitComposeSourceCard({ app }: { app: Application }) {
             </div>
           ))}
         </div>
-        <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 10 }}>{t("apps.composePathHint")}</div>
+        <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 10 }}>{t("apps.composePathHint")}</div>
       </SectionCard>
       {app.canWrite && <ComposePreviewPanel id={app.id} />}
     </>
@@ -318,7 +318,7 @@ export function AdoptedStackCard({ adopt, appId, canWrite = false }: { adopt: No
           </div>
         ))}
       </div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 10 }}>{t("apps.adoptedHint")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 10 }}>{t("apps.adoptedHint")}</div>
       {canWrite && appId && <AdoptConversionPreview appId={appId} />}
     </SectionCard>
   );
@@ -367,7 +367,7 @@ function AdoptConversionPreview({ appId }: { appId: string }) {
           {line(t("apps.adoptConvertCarried"), t("apps.adoptConvertCarriedValue", { variables: p.variables.length, files: p.envFiles.length }))}
           <details>
             <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.adoptConvertFile")}</summary>
-            <pre className="mono" style={{ fontSize: 11.5, maxHeight: 320, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: "6px 0 0" }}>{read.data?.resolvedCompose}</pre>
+            <pre className="mono" style={{ fontSize: 12, maxHeight: 320, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: "6px 0 0" }}>{read.data?.resolvedCompose}</pre>
           </details>
         </div>
       )}
@@ -434,7 +434,7 @@ export function ComposeEditorCard({ id, composeFile, canWrite, onDeploy }: { id:
 
   return (
     <>
-    <SectionCard title={t("apps.compose")} right={dirty && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.composeUnsaved")}</span>}>
+    <SectionCard title={t("apps.compose")} right={dirty && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.composeUnsaved")}</span>}>
       <textarea
         className="mono"
         value={text}
@@ -443,7 +443,7 @@ export function ComposeEditorCard({ id, composeFile, canWrite, onDeploy }: { id:
         aria-label={t("apps.compose")}
         style={{ width: "100%", minHeight: 300, maxHeight: 520, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
       />
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("apps.composeHint")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("apps.composeHint")}</div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
         <Btn variant="ghost" onClick={() => setText(composeFile)} disabled={!dirty || save.isPending}>{t("apps.composeReset")}</Btn>
         <Btn variant="ghost" onClick={() => save.mutate()} disabled={!dirty || save.isPending}>{save.isPending ? "…" : t("apps.composeSave")}</Btn>
@@ -469,15 +469,15 @@ export function TaskRunHistory({ appId, taskId }: { appId: string; taskId: strin
     <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingLeft: 24 }}>
       {runs.map((r) => (
         <div key={r.id} style={{ display: "flex", flexDirection: "column", gap: 4, borderLeft: "2px solid var(--c-bd)", paddingLeft: 10 }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
             <StatusPill label={t(`apps.taskStatus_${r.status}`)} color={taskRunColor(r.status)} />
             <Badge tone="muted">{r.trigger === "manual" ? t("apps.taskTriggerManual") : t("apps.taskTriggerSchedule")}</Badge>
             {r.exitCode != null && <span className="mono" style={{ color: "var(--c-tx3)" }}>{t("apps.taskExitCode")}: {r.exitCode}</span>}
             <span style={{ color: "var(--c-tx3)" }} title={formatDateTime(r.startedAt)}>{relativeTime(r.startedAt)}</span>
             {r.durationMs != null && <span style={{ color: "var(--c-tx3)" }}>{Math.round(r.durationMs / 100) / 10}s</span>}
           </div>
-          {r.error && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{r.error}</span>}
-          {r.output && <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 180, fontSize: 11, margin: 0 }}>{r.output}</pre>}
+          {r.error && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{r.error}</span>}
+          {r.output && <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 180, fontSize: 12, margin: 0 }}>{r.output}</pre>}
         </div>
       ))}
     </div>
@@ -533,12 +533,12 @@ export function TaskRow({ appId, task }: { appId: string; task: ScheduledTask })
         <input type="checkbox" aria-label={t("apps.taskEnabled")} checked={task.enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
         <span style={{ fontSize: 13, width: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{task.name}</span>
         {!task.enabled && <Badge>{t("common.disabled")}</Badge>}
-        <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", width: 110 }}>{task.schedule}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{task.command}</span>
-        {task.timeoutSec != null && <span style={{ fontSize: 11, color: "var(--c-tx3)" }} title={t("apps.taskTimeoutHint")}>{t("apps.taskTimeoutShort", { n: task.timeoutSec })}</span>}
-        {task.timezone && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskZone", { timezone: task.timezone })}</span>}
-        {task.container && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskService", { service: task.container })}</span>}
-        {task.lastRunAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskLastRun")}: {formatDateTime(task.lastRunAt)}</span>}
+        <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", width: 110 }}>{task.schedule}</span>
+        <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{task.command}</span>
+        {task.timeoutSec != null && <span style={{ fontSize: 12, color: "var(--c-tx3)" }} title={t("apps.taskTimeoutHint")}>{t("apps.taskTimeoutShort", { n: task.timeoutSec })}</span>}
+        {task.timezone && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.taskZone", { timezone: task.timezone })}</span>}
+        {task.container && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.taskService", { service: task.container })}</span>}
+        {task.lastRunAt && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.taskLastRun")}: {formatDateTime(task.lastRunAt)}</span>}
         <IconBtn label={t("apps.taskRunNow")} onClick={() => run.mutate()} disabled={run.isPending}><Play size={14} /></IconBtn>
         <IconBtn label={t("apps.taskHistory")} onClick={() => setShowHistory((v) => !v)}><History size={14} /></IconBtn>
         <IconBtn label={t("common.edit")} onClick={startEdit}><Pencil size={14} /></IconBtn>
@@ -621,7 +621,7 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit, tt
     meta: { successMessage: t("common.deleted") },
   });
 
-  const hint = { fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" } as const;
+  const hint = { fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" } as const;
 
   return (
     <SectionCard title={t("apps.preview")} desc={t("apps.previewDesc")}>
@@ -638,10 +638,10 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit, tt
             />
             {t("apps.previewEnable")}
           </label>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 4px" }}>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" }}>
             {t("apps.previewWildcardHint", { domain })}
           </p>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("apps.previewForkNote")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("apps.previewForkNote")}</p>
           {previewEnabled && (
             <div style={{ marginBottom: 12 }}>
               <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("apps.previewExcludeEnv")}</div>
@@ -690,11 +690,11 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit, tt
               {previews.map((p) => (
                 <div key={p.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "6px 10px" }}>
                   <span style={{ fontSize: 12, fontWeight: 600 }}>{t(previewRefLabelKey(p.prProvider), { n: p.prNumber ?? "?" })}</span>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{p.gitBranch}</span>
-                  {p.prHeadSha && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{p.prHeadSha.slice(0, 7)}</span>}
+                  <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{p.gitBranch}</span>
+                  {p.prHeadSha && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{p.prHeadSha.slice(0, 7)}</span>}
                   <span style={{ flex: 1 }} />
                   {p.url && (
-                    <a href={p.url} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: "var(--c-lapis)" }}>
+                    <a href={p.url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--c-lapis)" }}>
                       {p.url} {t("apps.open")}
                     </a>
                   )}
@@ -720,7 +720,7 @@ export function PreviewBadge({ provider, n }: { provider: PrProvider | null; n: 
  *  URL + secret, which are the same for every provider. */
 export function WebhookEventHelp() {
   const t = useT();
-  const line = { fontSize: 11, color: "var(--c-tx3)", margin: "0 0 4px" } as const;
+  const line = { fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" } as const;
   return (
     <div style={{ marginTop: 12 }}>
       <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", marginBottom: 4 }}>{t("apps.webhookHelpTitle")}</div>

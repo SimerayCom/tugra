@@ -47,7 +47,7 @@ export function RecoveryKeyDialog({ name, recoveryKey, sftp, onClose }: { name: 
         <div style={{ fontWeight: 700, fontSize: 16 }}>{t("destinations.recoveryKey_title")}</div>
         <p style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5, margin: 0 }}>{t("destinations.recoveryKey_body", { name })}</p>
         <div>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 4 }}>{t("destinations.recoveryKey_label")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("destinations.recoveryKey_label")}</div>
           <code className="mono" data-testid="recovery-key" style={{ display: "block", padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", fontSize: 13, wordBreak: "break-all", userSelect: "all" }}>
             {recoveryKey}
           </code>

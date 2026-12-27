@@ -66,7 +66,7 @@ export default function ObjectMigrationPage() {
         status={{ label: t(statusLabelKey(m.status)), color: m.status === "FAILED" ? "var(--c-r)" : m.status === "DONE" ? "var(--c-g)" : isLive(m) ? "var(--c-run)" : "var(--c-am)" }}
         actions={m.canWrite ? <Btn variant="ghost" onClick={onDelete} disabled={isLive(m)} loading={remove.isPending}>{t("objectMigration.delete")}</Btn> : undefined}
       >
-        <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all" }}>{m.srcEndpoint} {"->"} {m.dstEndpoint}</div>
+        <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all" }}>{m.srcEndpoint} {"->"} {m.dstEndpoint}</div>
       </PageHeader>
       {!m.canWrite && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("objectMigration.readOnly")}</p>}
 

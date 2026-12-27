@@ -162,7 +162,7 @@ export function BeforeAfterCard({ team }: { team: TeamCost }) {
 function Figure({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
   return (
     <div style={{ background: "var(--c-el)", borderRadius: "var(--r1)", padding: 12, minWidth: 0 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</div>
       <div style={{ fontSize: 22, fontWeight: 700, color: accent ? "var(--c-a)" : "var(--c-tx)", marginTop: 2 }}>{value}</div>
       {sub && <div style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{sub}</div>}
     </div>

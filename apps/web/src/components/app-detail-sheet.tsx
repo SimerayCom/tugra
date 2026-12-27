@@ -10,7 +10,7 @@ import { Modal } from "./modal";
 import { Btn } from "./ui";
 
 const badgeChip: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, padding: "2px 9px", borderRadius: 999,
+  fontSize: 12, fontWeight: 600, padding: "2px 9px", borderRadius: 999,
   color: "var(--c-tx2)", background: "color-mix(in srgb, var(--c-tx) 8%, transparent)", whiteSpace: "nowrap",
 };
 

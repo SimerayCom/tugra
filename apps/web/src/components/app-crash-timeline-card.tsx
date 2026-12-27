@@ -19,7 +19,7 @@ const LOG_PRE_STYLE: CSSProperties = {
   ...TERMINAL_PRE_STYLE,
   margin: "8px 0 0",
   padding: "10px 12px",
-  fontSize: 11,
+  fontSize: 12,
   lineHeight: 1.5,
   maxHeight: 280,
 };

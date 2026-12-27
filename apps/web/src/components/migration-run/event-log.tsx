@@ -27,10 +27,10 @@ export function EventLog({ events, error, inPlace = false }: { events: Migration
         <ol aria-label={t(inPlace ? "inPlaceRun.details.activity" : "migrationRun.events.title")} style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 8 }}>
           {shown.map((e) => (
             <li key={e.seq} style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", fontSize: 13, minWidth: 0 }}>
-              <time dateTime={e.at} className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", flexShrink: 0 }}>{formatClock(e.at)}</time>
+              <time dateTime={e.at} className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", flexShrink: 0 }}>{formatClock(e.at)}</time>
               {/* the plain page does not shout "info" in front of every line: only a warning or an error carries its word */}
-              {!(inPlace && e.level === "info") && <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: LEVEL_COLOR[e.level], flexShrink: 0 }}>{t(LEVEL_KEY[e.level])}</span>}
-              {e.stepKey && <span style={{ fontSize: 11, color: "var(--c-tx3)", flexShrink: 0 }}>{t(stepTitleKey({ inPlace }, e.stepKey))}</span>}
+              {!(inPlace && e.level === "info") && <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: LEVEL_COLOR[e.level], flexShrink: 0 }}>{t(LEVEL_KEY[e.level])}</span>}
+              {e.stepKey && <span style={{ fontSize: 12, color: "var(--c-tx3)", flexShrink: 0 }}>{t(stepTitleKey({ inPlace }, e.stepKey))}</span>}
               <span style={{ flex: "1 1 220px", minWidth: 0, wordBreak: "break-word" }}>{codeText(t, e.code, e.params)}</span>
             </li>
           ))}

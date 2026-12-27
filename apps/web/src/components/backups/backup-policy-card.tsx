@@ -35,7 +35,7 @@ function StorageMeter({ usage, label }: { usage: BackupUsage; label?: string }) 
   const over = usage.overBudget;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      {label && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{label}</div>}
+      {label && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{label}</div>}
       {usage.budgetGb != null ? (
         <>
           <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("backups.usedOfBudget", { used: formatSize(usage.usedBytes), budget: usage.budgetGb })}</div>
@@ -47,7 +47,7 @@ function StorageMeter({ usage, label }: { usage: BackupUsage; label?: string }) 
         <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("backups.usedNoBudget", { used: formatSize(usage.usedBytes), count: usage.backupCount })}</div>
       )}
       {over && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{t("backups.overBudget")}</div>}
-      {usage.unknownSizeCount > 0 && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("backups.unknownSize", { count: usage.unknownSizeCount })}</div>}
+      {usage.unknownSizeCount > 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("backups.unknownSize", { count: usage.unknownSizeCount })}</div>}
     </div>
   );
 }
@@ -117,7 +117,7 @@ export function BackupPolicyCard({
           <option value="">{t("databases.localDisk")}</option>
           {destinations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
-        {destinationNote && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{destinationNote}</span>}
+        {destinationNote && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{destinationNote}</span>}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("backups.encryption")}</span>
           <EncryptionBadge destinationId={destinationId} destinations={destinations} />

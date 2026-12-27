@@ -60,7 +60,7 @@ function ShortcutHelp({ allowed, onClose }: { allowed: (href: string) => boolean
             <dd style={{ margin: 0, display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
               {r.keys.map((k, i) => (
                 <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  {i > 0 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("nav.shortcutsThen")}</span>}
+                  {i > 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("nav.shortcutsThen")}</span>}
                   <kbd className="mono" style={{ minWidth: 22, textAlign: "center", padding: "2px 6px", fontSize: 12, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", background: "var(--c-el)", color: "var(--c-tx)" }}>{k}</kbd>
                 </span>
               ))}

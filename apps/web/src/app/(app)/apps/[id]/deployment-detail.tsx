@@ -23,7 +23,7 @@ import { ROLLOUT_KNOWN, TRIGGER_KNOWN, formatDuration, rolloutColor } from "./ap
 import { formatFixed } from "../../../../lib/format";
 import { statusLabel } from "../../../../lib/status";
 
-const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
+const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
 
 /**
  * The deployment DETAIL view (Coolify/Dokploy pattern), presentational: status + notes, the queued → started →
@@ -167,7 +167,7 @@ export function DeploymentDetailView({
       {/* Header: status, kind, rollout, current-version badge, actions */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <StatusPill size="md" label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} />
-        {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
+        {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
         {d.rollout && <StatusPill label={ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout} color={rolloutColor(d.rollout)} />}
         {d.isCurrent && <StatusPill label={t("apps.depCurrentVersion")} color="var(--c-g)" />}
         {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} />}
@@ -234,7 +234,7 @@ export function DeploymentDetailView({
       {/* Config diff */}
       <div style={{ marginBottom: 14 }}>
         <div style={label}>{t("apps.configChanges", { count: d.configChanges?.length ?? 0 })}</div>
-        {d.diffBase && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{t("apps.depConfigDiffBase", { when: formatDateTime(d.diffBase.createdAt) })}</div>}
+        {d.diffBase && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("apps.depConfigDiffBase", { when: formatDateTime(d.diffBase.createdAt) })}</div>}
         {!d.diffBase ? (
           <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.depConfigNoBase")}</div>
         ) : !d.configChanges || d.configChanges.length === 0 ? (
@@ -242,7 +242,7 @@ export function DeploymentDetailView({
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {d.configChanges.map((c) => (
-              <div key={c.field} className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+              <div key={c.field} className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                 <span style={{ color: c.kind === "added" ? "var(--c-g)" : c.kind === "removed" ? "var(--c-r)" : "var(--c-a)" }}>{t(`apps.cfg_${c.kind}`)}</span>{" "}
                 <span style={{ color: "var(--c-tx2)" }}>{c.field.startsWith("envFlags.") ? t("apps.configEnvFlags", { key: c.field.slice("envFlags.".length) }) : c.field}</span>
                 {c.kind === "changed" && <span>: {c.before} → {c.after}</span>}
@@ -258,29 +258,29 @@ export function DeploymentDetailView({
       {/* Log pane */}
       <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", overflow: "hidden", position: "relative" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 12px", background: "var(--c-el)", borderBottom: "1px solid var(--c-bd)", flexWrap: "wrap" }}>
-          <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx2)" }}>{t("apps.buildLog")}</span>
-          {isLive && <span style={{ fontSize: 11, color: "var(--c-lapis)" }} aria-live="polite">● {t("apps.depLiveFollowing")}</span>}
-          {liveUnavailable && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.depLiveUnavailable")}</span>}
-          {shown && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.logLines", { n: lineCount })}</span>}
+          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx2)" }}>{t("apps.buildLog")}</span>
+          {isLive && <span style={{ fontSize: 12, color: "var(--c-lapis)" }} aria-live="polite">● {t("apps.depLiveFollowing")}</span>}
+          {liveUnavailable && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.depLiveUnavailable")}</span>}
+          {shown && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.logLines", { n: lineCount })}</span>}
           <span style={{ flex: 1 }} />
           {hasCleaned && (
             <div style={{ display: "inline-flex", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", overflow: "hidden" }}>
               {([{ k: false, label: t("apps.viewRaw") }, { k: true, label: t("apps.viewCleaned") }] as const).map((o) => (
-                <button key={String(o.k)} type="button" onClick={() => setCleaned(o.k)} aria-pressed={cleaned === o.k} style={{ background: cleaned === o.k ? "var(--c-lapis-fill)" : "transparent", color: cleaned === o.k ? "var(--c-on-lapis)" : "var(--c-tx3)", border: "none", font: "inherit", fontSize: 11, padding: "2px 10px", cursor: "pointer" }}>{o.label}</button>
+                <button key={String(o.k)} type="button" onClick={() => setCleaned(o.k)} aria-pressed={cleaned === o.k} style={{ background: cleaned === o.k ? "var(--c-lapis-fill)" : "transparent", color: cleaned === o.k ? "var(--c-on-lapis)" : "var(--c-tx3)", border: "none", font: "inherit", fontSize: 12, padding: "2px 10px", cursor: "pointer" }}>{o.label}</button>
               ))}
             </div>
           )}
-          <button type="button" onClick={copy} disabled={!shown} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", font: "inherit", fontSize: 11, padding: "2px 10px", cursor: shown ? "pointer" : "default" }}>{t("apps.copy")}</button>
+          <button type="button" onClick={copy} disabled={!shown} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", font: "inherit", fontSize: 12, padding: "2px 10px", cursor: shown ? "pointer" : "default" }}>{t("apps.copy")}</button>
         </div>
         <pre ref={pre} onScroll={onScroll} tabIndex={0} role="region" aria-label={t("apps.buildLog")} className="mono dep-log" style={{ ...TERMINAL_PRE_STYLE, borderRadius: 0, overflow: "auto" }}>
           {shown ? <LevelLog text={shown} marked={cleaned ? null : marked} /> : <span style={{ color: "var(--c-term-mute)" }}>{isLive || d.status === "QUEUED" ? t("apps.depLogPending") : liveUnavailable ? t("apps.depLiveUnavailable") : t("apps.noBuildOutput")}</span>}
         </pre>
         {isLive && !following && (
-          <button type="button" onClick={() => { setFollowing(true); if (pre.current) pre.current.scrollTop = pre.current.scrollHeight; }} style={{ position: "absolute", right: 14, bottom: 14, display: "inline-flex", alignItems: "center", gap: 6, background: "var(--c-lapis-fill)", color: "var(--c-on-lapis)", border: "none", borderRadius: "999px", padding: "5px 12px", font: "inherit", fontSize: 11, cursor: "pointer" }}>
+          <button type="button" onClick={() => { setFollowing(true); if (pre.current) pre.current.scrollTop = pre.current.scrollHeight; }} style={{ position: "absolute", right: 14, bottom: 14, display: "inline-flex", alignItems: "center", gap: 6, background: "var(--c-lapis-fill)", color: "var(--c-on-lapis)", border: "none", borderRadius: "999px", padding: "5px 12px", font: "inherit", fontSize: 12, cursor: "pointer" }}>
             <ArrowDown size={12} aria-hidden /> {t("apps.depJumpToLatest")}
           </button>
         )}
-        {isLive && <div style={{ fontSize: 11, color: "var(--c-tx3)", padding: "6px 12px", borderTop: "1px solid var(--c-bd)" }}>{t("apps.depLiveTruncated")}</div>}
+        {isLive && <div style={{ fontSize: 12, color: "var(--c-tx3)", padding: "6px 12px", borderTop: "1px solid var(--c-bd)" }}>{t("apps.depLiveTruncated")}</div>}
       </div>
     </Card>
   );

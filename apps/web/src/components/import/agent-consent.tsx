@@ -191,9 +191,9 @@ export function AgentConsentCard({
               label={
                 <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "baseline" }}>
                   <span>{t(`coolifySecrets.class.${c}`)}</span>
-                  {n !== null && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifySecrets.consent.count", { n })}</span>}
-                  {used && t2 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifySecrets.tier.T2")}</span>}
-                  {!used && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifySecrets.consent.notUsed")}</span>}
+                  {n !== null && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifySecrets.consent.count", { n })}</span>}
+                  {used && t2 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifySecrets.tier.T2")}</span>}
+                  {!used && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifySecrets.consent.notUsed")}</span>}
                 </span>
               }
             />

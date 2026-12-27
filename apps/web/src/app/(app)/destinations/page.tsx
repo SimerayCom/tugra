@@ -61,7 +61,7 @@ function EditSftpForm({ dest, onDone }: { dest: BackupDestination; onDone: () =>
       </Field>
       <CredentialFields value={credential} onChange={setCredential} keep />
       <HostKeyField state={hostKey} saved={saved} />
-      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("destinations.editHintSftp")}</span>
+      <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("destinations.editHintSftp")}</span>
       <div>
         <Btn type="submit" disabled={save.isPending || hostKey.pending}>{save.isPending ? "…" : t("common.save")}</Btn>
       </div>
@@ -101,7 +101,7 @@ function EditDestinationForm({ dest, onDone }: { dest: BackupDestination; onDone
       <button type="submit" disabled={save.isPending} style={{ ...field, background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, cursor: "pointer" }}>
         {save.isPending ? "…" : t("common.save")}
       </button>
-      <span style={{ fontSize: 11, color: "var(--c-tx3)", width: "100%" }}>{t("destinations.editHint")}</span>
+      <span style={{ fontSize: 12, color: "var(--c-tx3)", width: "100%" }}>{t("destinations.editHint")}</span>
       {save.isError && <div style={{ color: "var(--c-r)", fontSize: 12, width: "100%" }}>{(save.error as Error).message}</div>}
     </form>
   );
@@ -280,8 +280,8 @@ export default function DestinationsPage() {
             {create.isPending ? "…" : t("destinations.create")}
           </Btn>
         </form>
-        <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 8 }}>{t("destinations.encryptHint")}</div>
-        {type === "SFTP" && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("destinations.sftpLimits")}</div>}
+        <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("destinations.encryptHint")}</div>
+        {type === "SFTP" && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("destinations.sftpLimits")}</div>}
         {!encrypt && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 6 }}>{t("destinations.optOutWarning")}</div>}
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
       </Card>}
@@ -297,13 +297,13 @@ export default function DestinationsPage() {
               <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12, padding: "12px 16px" }}>
                 <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 14, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <span>{d.name} <span style={{ fontSize: 11, color: "var(--c-tx3)", fontWeight: 400 }}>· {destTypeLabel(d.type)}</span></span>
-                    <span data-testid={`enc-${d.id}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 600, color: d.encryptionEnabled ? "var(--c-g)" : "var(--c-am)" }}>
+                    <span>{d.name} <span style={{ fontSize: 12, color: "var(--c-tx3)", fontWeight: 400 }}>· {destTypeLabel(d.type)}</span></span>
+                    <span data-testid={`enc-${d.id}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 600, color: d.encryptionEnabled ? "var(--c-g)" : "var(--c-am)" }}>
                       {d.encryptionEnabled ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
                       {d.encryptionEnabled ? t("destinations.state_encrypted") : t("destinations.state_unencrypted")}
                     </span>
                   </div>
-                  <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{destSummary(d)}</div>
+                  <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{destSummary(d)}</div>
                 </div>
                 {d.canWrite && d.type !== "LOCAL" && <Btn variant="ghost" onClick={() => setEditId(editId === d.id ? null : d.id)}>{editId === d.id ? t("common.cancel") : t("destinations.edit")}</Btn>}
                 {d.canWrite && <Btn variant="ghost" onClick={() => test.mutate(d.id)} disabled={test.isPending}>{test.isPending ? "…" : t("destinations.test")}</Btn>}

@@ -73,7 +73,7 @@ export default function CloudCredentialsPage() {
 
       {canCreate && (
         <Card style={{ padding: 16 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("cloudCredentials.create")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("cloudCredentials.create")}</div>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t(provider === "contabo" ? "cloudCredentials.howtoContabo" : "cloudCredentials.howto")}</p>
           <form onSubmit={(e) => { e.preventDefault(); if (name && ready && activeTeam) create.mutate(); }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>

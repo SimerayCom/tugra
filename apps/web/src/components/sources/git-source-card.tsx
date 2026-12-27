@@ -167,7 +167,7 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
               {shown.map((r) => (
                 <li key={r.fullName} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderBottom: "1px solid var(--c-bd)", fontSize: 13 }}>
                   <span className="mono" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{r.fullName}</span>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--c-tx3)" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--c-tx3)" }}>
                     {r.private ? <Lock size={12} aria-hidden /> : <Globe size={12} aria-hidden />}
                     {r.private ? t("sources.private") : t("sources.public")}
                   </span>
@@ -180,7 +180,7 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
 
       {isGithub && source.webhookUrl && canWrite && (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="mono" style={{ flex: 1, minWidth: 0, fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }} title={t("sources.webhookUrl")}>{source.webhookUrl}</span>
+          <span className="mono" style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }} title={t("sources.webhookUrl")}>{source.webhookUrl}</span>
           <IconBtn label={copied ? t("sources.copied") : t("sources.copy")} onClick={copyWebhook}>{copied ? <Check size={15} /> : <Copy size={15} />}</IconBtn>
         </div>
       )}

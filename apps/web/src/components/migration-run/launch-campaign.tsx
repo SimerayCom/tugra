@@ -72,7 +72,7 @@ export function CampaignPreviewCard({
             <li key={`${w.wave}:${r.sourceServerRef}`} data-testid="in-place-card" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
               <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                 <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{name}</strong>
-                <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("placement.campaign.wave", { n: w.wave + 1 })}</span>
+                <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("placement.campaign.wave", { n: w.wave + 1 })}</span>
               </div>
               <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("import.scope.counts", countsOf(sourcesOfRun(r)))}</span>
               <PlanAppRows apps={appsOf(sourcesOfRun(r))} />
@@ -163,7 +163,7 @@ export function RebuildPicker({ choices, chosen, onChange, disabled, serverName 
   return (
     <fieldset data-testid="rebuild-picker" aria-label={`${t("placement.campaign.rebuild.title")}: ${serverName}`} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: "6px 0 0", display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
       <legend style={{ fontSize: 12, fontWeight: 600, padding: "0 6px" }}>{t("placement.campaign.rebuild.title")}</legend>
-      <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("placement.campaign.rebuild.hint")}</p>
+      <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("placement.campaign.rebuild.hint")}</p>
       {choices.length === 0 && <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("placement.campaign.rebuild.none")}</p>}
       {choices.map((c) => (
         <label key={c.itemRef} style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 13, overflowWrap: "anywhere" }}>
@@ -171,7 +171,7 @@ export function RebuildPicker({ choices, chosen, onChange, disabled, serverName 
           <span>{t("placement.campaign.rebuild.option", { name: c.name })}</span>
         </label>
       ))}
-      {choices.length > 0 && <p data-testid="rebuild-summary" style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)" }}>{mine > 0 ? t("placement.campaign.rebuild.chosen", { count: mine }) : t("placement.campaign.rebuild.default")}</p>}
+      {choices.length > 0 && <p data-testid="rebuild-summary" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{mine > 0 ? t("placement.campaign.rebuild.chosen", { count: mine }) : t("placement.campaign.rebuild.default")}</p>}
     </fieldset>
   );
 }

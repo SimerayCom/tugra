@@ -209,7 +209,7 @@ export function CutoverPanel({ opId }: { opId: string }) {
               <Btn onClick={() => check.mutate(all)} loading={check.isPending} disabled={busy || all.length === 0}>{t("cutover.action.check")}</Btn>
               <Btn variant="ghost" onClick={() => ttl.mutate(all)} loading={ttl.isPending} disabled={busy || all.length === 0}>{t("cutover.action.lowerTtl")}</Btn>
             </div>
-            {probeVia === "agent" && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("cutover.probe.agentNote")}</p>}
+            {probeVia === "agent" && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("cutover.probe.agentNote")}</p>}
             <div style={bar}>
               <Btn onClick={() => setFlipHosts(flippable)} disabled={busy || running || flippable.length === 0}>{t("cutover.action.planFlip")}</Btn>
               {running && <Btn variant="danger" onClick={() => cancel.mutate()} loading={cancel.isPending}>{t("cutover.action.cancel")}</Btn>}
@@ -293,9 +293,9 @@ function ServerStrip({ server: s }: { server: CutoverServerView }) {
           </li>
         ))}
       </ul>
-      {s.dnsCredentialId && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0", lineHeight: 1.5 }}>{t("cutover.warn.tokenCopied")}</p>}
+      {s.dnsCredentialId && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0", lineHeight: 1.5 }}>{t("cutover.warn.tokenCopied")}</p>}
       {s.warnings.length > 0 && (
-        <ul style={{ margin: "6px 0 0", paddingLeft: 16, fontSize: 11, color: "var(--c-am)" }}>
+        <ul style={{ margin: "6px 0 0", paddingLeft: 16, fontSize: 12, color: "var(--c-am)" }}>
           {s.warnings.map((w) => <li key={w}>{tCode(t, WARN_KEY, w)}</li>)}
         </ul>
       )}
@@ -317,11 +317,11 @@ function Row({ e, checked, onToggle, busy, fixing, excluding, onFix, onExclude, 
       <td style={td}><input type="checkbox" checked={checked} onChange={onToggle} aria-label={t("cutover.selectRow", { host: e.hostname })} /></td>
       <td style={td} data-label={t("cutover.col.host")}>
         <div className="mono" style={{ fontWeight: 600, wordBreak: "break-all" }}>{e.hostname}</div>
-        {e.blockReason && <div style={{ color: "var(--c-r)", fontSize: 11 }}>{tCode(t, BLOCK_KEY, e.blockReason)}</div>}
-        {e.certError && <div style={{ color: "var(--c-r)", fontSize: 11, wordBreak: "break-word" }}>{e.certError}</div>}
-        {e.lastError && <div style={{ color: "var(--c-r)", fontSize: 11, wordBreak: "break-word" }}>{e.lastError}</div>}
+        {e.blockReason && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{tCode(t, BLOCK_KEY, e.blockReason)}</div>}
+        {e.certError && <div style={{ color: "var(--c-r)", fontSize: 12, wordBreak: "break-word" }}>{e.certError}</div>}
+        {e.lastError && <div style={{ color: "var(--c-r)", fontSize: 12, wordBreak: "break-word" }}>{e.lastError}</div>}
         {e.warnings.length > 0 && (
-          <ul style={{ margin: "4px 0 0", paddingLeft: 14, fontSize: 11, color: "var(--c-am)" }}>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 14, fontSize: 12, color: "var(--c-am)" }}>
             {e.warnings.map((w) => <li key={w}>{tCode(t, WARN_KEY, w)}</li>)}
           </ul>
         )}
@@ -335,12 +335,12 @@ function Row({ e, checked, onToggle, busy, fixing, excluding, onFix, onExclude, 
       </td>
       <td style={td} data-label={t("cutover.col.cert")}>
         <div>{tCode(t, CERT_KEY, e.certState)}</div>
-        {e.certIssuer && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{e.certIssuer}</div>}
-        {e.certNotAfter && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("cutover.cert.expires", { date: fmtWhen(e.certNotAfter) })}</div>}
+        {e.certIssuer && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{e.certIssuer}</div>}
+        {e.certNotAfter && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("cutover.cert.expires", { date: fmtWhen(e.certNotAfter) })}</div>}
       </td>
       <td style={td} data-label={t("cutover.col.ttl")}>
         <div className="mono">{ttlText}</div>
-        {e.ttlWaitUntil && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("cutover.ttl.waitUntil", { when: fmtWhen(e.ttlWaitUntil) })}</div>}
+        {e.ttlWaitUntil && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("cutover.ttl.waitUntil", { when: fmtWhen(e.ttlWaitUntil) })}</div>}
       </td>
       <td style={td} data-label={t("cutover.col.precheck")}>{fmtWhen(e.precheckAt)}</td>
       <td style={td} data-label={t("cutover.col.state")}><CutoverStateBadge state={e.state} /></td>
@@ -376,5 +376,5 @@ const field: React.CSSProperties = {
   fontFamily: "inherit",
 };
 const bar: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" };
-const th: React.CSSProperties = { padding: "6px 8px", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap" };
+const th: React.CSSProperties = { padding: "6px 8px", fontWeight: 600, fontSize: 12, textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap" };
 const td: React.CSSProperties = { padding: "8px", color: "var(--c-tx2)" };

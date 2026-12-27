@@ -225,7 +225,7 @@ function ServiceCard({
           {t("import.services.include")}
         </label>
       </div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 8 }}>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 8 }}>
         {t(COMPAT_KEY[card.compat])}
         {card.sourceServer ? ` · ${t("import.services.sourceServer", { server: card.sourceServer })}` : ""}
       </div>
@@ -233,7 +233,7 @@ function ServiceCard({
       {skipped && card.blockers.length > 0 && (
         <div style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 12, fontWeight: 600 }}>{t("import.services.blockers")}</div>
-          <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 11, color: "var(--c-r)" }}>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12, color: "var(--c-r)" }}>
             {item?.risks
               .filter((r) => r.level === "blocker")
               .map((r) => (
@@ -243,7 +243,7 @@ function ServiceCard({
         </div>
       )}
       {skipped && card.blockers.length === 0 && item && item.risks.length > 0 && (
-        <ul style={{ margin: "0 0 8px", paddingLeft: 16, fontSize: 11, color: "var(--c-tx3)" }}>
+        <ul style={{ margin: "0 0 8px", paddingLeft: 16, fontSize: 12, color: "var(--c-tx3)" }}>
           {item.risks.map((r) => (
             <li key={r.code}>{RISK_KEY[r.code] ? t(RISK_KEY[r.code]) : r.code}</li>
           ))}
@@ -255,7 +255,7 @@ function ServiceCard({
           <div>
             <label style={lbl} htmlFor={`svc-name-${card.itemRef}`}>{t("import.services.rename")}</label>
             <input id={`svc-name-${card.itemRef}`} style={input} value={choice?.name ?? card.name} onChange={(e) => set({ name: e.target.value })} maxLength={63} autoComplete="off" spellCheck={false} />
-            {card.nameClash && <div role="alert" style={{ fontSize: 11, color: "var(--c-am)", marginTop: 2 }}>{t(card.nameClash === "team" ? "import.services.nameClash.team" : "import.services.nameClash.import")}</div>}
+            {card.nameClash && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>{t(card.nameClash === "team" ? "import.services.nameClash.team" : "import.services.nameClash.import")}</div>}
           </div>
           {!inPlace && (
           <div>
@@ -266,7 +266,7 @@ function ServiceCard({
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
-            {needsTarget && <div role="alert" style={{ fontSize: 11, color: "var(--c-am)", marginTop: 2 }}>{t("import.services.needsTarget")}</div>}
+            {needsTarget && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>{t("import.services.needsTarget")}</div>}
           </div>
           )}
         </div>
@@ -398,7 +398,7 @@ function ServiceCard({
           {notCarried.length > 0 && (
             <details style={{ marginTop: 8 }}>
               <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx3)" }}>{t("import.services.notCarried", { n: notCarried.length })}</summary>
-              <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 11 }}>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12 }}>
                 {notCarried.map((n, i) => (
                   <li key={`${n.field}-${i}`} style={{ color: n.level === "warn" ? "var(--c-am)" : "var(--c-tx3)", wordBreak: "break-word" }}>
                     <span className="mono" style={{ wordBreak: "break-all" }}>{n.field}</span>: {n.reason}
@@ -411,7 +411,7 @@ function ServiceCard({
       )}
 
       {risks.length > 0 && !skipped && (
-        <ul style={{ margin: "8px 0 0", paddingLeft: 16, fontSize: 11 }}>
+        <ul style={{ margin: "8px 0 0", paddingLeft: 16, fontSize: 12 }}>
           {risks.map((r) => (
             <li key={r.code} style={{ color: RISK_COLOR[r.level as ImportRiskLevel] }}>{RISK_KEY[r.code] ? t(RISK_KEY[r.code]) : r.code}</li>
           ))}
@@ -421,7 +421,7 @@ function ServiceCard({
   );
 }
 
-const lbl: React.CSSProperties = { display: "block", fontSize: 11, color: "var(--c-tx3)", margin: "0 0 3px" };
+const lbl: React.CSSProperties = { display: "block", fontSize: 12, color: "var(--c-tx3)", margin: "0 0 3px" };
 const input: React.CSSProperties = {
   width: "100%",
   padding: "6px 8px",

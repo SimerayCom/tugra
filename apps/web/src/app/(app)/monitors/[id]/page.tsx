@@ -195,7 +195,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 6 }}>
           <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("monitors.channels")}</span>
-          <Link href="/notifications" style={{ fontSize: 11, color: "var(--c-lapis)" }}>{t("monitors.manageChannels")}</Link>
+          <Link href="/notifications" style={{ fontSize: 12, color: "var(--c-lapis)" }}>{t("monitors.manageChannels")}</Link>
         </div>
         {teamChannels.length > 0 ? (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>

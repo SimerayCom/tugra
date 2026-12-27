@@ -89,12 +89,12 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {list.map((r) => (
             <div key={r.refId} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
-              <code style={{ fontSize: 11, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{r.envVar}</code>
+              <code style={{ fontSize: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{r.envVar}</code>
               <span style={{ fontSize: 12, fontWeight: 600 }}>{r.providerName}</span>
               <Badge>{r.kind}</Badge>
-              <code style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{r.remoteKey}</code>
+              <code style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{r.remoteKey}</code>
               {r.wholePath && <Badge>{t("apps.secretRefsWholePath")}</Badge>}
-              {r.overridesAppEnv && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.secretRefsOverrides")}</span>}
+              {r.overridesAppEnv && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.secretRefsOverrides")}</span>}
               <span style={{ flex: 1 }} />
               {canWrite && (
                 <button onClick={() => unbind.mutate(r.refId)} disabled={unbind.isPending} style={{ background: "transparent", border: "none", color: "var(--c-r)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }} aria-label={t("apps.secretRefsUnbind")}>
@@ -148,7 +148,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                   disabled={gate}
                 />
               )}
-              {!wholePath && envInvalid && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
+              {!wholePath && envInvalid && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
               <input
                 style={{ ...inputStyle, fontFamily: "var(--font-mono, monospace)" }}
                 placeholder={t(infisical ? (wholePath ? "apps.secretRefsPathPlaceholderInfisical" : "apps.secretRefsLocatorPlaceholderInfisical") : wholePath ? "apps.secretRefsPathPlaceholder" : "apps.secretRefsLocatorPlaceholder")}
@@ -159,7 +159,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                 spellCheck={false}
                 disabled={gate}
               />
-              <span style={{ fontSize: 11, color: locInvalid ? "var(--c-r)" : "var(--c-tx3)", lineHeight: 1.5 }}>
+              <span style={{ fontSize: 12, color: locInvalid ? "var(--c-r)" : "var(--c-tx3)", lineHeight: 1.5 }}>
                 {infisical
                   ? t(wholePath ? "apps.secretRefsPathHintInfisical" : "apps.secretRefsLocatorHintInfisical")
                   : wholePath
@@ -178,7 +178,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                     spellCheck={false}
                     disabled={gate}
                   />
-                  {prefixInvalid && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
+                  {prefixInvalid && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
                 </>
               )}
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
@@ -198,7 +198,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
               {wholePath && current && fields.data && (
                 <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
                   {fields.data.fields.map((f) => (
-                    <li key={f.field} style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 11 }}>
+                    <li key={f.field} style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 12 }}>
                       <code style={{ overflowWrap: "anywhere" }}>{f.envVar}</code>
                       {f.status !== "ok" && <span style={{ color: f.status === "single" ? "var(--c-am)" : "var(--c-r)" }}>{t(FIELD_STATUS[f.status])}</span>}
                     </li>

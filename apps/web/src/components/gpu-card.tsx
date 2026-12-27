@@ -43,7 +43,7 @@ function GpuRow({ g, moduleVersion }: { g: GpuDevice; moduleVersion: string | nu
       {driver && <span style={{ color: "var(--c-tx3)" }}>{t("servers.gpus.driver", { v: driver })}</span>}
       {g.uuid && (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-          <code className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }} title={g.uuid}>{`${g.uuid.slice(0, 12)}…${g.uuid.slice(-4)}`}</code>
+          <code className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }} title={g.uuid}>{`${g.uuid.slice(0, 12)}…${g.uuid.slice(-4)}`}</code>
           <CopyBtn text={`device=${g.uuid}`} label={t("servers.gpus.copyFlag")} />
         </span>
       )}

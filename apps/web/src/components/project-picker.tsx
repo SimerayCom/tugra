@@ -154,7 +154,7 @@ export function ProjectPicker({
               style={{ ...control, ...(error ? { borderColor: "var(--c-r)" } : {}) }}
             />
             {error && (
-              <div id={`${sid}-err`} role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 2 }}>{error}</div>
+              <div id={`${sid}-err`} role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 2 }}>{error}</div>
             )}
           </div>
           <Btn onClick={() => void create()} disabled={busy || draft.trim() === ""} style={{ minHeight: 44 }}>

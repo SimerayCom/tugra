@@ -108,7 +108,7 @@ function TraceView({ id, trace, onBack, onLogs }: { id: string; trace: Pick<Trac
       <div style={row}>
         <Btn variant="ghost" onClick={onBack}>{t("observe.backToTraces")}</Btn>
         <Btn variant="ghost" onClick={onLogs}>{t("observe.logsOfTrace")}</Btn>
-        <code className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{trace.id}</code>
+        <code className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{trace.id}</code>
       </div>
       <Result query={detail} empty={null}>
         <div>

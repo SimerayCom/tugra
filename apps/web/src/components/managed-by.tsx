@@ -16,7 +16,7 @@ export function ManagedBySign({ sign }: { sign: ManagedSign }) {
     <span
       data-testid="managed-by"
       title={moving ? t("apps.movingFromCoolifyHint") : undefined}
-      style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "1px 7px 1px 4px", borderRadius: 6, background: "var(--c-el)", color: moving ? "var(--c-run)" : "var(--c-tx2)", fontSize: 11, fontWeight: 500, lineHeight: "18px", whiteSpace: "nowrap", flexShrink: 0 }}
+      style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "1px 7px 1px 4px", borderRadius: 6, background: "var(--c-el)", color: moving ? "var(--c-run)" : "var(--c-tx2)", fontSize: 12, fontWeight: 500, lineHeight: "18px", whiteSpace: "nowrap", flexShrink: 0 }}
     >
       <span aria-hidden style={{ display: "inline-flex" }}><TemplateLogo slug="coolify" name="Coolify" size={14} /></span>
       {t(moving ? "apps.movingFromCoolify" : "apps.managedByCoolify")}

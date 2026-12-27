@@ -297,15 +297,15 @@ function Tile({ tile, t, pinned, editing, onManage, onExpose }: { tile: Launcher
         </div>
       </div>
       <div style={{ fontWeight: 600, fontSize: 15, marginTop: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tile.name}</div>
-      <div style={{ fontSize: 11, color: appColor(tile.status), marginTop: 3 }}>{t(`home.status_${tile.phase}`)}</div>
+      <div style={{ fontSize: 12, color: appColor(tile.status), marginTop: 3 }}>{t(`home.status_${tile.phase}`)}</div>
       {tile.linkKind === "ip" ? (
         // A bare http://ip:port link works but isn't HTTPS — flag it and offer a one-tap secure link via the tunnel.
-        <div style={{ fontSize: 11, marginTop: 4, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 12, marginTop: 4, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ color: "var(--c-tx3)" }}>{t("home.notSecure")}</span>
           {tile.canWrite && (
             <button
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); onExpose(); }}
-              style={{ fontWeight: 600, color: "var(--c-a)", background: "transparent", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: 11 }}
+              style={{ fontWeight: 600, color: "var(--c-a)", background: "transparent", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}
             >
               {t("home.addSecureLink")}
             </button>
@@ -317,7 +317,7 @@ function Tile({ tile, t, pinned, editing, onManage, onExpose }: { tile: Launcher
         </div>
       ) : null}
       {tile.linkKind === "tunnel" && (
-        <div style={{ fontSize: 11, fontWeight: 600, color: "var(--c-g)", marginTop: 5 }}>{t("home.availableAnywhere")}</div>
+        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-g)", marginTop: 5 }}>{t("home.availableAnywhere")}</div>
       )}
     </>
   );

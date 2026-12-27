@@ -55,7 +55,7 @@ export function RetentionFields({ value, onChange, hint }: { value: RetentionVal
           <input style={input} type="number" min={1} value={value.sizeGb} placeholder="∞" onChange={(e) => onChange({ ...value, sizeGb: e.target.value })} />
         </label>
       </div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{hint ?? t("backups.retentionHint")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{hint ?? t("backups.retentionHint")}</div>
     </div>
   );
 }

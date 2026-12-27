@@ -17,7 +17,7 @@ export function ImageUpdateBadge({ app }: { app: { imageUpdate?: ImageUpdate | n
   return (
     <span
       style={{
-        fontSize: 11,
+        fontSize: 12,
         fontWeight: 700,
         textTransform: "uppercase",
         letterSpacing: "0.04em",
@@ -110,13 +110,13 @@ export function ImageUpdateCard({
         <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))", gap: 10 }}>
           {iu.deployedDigest && (
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuDeployed")}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuDeployed")}</div>
               <div className="mono" style={{ fontSize: 12, color: "var(--c-tx)", wordBreak: "break-all" }}>{shortDigest(iu.deployedDigest)}</div>
             </div>
           )}
           {iu.upstreamDigest && (
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuUpstream")}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuUpstream")}</div>
               <div className="mono" style={{ fontSize: 12, color: "var(--c-tx)", wordBreak: "break-all" }}>{shortDigest(iu.upstreamDigest)}</div>
             </div>
           )}
@@ -128,7 +128,7 @@ export function ImageUpdateCard({
             <input type="checkbox" checked={iu.enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
             {t("apps.iuToggle")}
           </label>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.iuToggleHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.iuToggleHint")}</p>
         </div>
       )}
     </SectionCard>

@@ -29,8 +29,8 @@ export default function ObjectMigrationsPage() {
               <Card style={{ padding: 14, display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline" }}>
                 <span style={{ fontWeight: 600, fontSize: 14 }}>{m.name}</span>
                 <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(statusLabelKey(m.status))}</span>
-                <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all" }}>{m.srcEndpoint} {"->"} {m.dstEndpoint}</span>
-                <span style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: "auto" }}>{t("objectMigration.list.buckets", { n: m.buckets.filter((b) => b.selected).length })}</span>
+                <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all" }}>{m.srcEndpoint} {"->"} {m.dstEndpoint}</span>
+                <span style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: "auto" }}>{t("objectMigration.list.buckets", { n: m.buckets.filter((b) => b.selected).length })}</span>
               </Card>
             </Link>
           ))}

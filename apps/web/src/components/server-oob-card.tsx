@@ -93,7 +93,7 @@ export function ServerOobCard({ id, serverName }: { id: string; serverName: stri
       <SectionCard id="server-oob" title={t("oob.title")} desc={t("oob.link.desc")} style={{ marginTop: 20 }}>
         {s.credentialMissing && <Note tone="warn">{t("oob.link.credentialMissing")}</Note>}
         <Btn variant="ghost" icon={Link2} onClick={() => setLinking(true)}>{t("oob.link.button")}</Btn>
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0", lineHeight: 1.5 }}>{t("oob.link.howto")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 0", lineHeight: 1.5 }}>{t("oob.link.howto")}</p>
         {linking && <LinkDialog id={id} serverName={serverName} onClose={() => setLinking(false)} onDone={() => { setLinking(false); refresh(); }} />}
       </SectionCard>
     );
@@ -223,7 +223,7 @@ function Action({ hint, children }: { hint: string; children: ReactNode }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       {children}
-      {hint && <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.4 }}>{hint}</span>}
+      {hint && <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.4 }}>{hint}</span>}
     </div>
   );
 }
@@ -294,7 +294,7 @@ function SecretRequestDialog<R>({ title, body, confirmLabel, run, onClose, onRes
 function SecretField({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{label}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{label}</div>
       <code className="mono" data-testid="oob-secret" style={{ display: "block", fontSize: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px", wordBreak: "break-all", userSelect: "all" }}>{value}</code>
       <div style={{ marginTop: 4 }}><CopyBtn text={value} /></div>
     </div>
@@ -396,7 +396,7 @@ function LinkDialog({ id, serverName, onClose, onDone }: { id: string; serverNam
                     <input type="radio" name="oob-candidate" disabled={c.taken} checked={pick === c.providerServerId} onChange={() => { setPick(c.providerServerId); setTyped(""); setHubName(null); }} style={{ marginTop: 3 }} />
                     <span style={{ minWidth: 0, fontSize: 13, wordBreak: "break-word" }}>
                       <strong>{c.name}</strong> <span style={{ color: "var(--c-tx3)" }}>#{c.providerServerId}</span>
-                      <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>
+                      <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>
                         {c.publicIpv4 ? t("oob.link.ip", { ip: c.publicIpv4 }) : t("oob.link.noIp")} · {c.status}
                       </span>
                       <span style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>

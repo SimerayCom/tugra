@@ -73,7 +73,7 @@ export function BrandMark({ size = 36, nameSize = 19, showName = true, href, ver
       {showName && (
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 700, fontSize: nameSize, letterSpacing: "-0.01em", lineHeight: 1.1 }}>{name}</div>
-          {ver && <div className="mono" data-testid="brand-version" style={{ fontSize: 10.5, color: "var(--c-tx3)", marginTop: 2, whiteSpace: "nowrap" }}>{ver}</div>}
+          {ver && <div className="mono" data-testid="brand-version" style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2, whiteSpace: "nowrap" }}>{ver}</div>}
         </div>
       )}
     </>
@@ -97,7 +97,7 @@ export function PoweredBy({ style }: { style?: React.CSSProperties }) {
   // The name is a link in the middle of the sentence, and languages put it in different places.
   const [before, after = ""] = t("common.poweredBy").split("{name}");
   return (
-    <div style={{ textAlign: "center", fontSize: 11, color: "var(--c-tx3)", marginTop: 18, ...style }}>
+    <div style={{ textAlign: "center", fontSize: 12, color: "var(--c-tx3)", marginTop: 18, ...style }}>
       {!b.hidePoweredBy && (
         <>
           {before}

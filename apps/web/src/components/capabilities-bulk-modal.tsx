@@ -73,7 +73,7 @@ export function CapabilitiesBulkModal({ servers, selectedIds, onClose }: { serve
                 <input type="checkbox" checked={picked.includes(c)} onChange={() => setPicked((p) => togglePick(p, c, mode))} style={{ marginTop: 2 }} />
                 <span>
                   {capName(c)}
-                  <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.4 }}>{t(`servers.bulkCaps.desc_${c}`)}</span>
+                  <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.4 }}>{t(`servers.bulkCaps.desc_${c}`)}</span>
                 </span>
               </label>
             ))}

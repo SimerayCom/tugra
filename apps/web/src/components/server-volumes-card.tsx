@@ -131,7 +131,7 @@ function VolumeRow({ v, bytes, onRemove }: { v: HostVolume; bytes?: number | nul
           {v.kind === "system" && <Badge tone="muted">{t("servers.systemBadge")}</Badge>}
           {v.keep === null && <Badge tone="warn">{t("servers.volumes.unused")}</Badge>}
         </div>
-        {(v.label || ANONYMOUS_RE.test(v.name)) && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere", marginTop: 2 }}>{v.name}</div>}
+        {(v.label || ANONYMOUS_RE.test(v.name)) && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere", marginTop: 2 }}>{v.name}</div>}
         {facts.length > 0 && <p style={{ ...dim, fontSize: 12, overflowWrap: "anywhere", marginTop: 2 }}>{facts.join(" · ")}</p>}
       </div>
       {bytes !== undefined && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)" }}>{bytes === null ? t("servers.volumes.noSize") : fmtBytes(bytes)}</span>}

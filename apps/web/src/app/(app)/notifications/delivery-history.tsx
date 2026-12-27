@@ -48,14 +48,14 @@ export function DeliveryHistory({ channelId }: { channelId: string }) {
                   border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "6px 10px",
                 }}
               >
-                <span style={{ fontSize: 11, fontWeight: 700, color: deliveryColor(d.status) }}>{statusLabel(t, d.status)}</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: deliveryColor(d.status) }}>{statusLabel(t, d.status)}</span>
                 <span style={{ fontSize: 12, color: "var(--c-tx2)", flex: 1, minWidth: 0 }}>{d.title}</span>
                 {d.attempts > 1 && (
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("notifications.attempts", { n: d.attempts })}</span>
+                  <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("notifications.attempts", { n: d.attempts })}</span>
                 )}
-                <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{relativeTime(d.createdAt)}</span>
+                <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{relativeTime(d.createdAt)}</span>
                 {(d.status === "FAILED" || d.status === "DEAD") && d.lastError && (
-                  <div style={{ width: "100%", fontSize: 11, color: "var(--c-r)", fontFamily: "var(--font-mono, monospace)", wordBreak: "break-word" }}>
+                  <div style={{ width: "100%", fontSize: 12, color: "var(--c-r)", fontFamily: "var(--font-mono, monospace)", wordBreak: "break-word" }}>
                     {d.lastError}
                   </div>
                 )}

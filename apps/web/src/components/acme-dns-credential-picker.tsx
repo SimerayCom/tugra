@@ -44,9 +44,9 @@ export function AcmeDnsCredentialPicker({
           {creds.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.provider})</option>)}
         </select>
       </label>
-      {creds.length === 0 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("servers.acmeDns.noCredentials")}</span>}
+      {creds.length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.acmeDns.noCredentials")}</span>}
       {picked && (
-        <span style={{ fontSize: 11, color: picked.lastVerifiedAt && picked.canWrite ? "var(--c-tx3)" : "var(--c-am)" }}>
+        <span style={{ fontSize: 12, color: picked.lastVerifiedAt && picked.canWrite ? "var(--c-tx3)" : "var(--c-am)" }}>
           {!picked.canWrite
             ? t("servers.acmeDns.readOnly")
             : picked.lastVerifiedAt
@@ -54,10 +54,10 @@ export function AcmeDnsCredentialPicker({
               : t("servers.acmeDns.coverageUnverified")}
         </span>
       )}
-      <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("servers.acmeDns.tokenCopied")}</span>
+      <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("servers.acmeDns.tokenCopied")}</span>
       <div>
         <Btn variant="ghost" onClick={onReapply} disabled={!canReapply || reapplying} loading={reapplying}>{t("servers.acmeDns.reapply")}</Btn>
-        {linkedId && value !== linkedId && <span style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: 8 }}>{t("servers.acmeDns.reapplyHint")}</span>}
+        {linkedId && value !== linkedId && <span style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: 8 }}>{t("servers.acmeDns.reapplyHint")}</span>}
       </div>
     </div>
   );

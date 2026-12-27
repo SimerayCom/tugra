@@ -51,7 +51,7 @@ export function ApiTokenUsage({ tokenId }: { tokenId: string }) {
           </table>
         </div>
       )}
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("settings.tokenUsageNote")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("settings.tokenUsageNote")}</p>
     </div>
   );
 }

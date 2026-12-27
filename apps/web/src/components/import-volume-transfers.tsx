@@ -63,7 +63,7 @@ function VolumeRow({ opId, v }: { opId: string; v: VolumeTransferView }) {
     <Card style={{ padding: 14 }} aria-label={t("import.vx.a11y.row", { name })}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline" }}>
         <span className="mono" style={{ fontWeight: 600, fontSize: 13, wordBreak: "break-all", flex: "1 1 160px" }}>{name}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{v.mountPath}</span>
+        <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{v.mountPath}</span>
         <span data-testid="vx-state" style={{ fontSize: 12, fontWeight: 700, color: toneColor[tone] }}>{t(STATE_KEY[v.state])}</span>
       </div>
 

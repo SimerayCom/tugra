@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { Button } from "@/components/shadcn/button";
 import { EnvRawEditor } from "./env-raw-editor";
 import { lintDotenv } from "../lib/dotenv-lint";
 import { AlertCircle, AlertTriangle, ArrowDownAZ, Check, Copy, Eye, EyeOff, FileText, Plus, SlidersHorizontal, X } from "lucide-react";
@@ -382,17 +383,17 @@ export function EnvCard({
                       />
                     )}
                     {flagsOn && (
-                      <button
-                        type="button"
-                        className="tg-iconbtn"
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="tg-iconbtn cursor-pointer p-1.5"
                         aria-label={t("apps.envOptions")}
                         title={t("apps.envOptions")}
                         aria-expanded={r.optsOpen}
                         onClick={() => setRow(i, { optsOpen: !r.optsOpen })}
-                        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 6, borderRadius: "var(--r1)", fontFamily: "inherit", lineHeight: 1 }}
                       >
                         <SlidersHorizontal size={14} />
-                      </button>
+                      </Button>
                     )}
                     <IconBtn label={shown ? t("apps.envHideValue") : t("apps.envRevealValue")} pressed={shown} onClick={() => toggleRow(i)}>
                       {shown ? <EyeOff size={14} /> : <Eye size={14} />}

@@ -71,12 +71,12 @@ export function PasskeysCard() {
                 <>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</div>
-                    <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+                    <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                       {t("settings.passkeyCreated", { date: formatDate(p.createdAt) })}
                       {p.lastUsedAt && ` · ${t("settings.passkeyLastUsed", { date: formatDate(p.lastUsedAt) })}`}
                     </div>
                     {support !== null && p.host !== window.location.host && (
-                      <div style={{ fontSize: 11, color: "var(--c-am)", overflowWrap: "anywhere" }}>{t("settings.passkeyOtherHost", { host: p.host })}</div>
+                      <div style={{ fontSize: 12, color: "var(--c-am)", overflowWrap: "anywhere" }}>{t("settings.passkeyOtherHost", { host: p.host })}</div>
                     )}
                   </div>
                   <IconBtn label={t("settings.passkeyRename", { name: p.name })} onClick={() => setRenaming(p.id)}><Pencil size={15} /></IconBtn>

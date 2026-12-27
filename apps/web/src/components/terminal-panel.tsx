@@ -31,7 +31,7 @@ export function TerminalPanel({ target, unavailableReason, height = 460 }: { tar
     <div style={{ background: "var(--c-term-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", overflow: "hidden", display: "flex", flexDirection: "column", height, marginTop: 4 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderBottom: "1px solid var(--c-bd)" }}>
         {!unavailableReason && (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: STATUS_COLOR[status] }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: STATUS_COLOR[status] }}>
             <span style={{ width: 7, height: 7, borderRadius: "50%", background: STATUS_COLOR[status], flexShrink: 0 }} />{badge}
           </span>
         )}
@@ -43,7 +43,7 @@ export function TerminalPanel({ target, unavailableReason, height = 460 }: { tar
           onMouseDown={(e) => e.preventDefault()}
           title={t("terminal.fullscreen")}
           aria-label={t("terminal.fullscreen")}
-          style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--c-tx2)", textDecoration: "none", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "3px 8px" }}
+          style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--c-tx2)", textDecoration: "none", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "3px 8px" }}
         >
           <Maximize2 size={13} aria-hidden /> {t("terminal.fullscreen")}
         </a>

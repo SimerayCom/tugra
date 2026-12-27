@@ -405,7 +405,7 @@ export default function AppDetailPage() {
             <input type="checkbox" checked={appData.autoDeploy} disabled={autoDeployMut.isPending} onChange={(e) => autoDeployMut.mutate(e.target.checked)} />
             {t("apps.autoDeploy")}
           </label>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
           <DeployChecks id={id} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onDeploy={() => onDeploy()} />
           {appData.source === "GIT" && appData.skipUnchangedPushAvailable && (
             <>
@@ -413,7 +413,7 @@ export default function AppDetailPage() {
                 <input type="checkbox" checked={appData.skipUnchangedPush ?? false} disabled={skipUnchangedMut.isPending || !appData.canWrite} onChange={(e) => skipUnchangedMut.mutate(e.target.checked)} />
                 {t("apps.skipUnchangedPush")}
               </label>
-              <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.skipUnchangedPushHint")}</p>
+              <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.skipUnchangedPushHint")}</p>
             </>
           )}
           <div style={{ marginTop: 12 }}>
@@ -532,7 +532,7 @@ export default function AppDetailPage() {
           {appData.source !== "COMPOSE" && (
             <span
               style={{
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: 700,
                 textTransform: "uppercase",
                 letterSpacing: "0.04em",

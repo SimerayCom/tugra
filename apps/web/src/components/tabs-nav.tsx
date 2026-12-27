@@ -2,6 +2,8 @@
 
 import { useRef, type KeyboardEvent } from "react";
 import type { LucideIcon } from "lucide-react";
+import { Badge } from "@/components/reui/badge";
+import { Button } from "@/components/shadcn/button";
 import { useLeaveGuard } from "../hooks/useUnsavedChanges";
 
 /**
@@ -72,49 +74,29 @@ export function Tabs({
       {tabs.map((tab) => {
         const on = tab.key === active;
         return (
-          <button
+          <Button
             key={tab.key}
+            variant="ghost"
             ref={(el) => {
               refs.current[tab.key] = el;
             }}
-            type="button"
             role="tab"
             id={idPrefix ? `${idPrefix}-tab-${tab.key}` : undefined}
             aria-selected={on}
             aria-controls={idPrefix ? `${idPrefix}-panel-${tab.key}` : undefined}
             tabIndex={tab.key === stop ? 0 : -1}
-            className="tg-tab"
+            // Border reset, colours, weight and underline of the selected and hover states live in .tg-tab (CSS).
+            className="tg-tab -mb-px h-auto min-h-10 cursor-pointer gap-1.5 px-3 text-[13px]"
             onClick={() => onChange(tab.key)}
-            style={{
-              fontFamily: "inherit",
-              fontSize: 13,
-              // border reset + background / color / weight / underline for the selected + hover states live in .tg-tab (CSS).
-              padding: "9px 12px",
-              marginBottom: -1,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-            }}
           >
             {tab.icon && <tab.icon size={14} aria-hidden style={{ flexShrink: 0 }} />}
             {tab.label}
             {tab.badge != null && tab.badge > 0 && (
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  background: "var(--c-el)",
-                  color: "var(--c-tx3)",
-                  borderRadius: 999,
-                  padding: "1px 6px",
-                }}
-              >
+              <Badge variant="secondary" size="sm" className="tabular-nums">
                 {tab.badge}
-              </span>
+              </Badge>
             )}
-          </button>
+          </Button>
         );
       })}
     </div>

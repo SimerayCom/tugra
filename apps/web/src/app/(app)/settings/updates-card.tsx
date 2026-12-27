@@ -363,8 +363,8 @@ export function UpdatesCard() {
         <input type="checkbox" checked={autoUpdate} onChange={(e) => setAutoUpdate(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)" }} />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.updateAuto")}</span>
-          <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.updateAutoHint")}</span>
-          {data && <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("settings.updateChecksEvery", { minutes: data.checkIntervalMin })}</span>}
+          <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.updateAutoHint")}</span>
+          {data && <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("settings.updateChecksEvery", { minutes: data.checkIntervalMin })}</span>}
         </span>
       </label>
 
@@ -376,7 +376,7 @@ export function UpdatesCard() {
             {t(v === "follow" ? "settings.agentAutoFollow" : v === "on" ? "settings.agentAutoOn" : "settings.agentAutoOff")}
           </label>
         ))}
-        <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.agentAutoHint")}</span>
+        <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.agentAutoHint")}</span>
       </fieldset>
 
       {save.isError && (

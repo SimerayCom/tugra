@@ -96,8 +96,8 @@ function KeyLists({ rep }: { rep: ImportCoverageEnvApp | undefined }) {
       <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx3)" }}>{t("import.notCarriedCount", { n: rep.unresolved.length + rep.invalidKeys.length })}</summary>
       {rep.unresolved.length > 0 && (
         <>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 2px" }}>{t("import.env.unresolvedHeading")}</div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11 }}>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 2px" }}>{t("import.env.unresolvedHeading")}</div>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
             {rep.unresolved.slice(0, LIST_CAP).map((u) => (
               <li key={u.key} style={{ wordBreak: "break-word" }}>
                 <span className="mono" style={{ wordBreak: "break-all" }}>{u.key}</span> <span style={{ color: "var(--c-tx3)" }}>({t(REASON_KEY[u.reason] ?? REASON_KEY.NO_VALUE)})</span>
@@ -109,8 +109,8 @@ function KeyLists({ rep }: { rep: ImportCoverageEnvApp | undefined }) {
       )}
       {rep.invalidKeys.length > 0 && (
         <>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 2px" }}>{t("import.env.invalidHeading")}</div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11 }}>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 2px" }}>{t("import.env.invalidHeading")}</div>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
             {rep.invalidKeys.slice(0, LIST_CAP).map((k) => (
               <li key={k} style={{ wordBreak: "break-word" }}>
                 <span className="mono" style={{ wordBreak: "break-all" }}>{k}</span> <span style={{ color: "var(--c-tx3)" }}>({t("import.env.reason.invalidKey")})</span>
@@ -120,7 +120,7 @@ function KeyLists({ rep }: { rep: ImportCoverageEnvApp | undefined }) {
           </ul>
         </>
       )}
-      {rep.previewSkipped > 0 && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("import.env.previewSkipped", { n: rep.previewSkipped })}</p>}
+      {rep.previewSkipped > 0 && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("import.env.previewSkipped", { n: rep.previewSkipped })}</p>}
     </details>
   );
 }

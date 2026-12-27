@@ -53,7 +53,7 @@ export function ActivityCard({ teamId }: { teamId: string | null }) {
                   ? (l.group === "mcp" ? t("dashboard.groupMcp", { n: l.count }) : t("dashboard.groupSystem", { n: l.count }))
                   : humanizeEvent(l.entry, t, user?.email)}
               </span>
-              <span style={{ color: "var(--c-tx3)", fontSize: 11, whiteSpace: "nowrap" }}>{relativeTime(l.kind === "event" ? l.entry.createdAt : l.latest)}</span>
+              <span style={{ color: "var(--c-tx3)", fontSize: 12, whiteSpace: "nowrap" }}>{relativeTime(l.kind === "event" ? l.entry.createdAt : l.latest)}</span>
             </div>
           ))}
         </div>

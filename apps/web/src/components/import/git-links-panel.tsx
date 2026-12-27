@@ -102,7 +102,7 @@ export function GitLinksPanel({ sessionId, targetServerId, plan }: { sessionId: 
       }
       style={{ padding: 16, marginBottom: 0 }}
     >
-      {hosts.length > 0 && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 10px" }}>{t("import.git.hosts", { list: hosts.map((h) => `${h.host} x${h.apps}`).join(", ") })}</p>}
+      {hosts.length > 0 && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 10px" }}>{t("import.git.hosts", { list: hosts.map((h) => `${h.host} x${h.apps}`).join(", ") })}</p>}
       {q.isLoading || q.isFetching ? (
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--c-tx3)" }}><Spinner /> {t("import.git.loading")}</div>
       ) : q.isError ? (
@@ -116,13 +116,13 @@ export function GitLinksPanel({ sessionId, targetServerId, plan }: { sessionId: 
               <div style={{ fontSize: 13, fontWeight: 600, color: tone(b.status) }}>
                 {t(GIT_GROUP_KEY[b.status])} <span style={{ color: "var(--c-tx3)", fontWeight: 400 }}>({b.total})</span>
               </div>
-              {b.status === "unsupported_host" && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 4px" }}>{t("import.git.gitlabNote")}</p>}
+              {b.status === "unsupported_host" && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 4px" }}>{t("import.git.gitlabNote")}</p>}
               {b.owners.map((o) => (
                 <details key={o.key} style={{ marginLeft: 8, marginTop: 4 }}>
                   <summary style={{ cursor: "pointer", fontSize: 12 }}>
                     <span className="mono" style={{ wordBreak: "break-all" }}>{o.label}</span> <span style={{ color: "var(--c-tx3)" }}>- {t("import.git.appsCount", { n: o.apps.length })}</span>
                   </summary>
-                  <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 11 }}>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12 }}>
                     {o.apps.map((a) => (
                       <li key={a.itemRef} style={{ wordBreak: "break-word" }}>
                         <span className="mono" style={{ wordBreak: "break-all" }}>{a.name}</span>
@@ -197,9 +197,9 @@ export function DeployKeyBlock({ publicKey }: { publicKey: string }) {
   const t = useT();
   return (
     <div style={{ flexBasis: "100%", paddingLeft: 98 }}>
-      <div style={{ fontSize: 11, color: "var(--c-am)", marginBottom: 2 }}>{t("import.git.deployKey.title")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-am)", marginBottom: 2 }}>{t("import.git.deployKey.title")}</div>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8, background: "var(--c-sur)", border: "1px solid var(--c-bd)", borderRadius: 8, padding: 8 }}>
-        <code className="mono" style={{ flex: 1, fontSize: 11, wordBreak: "break-all", whiteSpace: "pre-wrap" }}>{publicKey}</code>
+        <code className="mono" style={{ flex: 1, fontSize: 12, wordBreak: "break-all", whiteSpace: "pre-wrap" }}>{publicKey}</code>
         <CopyBtn text={publicKey} label={t("import.git.deployKey.copy")} />
       </div>
     </div>

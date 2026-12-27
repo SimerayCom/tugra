@@ -34,7 +34,7 @@ function DeploymentTimes({ d }: { d: Parameters<typeof buildTimeline>[0] }) {
   const { totalMs, queueWaitMs, runMs } = buildTimeline(d);
   if (totalMs == null || queueWaitMs == null || runMs == null) return null;
   const text = queueWaitMs >= 1000 ? t("apps.depListTimes", { total: formatDuration(totalMs), queued: formatDuration(queueWaitMs), run: formatDuration(runMs) }) : formatDuration(totalMs);
-  return <span style={{ fontSize: 11, color: "var(--c-tx2)" }}>{text}</span>;
+  return <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{text}</span>;
 }
 
 export function LiveContainerLogsCard({ id, isCompose, neverDeployed = false, clustered = false, appName, services }: { id: string; isCompose: boolean; neverDeployed?: boolean; clustered?: boolean; appName?: string; services?: readonly string[] }) {
@@ -142,7 +142,7 @@ export function LiveLogCard({ lines }: { lines: string }) {
             icon={ArrowDown}
             variant="ghost"
             onClick={jump}
-            style={{ position: "absolute", right: 10, bottom: 10, fontSize: 11, padding: "2px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", boxShadow: "0 1px 6px rgba(0,0,0,.25)" }}
+            style={{ position: "absolute", right: 10, bottom: 10, fontSize: 12, padding: "2px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", boxShadow: "0 1px 6px rgba(0,0,0,.25)" }}
           >
             {t("apps.jumpToLatest")}
           </Btn>
@@ -243,20 +243,20 @@ export function DeploymentsTab({
               style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: 1, minWidth: 0, textAlign: "left", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", background: "transparent", color: "inherit", font: "inherit", cursor: "pointer", textDecoration: "none", transition: "background .12s, border-color .12s" }}
             >
               <StatusPill label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} />
-              {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
+              {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
               {rollout && (
                 <StatusPill label={ROLLOUT_KNOWN.has(rollout) ? t(`apps.rollout_${rollout}`) : rollout} color={rolloutColor(rollout)} />
               )}
               {d.registryImage && <span title={d.registryImage} style={{ display: "inline-flex", alignItems: "center", color: "var(--c-tx3)" }}><CloudUpload size={12} aria-hidden /></span>}
               {d.imageDigest && (
-                <span title={d.imageDigest} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--c-tx3)" }}>
+                <span title={d.imageDigest} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--c-tx3)" }}>
                   <Lock size={11} aria-hidden /> {shortDigest(d.imageDigest)}
                 </span>
               )}
-              {d.exitCode != null && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.exit", { code: d.exitCode })}</span>}
+              {d.exitCode != null && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.exit", { code: d.exitCode })}</span>}
               <span style={{ flex: 1 }} />
               <DeploymentTimes d={d} />
-              <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatDateTime(d.createdAt, chartTimes)}</span>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatDateTime(d.createdAt, chartTimes)}</span>
               {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} compact />}
               <ChevronRight size={15} aria-hidden style={{ color: "var(--c-tx3)", flexShrink: 0 }} />
             </Link>

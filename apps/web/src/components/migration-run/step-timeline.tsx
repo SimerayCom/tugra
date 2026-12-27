@@ -64,11 +64,11 @@ function StepBody({ step, note }: { step: MigrationRunStepView; note: string | n
       {checks.length > 0 && (
         <div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("migrationRun.step.gate")}</span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("migrationRun.step.gate")}</span>
             {trustedAny && (
               <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
                 {(["hub-verified", "migrator-reported", "operator-attested"] as const).filter((k) => trusted[k] > 0).map((k) => (
-                  <span key={k} style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 11, color: "var(--c-tx3)" }}>
+                  <span key={k} style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 12, color: "var(--c-tx3)" }}>
                     <EvidenceBadge kind={k} /> {trusted[k]}
                   </span>
                 ))}
@@ -80,14 +80,14 @@ function StepBody({ step, note }: { step: MigrationRunStepView; note: string | n
       )}
       {dry.length > 0 && (
         <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>{t("migrationRun.step.dryRun")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>{t("migrationRun.step.dryRun")}</div>
           <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
             {dry.map((d, i) => (
               <li key={`${d.code}:${d.subject ?? ""}:${i}`} style={{ fontSize: 13, display: "flex", gap: 8, minWidth: 0 }}>
-                <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: DRY_COLOR[d.level], minWidth: 56, flexShrink: 0 }}>{t(DRY_KEY[d.level])}</span>
+                <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: DRY_COLOR[d.level], minWidth: 56, flexShrink: 0 }}>{t(DRY_KEY[d.level])}</span>
                 <span style={{ wordBreak: "break-word" }}>
                   {codeText(t, d.code, d.params)}
-                  {d.subject && <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 11 }}> {d.subject}</span>}
+                  {d.subject && <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 12 }}> {d.subject}</span>}
                 </span>
               </li>
             ))}
@@ -103,7 +103,7 @@ function StepBody({ step, note }: { step: MigrationRunStepView; note: string | n
       {step.evidence.attestations.length > 0 && (
         <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("migrationRun.step.attestations", { n: step.evidence.attestations.length })}</div>
       )}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 11, color: "var(--c-tx3)" }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 12, color: "var(--c-tx3)" }}>
         <Badge>{t(STEP_KIND_KEY[step.kind])}</Badge>
         <Badge tone={step.rollbackClass === "LOSSY_AFTER_PONR" ? "danger" : step.rollbackClass === "IRREVERSIBLE" ? "warn" : "muted"}>{t(ROLLBACK_KEY[step.rollbackClass])}</Badge>
         {step.startedAt && <span>{t("migrationRun.step.started", { when: relativeTime(step.startedAt) })}</span>}
@@ -129,7 +129,7 @@ function StepRow({ step, index, current, note }: { step: MigrationRunStepView; i
       >
         <StepStatusMark status={step.status} size={18} />
         <span style={{ fontSize: 14, fontWeight: current ? 700 : 600, flex: "1 1 160px", minWidth: 0, wordBreak: "break-word", color: step.status === "PENDING" || step.status === "SKIPPED" ? "var(--c-tx2)" : "var(--c-tx)" }}>
-          <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 11, marginRight: 8 }}>{String(index + 1).padStart(2, "0")}</span>
+          <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 12, marginRight: 8 }}>{String(index + 1).padStart(2, "0")}</span>
           {t(STEP_TITLE_KEY[step.key])}
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -160,7 +160,7 @@ export function StepTimeline({ run, inPlaceStatus = null }: { run: MigrationRunV
         {steps.map((s, i) => (
           <Fragment key={s.key}>
             {s.key === "CUTOVER" && (
-              <li style={{ listStyle: "none", display: "flex", alignItems: "center", gap: 8, padding: "8px 0", color: run.ponrAt ? "var(--c-r)" : "var(--c-tx3)", fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+              <li style={{ listStyle: "none", display: "flex", alignItems: "center", gap: 8, padding: "8px 0", color: run.ponrAt ? "var(--c-r)" : "var(--c-tx3)", fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
                 <ShieldAlert size={13} aria-hidden />
                 <span style={{ flex: 1, borderTop: `1px ${run.ponrAt ? "solid" : "dashed"} currentColor`, height: 0 }} />
                 <span>{run.ponrAt ? t("migrationRun.timeline.ponrReached") : t("migrationRun.timeline.ponrAhead")}</span>

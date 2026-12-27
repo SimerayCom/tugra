@@ -32,7 +32,7 @@ export function DeliveryInfo({ delivery, status }: { delivery: DrainDelivery; st
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <Badge tone={DELIVERY_TONE[delivery] ?? "muted"}>{t(`logdrains.delivery_${delivery}`)}</Badge>
       {status && (
-        <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>
           {t("logdrains.status_line", { sent: status.sent, dropped: status.dropped })}
           {status.truncated ? ` · ${t("logdrains.truncatedLines", { n: status.truncated })}` : ""}
           {status.errClass ? ` · ${t(`logdrains.err_${status.errClass}`)}` : ""}
@@ -112,15 +112,15 @@ export function DrainRow({ scope, drain, quiet = false, onChanged }: { scope: Dr
       <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, flexWrap: "wrap" }}>
         <input type="checkbox" checked={toggle.isPending ? (toggle.variables ?? drain.enabled) : drain.enabled} disabled={toggle.isPending} aria-busy={toggle.isPending || undefined} onChange={(e) => toggle.mutate(e.target.checked)} aria-label={drain.name} />
         <span style={{ fontWeight: 600, minWidth: 100, maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.name}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 5px" }}>{t(`logdrains.type_${drain.type.toLowerCase()}`)}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1, minWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.endpoint}</span>
+        <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 5px" }}>{t(`logdrains.type_${drain.type.toLowerCase()}`)}</span>
+        <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1, minWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.endpoint}</span>
         <IconBtn label={t("common.edit")} onClick={() => { reset(); setEditing(true); }}><Pencil size={14} /></IconBtn>
         <IconBtn label={t("common.delete")} danger loading={del.isPending} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) del.mutate(); }}>×</IconBtn>
       </div>
       <div style={{ paddingLeft: 26 }}>
         <DeliveryInfo delivery={drain.delivery} status={drain.status} />
         {drain.containers.length > 0 && (
-          <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: 8 }}>{drain.containers.join(", ")}</span>
+          <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: 8 }}>{drain.containers.join(", ")}</span>
         )}
       </div>
       {(toggle.isError || del.isError) && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, paddingLeft: 26 }}>{((toggle.error ?? del.error) as Error).message}</div>}

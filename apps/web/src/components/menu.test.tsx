@@ -194,7 +194,8 @@ describe("Menu — link items and labelled trigger", () => {
     cleanup();
     render(<Menu items={items()} label="More actions" />);
     const d = screen.getByRole("button", { name: "More actions" });
-    expect(d.className).toBe("tg-iconbtn");
+    expect(d.className).toContain("tg-iconbtn");
+    expect(d.className).not.toContain("tg-btn");
     expect(d.textContent).toBe("");
   });
 });

@@ -75,7 +75,7 @@ function ShellInner() {
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderBottom: "1px solid var(--c-bd)" }}>
         <TerminalIcon size={15} style={{ color: "var(--c-tx3)" }} aria-hidden />
         <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: STATUS_COLOR[status] }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: STATUS_COLOR[status] }}>
           <span style={{ width: 7, height: 7, borderRadius: "50%", background: STATUS_COLOR[status], flexShrink: 0 }} />{badge}
         </span>
         <span style={{ flex: 1 }} />

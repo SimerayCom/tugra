@@ -78,16 +78,16 @@ export function BucketTable({
                       {b.srcBytes === null ? t("objectMigration.buckets.unknownSize") : fmtBytes(b.srcBytes)}
                       {b.srcObjects !== null ? ` - ${formatNumber(b.srcObjects)} ${t("objectMigration.buckets.objects")}` : ""}
                     </span>
-                    {(b.dstObjects ?? 0) > 0 && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("objectMigration.buckets.destExists", { n: formatNumber(b.dstObjects ?? 0) })}</span>}
-                    {objectLocked.has(b.srcBucket) && <span data-testid={`bucket-locked-${b.srcBucket}`} style={{ fontSize: 11, color: "var(--c-r)" }}>{t("objectMigration.buckets.objectLocked")}</span>}
+                    {(b.dstObjects ?? 0) > 0 && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("objectMigration.buckets.destExists", { n: formatNumber(b.dstObjects ?? 0) })}</span>}
+                    {objectLocked.has(b.srcBucket) && <span data-testid={`bucket-locked-${b.srcBucket}`} style={{ fontSize: 12, color: "var(--c-r)" }}>{t("objectMigration.buckets.objectLocked")}</span>}
                   </div>
                   {e.selected && (
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8, marginTop: 8 }}>
-                      <label style={{ fontSize: 11, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 3 }}>
+                      <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 3 }}>
                         {t("objectMigration.buckets.rename")}
                         <input className="mono" value={e.dst} disabled={locked} onChange={(ev) => set(b, { dst: ev.target.value })} style={inputStyle} spellCheck={false} />
                       </label>
-                      <label style={{ fontSize: 11, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 3 }}>
+                      <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 3 }}>
                         {t("objectMigration.buckets.exclude")}
                         <input className="mono" value={e.exclude} disabled={locked} onChange={(ev) => set(b, { exclude: ev.target.value })} style={inputStyle} spellCheck={false} placeholder="tmp/*, *.log" />
                       </label>

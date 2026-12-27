@@ -58,7 +58,7 @@ export function CapabilitiesCard({ id, server }: { id: string; server: ServerVie
             />
             <span>
               {t(`servers.cap_${c}`)}
-              {WITH_DESC.has(c) && <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.4 }}>{t(`servers.cap_${c}_desc`)}</span>}
+              {WITH_DESC.has(c) && <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.4 }}>{t(`servers.cap_${c}_desc`)}</span>}
             </span>
           </label>
         ))}

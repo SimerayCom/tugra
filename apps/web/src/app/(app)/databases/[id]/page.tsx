@@ -504,10 +504,10 @@ export default function DatabaseDetailPage() {
             {backups.map((b) => (
               <div key={b.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{b.filename}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatSize(b.sizeBytes)}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
+                  <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{b.filename}</span>
+                  <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatSize(b.sizeBytes)}</span>
+                  <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
                   <button onClick={() => setRunDetailId(b.id)} style={linkBtn}>{t("databases.runDetails")}</button>
                   {b.destinationType === "S3" && b.status === "SUCCESS" && (
                     <button onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("databases.exportHint")} style={{ ...linkBtn, color: "var(--c-a)" }}>
@@ -527,14 +527,14 @@ export default function DatabaseDetailPage() {
                 </div>
                 {b.status === "FAILED" && (
                   // A failed row must say WHY (not look empty): the last line of the scrubbed output, full text in the modal.
-                  <div className="mono" title={b.errorTail ?? undefined} style={{ padding: "0 12px", fontSize: 11, color: "var(--c-r)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <div className="mono" title={b.errorTail ?? undefined} style={{ padding: "0 12px", fontSize: 12, color: "var(--c-r)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {lastErrorLine(b.errorTail) ?? t("databases.runNoReason")}
                   </div>
                 )}
                 {exported?.id === b.id && (
                   <div style={{ padding: "0 4px 4px" }}>
                     <CopyRow label={t("databases.exportUrl")} value={exported.url} copy={t("databases.copy")} secret />
-                    <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("databases.exportExpiry")}</div>
+                    <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("databases.exportExpiry")}</div>
                   </div>
                 )}
               </div>
@@ -565,24 +565,24 @@ export default function DatabaseDetailPage() {
                 {restores.map((r) => (
                   <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
                     {cutOff(r)
-                      ? <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)" }}>{t("restoreTests.resultWord.interrupted")}</span>
-                      : <span style={{ fontSize: 11, fontWeight: 700, color: restoreColor(r.status) }}>{r.status}</span>}
-                    <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t(`databases.restoreKind_${r.kind}`)}</span>
+                      ? <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t("restoreTests.resultWord.interrupted")}</span>
+                      : <span style={{ fontSize: 12, fontWeight: 700, color: restoreColor(r.status) }}>{r.status}</span>}
+                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(`databases.restoreKind_${r.kind}`)}</span>
                     {r.kind === "PITR" && r.targetTime && (
-                      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrRestoredAt", { time: formatDateTime(r.targetTime) })}</span>
+                      <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.pitrRestoredAt", { time: formatDateTime(r.targetTime) })}</span>
                     )}
-                    <span style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{formatDateTime(r.createdAt)}</span>
+                    <span style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{formatDateTime(r.createdAt)}</span>
                     {r.kind === "VERIFY" && r.databaseId === id && (
-                      <Link href={`/databases/${id}/restore-tests/${r.id}`} className="tg-link" style={{ fontSize: 11 }}>{t("restoreTests.details")}</Link>
+                      <Link href={`/databases/${id}/restore-tests/${r.id}`} className="tg-link" style={{ fontSize: 12 }}>{t("restoreTests.details")}</Link>
                     )}
                     {r.kind === "PITR" && r.status === "SUCCESS" && r.targetDatabaseId && r.targetDatabaseId !== id && (
-                      <a href={`/databases/${r.targetDatabaseId}`} style={{ fontSize: 11, color: "var(--c-a)" }}>{t("databases.pitrOpenRestored")}</a>
+                      <a href={`/databases/${r.targetDatabaseId}`} style={{ fontSize: 12, color: "var(--c-a)" }}>{t("databases.pitrOpenRestored")}</a>
                     )}
                     {r.status === "SUCCESS" && r.note?.startsWith("legacy_unverified:") && (
-                      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.restoreLegacyNote", { count: r.note.split(":")[1] })}</span>
+                      <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.restoreLegacyNote", { count: r.note.split(":")[1] })}</span>
                     )}
                     {r.status === "FAILED" && r.errorTail && !cutOff(r) && (
-                      <span className="mono" title={r.errorTail} style={{ fontSize: 11, color: "var(--c-r)", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <span className="mono" title={r.errorTail} style={{ fontSize: 12, color: "var(--c-r)", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {r.errorTail.trim().split("\n").pop()}
                       </span>
                     )}
@@ -835,7 +835,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
           </label>
         )}
         {set.isError && <div role="alert" style={{ color: "var(--c-r)" }}>{errMsg(set.error)}</div>}
-        <div style={{ color: "var(--c-tx3)", fontSize: 11 }}>{t("backups.walNotCounted")}</div>
+        <div style={{ color: "var(--c-tx3)", fontSize: 12 }}>{t("backups.walNotCounted")}</div>
         {state === "ACTIVE" && (
           <div style={{ color: "var(--c-tx3)" }}>
             {running
@@ -911,7 +911,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
                 </Btn>
               </div>
             )}
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrBaseScheduleHint")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrBaseScheduleHint")}</p>
           </div>
         )}
       </div>
@@ -938,8 +938,8 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
               />
             </label>
             {/* The exact instant that will be sent (UTC) — removes any local-time / DST ambiguity before committing. */}
-            {picked && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrPickedInstant", { utc: formatUtc(picked, { seconds: true }) })}</div>}
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrTargetTimeHint")}</p>
+            {picked && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.pitrPickedInstant", { utc: formatUtc(picked, { seconds: true }) })}</div>}
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrTargetTimeHint")}</p>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx2)" }}>
               {t("databases.pitrNewName")}
               <input

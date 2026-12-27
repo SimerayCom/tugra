@@ -20,7 +20,10 @@ import { useMoveOffVisible } from "../hooks/useMoveOffVisible";
 import { useTestRunsVisible } from "../hooks/useTestRunsVisible";
 import { MOVE_OFF_HREF } from "../lib/coolify-move";
 import { nextThemeChoice, resolveThemeChoice, useAppearance, type ThemeChoice } from "../lib/appearance";
-import { Spinner, ActivitySpinner, Btn } from "./ui";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
+import { DRAWER_QUERY } from "../lib/responsive";
+import { Spinner, ActivitySpinner, Btn, btnClass } from "./ui";
 import { useToast } from "./toast";
 import { CommandPalette, type CommandDest } from "./command-palette";
 import { KeyboardShortcuts } from "./keyboard-shortcuts";
@@ -275,6 +278,8 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
 
   // On mobile the sidebar is a full-width off-canvas drawer (never icon-collapsed).
   const col = mobile ? false : collapsed;
+  const foot = mobile ? 44 : 32; // a finger needs 44px in the drawer
+  const footTouch = col ? "pointer-coarse:min-h-11 pointer-coarse:min-w-11" : "pointer-coarse:min-h-11"; // and beside the page on a tablet
   // Community only, and only where the pill is on screen (a closed mobile drawer must not use up the day's one glow)
   const edition = useIsPro();
   const sponsorGlow = useSponsorGlow(edition.ready && !edition.isPro && !(mobile && !open));
@@ -286,12 +291,12 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
       // `inert` takes its links/buttons out of both until it is opened.
       {...(mobile && !open ? { inert: true } : {})}
       style={{
-        width: col ? 56 : 232,
+        width: mobile ? "min(300px, 86vw)" : col ? 60 : 244,
         flexShrink: 0,
         background: "var(--c-sb)",
         borderRight: "1px solid var(--c-bd)",
         // 100% (not 100vh) so the UI-scale zoom can't leave a gap under the sidebar; the mobile drawer is fixed.
-        height: mobile ? "100vh" : "100%",
+        height: mobile ? "100dvh" : "100%",
         display: "flex",
         flexDirection: "column",
         transition: mobile ? "transform .2s" : "width .15s",
@@ -300,28 +305,30 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
           : { position: "sticky", top: 0 }),
       }}
     >
-      <div style={{ padding: col ? "16px 0" : "16px 14px", borderBottom: "1px solid var(--c-bd)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: col ? "center" : "flex-start", gap: 9, marginBottom: 12 }}>
-          <BrandMark size={36} nameSize={19} showName={!col} href="/dashboard" linkLabel={t("nav.goToDashboard")} version={version?.current ?? null} />
+      <div className={cn("flex flex-col gap-2 pb-2", col ? "items-center" : "px-3")}>
+        {/* As tall as the header next to it, so the two line up. */}
+        <div className={cn("flex h-15 items-center gap-2.5", col ? "justify-center" : "px-1")}>
+          <BrandMark size={32} nameSize={19} showName={!col} href="/dashboard" linkLabel={t("nav.goToDashboard")} version={version?.current ?? null} />
         </div>
-        <button
+        <Button
+          variant="outline"
+          size={col ? "icon-lg" : "lg"}
           onClick={openPalette}
           title={t("nav.search")}
           aria-label={t("nav.search")}
-          style={{ display: "flex", alignItems: "center", justifyContent: col ? "center" : "flex-start", gap: 8, width: col ? 32 : "100%", margin: col ? "0 auto" : undefined, padding: col ? "6px 0" : "6px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", cursor: "pointer", color: "var(--c-tx3)", fontSize: 12, fontFamily: "inherit" }}
+          className={cn("cursor-pointer border-border bg-background font-normal text-muted-foreground dark:border-border dark:bg-background", !col && "w-full justify-start")}
         >
-          {col ? (
-            <Search size={15} />
-          ) : (
+          <Search aria-hidden />
+          {!col && (
             <>
-              <span style={{ flex: 1, textAlign: "left" }}>{t("nav.search")}</span>
-              <kbd className="mono" style={{ fontSize: 11, background: "var(--c-bd)", borderRadius: 3, padding: "1px 5px" }}>⌘K</kbd>
+              <span className="flex-1 truncate text-left">{t("nav.search")}</span>
+              <kbd className="rounded-sm border px-1.5 font-sans text-xs">⌘K</kbd>
             </>
           )}
-        </button>
+        </Button>
       </div>
 
-      <nav style={{ flex: 1, overflowY: "auto", padding: 8 }}>
+      <nav className={cn("flex-1 overflow-y-auto pb-2", col ? "px-2" : "px-3")}>
         {visibleNav.map((g) => {
           // Icon-collapsed mode has no headers, so per-group collapse never hides items there.
           const groupHasActive = g.items.some((it) => navItemActive(pathname, it.href, hiddenHrefs));
@@ -330,17 +337,17 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
           return (
           <div key={g.group}>
             {!col && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
                 className="tg-nav-group"
                 onClick={() => toggleGroup(g.group)}
                 aria-expanded={!groupClosed}
                 aria-controls={panelId}
               >
-                <span style={{ flex: 1 }}>{t(`nav.group.${g.group}`)}</span>
+                <span className="flex-1 truncate">{t(`nav.group.${g.group}`)}</span>
                 {groupClosed && groupHasActive && <span aria-hidden title={t("nav.activeInGroup")} style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--c-a)", marginRight: 4, flexShrink: 0 }} />}
-                {groupClosed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
-              </button>
+                {groupClosed ? <ChevronRight className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
+              </Button>
             )}
             <div id={panelId} hidden={groupClosed}>
             {g.items.map((it) => {
@@ -355,16 +362,15 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
                   title={col ? t(`nav.${it.key}`) : undefined}
                   aria-label={col ? t(`nav.${it.key}`) : undefined}
                   aria-current={active ? "page" : undefined}
-                  className="tg-nav-link"
-                  style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: col ? "center" : "flex-start", gap: 9, padding: col ? "8px 0" : "6px 10px", borderRadius: "var(--r1)", marginBottom: 1, fontSize: 13, textDecoration: "none" }}
+                  className={cn("tg-nav-link relative mb-0.5 flex items-center gap-2.5 rounded-lg text-[13px] no-underline", mobile ? "min-h-11" : "min-h-9 pointer-coarse:min-h-11", col ? "justify-center" : "px-2.5")}
                 >
-                  <Icon size={15} strokeWidth={active ? 2.4 : 2} style={{ flexShrink: 0 }} />
-                  {!col && <span style={{ flex: 1 }}>{t(`nav.${it.key}`)}</span>}
+                  <Icon size={16} strokeWidth={active ? 2.4 : 2} className="shrink-0" />
+                  {!col && <span className="min-w-0 flex-1">{t(`nav.${it.key}`)}</span>}
                   {badge > 0 && (
                     col ? (
-                      <span style={{ position: "absolute", top: 5, right: 9, width: 7, height: 7, borderRadius: "50%", background: "var(--c-r)" }} />
+                      <span className="absolute top-1.5 right-2 size-2 rounded-full bg-destructive" />
                     ) : (
-                      <span style={{ fontSize: 11, fontWeight: 700, background: "var(--c-danger-fill)", color: "var(--c-on-danger)", borderRadius: 999, padding: "0 6px", minWidth: 16, textAlign: "center" }}>{badge}</span>
+                      <span className="min-w-5 rounded-full bg-(--c-danger-fill) px-1.5 text-center text-xs font-semibold text-(--c-on-danger) tabular-nums">{badge}</span>
                     )
                   )}
                 </Link>
@@ -378,7 +384,7 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
 
       {/* Pinned footer, kept to two short rows so the nav above keeps its room (Coolify pins the same block:
           a distinct "Sponsor" pill, the help links as icons, then sign-out). Collapsed: one icon column. */}
-      <div className="tg-sidebar-foot" style={{ padding: col ? "8px 0" : 8, borderTop: "1px solid var(--c-bd)", display: "flex", flexDirection: "column", gap: 4, alignItems: col ? "center" : "stretch" }}>
+      <div className="tg-sidebar-foot" style={{ padding: col ? "8px 0" : "8px 12px", paddingBottom: mobile ? "max(8px, env(safe-area-inset-bottom))" : 8, borderTop: "1px solid var(--c-bd)", display: "flex", flexDirection: "column", gap: 4, alignItems: col ? "center" : "stretch" }}>
         <div style={{ display: "flex", flexDirection: col ? "column" : "row", alignItems: "center", gap: 4 }}>
           <a
             href={SPONSOR_URL}
@@ -387,9 +393,9 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
             data-testid="help-sponsor"
             title={t("nav.sponsorHint")}
             aria-label={t("nav.sponsor")}
-            className={sponsorGlow.glow ? "tg-foot-sponsor tg-sponsor-glow" : "tg-foot-sponsor"}
+            className={cn("tg-foot-sponsor", sponsorGlow.glow && "tg-sponsor-glow", footTouch)}
             onAnimationEnd={sponsorGlow.done}
-            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, flex: col ? undefined : 1, minWidth: 0, height: 30, padding: col ? 0 : "0 10px", width: col ? 32 : undefined, borderRadius: "var(--r1)", background: "color-mix(in srgb, var(--c-a) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--c-a) 35%, transparent)", color: "var(--c-tx)", fontSize: 12.5, fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap" }}
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, flex: col ? undefined : 1, minWidth: 0, height: foot, padding: col ? 0 : "0 10px", width: col ? foot : undefined, borderRadius: "var(--r1)", background: "color-mix(in srgb, var(--c-a) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--c-a) 35%, transparent)", color: "var(--c-tx)", fontSize: 13, fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap" }}
           >
             <Heart size={14} aria-hidden style={{ flexShrink: 0, color: "var(--c-a)" }} />
             {!col && t("nav.sponsor")}
@@ -408,37 +414,39 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
               data-testid={`help-${l.key}`}
               title={t(`nav.${l.key}`)}
               aria-label={t(`nav.${l.key}`)}
-              className="tg-foot-icon"
-              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 30, flexShrink: 0, borderRadius: "var(--r1)", color: "var(--c-tx3)", textDecoration: "none" }}
+              className="tg-foot-icon pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: foot, height: foot, flexShrink: 0, borderRadius: "var(--r1)", color: "var(--c-tx3)", textDecoration: "none" }}
             >
               <l.icon size={15} aria-hidden />
             </a>
           ))}
         </div>
         <div style={{ display: "flex", flexDirection: col ? "column" : "row", alignItems: "center", gap: 4 }}>
-          <button
+          <Button
+            variant="ghost"
             onClick={async () => {
               await logout();
               router.replace("/login");
             }}
             title={t("nav.logout")}
             aria-label={t("nav.logout")}
-            className="tg-foot-icon"
-            style={{ display: "inline-flex", alignItems: "center", justifyContent: col ? "center" : "flex-start", gap: 8, flex: col ? undefined : 1, width: col ? 32 : undefined, height: 30, padding: col ? 0 : "0 8px", background: "transparent", border: "none", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}
+            className={cn("tg-foot-icon cursor-pointer gap-2 text-[13px] font-normal text-(--c-tx3)", col ? "px-0" : "flex-1 justify-start px-2")}
+            style={{ height: foot, width: col ? foot : undefined }}
           >
             <LogOut size={15} aria-hidden style={{ flexShrink: 0 }} />
             {!col && t("nav.logout")}
-          </button>
+          </Button>
           {!mobile && (
-            <button
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={toggleCollapsed}
               title={col ? t("nav.expand") : t("nav.collapse")}
               aria-label={col ? t("nav.expand") : t("nav.collapse")}
-              className="tg-foot-icon"
-              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, width: 32, height: 30, flexShrink: 0, background: "transparent", border: "none", borderRadius: "var(--r1)", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit" }}
+              className="tg-foot-icon cursor-pointer text-(--c-tx3)"
             >
               {col ? <ChevronsRight size={15} aria-hidden /> : <ChevronsLeft size={15} aria-hidden />}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -478,24 +486,26 @@ function NewMenu() {
 
   return (
     <div ref={ref} style={{ position: "relative" }}>
-      <button
+      <Button
         ref={btnRef}
+        size="lg"
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, fontSize: 13, padding: "6px 12px", borderRadius: "var(--r1)", border: "none", cursor: "pointer", fontFamily: "inherit" }}
+        aria-label={t("nav.new")}
+        className="tg-btn cursor-pointer px-3"
       >
-        <Plus size={15} aria-hidden /> {t("nav.new")}
-      </button>
+        <Plus aria-hidden /> <span className="hide-narrow">{t("nav.new")}</span>
+      </Button>
       {open && (
-        <div role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, minWidth: 180, background: "var(--c-sb)", border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", boxShadow: "0 8px 24px rgba(0,0,0,0.3)", padding: 6, zIndex: 50 }}>
+        <div role="menu" className="absolute top-full left-0 z-50 mt-1.5 min-w-45 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg">
           {items.map((it) => (
             <Link
               key={it.href}
               href={it.href}
               role="menuitem"
               onClick={() => setOpen(false)}
-              style={{ display: "block", padding: "8px 10px", borderRadius: "var(--r1)", fontSize: 13, color: "var(--c-tx)", textDecoration: "none" }}
+              className="tg-menuitem flex min-h-9 items-center rounded-lg px-2.5 text-sm text-popover-foreground no-underline pointer-coarse:min-h-11"
             >
               {it.label}
             </Link>
@@ -518,13 +528,15 @@ const badgeStyle = (compact?: boolean): CSSProperties => ({
   display: "inline-flex",
   alignItems: "center",
   gap: 6,
-  minHeight: 32,
+  justifyContent: "center",
+  minHeight: compact ? 44 : 36,
+  minWidth: compact ? 44 : undefined,
   padding: compact ? "6px 8px" : "6px 10px",
   background: "color-mix(in srgb, var(--c-a) 14%, transparent)",
   border: "1px solid color-mix(in srgb, var(--c-a) 40%, transparent)",
   borderRadius: "var(--r1)",
   color: "var(--c-tx)",
-  fontSize: 12.5,
+  fontSize: 13,
   fontWeight: 600,
   textDecoration: "none",
   whiteSpace: "nowrap",
@@ -562,8 +574,9 @@ export function UpdateBadge({ compact }: { compact?: boolean }) {
   );
 }
 
-function TopHeader({ onMenu, showMenu }: { onMenu?: () => void; showMenu?: boolean }) {
+function TopHeader({ onMenu, showMenu, menuOpen }: { onMenu?: () => void; showMenu?: boolean; menuOpen?: boolean }) {
   const { user } = useAuth();
+  const narrow = useIsMobile(); // the drawer starts earlier than the phone layout: a tablet still has room for words
   const t = useT();
   const { pref: themePref, cycle: cycleTheme } = useTheme();
   const themeMode = themePref === "system" ? t("nav.themeSystem") : themePref === "light" ? t("nav.themeLight") : themePref === "custom" ? t("nav.themeCustom") : t("nav.themeDark");
@@ -571,20 +584,20 @@ function TopHeader({ onMenu, showMenu }: { onMenu?: () => void; showMenu?: boole
   // Home mode hides fleet-only chrome (bulk "New", team scoping).
   const isHome = uiMode(user?.uiMode) === "home";
   return (
-    <header style={{ height: 52, flexShrink: 0, borderBottom: "1px solid var(--c-bd)", display: "flex", alignItems: "center", gap: 14, padding: "0 18px", background: "var(--c-bg)" }}>
+    <header className={cn("flex h-15 shrink-0 items-center border-b bg-background", showMenu ? "gap-2 px-3" : "gap-3 px-5")}>
       {showMenu && (
-        <button onClick={onMenu} aria-label={t("nav.menu")} style={{ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, background: "transparent", border: "none", padding: 4, cursor: "pointer", color: "var(--c-tx2)", marginLeft: -8 }} className="tg-hint" data-tip={t("nav.menu")}>
-          <Menu size={20} />
-        </button>
+        <Button variant="ghost" onClick={onMenu} aria-label={t("nav.menu")} aria-expanded={menuOpen} className="tg-hint tg-hint-below size-11 cursor-pointer text-muted-foreground" data-tip={t("nav.menu")}>
+          <Menu className="size-5" aria-hidden />
+        </Button>
       )}
       {!isHome && <NewMenu />}
-      <div style={{ flex: 1 }} />
-      <UpdateBadge compact={showMenu} />
+      <div className="flex-1" />
+      <UpdateBadge compact={narrow} />
       {!isHome && <TeamScopeSelect />}
-      <button onClick={cycleTheme} aria-label={t("nav.themeLabel", { mode: themeMode })} style={{ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 34, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "6px 9px", cursor: "pointer", color: "var(--c-tx2)", fontFamily: "inherit" }} className="tg-hint" data-tip={t("nav.themeLabel", { mode: themeMode })}>
-        <ThemeIcon size={15} aria-hidden />
-      </button>
-      {!showMenu && <span style={{ fontSize: 13, color: "var(--c-tx2)" }}>{user?.email}</span>}
+      <Button variant="outline" onClick={cycleTheme} aria-label={t("nav.themeLabel", { mode: themeMode })} className={btnClass("ghost", cn("tg-hint tg-hint-below tg-hint-end px-0 text-muted-foreground", showMenu ? "size-11" : "size-9"))} data-tip={t("nav.themeLabel", { mode: themeMode })}>
+        <ThemeIcon aria-hidden />
+      </Button>
+      {!narrow && <span className="max-w-60 truncate text-[13px] text-muted-foreground" title={user?.email}>{user?.email}</span>}
     </header>
   );
 }
@@ -734,15 +747,9 @@ function NoticeBanner() {
         </a>
       )}
       {notice.severity !== "critical" && (
-        <button
-          type="button"
-          onClick={dismiss}
-          aria-label={t("settings.noticeDismiss")}
-          title={t("settings.noticeDismiss")}
-          style={{ display: "inline-flex", background: "none", border: "none", cursor: "pointer", color: "var(--c-tx2)", padding: 4 }}
-        >
-          <X size={16} />
-        </button>
+        <Button variant="ghost" size="icon" onClick={dismiss} aria-label={t("settings.noticeDismiss")} title={t("settings.noticeDismiss")} className="cursor-pointer text-muted-foreground">
+          <X aria-hidden />
+        </Button>
       )}
     </div>
   );
@@ -828,7 +835,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false);
   const [keys, setKeys] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const isMobile = useIsMobile();
+  const isMobile = useIsMobile(DRAWER_QUERY);
   const { user } = useAuth();
   const isHome = uiMode(user?.uiMode) === "home";
   const moveOff = useMoveOffVisible();
@@ -859,7 +866,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
       <div className="tg-content" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <HubConnectionBanner />
-        <TopHeader onMenu={() => setDrawer(true)} showMenu={isMobile} />
+        <TopHeader onMenu={() => setDrawer(true)} showMenu={isMobile} menuOpen={drawer} />
         <VerifyBanner />
         <NoticeBanner />
         {!isHome && <RunningWork />}

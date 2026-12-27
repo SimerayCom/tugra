@@ -276,9 +276,9 @@ export default function MonitorsPage() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}>
                     {m.name}
-                    {m.auto && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: 4, padding: "0 5px" }}>{t("monitors.autoBadge")}</span>}
+                    {m.auto && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: 4, padding: "0 5px" }}>{t("monitors.autoBadge")}</span>}
                   </div>
-                  <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+                  <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                     {m.job
                       ? `${t("monitors.typeJob")} · ${m.job.lastPingAt ? t("monitors.job.lastPingAgo", { when: relativeTime(m.job.lastPingAt, t) }) : t("monitors.job.noPingYet")}`
                       : `${m.type} · ${m.target}${limitText(m)}`}

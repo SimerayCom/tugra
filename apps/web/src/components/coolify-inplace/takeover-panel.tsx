@@ -178,7 +178,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
           </Btn>
         ))}
       </div>
-      {view && actions.includes("giveBack") && <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInPlace.giveBack.hint")}</p>}
+      {view && actions.includes("giveBack") && <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyInPlace.giveBack.hint")}</p>}
       {typed && (
         <Modal onClose={() => !busy && setTyped(null)} ariaLabel={t(`coolifyInPlace.typed.${typed.kind}.title`)} width={460} closeOnBackdrop={false}>
           <form
@@ -263,7 +263,7 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
       ))}
       {!item.skipped && item.kind === "service" && item.members && item.members.length > 0 && (
         <div data-testid="takeover-members" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInPlace.service.members")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyInPlace.service.members")}</span>
           {!item.members.some((m) => m.spec) && (
             <span data-testid="takeover-service-runtime" role="note" style={{ fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>
               {t("coolifyInPlace.service.runtimeNote")}

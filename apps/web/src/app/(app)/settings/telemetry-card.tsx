@@ -94,7 +94,7 @@ export function TelemetryCard() {
         />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.telemetryEnabledLabel")}</span>
-          <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.telemetryEnabledHint")}</span>
+          <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.telemetryEnabledHint")}</span>
         </span>
       </label>
 
@@ -102,7 +102,7 @@ export function TelemetryCard() {
         <span>{t("settings.telemetryLastSent")}: <span style={{ color: "var(--c-tx2)" }}>{lastSent}</span></span>
         <span>{t("settings.telemetryEvery", { hours })}</span>
         {data?.hubId && (
-          <span>{t("settings.telemetryHubId")}: <code style={{ fontSize: 11 }}>{data.hubId.slice(0, 8)}…</code></span>
+          <span>{t("settings.telemetryHubId")}: <code style={{ fontSize: 12 }}>{data.hubId.slice(0, 8)}…</code></span>
         )}
       </div>
 
@@ -124,7 +124,7 @@ export function TelemetryCard() {
       {showPayload && data && (
         <pre
           className="mono"
-          style={{ marginTop: 10, padding: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", fontSize: 11, lineHeight: 1.5, overflowX: "auto", color: "var(--c-tx2)" }}
+          style={{ marginTop: 10, padding: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", fontSize: 12, lineHeight: 1.5, overflowX: "auto", color: "var(--c-tx2)" }}
         >
           {JSON.stringify(data.payload, null, 2)}
         </pre>

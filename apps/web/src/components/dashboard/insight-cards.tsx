@@ -20,7 +20,7 @@ import { Skeleton } from "../skeleton";
 import { CardLink, CardNote, DashCard, SeeAll } from "./dash-card";
 
 const rowPad: CSSProperties = { padding: "10px 16px", gap: 10 };
-const sub: CSSProperties = { fontSize: 11, color: "var(--c-tx3)" };
+const sub: CSSProperties = { fontSize: 12, color: "var(--c-tx3)" };
 const grow: CSSProperties = { flex: 1, minWidth: 0 };
 const ellipsis: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 
@@ -197,7 +197,7 @@ export function UpdatesCard({ servers }: { servers: ServerView[] }) {
           {shown.map((s, i) => (
             <ListRow key={s.id} index={i} href={`/servers/${s.id}`} style={rowPad}>
               <div style={{ ...grow, fontWeight: 600, fontSize: 13, ...ellipsis }}>{s.name}</div>
-              <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{s.agentVersion}</span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{s.agentVersion}</span>
             </ListRow>
           ))}
         </ListCard>

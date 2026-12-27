@@ -181,7 +181,7 @@ export function ApiTokensCard() {
                         ) : (
                           <span>
                             <span style={{ fontWeight: 600 }}>{tk.name}</span>
-                            <span className="mono" style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{tk.prefix}…</span>
+                            <span className="mono" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{tk.prefix}…</span>
                           </span>
                         )}
                       </td>
@@ -190,7 +190,7 @@ export function ApiTokensCard() {
                           {orphan && <span style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--c-am)" }}><TriangleAlert size={14} aria-hidden style={{ flexShrink: 0 }} />{t("settings.tokenOrphan")}</span>}
                           {!orphan && tk.project && <><Badge>{t("settings.tokenProjectBadge", { name: tk.project.name! })}</Badge><Badge>{t("settings.tokenReadOnly")}</Badge></>}
                           {!orphan && tk.scopes.filter((sc) => !tk.project || sc !== "read").map((sc) => (
-                            <span key={sc} title={sc} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx2)" }}>{scopeLabel(sc)}</span>
+                            <span key={sc} title={sc} style={{ fontSize: 12, padding: "1px 7px", borderRadius: 999, background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx2)" }}>{scopeLabel(sc)}</span>
                           ))}
                         </span>
                       </td>

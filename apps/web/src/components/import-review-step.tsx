@@ -302,7 +302,7 @@ export function ImportReviewStep({
           </select>
         )}
         {target && <p style={{ fontSize: 12, margin: "6px 0 0" }}>{t("import.review.targetTeam", { team: targetTeam })}</p>}
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 14px" }}>{t("import.review.targetTeamHint")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 14px" }}>{t("import.review.targetTeamHint")}</p>
 
         {ignoreSaved ? (
           <p style={{ fontSize: 12, color: "var(--c-am)" }}>{t("import.review.confirmBodyLegacy")}</p>
@@ -360,7 +360,7 @@ export function ImportReviewStep({
               rs.error && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginBottom: 8 }}>{t("import.review.resolveFailed", { message: rs.error })}</div>
             )}
 
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 2, marginBottom: 12 }}>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 2, marginBottom: 12 }}>
               <span>{t("import.review.hint.rename")}</span>
               <span>{t("import.review.hint.envRemap")}</span>
               <span>{t("import.review.hint.alias")}</span>
@@ -398,11 +398,11 @@ export function ImportReviewStep({
               <input type="checkbox" checked={reconcile} onChange={(e) => setReconcile(e.target.checked)} style={{ marginTop: 3 }} />
               <span>
                 <span style={{ fontSize: 13 }}>{t("import.review.reconcile")}</span>
-                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("import.review.reconcileHelp")}</span>
-                {driftCount > 0 && <span style={{ display: "block", fontSize: 11, color: "var(--c-am)" }}>{t("import.review.reconcileNote", { count: driftCount })}</span>}
+                <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("import.review.reconcileHelp")}</span>
+                {driftCount > 0 && <span style={{ display: "block", fontSize: 12, color: "var(--c-am)" }}>{t("import.review.reconcileNote", { count: driftCount })}</span>}
               </span>
             </label>
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "12px 0 0" }}>{t("import.review.hint.treeKept")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "12px 0 0" }}>{t("import.review.hint.treeKept")}</p>
           </>
         )}
 
@@ -412,7 +412,7 @@ export function ImportReviewStep({
           </Btn>
           {!gateOk && !ignoreSaved && !rs.pending && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("import.review.applyBlocked")}</span>}
         </div>
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("import.review.hint.scopeOnly")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("import.review.hint.scopeOnly")}</p>
       </SectionCard>
     </div>
   );

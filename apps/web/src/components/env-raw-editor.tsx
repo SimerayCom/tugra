@@ -64,7 +64,7 @@ export function EnvRawEditor({ value, onChange, issues, placeholder, label }: {
               <div key={i}>
                 <span style={issue ? { textDecoration: `underline wavy ${bad ? "var(--c-r)" : "var(--c-am)"}`, textUnderlineOffset: 3 } : undefined}>{paint(line) || " "}</span>
                 {issue && (
-                  <span style={{ color: bad ? "var(--c-r)" : "var(--c-am)", fontSize: 11, marginLeft: 12 }}>
+                  <span style={{ color: bad ? "var(--c-r)" : "var(--c-am)", fontSize: 12, marginLeft: 12 }}>
                     {"← " + t(`apps.envLint.${issue.kind}`, { key: issue.key ?? "" })}
                   </span>
                 )}

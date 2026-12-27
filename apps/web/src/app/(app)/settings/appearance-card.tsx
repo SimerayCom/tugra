@@ -193,14 +193,14 @@ export function AppearanceCard() {
               <input type="color" aria-label={t("settings.appearanceAccent")} value={ap.custom.accent} onChange={(e) => ap.setCustom({ accent: e.target.value })} style={colorInput} />
               <span>
                 {t("settings.appearanceAccent")}
-                <span className="mono" style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{ap.custom.accent}</span>
+                <span className="mono" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{ap.custom.accent}</span>
               </span>
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
               <input type="color" aria-label={t("settings.appearanceTint")} value={ap.custom.tint} onChange={(e) => ap.setCustom({ tint: e.target.value })} style={colorInput} />
               <span>
                 {t("settings.appearanceTint")}
-                <span className="mono" style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{ap.custom.tint}</span>
+                <span className="mono" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{ap.custom.tint}</span>
               </span>
             </label>
           </div>

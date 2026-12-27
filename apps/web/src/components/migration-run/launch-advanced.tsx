@@ -130,7 +130,7 @@ export function AdvancedFields({ value, onChange, issues, hideCampaign = false, 
 
         <div>
           <Checkbox checked={value.stopSource} onChange={(c) => set("stopSource", c)} label={t("migrationRun.launch.advanced.stopSource")} />
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px", lineHeight: 1.5 }}>{t("migrationRun.launch.advanced.stopSourceHint")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px", lineHeight: 1.5 }}>{t("migrationRun.launch.advanced.stopSourceHint")}</div>
         </div>
 
         <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("migrationRun.inputs.policiesTitle")}</div>

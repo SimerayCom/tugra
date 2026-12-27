@@ -41,7 +41,7 @@ export function PlacementFields({
       <legend style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx2)", padding: "0 6px" }}>{t("migrationRun.launch.placement.title")}</legend>
       <div>
         <Checkbox checked={on} onChange={(c) => onChange(c ? defaultPlacement(rows, defaultId) : null)} label={t("migrationRun.launch.placement.toggle")} />
-        <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px", lineHeight: 1.5 }}>{t("migrationRun.launch.placement.hint")}</div>
+        <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px", lineHeight: 1.5 }}>{t("migrationRun.launch.placement.hint")}</div>
       </div>
       {on && (
         <>

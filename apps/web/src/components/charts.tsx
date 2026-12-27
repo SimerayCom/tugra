@@ -427,7 +427,7 @@ export function ToggleButton({ pressed, onClick, children, label }: { pressed: b
       onClick={onClick}
       style={{
         font: "inherit",
-        fontSize: 11,
+        fontSize: 12,
         lineHeight: "14px",
         padding: "2px 8px",
         minHeight: 22,
@@ -465,7 +465,7 @@ export function ChartCard({
           <div id={`cc${uid}`} style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)" }}>
             {title}
           </div>
-          {description && <div style={{ fontSize: 11, lineHeight: 1.4, color: "var(--c-tx3)", marginTop: 2 }}>{description}</div>}
+          {description && <div style={{ fontSize: 12, lineHeight: 1.4, color: "var(--c-tx3)", marginTop: 2 }}>{description}</div>}
         </div>
         {controls && <div style={{ display: "flex", gap: 6, flexShrink: 0, alignItems: "center" }}>{controls}</div>}
       </div>
@@ -800,7 +800,7 @@ export function MetricChart({
         >
           <span style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
             <span style={{ fontSize: 13, color: "var(--c-tx2)" }}>{label}</span>
-            <span style={{ fontSize: 11, color: "var(--c-tx3)" }} className="mono">
+            <span style={{ fontSize: 12, color: "var(--c-tx3)" }} className="mono">
               {formatFixed(axisMax, decimals)}
               {unit}
             </span>
@@ -819,7 +819,7 @@ export function MetricChart({
         <ul
           data-testid="chart-legend"
           aria-label={t("charts.legend")}
-          style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", margin: "0 0 8px", padding: 0, listStyle: "none", fontSize: 11, color: "var(--c-tx2)" }}
+          style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", margin: "0 0 8px", padding: 0, listStyle: "none", fontSize: 12, color: "var(--c-tx2)" }}
         >
           {items.map((it) => (
             <li key={it.key} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -845,7 +845,7 @@ export function MetricChart({
           tabIndex={0}
           style={{ maxHeight: Math.max(height, 180), overflow: "auto", border: "1px solid var(--c-bd)", borderRadius: 6 }}
         >
-          <table data-testid="chart-table" aria-label={`${label} — ${t("charts.table")}`} style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+          <table data-testid="chart-table" aria-label={`${label} — ${t("charts.table")}`} style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead>
               <tr>
                 {[validTimes ? t("charts.time") : t("charts.point"), ...items.map((it) => it.label), ...(cleanPeaks ? [t("charts.peak")] : [])].map((h, i) => (
@@ -864,7 +864,7 @@ export function MetricChart({
                 <Fragment key={i}>
                   {timeBreak[i] && (
                     <tr data-testid="chart-table-gap">
-                      <td colSpan={1 + items.length + (cleanPeaks ? 1 : 0)} style={{ padding: "2px 8px", fontSize: 11, color: "var(--c-tx3)", fontStyle: "italic" }}>
+                      <td colSpan={1 + items.length + (cleanPeaks ? 1 : 0)} style={{ padding: "2px 8px", fontSize: 12, color: "var(--c-tx3)", fontStyle: "italic" }}>
                         {t("charts.gap")}
                       </td>
                     </tr>
@@ -904,7 +904,7 @@ export function MetricChart({
                 <span
                   key={f}
                   className="mono"
-                  style={{ position: "absolute", right: 0, top: PAD + f * plotH - 6, fontSize: 11, lineHeight: "12px", color: "var(--c-tx3)" }}
+                  style={{ position: "absolute", right: 0, top: PAD + f * plotH - 6, fontSize: 12, lineHeight: "12px", color: "var(--c-tx3)" }}
                 >
                   {fmtAxis(axisMax * (1 - f))}
                 </span>
@@ -1021,7 +1021,7 @@ export function MetricChart({
                 <span
                   data-testid="chart-threshold-label"
                   className="mono"
-                  style={{ position: "absolute", right: 3, top: Math.min(Math.max(thresholdY - 14, 0), height - 14), fontSize: 11, lineHeight: "13px", padding: "0 4px", borderRadius: 3, color: threshold.color ?? "var(--c-am)", background: "color-mix(in srgb, var(--c-sb) 82%, transparent)", pointerEvents: "none", whiteSpace: "nowrap" }}
+                  style={{ position: "absolute", right: 3, top: Math.min(Math.max(thresholdY - 14, 0), height - 14), fontSize: 12, lineHeight: "13px", padding: "0 4px", borderRadius: 3, color: threshold.color ?? "var(--c-am)", background: "color-mix(in srgb, var(--c-sb) 82%, transparent)", pointerEvents: "none", whiteSpace: "nowrap" }}
                 >
                   {threshold.label ?? fmt(threshold.value)}
                 </span>
@@ -1051,7 +1051,7 @@ export function MetricChart({
                     border: "1px solid var(--c-bd)",
                     borderRadius: 6,
                     padding: "4px 8px",
-                    fontSize: 11,
+                    fontSize: 12,
                     lineHeight: 1.35,
                     whiteSpace: "nowrap",
                     pointerEvents: "none",
@@ -1110,7 +1110,7 @@ export function MetricChart({
                     top: 0,
                     left: `${tk.frac * 100}%`,
                     transform: `translateX(${tk.frac <= 0 ? "0" : tk.frac >= 1 ? "-100%" : "-50%"})`,
-                    fontSize: 11,
+                    fontSize: 12,
                     lineHeight: "14px",
                     color: "var(--c-tx3)",
                     whiteSpace: "nowrap",
@@ -1124,7 +1124,7 @@ export function MetricChart({
         </>
       )}
       {stats && (
-        <div data-testid="chart-stats" style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, fontSize: 11, color: "var(--c-tx3)" }} className="mono">
+        <div data-testid="chart-stats" style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, fontSize: 12, color: "var(--c-tx3)" }} className="mono">
           <span>{`${t("charts.min")} ${fmt(stats.min)}`}</span>
           <span>{`${t("charts.avg")} ${fmt(stats.avg)}`}</span>
           <span>{`${t("charts.max")} ${fmt(cleanPeaks ? Math.max(stats.max, ...cleanPeaks.filter(finite)) : stats.max)}`}</span>

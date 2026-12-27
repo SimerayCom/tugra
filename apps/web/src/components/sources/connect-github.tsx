@@ -92,7 +92,7 @@ export function ConnectGithub({ teams, isOwner }: { teams: { id: string; name: s
             </Field>
             <div>
               <Checkbox checked={anyAccount} onChange={setAnyAccount} label={t("sources.anyAccount")} />
-              <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0 24px" }}>{t("sources.anyAccountHint")}</div>
+              <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0 24px" }}>{t("sources.anyAccountHint")}</div>
             </div>
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", marginBottom: 6 }}>{t("sources.autoFilled")}</div>

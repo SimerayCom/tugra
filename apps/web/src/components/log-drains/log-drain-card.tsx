@@ -28,7 +28,7 @@ function ServerAppDrains({ serverId }: { serverId: string }) {
           {data.map((d) => (
             <div key={d.id} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 600 }}>{d.name}</span>
-              <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 5px" }}>{t(`logdrains.type_${d.type.toLowerCase()}`)}</span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 5px" }}>{t(`logdrains.type_${d.type.toLowerCase()}`)}</span>
               <Link href={`/apps/${d.appId}`} aria-label={t("logdrains.openApp", { name: d.appName })} style={{ color: "var(--c-a)", fontSize: 12 }}>{d.appName}</Link>
               <DeliveryInfo delivery={d.delivery} status={null} />
             </div>
@@ -91,8 +91,8 @@ export function LogDrainCard({ scope, quiet = false }: { scope: DrainScope; /** 
       {invalid && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{t(invalid)}</div>}
       {add.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(add.error as Error).message}</div>}
 
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 12 }}>{t("logdrains.lossNote")}</div>
-      {scope.kind === "app" && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{t("logdrains.previewNote")}</div>}
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 12 }}>{t("logdrains.lossNote")}</div>
+      {scope.kind === "app" && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{t("logdrains.previewNote")}</div>}
       {scope.kind === "server" && <ServerAppDrains serverId={scope.id} />}
     </SectionCard>
   );

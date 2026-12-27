@@ -27,7 +27,7 @@ function Fact({ id, icon, label, children }: { id: string; icon: ReactNode; labe
     <div data-testid={`fact-${id}`} style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
       <span aria-hidden style={tile}>{icon}</span>
       <div style={{ minWidth: 0 }}>
-        <dt style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 3 }}>{label}</dt>
+        <dt style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 3 }}>{label}</dt>
         <dd style={{ margin: 0, fontSize: 14, fontWeight: 600, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, overflowWrap: "anywhere" }}>{children}</dd>
       </div>
     </div>

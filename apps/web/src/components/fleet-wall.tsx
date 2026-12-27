@@ -137,7 +137,7 @@ const WallCard = memo(
 
 function Placeholder({ children }: { children: React.ReactNode }) {
   return (
-    <div data-testid="fleet-wall-empty" style={{ marginTop: 8, fontSize: 11.5, color: "var(--c-tx3)" }}>
+    <div data-testid="fleet-wall-empty" style={{ marginTop: 8, fontSize: 12, color: "var(--c-tx3)" }}>
       {children}
     </div>
   );

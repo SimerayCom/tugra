@@ -88,13 +88,13 @@ export function SsoConfigCard() {
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)" }} />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.ssoEnabled")}</span>
-          <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.ssoEnabledHint")}</span>
+          <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.ssoEnabledHint")}</span>
         </span>
       </label>
 
       <div style={{ marginBottom: 14 }}>
         <CopyRow label={t("settings.ssoRedirectUri")} value={oidc.redirectUri} />
-        <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{t("settings.ssoRedirectUriHint")}</div>
+        <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{t("settings.ssoRedirectUriHint")}</div>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -117,7 +117,7 @@ export function SsoConfigCard() {
       </div>
 
       <div style={{ fontSize: 13, fontWeight: 600, margin: "14px 0 4px" }}>{t("settings.ssoAllowedDomains")}</div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{t("settings.ssoAllowedDomainsHint")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("settings.ssoAllowedDomainsHint")}</div>
       <textarea
         aria-label={t("settings.ssoAllowedDomains")}
         style={domainField}

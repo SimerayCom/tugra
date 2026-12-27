@@ -94,7 +94,7 @@ export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }:
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx2)", textTransform: "uppercase", letterSpacing: 0.4 }}>{t("backups.volumes.title")}</div>
-      {volumes.some((v) => v.optional) && <div style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("backups.volumes.chooseHint")}</div>}
+      {volumes.some((v) => v.optional) && <div style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("backups.volumes.chooseHint")}</div>}
       {volumes.map((v) => {
         const p = policies.find((x) => x.volumeName === v.name);
         const chosen = !v.optional || !!p?.enabled;

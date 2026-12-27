@@ -16,7 +16,7 @@ import { useStartRun } from "./run-actions";
 import { runHintsKey, useRunPlumbing } from "./use-run-actions";
 
 const SHOWN_SUBJECTS = 5;
-const heading: React.CSSProperties = { fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
+const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
 
 /** "a, b, c +2": the subjects of an issue, cut so a long list never floods the screen. */
 function subjectsText(subjects: string[]): string {
@@ -102,7 +102,7 @@ function BlockerRow({ issue, runId }: { issue: DecisionIssue; runId: string }) {
         <XCircle size={16} aria-hidden color="var(--c-r)" style={{ flexShrink: 0, marginTop: 2 }} />
         <div style={{ minWidth: 0, fontSize: 14, lineHeight: 1.5, wordBreak: "break-word" }}>
           {codeText(t, issue.code, issue.params)}
-          {issue.subjects.length > 0 && <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 11 }}> {subjectsText(issue.subjects)}</span>}
+          {issue.subjects.length > 0 && <span className="mono" style={{ color: "var(--c-tx3)", fontSize: 12 }}> {subjectsText(issue.subjects)}</span>}
         </div>
       </div>
       <div style={{ paddingLeft: 26, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>

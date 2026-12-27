@@ -181,7 +181,7 @@ export function ApiTokenForm({
       {kind === "custom" && (
         <fieldset style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", margin: 0, minWidth: 0 }}>
           <legend style={{ fontSize: 12, fontWeight: 600, padding: "0 6px" }}>{t("settings.tokenScopes")}</legend>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 8px" }}>{t("settings.tokenScopesHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 8px" }}>{t("settings.tokenScopesHint")}</p>
           {limited && <p role="note" style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 8px" }}>{t("settings.tokenLimitNote")}</p>}
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {visibleScopes.map((s) => {
@@ -199,8 +199,8 @@ export function ApiTokenForm({
                   />
                   <span style={{ minWidth: 0 }}>
                     <span style={{ fontWeight: 600 }}>{t(`settings.scope${s.stem}`)}</span>
-                    {s.ownerOnly && <span style={{ fontSize: 11, color: "var(--c-am)", marginLeft: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>{t("settings.scopeOwnerOnly")}</span>}
-                    <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t(`settings.scope${s.stem}Desc`)}</span>
+                    {s.ownerOnly && <span style={{ fontSize: 12, color: "var(--c-am)", marginLeft: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>{t("settings.scopeOwnerOnly")}</span>}
+                    <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t(`settings.scope${s.stem}Desc`)}</span>
                   </span>
                 </label>
               );
@@ -214,7 +214,7 @@ export function ApiTokenForm({
         <select id={`${idp}-expiry`} style={{ ...field, background: "var(--c-bg)", maxWidth: 260 }} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
           {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{t(`settings.${c.label}`)}</option>)}
         </select>
-        {expiry === "never" && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("settings.tokenExpiryNeverHint")}</span>}
+        {expiry === "never" && <span role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("settings.tokenExpiryNeverHint")}</span>}
       </div>
 
       {create.isError && (

@@ -91,7 +91,7 @@ export function BrandingCard() {
           <input type="checkbox" checked={hidePoweredBy} onChange={(e) => setHidePoweredBy(e.target.checked)} disabled={!isPro} style={{ marginTop: 2, accentColor: "var(--c-a)" }} />
           <span>
             <span style={{ fontWeight: 600 }}>{t("settings.brandingHidePowered")}</span>
-            <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.brandingHidePoweredHint")}</span>
+            <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.brandingHidePoweredHint")}</span>
           </span>
         </label>
       </div>
@@ -101,7 +101,7 @@ export function BrandingCard() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={logoUrl || "/tugra-logo.svg"} alt="" width={28} height={28} style={{ objectFit: "contain" }} onError={(e) => { (e.target as HTMLImageElement).src = "/tugra-logo.svg"; }} />
         <span style={{ fontWeight: 700, fontSize: 16 }}>{name || "Tugra"}</span>
-        <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.brandingPreview")}</span>
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.brandingPreview")}</span>
       </div>
 
       {isPro && (

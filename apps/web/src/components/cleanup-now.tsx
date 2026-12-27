@@ -117,7 +117,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
               job.finishedAt ? (
                 <Btn variant="ghost" onClick={forget}>{t("bulk.close")}</Btn>
               ) : (
-                <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.keepsRunning")}</p>
+                <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.keepsRunning")}</p>
               )
             }
           />

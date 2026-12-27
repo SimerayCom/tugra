@@ -207,12 +207,12 @@ export function ContainerLabelsCard({
                     />
                     <Btn variant="ghost" icon={X} aria-label={t("apps.labelsRemove")} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} />
                   </div>
-                  {err && <div role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 4 }}>{err}</div>}
+                  {err && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 4 }}>{err}</div>}
                 </div>
               );
             })}
           </div>
-          {errors.tooMany && <div role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 6 }}>{errors.tooMany}</div>}
+          {errors.tooMany && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 6 }}>{errors.tooMany}</div>}
           {pasteOpen && (
             <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
               <textarea
@@ -294,7 +294,7 @@ function AppliedList({ data }: { data: AppLabelsView }) {
       {groups.length === 0 && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("apps.labelsNoneApplied")}</p>}
       {groups.map(([scope, labels]) => (
         <div key={scope}>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 4px" }}>{scopeTitle(scope)}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" }}>{scopeTitle(scope)}</div>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
             {labels.map((l) => (
               <li key={l.key} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -302,7 +302,7 @@ function AppliedList({ data }: { data: AppLabelsView }) {
                 <code className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={l.masked ? undefined : (l.value ?? "")}>
                   {l.masked ? t("apps.labelsMasked") : l.value}
                 </code>
-                <span style={{ fontSize: 10, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: 4, padding: "1px 6px", flexShrink: 0 }}>{t(PURPOSE_KEY[l.purpose])}</span>
+                <span style={{ fontSize: 12, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: 4, padding: "1px 6px", flexShrink: 0 }}>{t(PURPOSE_KEY[l.purpose])}</span>
                 {l.masked ? <CopyBtn text={l.key} label={t("apps.labelsCopyKey")} /> : <CopyBtn text={`${l.key}=${l.value ?? ""}`} />}
               </li>
             ))}

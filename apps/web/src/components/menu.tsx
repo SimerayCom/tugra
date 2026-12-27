@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type FocusEvent
 import { ChevronDown, Ellipsis, type LucideIcon } from "lucide-react";
 import { safeExternalUrl } from "../lib/external-link";
 import { useDismiss } from "../lib/use-dismiss";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
+import { btnClass } from "./ui";
 
 export interface MenuItem {
   key: string;
@@ -132,21 +135,17 @@ export function Menu({
 
   return (
     <div ref={wrapRef} onBlur={onWrapBlur} style={{ position: "relative", display: "inline-flex" }}>
-      <button
+      <Button
         ref={triggerRef}
-        type="button"
-        className={trigger ? "tg-btn" : "tg-iconbtn"}
+        variant={trigger ? "outline" : "ghost"}
+        size={trigger ? "lg" : "icon"}
+        className={trigger ? btnClass("ghost") : "tg-iconbtn cursor-pointer p-1.5"}
         aria-label={trigger ? undefined : label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => (open ? close(true) : setOpen(true))}
         onKeyDown={onTriggerKeyDown}
-        style={
-          trigger
-            ? { display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: "var(--r1)", background: "var(--c-el)", color: "var(--c-tx)", border: "1px solid var(--c-bd)", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }
-            : { display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 6, borderRadius: "var(--r1)", cursor: "pointer", fontFamily: "inherit", fontSize: 14, lineHeight: 1 }
-        }
       >
         {trigger ? (
           <>
@@ -157,29 +156,14 @@ export function Menu({
         ) : (
           <Ellipsis size={size} aria-hidden />
         )}
-      </button>
+      </Button>
       {open && (
         <div
           id={menuId}
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}
-          style={{
-            position: "absolute",
-            top: "calc(100% + 4px)",
-            right: align === "end" ? 0 : undefined,
-            left: align === "start" ? 0 : undefined,
-            zIndex: 20,
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            padding: 6,
-            minWidth: 180,
-            background: "var(--c-el)",
-            border: "1px solid var(--c-bd)",
-            borderRadius: "var(--r1)",
-            boxShadow: "0 6px 20px rgba(0,0,0,0.25)",
-          }}
+          className={cn("absolute top-[calc(100%+4px)] z-20 flex min-w-45 flex-col gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md", align === "end" ? "right-0" : "left-0")}
         >
           {items.map((it, i) => {
             const href = safeExternalUrl(it.href);
@@ -192,25 +176,11 @@ export function Menu({
               "aria-disabled": it.disabled || undefined,
               title: it.title,
               onFocus: () => setActiveIdx(i),
-              className: "tg-menuitem",
-              style: {
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                width: "100%",
-                textAlign: "left" as const,
-                padding: "7px 10px",
-                border: "1px solid transparent",
-                borderRadius: "var(--r1)",
-                color: it.danger ? "var(--c-r)" : "var(--c-tx)",
-                font: "inherit",
-                fontSize: 13,
-                fontWeight: 500,
-                cursor: it.disabled ? "default" : "pointer",
-                opacity: it.disabled ? 0.5 : 1,
-                textDecoration: "none",
-                boxSizing: "border-box" as const,
-              },
+              className: cn(
+                "tg-menuitem inline-flex h-auto min-h-8 w-full items-center justify-start gap-2 rounded-md border border-transparent px-2.5 py-1.5 text-left text-[13px] font-medium whitespace-normal no-underline pointer-coarse:min-h-11",
+                it.danger ? "text-(--c-r) not-disabled:hover:text-(--c-r)" : "text-foreground",
+                it.disabled ? "cursor-default opacity-50" : "cursor-pointer",
+              ),
             };
             const content = (
               <>
@@ -224,9 +194,9 @@ export function Menu({
                 {content}
               </a>
             ) : (
-              <button key={it.key} {...common} type="button" onClick={() => select(it)}>
+              <Button key={it.key} variant="ghost" {...common} onClick={() => select(it)}>
                 {content}
-              </button>
+              </Button>
             );
           })}
         </div>

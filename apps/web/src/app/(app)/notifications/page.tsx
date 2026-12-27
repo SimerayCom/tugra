@@ -288,7 +288,7 @@ export default function NotificationsPage() {
                       onClick={() => toggle.mutate({ id: c.id, enabled: !c.enabled })}
                       disabled={toggle.isPending}
                       title={c.enabled ? t("notifications.disable") : t("notifications.enable")}
-                      style={{ fontFamily: "inherit", fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, cursor: "pointer", border: "1px solid var(--c-bd)", background: c.enabled ? "var(--c-ad)" : "transparent", color: c.enabled ? "var(--c-g)" : "var(--c-tx3)" }}
+                      style={{ fontFamily: "inherit", fontSize: 12, fontWeight: 700, padding: "2px 8px", borderRadius: 999, cursor: "pointer", border: "1px solid var(--c-bd)", background: c.enabled ? "var(--c-ad)" : "transparent", color: c.enabled ? "var(--c-g)" : "var(--c-tx3)" }}
                     >
                       {c.enabled ? t("notifications.on") : t("notifications.off")}
                     </button>
@@ -296,7 +296,7 @@ export default function NotificationsPage() {
                     !c.enabled && <Badge>{t("notifications.off")}</Badge>
                   )}
                 </div>
-                <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 3 }}>
+                <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 3 }}>
                   {summarize(c)}
                   {policyBadges(c.policy).map((b) => ` · ${t(`notifications.badge_${b}`)}`).join("")}
                 </div>
@@ -327,7 +327,7 @@ export default function NotificationsPage() {
 
       {canCreate && (
       <Card style={{ padding: 16 }}>
-        <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 12 }}>{t("notifications.create")}</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 12 }}>{t("notifications.create")}</div>
         <div role="group" aria-label={t("notifications.createMode")} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
           <Btn variant={mode === "form" ? "primary" : "ghost"} aria-pressed={mode === "form"} onClick={() => setMode("form")}>{t("notifications.modeForm")}</Btn>
           <Btn variant={mode === "url" ? "primary" : "ghost"} aria-pressed={mode === "url"} onClick={() => setMode("url")}>{t("notifications.modeUrl")}</Btn>

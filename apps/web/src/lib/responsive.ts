@@ -7,3 +7,7 @@ export const MOBILE_QUERY = `(max-width: ${MOBILE_MAX}px)`;
 export function isMobileWidth(width: number): boolean {
   return width <= MOBILE_MAX;
 }
+
+/** Below this width the sidebar is a drawer: next to a 244px sidebar a tablet in portrait would leave too little for the page. */
+export const DRAWER_MAX = 959;
+export const DRAWER_QUERY = `(max-width: ${DRAWER_MAX}px)`;

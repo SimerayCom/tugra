@@ -125,7 +125,7 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
           <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
         </div>
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 10, lineHeight: 1.5 }}>{t("apps.hostMountsHint")}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 10, lineHeight: 1.5 }}>{t("apps.hostMountsHint")}</p>
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
     </SectionCard>
   );
@@ -243,7 +243,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
         </>
       }
     >
-      <div role="note" style={{ fontSize: 11, color: "var(--c-am)", marginBottom: 12, lineHeight: 1.5 }}>
+      <div role="note" style={{ fontSize: 12, color: "var(--c-am)", marginBottom: 12, lineHeight: 1.5 }}>
         {t("apps.volBackupsWarn")}
       </div>
       {(backupNow.isPending || running) && <OpProgress title={t("progressRun.backupRunning")} since={running?.createdAt ?? backupNow.submittedAt} />}
@@ -275,7 +275,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
             </label>
             {impEnc && <input style={{ ...volField, flex: 1, minWidth: 160 }} type="password" placeholder={t("apps.volImportKey")} value={impKey} onChange={(e) => setImpKey(e.target.value)} aria-label={t("apps.volImportKey")} />}
           </div>
-          <div style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.volImportWarn")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.volImportWarn")}</div>
           <div>
             <Btn
               onClick={async () => { if (await confirm({ body: t("apps.volImportConfirm"), danger: true })) importMut.mutate(); }}
@@ -309,14 +309,14 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
             <input type="checkbox" checked={quiesce} onChange={(e) => setQuiesce(e.target.checked)} />
             {t("apps.volBackupQuiesce")}
           </label>
-          <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupQuiesceDesc")}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupQuiesceDesc")}</span>
           {quiesce && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
                 <input type="checkbox" checked={localCopy} onChange={(e) => setLocalCopy(e.target.checked)} />
                 {t("apps.volBackupLocalCopy")}
               </label>
-              <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupLocalCopyDesc")}</span>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupLocalCopyDesc")}</span>
             </>
           )}
         </div>}
@@ -329,10 +329,10 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
         {backups.map((b) => (
           <div key={b.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
-              <span className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", width: 90 }}>{b.volumeName}</span>
-              <span style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{formatSize(b.sizeBytes)}</span>
-              <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", width: 90 }}>{b.volumeName}</span>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{formatSize(b.sizeBytes)}</span>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
               <button onClick={() => setRunDetailId(b.id)} style={{ background: "transparent", border: "none", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>{t("databases.runDetails")}</button>
               {b.destinationType === "S3" && b.status === "SUCCESS" && (
                 <button onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("apps.volExportHint")} style={{ background: "transparent", border: "none", color: "var(--c-a)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>
@@ -351,14 +351,14 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
             </div>
             {b.status === "FAILED" && (
               // A failed row must say WHY (not look empty): the last line of the scrubbed output, full text in the modal.
-              <div className="mono" title={b.errorTail ?? undefined} style={{ padding: "0 12px", fontSize: 11, color: "var(--c-r)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div className="mono" title={b.errorTail ?? undefined} style={{ padding: "0 12px", fontSize: 12, color: "var(--c-r)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {lastErrorLine(b.errorTail) ?? t("databases.runNoReason")}
               </div>
             )}
             {exported?.id === b.id && (
               <div style={{ padding: "0 4px 4px" }}>
                 <CopyRow label={t("apps.volExportUrl")} value={exported.url} copy={t("apps.copy")} secret />
-                <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("apps.volExportExpiry")}</div>
+                <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("apps.volExportExpiry")}</div>
               </div>
             )}
           </div>

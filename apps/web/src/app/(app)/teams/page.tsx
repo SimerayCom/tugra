@@ -57,7 +57,7 @@ export default function TeamsPage() {
               <div key={inv.token} style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <div style={{ flex: 1 }}>
                   <span style={{ fontWeight: 600, fontSize: 14 }}>{inv.teamName}</span>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: 8 }}>{t("teams.invitedAs", { role: inv.role })}</span>
+                  <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: 8 }}>{t("teams.invitedAs", { role: inv.role })}</span>
                 </div>
                 <Btn onClick={() => respond.mutate({ token: inv.token, accept: true })} disabled={respond.isPending}>{t("teams.accept")}</Btn>
                 <Btn variant="ghost" onClick={() => respond.mutate({ token: inv.token, accept: false })} disabled={respond.isPending}>{t("teams.decline")}</Btn>
@@ -86,7 +86,7 @@ export default function TeamsPage() {
               <EntityTile color={tm.color} size={32} iconUrl={teamIconUrl(tm.id, tm.iconUpdatedAt)} fallback={<Users size={16} color="currentColor" aria-hidden />} />
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{tm.name}</div>
-                <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("teams.members", { n: tm.memberCount ?? 0 })}</div>
+                <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("teams.members", { n: tm.memberCount ?? 0 })}</div>
               </div>
               <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{roleLabel(t, tm.role)}</span>
             </Link>

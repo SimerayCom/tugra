@@ -114,17 +114,17 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
               <div key={p.hostname} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10 }}>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
                   <span className="mono" style={{ fontWeight: 600, fontSize: 13, wordBreak: "break-all" }}>{p.hostname}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{p.appName}</span>
+                  <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{p.appName}</span>
                 </div>
                 <ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 3 }}>
                   {p.records.map((r, i) => (
-                    <li key={i} style={{ fontSize: 11, wordBreak: "break-all", color: r.action === "delete" ? "var(--c-r)" : r.action === "noop" ? "var(--c-tx3)" : "var(--c-tx2)" }}>
+                    <li key={i} style={{ fontSize: 12, wordBreak: "break-all", color: r.action === "delete" ? "var(--c-r)" : r.action === "noop" ? "var(--c-tx3)" : "var(--c-tx2)" }}>
                       <strong>{t(ACTION_KEY[r.action])}</strong> <span className="mono">{r.type} {r.name}</span>: <span className="mono">{fmt(r.old)}</span> → <span className="mono" style={{ color: r.action === "delete" ? "var(--c-r)" : "var(--c-g)" }}>{r.action === "delete" ? t("cutover.flip.none") : fmt(r.new)}</span>
                     </li>
                   ))}
                 </ul>
                 {p.warnings.length > 0 && (
-                  <ul style={{ margin: "6px 0 0", paddingLeft: 16, fontSize: 11, color: "var(--c-am)" }}>
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 16, fontSize: 12, color: "var(--c-am)" }}>
                     {p.warnings.map((w) => <li key={w}>{tCode(t, WARN_KEY, w)}</li>)}
                   </ul>
                 )}
@@ -134,7 +134,7 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
           {plan.blocked.length > 0 && (
             <div style={{ marginBottom: 12 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-r)", marginBottom: 4 }}>{t("cutover.flip.blocked", { count: plan.blocked.length })}</div>
-              <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11, color: "var(--c-tx3)" }}>
+              <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: "var(--c-tx3)" }}>
                 {plan.blocked.map((b) => <li key={b.hostname}><span className="mono">{b.hostname}</span>: {tCode(t, BLOCK_KEY, b.reason)}</li>)}
               </ul>
             </div>
@@ -184,7 +184,7 @@ function NumField({ id, label, value, onChange, bad, hint }: { id: string; label
     <label htmlFor={id} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx2)" }}>
       {label}
       <input id={id} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={bad || undefined} style={{ ...fieldStyle, ...(bad ? { borderColor: "var(--c-r)" } : {}) }} />
-      <span style={{ fontSize: 11, color: bad ? "var(--c-r)" : "var(--c-tx3)" }}>{hint}</span>
+      <span style={{ fontSize: 12, color: bad ? "var(--c-r)" : "var(--c-tx3)" }}>{hint}</span>
     </label>
   );
 }
@@ -195,7 +195,7 @@ function Check({ checked, onChange, label, hint, tone }: { checked: boolean; onC
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)", flexShrink: 0 }} />
       <span>
         {label}
-        {hint && <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{hint}</span>}
+        {hint && <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{hint}</span>}
       </span>
     </label>
   );

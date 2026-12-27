@@ -105,7 +105,7 @@ function Summary({ team, onSync, syncing }: { team: TeamCost; onSync: () => void
     <Card style={{ padding: 16, marginBottom: 16 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("costs.total.title")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("costs.total.title")}</div>
           {team.totals.length === 0 ? (
             <div style={{ fontSize: 16, color: "var(--c-tx3)", marginTop: 4 }}>{t("costs.total.none")}</div>
           ) : (
@@ -117,7 +117,7 @@ function Summary({ team, onSync, syncing }: { team: TeamCost; onSync: () => void
               </div>
             ))
           )}
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>
             {t("costs.total.vat")}
           </div>
         </div>

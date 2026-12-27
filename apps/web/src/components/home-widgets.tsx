@@ -15,7 +15,7 @@ import { formatPercent } from "../lib/format";
 function Widget({ title, value, detail, children }: { title: string; value: ReactNode; detail?: ReactNode; children?: ReactNode }) {
   return (
     <Card style={{ padding: 14, minWidth: 0 }}>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{title}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{title}</div>
       <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{value}</div>
       {detail && <div style={{ fontSize: 12, color: "var(--c-tx2)", marginTop: 4 }}>{detail}</div>}
       {children}

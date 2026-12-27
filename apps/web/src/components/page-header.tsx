@@ -55,11 +55,11 @@ export function PageHeader({
       )}
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         {icon && (
-          <span style={{ width: 34, height: 34, borderRadius: 9, background: "var(--c-tile)", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--c-tile)">
             {icon}
           </span>
         )}
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0, display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <h1 className="m-0 inline-flex min-w-0 items-center gap-2 text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">
           <EntityDot color={accent} size={11} />
           {title}
         </h1>
@@ -92,8 +92,8 @@ export function PageTitle({
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap", marginBottom: 22, ...style }}>
       <div style={{ flex: 1, minWidth: 200 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: subtitle ? "0 0 4px" : 0 }}>{title}</h1>
-        {subtitle && <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: 0 }}>{subtitle}</p>}
+        <h1 className="m-0 text-xl font-semibold tracking-tight">{title}</h1>
+        {subtitle && <p className="m-0 mt-0.5 text-sm text-muted-foreground">{subtitle}</p>}
       </div>
       {actions && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", flexShrink: 0 }}>{actions}</div>}
     </div>

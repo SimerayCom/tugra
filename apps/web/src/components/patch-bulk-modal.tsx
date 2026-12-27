@@ -132,7 +132,7 @@ export function PatchBulkModal({
           {apply.finishedAt && apply.kind === "patch-apply" && appliedScope === "except-engine" && (
             <div role="note" data-testid="patch-engine-left" style={{ fontSize: 12, color: "var(--c-am)", margin: "10px 0 0" }}>{t("bulk.patchEngineLeft")}</div>
           )}
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("progressRun.keepsRunning")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("progressRun.keepsRunning")}</p>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
             {apply.finishedAt && <Btn variant="ghost" onClick={() => { applyJob.forget(); checkJob.forget(); }}>{t("progressRun.newRun")}</Btn>}
             <Btn variant="ghost" onClick={onClose}>{t("bulk.close")}</Btn>

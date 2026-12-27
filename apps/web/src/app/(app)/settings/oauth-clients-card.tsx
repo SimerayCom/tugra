@@ -59,7 +59,7 @@ export function OAuthClientsCard() {
                   <td data-label={t("oauth.colAccess")}>
                     <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                       {g.scopes.map((sc) => (
-                        <span key={sc} title={sc} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx2)" }}>{scopeLabel(sc)}</span>
+                        <span key={sc} title={sc} style={{ fontSize: 12, padding: "1px 7px", borderRadius: 999, background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx2)" }}>{scopeLabel(sc)}</span>
                       ))}
                     </span>
                   </td>

@@ -34,11 +34,11 @@ export function DnsChallengeToggle({ appId, serverId, dnsChallenge }: { appId: s
         <input type="checkbox" checked={on} disabled={blocked || save.isPending} onChange={(e) => save.mutate(e.target.checked)} style={{ marginTop: 2 }} />
         <span>
           {t("apps.domainDnsChallenge.label")}
-          <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.domainDnsChallenge.desc")}</span>
+          <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.domainDnsChallenge.desc")}</span>
         </span>
       </label>
       {blocked && (
-        <p role="note" style={{ fontSize: 11, color: "var(--c-am)", margin: "4px 0 0" }}>
+        <p role="note" style={{ fontSize: 12, color: "var(--c-am)", margin: "4px 0 0" }}>
           {isLoading ? t("apps.domainDnsChallenge.loadingServer") : t("apps.domainDnsChallenge.noCreds")}
         </p>
       )}

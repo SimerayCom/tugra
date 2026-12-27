@@ -71,9 +71,9 @@ export function DatabaseLinksCard({ id, serverId, canWrite }: { id: string; serv
           {list.map((l) => (
             <div key={l.linkId} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
               <span style={{ fontWeight: 600, fontSize: 13 }}>{l.restricted ? "•••" : l.name}</span>
-              {l.engine && <span style={{ fontSize: 11, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{l.engine}</span>}
-              <code style={{ fontSize: 11, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{l.envVar}</code>
-              {l.shadowedBy === "app-env" && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.dbLinksShadowed")}</span>}
+              {l.engine && <span style={{ fontSize: 12, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{l.engine}</span>}
+              <code style={{ fontSize: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{l.envVar}</code>
+              {l.shadowedBy === "app-env" && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.dbLinksShadowed")}</span>}
               <span style={{ flex: 1 }} />
               {canWrite && (
                 <IconBtn label={t("apps.dbLinksUnlink")} danger disabled={unlink.isPending} onClick={() => unlink.mutate(l.linkId)}>

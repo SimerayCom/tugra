@@ -67,16 +67,16 @@ export function InstanceApiAccessCard() {
           <span style={{ fontWeight: 600 }}>{t("settings.apiEnabled")}</span>
           <span
             data-testid="api-state"
-            style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: enabled ? "var(--c-g)" : "var(--c-am)" }}
+            style={{ marginLeft: 8, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: enabled ? "var(--c-g)" : "var(--c-am)" }}
           >
             {enabled ? t("settings.apiStateOn") : t("settings.apiStateOff")}
           </span>
-          <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.apiEnabledHint")}</span>
+          <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.apiEnabledHint")}</span>
         </span>
       </label>
 
       <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{t("settings.apiAllowedIps")}</div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{t("settings.apiAllowedIpsHint")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("settings.apiAllowedIpsHint")}</div>
       <textarea
         className="ph-example"
         aria-label={t("settings.apiAllowedIps")}

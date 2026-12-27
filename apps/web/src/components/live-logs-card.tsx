@@ -133,7 +133,7 @@ export function LiveLogsCard({
             className="mono"
             // Resizable (height + resize:vertical): a sensible default the user can drag taller or shorter —
             // the fixed-height panel was the "logs area isn't resizable" complaint.
-            style={{ margin: 0, fontSize: 11, color: "var(--c-tx2)", whiteSpace: wrap ? "pre-wrap" : "pre", wordBreak: wrap ? "break-word" : undefined, height: 380, minHeight: 160, maxHeight: "80vh", resize: "vertical", overflowY: "auto", overflowX: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}
+            style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", whiteSpace: wrap ? "pre-wrap" : "pre", wordBreak: wrap ? "break-word" : undefined, height: 380, minHeight: 160, maxHeight: "80vh", resize: "vertical", overflowY: "auto", overflowX: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}
           >
             {lines.length
               ? lines.map((line, i) => {

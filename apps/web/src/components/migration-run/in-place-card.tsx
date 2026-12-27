@@ -50,7 +50,7 @@ function Evidence({ reason, coolify, tugra, checks }: { reason: DomainEvidence["
   const t = useT();
   const side = (name: string, a: DomainAnswer | null) => (
     <div style={{ minWidth: 0, flex: "1 1 160px" }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{name}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{name}</div>
       <div className="mono" style={{ fontSize: 12, lineHeight: 1.6, wordBreak: "break-all" }}>
         {!a && <div>{t("inPlaceRun.evidence.none")}</div>}
         {a && a.status !== null && <div>{t("inPlaceRun.evidence.status", { status: a.status })}</div>}

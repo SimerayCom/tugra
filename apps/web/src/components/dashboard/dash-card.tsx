@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useT } from "../../i18n/provider";
 
 export const sectionTitle: CSSProperties = {
-  fontSize: 11, color: "var(--c-tx3)", margin: 0, fontWeight: 700,
+  fontSize: 12, color: "var(--c-tx3)", margin: 0, fontWeight: 700,
   textTransform: "uppercase", letterSpacing: "0.06em",
 };
 
@@ -24,7 +24,7 @@ export function DashCard({ id, title, right, children, style }: { id: string; ti
   );
 }
 
-const linkStyle: CSSProperties = { fontSize: 11, color: "var(--c-lapis)", textDecoration: "none", fontWeight: 500, textTransform: "none", letterSpacing: 0 };
+const linkStyle: CSSProperties = { fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", fontWeight: 500, textTransform: "none", letterSpacing: 0 };
 
 /** "See all (27) →" — only when there is more than the card shows. */
 export function SeeAll({ href, total, shown }: { href: string; total: number; shown: number }) {

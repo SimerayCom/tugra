@@ -24,7 +24,7 @@ const SCOPE = { team: "coolifyTakeover.variable.team", project: "coolifyTakeover
 
 const row = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", minHeight: 44, borderTop: "1px solid var(--c-bd)", padding: "4px 0" } as const;
 const mono = { fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" } as const;
-const sectionTitle = { fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "14px 0 2px" } as const;
+const sectionTitle = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "14px 0 2px" } as const;
 
 /** A Coolify server (by its internal id) that is already a Tugra server. */
 type Connected = ReadonlyMap<string, { tugraServerId: string; teamId: string | null }>;

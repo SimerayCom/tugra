@@ -115,7 +115,7 @@ export function ImportMappingTable({
                 {label} <span style={{ color: "var(--c-tx3)", fontWeight: 400 }}>({g.rows.length})</span>
               </div>
               <div style={{ flex: "1 1 200px", maxWidth: 280 }}>
-                <label htmlFor={`imp-group-${gi}`} style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginBottom: 2 }}>{t("import.review.groupProject")}</label>
+                <label htmlFor={`imp-group-${gi}`} style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginBottom: 2 }}>{t("import.review.groupProject")}</label>
                 <ProjectPicker id={`imp-group-${gi}`} value={g.project} projects={projects} onChange={(v) => v.trim() && v.trim() !== g.project && onMoveGroup(toBulk(g.rows), v)} />
               </div>
               {g.rows.every((r) => r.entry?.include === false) ? (

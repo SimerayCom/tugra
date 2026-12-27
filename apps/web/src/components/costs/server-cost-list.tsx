@@ -193,7 +193,7 @@ function ServerCostRow({ server: s, canManage, snapshotDate }: { server: ServerC
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13 }}>
                         <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                           {a.kind === "system" ? t("costs.apps.system") : a.name}{" "}
-                          <span style={{ color: "var(--c-tx3)", fontSize: 11 }}>{t(`costs.apps.kind.${a.kind}`)}</span>
+                          <span style={{ color: "var(--c-tx3)", fontSize: 12 }}>{t(`costs.apps.kind.${a.kind}`)}</span>
                         </span>
                         <span style={{ flexShrink: 0, color: "var(--c-tx2)" }}>
                           {s.currency ? formatMoney(a.cents, s.currency) : ""} · {Math.round(a.sharePct)}%

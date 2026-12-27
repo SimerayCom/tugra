@@ -51,7 +51,7 @@ const RUNNER_KEY = {
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</div>
       <div style={{ fontSize: 14, marginTop: 3, wordBreak: "break-word" }}>{children}</div>
     </div>
   );
@@ -70,10 +70,10 @@ export function RunFacts({ run }: { run: MigrationRunView }) {
         <Fact label={t("migrationRun.facts.source")}><span className="mono">{run.sourceHost ?? run.sourceKind}</span></Fact>
         <Fact label={t("migrationRun.facts.version")}>
           {run.sourceVersion ? <span className="mono">{run.sourceVersion}</span> : t("migrationRun.facts.versionNone")}
-          <div title={t(VERSION_VERDICT_HINT_KEY[run.sourceVersionVerdict])} style={{ fontSize: 11, marginTop: 2, lineHeight: 1.4, color: versionVerdictColor(run.sourceVersionVerdict), fontWeight: 600 }}>
+          <div title={t(VERSION_VERDICT_HINT_KEY[run.sourceVersionVerdict])} style={{ fontSize: 12, marginTop: 2, lineHeight: 1.4, color: versionVerdictColor(run.sourceVersionVerdict), fontWeight: 600 }}>
             {t(VERSION_VERDICT_KEY[run.sourceVersionVerdict])}
           </div>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 2, lineHeight: 1.4 }}>{t(VERSION_VERDICT_HINT_KEY[run.sourceVersionVerdict])}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2, lineHeight: 1.4 }}>{t(VERSION_VERDICT_HINT_KEY[run.sourceVersionVerdict])}</div>
         </Fact>
         <Fact label={run.targetServers.length > 1 ? t("migrationRun.facts.servers") : t("migrationRun.facts.target")}>
           {run.targetServers.length > 1 ? (
@@ -96,11 +96,11 @@ export function RunFacts({ run }: { run: MigrationRunView }) {
         </Fact>
         <Fact label={t("migrationRun.facts.mode")}>
           {t(run.mode === "takeover" ? "migrationRun.mode.takeover" : "migrationRun.mode.copy")}
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 2, lineHeight: 1.4 }}>{t(MODE_HINT_KEY[run.mode])}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2, lineHeight: 1.4 }}>{t(MODE_HINT_KEY[run.mode])}</div>
         </Fact>
         <Fact label={t("migrationRun.facts.topology")}>
           {t(run.topology === "swap-proxy" ? "migrationRun.topology.swap-proxy" : "migrationRun.topology.two-box")}
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 2, lineHeight: 1.4 }}>{t(TOPOLOGY_HINT_KEY[run.topology])}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2, lineHeight: 1.4 }}>{t(TOPOLOGY_HINT_KEY[run.topology])}</div>
           {run.topology === "swap-proxy" && run.opId && (
             <div style={{ fontSize: 12, marginTop: 4 }}>
               <Link href={`/import/inplace?serverId=${encodeURIComponent(run.targetServerId)}&opId=${encodeURIComponent(run.opId)}`}>{t("coolifyInPlace.link")}</Link>
@@ -116,7 +116,7 @@ export function RunFacts({ run }: { run: MigrationRunView }) {
           <Fact label={t("migrationRun.window.estimate")}>{est === null ? t("migrationRun.window.none") : formatDuration(est)}</Fact>
           <Fact label={t("migrationRun.window.measured")}>{measured === null ? (run.freezeStartedAt ? t("migrationRun.window.open") : t("migrationRun.window.none")) : formatDuration(measured)}</Fact>
         </div>
-        <p style={{ margin: "8px 0 0", fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.window.note")}</p>
+        <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.window.note")}</p>
       </Card>
     </SectionCard>
   );
@@ -134,7 +134,7 @@ export function PlacementCard({ run }: { run: MigrationRunView }) {
       <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 8 }}>
         {entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([ref, id]) => (
           <li key={ref} style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px", alignItems: "baseline", fontSize: 13, minWidth: 0 }}>
-            <span style={{ fontSize: 11, color: "var(--c-tx3)", minWidth: 90 }}>{ref === UNKNOWN_SOURCE_HOST ? t("migrationRun.placement.unknownHost") : t("migrationRun.placement.host")}</span>
+            <span style={{ fontSize: 12, color: "var(--c-tx3)", minWidth: 90 }}>{ref === UNKNOWN_SOURCE_HOST ? t("migrationRun.placement.unknownHost") : t("migrationRun.placement.host")}</span>
             {ref !== UNKNOWN_SOURCE_HOST && (
               // the source's own name for the host; its uuid only when the source gave none (and as the tooltip otherwise)
               <span className="mono" title={t("migrationRun.placement.idTitle", { ref })} style={{ wordBreak: "break-all", flex: "1 1 160px", minWidth: 0 }}>{sourceHostLabel(hostNames, ref)}</span>
@@ -144,7 +144,7 @@ export function PlacementCard({ run }: { run: MigrationRunView }) {
           </li>
         ))}
       </ul>
-      <p style={{ margin: "10px 0 0", fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.placement.defaultNote", { name: run.targetServerName ?? run.targetServerId })}</p>
+      <p style={{ margin: "10px 0 0", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.placement.defaultNote", { name: run.targetServerName ?? run.targetServerId })}</p>
     </SectionCard>
   );
 }

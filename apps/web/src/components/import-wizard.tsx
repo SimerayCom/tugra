@@ -1019,7 +1019,7 @@ function PlanView({
               <p style={{ fontSize: 12, color: "var(--c-am)", margin: "10px 0 0" }}>{plan.preflight.volumeDataNote}</p>
             )}
             {(moved.preflight?.volumes ?? []).some((v) => v.dataPlane === "stream") && (
-              <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("import.vx.warn.fidelity")}</p>
+              <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("import.vx.warn.fidelity")}</p>
             )}
           </div>
         )}
@@ -1053,7 +1053,7 @@ function PlanView({
             ))}
           </select>
         )}
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "-4px 0 12px" }}>{t("import.targetHint")}</p>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "-4px 0 12px" }}>{t("import.targetHint")}</p>
         {missingTargets > 0 && <p role="alert" style={{ fontSize: 12, color: "var(--c-am)", margin: "0 0 8px" }}>{t("import.services.needsTarget")}</p>}
         <Btn onClick={() => apply.mutate()} loading={apply.isPending} disabled={replanning || consentMissing || !target || runnable === 0 || unackedCount > 0 || missingTargets > 0}>
           {apply.isPending ? t("import.applying") : t("import.apply")}
@@ -1244,7 +1244,7 @@ function StackReport({ op, plan }: { op: ImportOperation; plan: ImportPlan }) {
 function CommandBox({ cmd, muted }: { cmd: string; muted?: boolean }) {
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 8, background: "var(--c-sur)", border: "1px solid var(--c-bd)", borderRadius: 8, padding: 10 }}>
-      <code className="mono" style={{ flex: 1, fontSize: 11, wordBreak: "break-all", whiteSpace: "pre-wrap", color: muted ? "var(--c-tx3)" : "var(--c-tx)" }}>{cmd}</code>
+      <code className="mono" style={{ flex: 1, fontSize: 12, wordBreak: "break-all", whiteSpace: "pre-wrap", color: muted ? "var(--c-tx3)" : "var(--c-tx)" }}>{cmd}</code>
       <CopyBtn text={cmd} />
     </div>
   );
@@ -1297,14 +1297,14 @@ function MigrateDataCard({ opId, sourceKind = "coolify" }: { opId: string; sourc
               <CommandBox cmd={shown[k]} muted={!minted} />
             </div>
           ))}
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("import.vx.commands.tokenWarn")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("import.vx.commands.tokenWarn")}</p>
         </div>
       )}
       {minted ? (
         <>
           <div style={{ fontSize: 12, color: "var(--c-am)", marginBottom: 6 }}>{t("import.migrateTokenOnce")}</div>
           {!shown && <CommandBox cmd={minted.command} />}
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("import.migrateExpires", { date: formatDateTime(minted.expiresAt) })}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("import.migrateExpires", { date: formatDateTime(minted.expiresAt) })}</div>
         </>
       ) : (
         <>
@@ -1454,15 +1454,15 @@ function RemapEnvCard({ opId, sourceKind = "coolify" }: { opId: string; sourceKi
               <div key={a.appId} style={{ border: "1px solid var(--c-bd)", borderRadius: 8, padding: 10 }}>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>{a.name}</div>
                 {a.changes.map((c) => (
-                  <div key={c.key} style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4, wordBreak: "break-all" }}>
+                  <div key={c.key} style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4, wordBreak: "break-all" }}>
                     <span className="mono">{c.key}</span>: <span style={{ color: "var(--c-tx2)" }}>{c.oldMasked}</span> → <span style={{ color: "var(--c-g)" }}>{c.newMasked}</span>
                   </div>
                 ))}
                 {a.needsManual.map((m) => (
-                  <div key={m.key} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--c-am)", marginTop: 4 }}><TriangleAlert size={12} aria-hidden style={{ flexShrink: 0 }} /> <span className="mono">{m.key}</span> — {m.reason === "service-link-review" ? t("import.remap.serviceLinkReview") : m.reason === "unresolved-uuid-host" ? t("import.remap.unresolvedHost") : m.reason === "db-role-missing" ? t("import.remap.dbRoleMissing") : m.reason}</div>
+                  <div key={m.key} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--c-am)", marginTop: 4 }}><TriangleAlert size={12} aria-hidden style={{ flexShrink: 0 }} /> <span className="mono">{m.key}</span> — {m.reason === "service-link-review" ? t("import.remap.serviceLinkReview") : m.reason === "unresolved-uuid-host" ? t("import.remap.unresolvedHost") : m.reason === "db-role-missing" ? t("import.remap.dbRoleMissing") : m.reason}</div>
                 ))}
                 {a.dbNetwork && (
-                  <div style={{ fontSize: 11, color: a.dbNetwork.willLink ? "var(--c-g)" : "var(--c-am)", marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: a.dbNetwork.willLink ? "var(--c-g)" : "var(--c-am)", marginTop: 4 }}>
                     {a.dbNetwork.willLink ? t("import.remapWillLink") : t("import.remapNoLink", { reason: a.dbNetwork.reason ?? "" })}
                   </div>
                 )}
@@ -1508,7 +1508,7 @@ function CoverageCard({ plan }: { plan: ImportPlan }) {
           {apps.map((a) => (
             <div key={a.itemRef}>
               <div className="mono" style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>{a.name}</div>
-              <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 11 }}>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12 }}>
                 {a.notCarried.map((n) => (
                   <li key={n.field} style={{ color: n.level === "warn" ? "var(--c-am)" : "var(--c-tx3)", wordBreak: "break-word" }}>
                     <strong>{n.level === "warn" ? t("import.coverageWarn") : t("import.coverageInfo")}</strong>{" "}
@@ -1519,7 +1519,7 @@ function CoverageCard({ plan }: { plan: ImportPlan }) {
             </div>
           ))}
         </div>
-        {hasDeferredCoverage(plan) && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("import.coverageDeferred")}</p>}
+        {hasDeferredCoverage(plan) && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("import.coverageDeferred")}</p>}
       </details>
     </SectionCard>
   );
@@ -1619,7 +1619,7 @@ function ItemRow({ item }: { item: ImportPlanItem }) {
     <div style={{ borderBottom: "1px solid var(--c-bd)", paddingBottom: 8 }}>
       <span className="mono" style={{ fontSize: 13, wordBreak: "break-all" }}>{item.name}</span>
       {item.risks.length > 0 && (
-        <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 11 }}>
+        <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12 }}>
           {item.risks.map((r, i) => (
             <li key={i} style={{ color: toneColor[riskTone(r.level as ImportRiskLevel)] }}>{r.message}</li>
           ))}
@@ -1633,7 +1633,7 @@ function Stat({ label: lbl, value, danger }: { label: string; value: number; dan
   return (
     <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 14px", minWidth: 80 }}>
       <div style={{ fontSize: 20, fontWeight: 600, color: danger ? "var(--c-r)" : "var(--c-tx)" }}>{value}</div>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{lbl}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{lbl}</div>
     </div>
   );
 }

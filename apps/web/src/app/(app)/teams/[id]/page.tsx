@@ -179,7 +179,7 @@ export default function TeamDetailPage() {
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <div style={{ flex: 1 }}>
                     <span style={{ fontSize: 13 }}>{m.email}</span>
-                    {m.name && <span style={{ fontSize: 11, color: "var(--c-tx3)", marginLeft: 8 }}>{m.name}</span>}
+                    {m.name && <span style={{ fontSize: 12, color: "var(--c-tx3)", marginLeft: 8 }}>{m.name}</span>}
                   </div>
                   {m.clientAccess && <Badge tone="lapis">{t("teams.clientBadge")}</Badge>}
                   {canManage && !lastOwner ? (
@@ -254,7 +254,7 @@ export default function TeamDetailPage() {
           {lastToken && (
             <div style={{ marginTop: 10, fontSize: 12, color: "var(--c-am)" }}>
               {mailOff ? t("teams.inviteCreatedNoMail") : t("teams.inviteSent")}
-              <div className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", marginTop: 4, wordBreak: "break-all" }}>{inviteLink}</div>
+              <div className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", marginTop: 4, wordBreak: "break-all" }}>{inviteLink}</div>
             </div>
           )}
 
@@ -264,8 +264,8 @@ export default function TeamDetailPage() {
               {invitations.map((inv) => (
                 <div key={inv.id} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                   <span style={{ flex: 1, fontSize: 13 }}>{inv.email}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : roleLabel(t, inv.role)}</span>
-                  <button disabled={revoke.isPending && revoke.variables === inv.id} aria-busy={(revoke.isPending && revoke.variables === inv.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) revoke.mutate(inv.id); }} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 11, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 6 }}>{revoke.isPending && revoke.variables === inv.id && <ActivitySpinner size={10} />}{t("teams.revoke")}</button>
+                  <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : roleLabel(t, inv.role)}</span>
+                  <button disabled={revoke.isPending && revoke.variables === inv.id} aria-busy={(revoke.isPending && revoke.variables === inv.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) revoke.mutate(inv.id); }} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 6 }}>{revoke.isPending && revoke.variables === inv.id && <ActivitySpinner size={10} />}{t("teams.revoke")}</button>
                 </div>
               ))}
             </div>
@@ -329,10 +329,10 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
               <span style={{ fontSize: 13, fontWeight: 600 }}>{r.name}</span>
               {r.portal && <Badge tone="lapis">{t("teams.clientBadge")}</Badge>}
               {r.projectScoped && <Badge>{t("teams.projectRoleBadge")}</Badge>}
-              <span style={{ flex: 1, fontSize: 11, color: "var(--c-tx3)" }}>
+              <span style={{ flex: 1, fontSize: 12, color: "var(--c-tx3)" }}>
                 {r.portal ? t("teams.clientRoleNote") : r.permissions.length ? r.permissions.map((p) => t(`teams.perm_${p.replace(":", "_")}`)).join(", ") : t("teams.noPermissions")}
               </span>
-              {!r.portal && <button onClick={() => startEdit(r)} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", fontSize: 11, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}>{t("teams.editRole")}</button>}
+              {!r.portal && <button onClick={() => startEdit(r)} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}>{t("teams.editRole")}</button>}
               <IconBtn label={t("teams.deleteRole")} danger onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) del.mutate(r.id); }}>×</IconBtn>
             </div>
           ))}
@@ -405,7 +405,7 @@ function MemberAccessEditor({
       )}
       {restricted && (
         <>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 4px" }}>{t(byRole ? "teams.projectRoleAccess" : "teams.accessDesc")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 4px" }}>{t(byRole ? "teams.projectRoleAccess" : "teams.accessDesc")}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
             {projects.length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("teams.noProjects")}</span>}
             {projects.map((p) => (
@@ -418,8 +418,8 @@ function MemberAccessEditor({
         </>
       )}
       <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending}>{t("teams.saveAccess")}</Btn>
-      {save.isError && <span role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginLeft: 8 }}>{(save.error as Error).message}</span>}
-      {save.isSuccess && <span style={{ fontSize: 11, color: "var(--c-g)", marginLeft: 8 }}>{t("teams.accessSaved")}</span>}
+      {save.isError && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginLeft: 8 }}>{(save.error as Error).message}</span>}
+      {save.isSuccess && <span style={{ fontSize: 12, color: "var(--c-g)", marginLeft: 8 }}>{t("teams.accessSaved")}</span>}
     </div>
   );
 }

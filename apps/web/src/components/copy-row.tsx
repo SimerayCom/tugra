@@ -38,7 +38,7 @@ export function CopyRow({ label, value, copy, secret }: { label: string; value: 
   useAutoMask(shown, () => setShown(false));
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      <span style={{ fontSize: 11, color: "var(--c-tx3)", width: 110, flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: 12, color: "var(--c-tx3)", width: 110, flexShrink: 0 }}>{label}</span>
       <code
         className="mono"
         style={{

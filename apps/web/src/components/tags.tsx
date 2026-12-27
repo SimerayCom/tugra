@@ -44,7 +44,7 @@ export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[
   return (
     <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
       {tags.map((tag) => {
-        const small = { ...chip, fontSize: 11, padding: "1px 7px" };
+        const small = { ...chip, fontSize: 12, padding: "1px 7px" };
         if (!onSelect) {
           return (
             <span key={tag} style={small}>

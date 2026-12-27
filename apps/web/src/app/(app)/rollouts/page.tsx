@@ -167,12 +167,12 @@ function NewRolloutModal({ onClose, onCreated }: { onClose: () => void; onCreate
               return (
                 <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <Checkbox checked={picked.includes(a.id)} onChange={() => toggle(a.id)} label={a.name} />
-                  {p?.blocked && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t(`rollouts.blocked_${p.blocked}`)}</span>}
+                  {p?.blocked && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{t(`rollouts.blocked_${p.blocked}`)}</span>}
                   {p && !p.blocked && p.wave != null && (
-                    <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{p.wave === 0 && (plan?.waveSizes[0] ?? 0) < (plan?.targets.length ?? 0) && Number(canary) > 0 ? t("rollouts.canaryWave") : t("rollouts.wave", { n: p.wave + 1 })}</span>
+                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{p.wave === 0 && (plan?.waveSizes[0] ?? 0) < (plan?.targets.length ?? 0) && Number(canary) > 0 ? t("rollouts.canaryWave") : t("rollouts.wave", { n: p.wave + 1 })}</span>
                   )}
                   {p?.warnings.map((w) => (
-                    <span key={w} style={{ fontSize: 11, color: "var(--c-am)" }}>
+                    <span key={w} style={{ fontSize: 12, color: "var(--c-am)" }}>
                       {t(`rollouts.warning_${w}`)}
                     </span>
                   ))}

@@ -190,17 +190,17 @@ export function ProgressView({ data, title, indeterminate, steps, bar, keepOrder
             const first = staged && it.stage !== undefined && items.find((x) => x.stage === it.stage) === it;
             return (
               <div key={it.id}>
-                {first && <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--c-tx3)", padding: "8px 0 2px" }}>{stageLabel(it.stage ?? 0)}</div>}
+                {first && <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--c-tx3)", padding: "8px 0 2px" }}>{stageLabel(it.stage ?? 0)}</div>}
                 <div data-state={it.state} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, padding: "6px 0", borderTop: "1px solid var(--c-bd)" }}>
                   <Icon size={14} aria-hidden style={{ color, flex: "none", animation: it.state === "running" ? "spin 1s linear infinite" : undefined }} />
                   <span style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "45%" }}>{it.name}</span>
                   <span style={{ color: r?.tone ? TONE[r.tone] : "var(--c-tx3)" }}>{r ? r.text : t(`progressRun.state_${it.state}`)}</span>
                   <span style={{ marginLeft: "auto", color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>{fmtDur(seconds(it.startedAt, it.finishedAt))}</span>
-                  {r?.detail && <span style={{ flexBasis: "100%", fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{r.detail}</span>}
+                  {r?.detail && <span style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{r.detail}</span>}
                   {it.log && (
                     <details style={{ flexBasis: "100%", minWidth: 0 }}>
                       <summary style={{ cursor: "pointer", color: "var(--c-tx2)" }}>{t("progressRun.log", { name: it.name })}</summary>
-                      <pre className="mono" tabIndex={0} style={{ margin: "6px 0 0", maxHeight: 180, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 11, color: "var(--c-tx3)" }}>{it.log}</pre>
+                      <pre className="mono" tabIndex={0} style={{ margin: "6px 0 0", maxHeight: 180, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12, color: "var(--c-tx3)" }}>{it.log}</pre>
                     </details>
                   )}
                 </div>

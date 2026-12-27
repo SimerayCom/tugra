@@ -40,13 +40,13 @@ export function NodeLabelsEditor({ clusterId, nodeId, labels }: { clusterId: str
       <input style={{ ...field, width: 90 }} placeholder={t("clusters.nodeLabelValue")} aria-label={t("clusters.nodeLabelValue")} value={value} onChange={(e) => setValue(e.target.value)} />
       <Btn
         variant="ghost"
-        style={{ fontSize: 11, padding: "4px 8px" }}
+        style={{ fontSize: 12, padding: "4px 8px" }}
         disabled={mut.isPending || !key.trim() || !value.trim()}
         onClick={() => mut.mutate({ add: { [key.trim()]: value.trim() }, remove: [] }, { onSuccess: () => { setKey(""); setValue(""); } })}
       >
         {t("clusters.nodeLabelAdd")}
       </Btn>
-      {mut.isError && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{mut.error instanceof Error ? mut.error.message : t("clusters.nodeLabelFailed")}</span>}
+      {mut.isError && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{mut.error instanceof Error ? mut.error.message : t("clusters.nodeLabelFailed")}</span>}
     </div>
   );
 }

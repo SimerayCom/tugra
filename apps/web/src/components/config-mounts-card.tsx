@@ -60,10 +60,10 @@ export function ConfigMountsCard({ id, onDeploy }: { id: string; onDeploy: () =>
         return (
           <div key={`${m.serviceName}\u0000${m.target}`} style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-              <span className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "2px 6px" }}>{m.serviceName}</span>
-              <span className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", overflowWrap: "anywhere", minWidth: 0 }}>{m.target}</span>
-              {m.mode && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.cfgMounts.mode", { mode: m.mode })}</span>}
-              {dirty && <span style={{ fontSize: 11, color: "var(--c-am)", marginLeft: "auto" }}>{t("apps.cfgMounts.unsaved")}</span>}
+              <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "2px 6px" }}>{m.serviceName}</span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", overflowWrap: "anywhere", minWidth: 0 }}>{m.target}</span>
+              {m.mode && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.cfgMounts.mode", { mode: m.mode })}</span>}
+              {dirty && <span style={{ fontSize: 12, color: "var(--c-am)", marginLeft: "auto" }}>{t("apps.cfgMounts.unsaved")}</span>}
             </div>
             <textarea
               className="mono"

@@ -32,7 +32,7 @@ export function scanErrorKey(e: unknown): "errForbidden" | "errUnavailable" | "e
 
 const noteStyle = (color = "var(--c-tx3)"): CSSProperties => ({ margin: "8px 0 0", fontSize: 12.5, color });
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "4px 10px", flexWrap: "wrap", padding: "7px 0", borderTop: "1px solid var(--c-bd)", fontSize: 13 };
-const subHead: CSSProperties = { margin: "16px 0 4px", fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
+const subHead: CSSProperties = { margin: "16px 0 4px", fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
 const nameStyle: CSSProperties = { fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" };
 const dim: CSSProperties = { color: "var(--c-tx3)", minWidth: 0, overflowWrap: "anywhere" };
 

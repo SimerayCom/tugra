@@ -20,7 +20,7 @@ export function SeverityBadges({ counts, only }: { counts: SeverityCounts; only?
   return (
     <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
       {(only ?? SEVERITIES).filter((s) => counts[s] > 0).map((s) => (
-        <span key={s} data-severity={s} style={{ fontSize: 11, fontWeight: 700, padding: "1px 7px", borderRadius: "var(--r1)", border: `1px solid ${COLOR[s]}`, color: COLOR[s], whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+        <span key={s} data-severity={s} style={{ fontSize: 12, fontWeight: 700, padding: "1px 7px", borderRadius: "var(--r1)", border: `1px solid ${COLOR[s]}`, color: COLOR[s], whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
           {t("imageScan.countLabel", { n: counts[s], level: t(`imageScan.${s}`) })}
         </span>
       ))}
@@ -210,7 +210,7 @@ export function ImageScanFleetCard({ teamId }: { teamId: string | null }) {
           <li key={a.appId} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "7px 0", borderTop: "1px solid var(--c-bd)" }}>
             <Link href={`/apps/${a.appId}`} style={{ fontWeight: 600, fontSize: 13, minWidth: 0, overflowWrap: "anywhere" }}>{a.name}</Link>
             <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              {a.supportEnded && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("imageScan.fleetEnded")}</span>}
+              {a.supportEnded && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("imageScan.fleetEnded")}</span>}
               <SeverityBadges counts={a} only={["critical", "high"]} />
             </span>
           </li>

@@ -127,7 +127,7 @@ const FleetRowView = memo(
                 {s.name}
                 {row.stale && <span className="sr-only"> — {staleLabel}</span>}
               </Link>
-              <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}><HostIcons server={s} />{s.hostname ?? s.publicIp ?? "—"}</div>
+              <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}><HostIcons server={s} />{s.hostname ?? s.publicIp ?? "—"}</div>
               <PanelChips panels={s.panels} />
             </div>
           </div>
@@ -152,7 +152,7 @@ const FleetRowView = memo(
         {!hidden.has("agent") && <Td className="mono" style={{ color: "var(--c-tx3)" }}>{s.agentVersion ?? "—"}</Td>}
         {!hidden.has("cluster") && <Td>
           {cluster ? (
-            <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ color: "var(--c-lapis)", textDecoration: "none", fontSize: 11.5 }}>
+            <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ color: "var(--c-lapis)", textDecoration: "none", fontSize: 12 }}>
               {cluster.name}
             </Link>
           ) : (
@@ -198,7 +198,7 @@ const FleetCardView = memo(
           <HostIcons server={s} />
           <PanelChips panels={s.panels} />
           {cluster && (
-            <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ marginLeft: "auto", color: "var(--c-lapis)", textDecoration: "none", fontSize: 11 }}>
+            <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ marginLeft: "auto", color: "var(--c-lapis)", textDecoration: "none", fontSize: 12 }}>
               {cluster.name}
             </Link>
           )}
@@ -211,7 +211,7 @@ const FleetCardView = memo(
         <div style={{ marginTop: 10 }}>
           <TrendCell row={trend} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} width={96} height={24} />
         </div>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 10, fontSize: 11, color: "var(--c-tx3)" }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 10, fontSize: 12, color: "var(--c-tx3)" }}>
           <span>{t("fleet.colNet")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{row.net === null ? "—" : `${fmtBytes(row.net)}/s`}</b></span>
           {row.temp !== null && <span>{t("fleet.colTemp")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{`${row.temp.toFixed(0)}°C`}</b></span>}
           {row.gpuUtil !== null && <span>{t("fleet.colGpu")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{formatPercent(row.gpuUtil)}</b></span>}
@@ -244,7 +244,7 @@ const FleetCardView = memo(
 function Gauge({ label, value, stale }: { label: string; value: number | null; stale: boolean }) {
   return (
     <div style={{ background: "var(--c-el)", borderRadius: "var(--r1)", padding: "8px 6px", textAlign: "center" }}>
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: ".05em" }}>{label}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: ".05em" }}>{label}</div>
       <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: pctColor(value, stale) }}>{value === null ? "—" : formatPercent(value)}</div>
     </div>
   );
@@ -267,12 +267,12 @@ function SortTh({ k, label, num, icon: Icon, sortKey, sortDir, onSort }: {
         style={{
           all: "unset", cursor: "pointer", display: "inline-flex", gap: 5, alignItems: "center",
           padding: "10px 14px", width: "100%", boxSizing: "border-box", justifyContent: num ? "flex-end" : "flex-start",
-          fontWeight: 500, color: active ? "var(--c-tx)" : "var(--c-tx3)", fontSize: 11.5,
+          fontWeight: 500, color: active ? "var(--c-tx)" : "var(--c-tx3)", fontSize: 12,
         }}
       >
         {Icon && <Icon size={13} aria-hidden strokeWidth={2} style={{ flexShrink: 0, opacity: active ? 0.9 : 0.5 }} />}
         {label}
-        <span aria-hidden="true" style={{ opacity: active ? 1 : 0.25, fontSize: 9 }}>{active && sortDir === "asc" ? "▲" : "▼"}</span>
+        <span aria-hidden="true" style={{ opacity: active ? 1 : 0.25, fontSize: 12 }}>{active && sortDir === "asc" ? "▲" : "▼"}</span>
       </button>
     </th>
   );
@@ -292,7 +292,7 @@ function MeterTd({ value, tone, text, stale, label }: { value: number | null; to
 }
 
 function Th({ children }: { children: ReactNode }) {
-  return <th style={{ padding: "10px 14px", fontWeight: 500, whiteSpace: "nowrap", fontSize: 11.5 }}>{children}</th>;
+  return <th style={{ padding: "10px 14px", fontWeight: 500, whiteSpace: "nowrap", fontSize: 12 }}>{children}</th>;
 }
 function Td({ children, num, className, style }: { children: ReactNode; num?: boolean; className?: string; style?: CSSProperties }) {
   return (

@@ -139,18 +139,18 @@ export function LiveGauges({ id, nowMs, canWrite = false, onOpenMaintenance }: {
     <Card style={{ padding: 16, marginBottom: 20 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 12 }}>
         <div style={{ fontWeight: 600 }}>{t("servers.liveTitle")}</div>
-        {stale && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("servers.liveStale")}</span>}
+        {stale && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.liveStale")}</span>}
       </div>
       <div style={{ display: "grid", gap: "14px 28px", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
         {gauges.map((g) => (
           <div key={g.key} style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.label}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.label}</div>
             <MeterBar grow value={g.value} tone={g.tone} text={g.text} stale={stale} label={g.label} showToneIcon />
           </div>
         ))}
         {loadText && (
           <div style={{ minWidth: 0 }} title={t("servers.loadAvgHint")}>
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("servers.loadAvg")}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("servers.loadAvg")}</div>
             <div className="mono" aria-label={`${t("servers.loadAvg")}: ${t("servers.loadAvgHint")}`} style={{ fontSize: 13, color: stale ? "var(--c-tx3)" : "var(--c-tx)" }}>{loadText}</div>
           </div>
         )}

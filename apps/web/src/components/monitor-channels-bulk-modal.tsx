@@ -58,7 +58,7 @@ export function MonitorChannelsBulkModal({
                 <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
                   <input type="checkbox" checked={channelIds.includes(c.id)} onChange={() => toggle(c.id)} />
                   {c.name}
-                  {teams.length > 1 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>· {teamLabel(teams, c.teamId)}</span>}
+                  {teams.length > 1 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>· {teamLabel(teams, c.teamId)}</span>}
                 </label>
               ))}
             </div>

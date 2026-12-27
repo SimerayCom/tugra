@@ -128,7 +128,7 @@ export function HealthCheckCard({ id, healthCheckType, healthCheckPath, healthCh
       </div>
       {type !== "NONE" && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>{t("apps.healthTimings")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>{t("apps.healthTimings")}</div>
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             <Field label={t("apps.healthInterval")} style={item}><NumberInput min={0} value={interval} onChange={(e) => setInterval(e.target.value)} /></Field>
             <Field label={t("apps.healthTimeout")} style={item}><NumberInput min={0} value={timeout} onChange={(e) => setTimeout(e.target.value)} /></Field>
@@ -136,7 +136,7 @@ export function HealthCheckCard({ id, healthCheckType, healthCheckPath, healthCh
             <Field label={t("apps.healthStartPeriod")} style={item}><NumberInput min={0} value={startPeriod} onChange={(e) => setStartPeriod(e.target.value)} /></Field>
             {type === "HTTP" && <Field label={t("apps.healthExpectedStatus")} style={item}><NumberInput min={100} max={599} value={expectedStatus} onChange={(e) => setExpectedStatus(e.target.value)} /></Field>}
           </div>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.healthTimingsHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.healthTimingsHint")}</p>
         </div>
       )}
     </ConfigCard>

@@ -22,7 +22,7 @@ export function MainIp({ server }: { server: Pick<ServerView, "publicIp" | "publ
     return (
       <span>
         {t("servers.ipUnknown")}
-        <span style={{ display: "block", fontSize: 11, fontWeight: 400, color: "var(--c-tx3)" }}>{t("servers.ipUnknownHint")}</span>
+        <span style={{ display: "block", fontSize: 12, fontWeight: 400, color: "var(--c-tx3)" }}>{t("servers.ipUnknownHint")}</span>
       </span>
     );
   }
@@ -30,7 +30,7 @@ export function MainIp({ server }: { server: Pick<ServerView, "publicIp" | "publ
   return (
     <span>
       {ip}
-      <span style={{ display: "block", fontSize: 11, fontWeight: 400, color: "var(--c-tx3)" }}>{t(ipSourceKey(source))}</span>
+      <span style={{ display: "block", fontSize: 12, fontWeight: 400, color: "var(--c-tx3)" }}>{t(ipSourceKey(source))}</span>
     </span>
   );
 }
@@ -68,13 +68,13 @@ export function ServerAddresses({ server }: { server: ServerView }) {
           >
             <code className="mono" style={{ fontSize: 13, wordBreak: "break-all" }}>{r.ip}</code>
             <span data-family={r.family} style={familyBadge(r.family)}>{t(r.family === 6 ? "servers.ipv6" : "servers.ipv4")}</span>
-            <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+            <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>
               {t(r.kind === "public" ? "servers.ipPublic" : "servers.ipPrivate")}
               {r.main && r.source ? ` · ${t(ipSourceKey(r.source))}` : ""}
             </span>
             {r.main ? (
               <>
-                <span style={{ fontSize: 11, color: "var(--c-g)" }}>{t("servers.ipMain")}</span>
+                <span style={{ fontSize: 12, color: "var(--c-g)" }}>{t("servers.ipMain")}</span>
                 {server.canWrite && r.source === "manual" && (
                   <Btn
                     variant="ghost"

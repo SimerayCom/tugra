@@ -23,7 +23,7 @@ export function BucketResults({ buckets }: { buckets: ObkBucketStat[] }) {
           <div key={b.bucket} data-testid={`obk-bucket-${b.bucket}`} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
               <span className="mono" style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>{b.bucket}</span>
-              <span style={{ fontSize: 11, fontWeight: 700, color: tone(v), marginLeft: "auto" }}>{t(bucketStatusKey(v))}</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: tone(v), marginLeft: "auto" }}>{t(bucketStatusKey(v))}</span>
             </div>
             <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>
               {t("objectBackups.table.source")}: {t("objectBackups.table.objects", { n: b.srcObjects.toLocaleString() })} · {fmtBytes(b.srcBytes)}
@@ -38,7 +38,7 @@ export function BucketResults({ buckets }: { buckets: ObkBucketStat[] }) {
             <div style={{ fontSize: 12, color: b.verified.sampled > 0 && b.verified.ok === b.verified.sampled ? "var(--c-g)" : "var(--c-tx3)" }}>
               {b.verified.sampled > 0 ? t("objectBackups.table.sample", { ok: b.verified.ok, n: b.verified.sampled }) : t("objectBackups.table.noSample")}
             </div>
-            {b.manifestState === "missing" && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("objectBackups.table.wasMissing")}</div>}
+            {b.manifestState === "missing" && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.table.wasMissing")}</div>}
             {b.issues.map((code) => {
               const k = issueKey(code);
               return (
@@ -47,7 +47,7 @@ export function BucketResults({ buckets }: { buckets: ObkBucketStat[] }) {
                 </div>
               );
             })}
-            {errKey && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t(errKey)}</div>}
+            {errKey && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(errKey)}</div>}
           </div>
         );
       })}

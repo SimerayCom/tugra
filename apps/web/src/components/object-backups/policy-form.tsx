@@ -83,7 +83,7 @@ export function PolicyForm({ initial, busy, onSubmit }: { initial?: ObkPolicyVie
 
         <div style={{ marginTop: 16 }}>
           <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.form.bucketsTitle")}</div>
-          <p style={{ margin: "0 0 8px", fontSize: 11, color: "var(--c-tx3)" }}>{t("objectBackups.form.bucketsHint")}</p>
+          <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.form.bucketsHint")}</p>
           <Btn variant="ghost" disabled={!canProbe || !!block} loading={probe.isPending} onClick={() => probe.mutate()}>
             {probe.isPending ? t("objectBackups.form.loading") : t("objectBackups.form.loadBuckets")}
           </Btn>
@@ -102,7 +102,7 @@ export function PolicyForm({ initial, busy, onSubmit }: { initial?: ObkPolicyVie
           {!found && f.buckets.length > 0 && (
             <p className="mono" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx2)", wordBreak: "break-all" }}>{f.buckets.join(", ")}</p>
           )}
-          <p style={{ margin: "8px 0 0", fontSize: 11, color: "var(--c-tx3)" }}>{f.buckets.length > 0 ? t("objectBackups.form.bucketsSelected", { n: f.buckets.length }) : t("objectBackups.list.allBuckets")}</p>
+          <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{f.buckets.length > 0 ? t("objectBackups.form.bucketsSelected", { n: f.buckets.length }) : t("objectBackups.list.allBuckets")}</p>
         </div>
       </SectionCard>
 

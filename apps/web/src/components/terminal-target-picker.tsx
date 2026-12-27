@@ -82,7 +82,7 @@ export function TerminalTargetPicker({ onPick }: { onPick: (t: TerminalTarget) =
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           {filtered.map((g) => (
             <div key={g.title}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: 0.4, margin: "0 0 6px 4px" }}>{g.title}</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: 0.4, margin: "0 0 6px 4px" }}>{g.title}</div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {g.rows.map((r) => {
                   const Icon = r.icon;
@@ -94,7 +94,7 @@ export function TerminalTargetPicker({ onPick }: { onPick: (t: TerminalTarget) =
                     >
                       <Icon size={15} aria-hidden style={{ color: "var(--c-tx3)", flexShrink: 0 }} />
                       <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
-                      {r.sub && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.sub}</span>}
+                      {r.sub && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.sub}</span>}
                     </button>
                   );
                 })}

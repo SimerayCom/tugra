@@ -97,7 +97,7 @@ export function BulkRunModal({
               run.mutate();
             }}
           >
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{t("bulk.presets")}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("bulk.presets")}</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
               {BULK_PRESETS.map((p) => (
                 <button
@@ -149,7 +149,7 @@ export function BulkRunModal({
             ) : (
               <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 14 }}>…</div>
             )}
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 10px" }}>{t("progressRun.keepsRunning")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 10px" }}>{t("progressRun.keepsRunning")}</p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
               {/* also while it runs: a run the hub lost in a restart never ends, and it must not hold the window */}
               {(finished || resumed) && <Btn variant="ghost" onClick={forget}>{t("progressRun.newRun")}</Btn>}

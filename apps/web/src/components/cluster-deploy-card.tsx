@@ -166,7 +166,7 @@ export function ClusterDeployCard({
       )}
       {hasVolumes && cluster && !pinnedHere && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("apps.clusterStatefulHint")}</div>}
 
-      {cluster && <div style={{ fontSize: 11, color: "var(--c-am)", marginTop: 8 }}>{t("apps.clusterDeployNote")}</div>}
+      {cluster && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.clusterDeployNote")}</div>}
       {swarmClusters.length === 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("apps.clusterNoSwarms")}</div>}
       {clusterId && <PlacementPicker appId={id} clusterId={clusterId} initial={placement} canWrite={true} />}
       {leftBehind && (

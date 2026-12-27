@@ -34,7 +34,7 @@ export function ApiTokenRenew({ token, pending, error, onRenew, onCancel }: { to
         <select id={id} style={{ ...field, background: "var(--c-bg)", maxWidth: 260 }} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
           {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{t(`settings.${c.label}`)}</option>)}
         </select>
-        {expiry === "never" && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("settings.tokenExpiryNeverHint")}</span>}
+        {expiry === "never" && <span role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("settings.tokenExpiryNeverHint")}</span>}
       </div>
       <Actions label={t("settings.tokenRenew")} pending={pending} error={error} onCancel={onCancel} />
     </form>

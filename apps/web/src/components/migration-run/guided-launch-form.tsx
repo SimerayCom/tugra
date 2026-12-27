@@ -352,7 +352,7 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
   const dryRunField = (
     <div>
       <Checkbox checked={dryRun} onChange={setDryRun} label={t("migrationRun.launch.dryRun")} />
-      <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px", lineHeight: 1.5 }}>{onlyInPlace ? t("migrationRun.launch.page.dryRunHintInPlace") : t("migrationRun.launch.dryRunHint")}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px", lineHeight: 1.5 }}>{onlyInPlace ? t("migrationRun.launch.page.dryRunHintInPlace") : t("migrationRun.launch.dryRunHint")}</div>
     </div>
   );
   const section = { display: "flex", flexDirection: "column", gap: 14, padding: 16, marginBottom: 0 } as const;

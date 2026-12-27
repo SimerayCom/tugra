@@ -88,7 +88,7 @@ function HostCard({
 
       {!row.controlPlane && (
         <div>
-          <div style={{ fontSize: 11, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 4 }}>{t("hostMatch.table.evidenceTitle")}</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 4 }}>{t("hostMatch.table.evidenceTitle")}</div>
           {row.evidence.length === 0 ? (
             <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("hostMatch.table.noEvidence")}</p>
           ) : (
@@ -115,7 +115,7 @@ function HostCard({
             options={options.map((o) => ({ value: o.id, label: o.name }))}
             style={{ maxWidth: 360 }}
           />
-          <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("hostMatch.answer.sameHelp")}</p>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("hostMatch.answer.sameHelp")}</p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Btn onClick={() => answer.mutate({ serverId: pick })} disabled={!pick || row.identityConflict || disabled} loading={answer.isPending}>{t("hostMatch.answer.same")}</Btn>
             {canSayNotSame(row) && <Btn variant="ghost" onClick={() => answer.mutate({ serverId: null })} disabled={answer.isPending || disabled}>{t("hostMatch.answer.notSame")}</Btn>}
@@ -235,7 +235,7 @@ export function AgentMatchStep({
             <div>
               <Btn onClick={() => void confirmAll()} loading={bulkBusy} disabled={rechecking} style={{ minHeight: 44 }}>{t("hostMatch.bulk.button", { count: suggested.length })}</Btn>
             </div>
-            <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("hostMatch.bulk.hint")}</p>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("hostMatch.bulk.hint")}</p>
           </div>
         )}
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label={t("hostMatch.table.title")}>

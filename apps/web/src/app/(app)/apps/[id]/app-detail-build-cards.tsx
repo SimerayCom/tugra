@@ -134,7 +134,7 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
             <input style={{ ...envField, flex: "1 1 240px" }} placeholder={t("apps.composePathAuto")} value={path} onChange={(e) => setPath(e.target.value)} aria-label={t("apps.composePath")} />
           )}
           {isGitCompose && (
-            <div style={{ flexBasis: "100%", fontSize: 11, color: "var(--c-tx3)" }}>
+            <div style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-tx3)" }}>
               {t("apps.composePathHint")}
               {composeFileUsed && !savedPath && ` ${t("apps.composeFileUsed", { file: composeFileUsed })}`}
             </div>
@@ -294,12 +294,12 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
           {inlineOn && (
             <div style={{ marginTop: 8 }}>
               <DockerfileEditor value={inlineText} onChange={setInlineText} hint={t(noRepo ? "apps.dockerfileNoRepoHint" : "apps.buildInlineDockerfileHint")} placeholder={noRepo ? NO_REPO_PLACEHOLDER : undefined} />
-              {!noRepo && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{t("apps.buildInlineOverrides")}</div>}
+              {!noRepo && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{t("apps.buildInlineOverrides")}</div>}
             </div>
           )}
         </div>
       )}
-      {type === "NIXPACKS" && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.nixpacksCmdHint")}</p>}
+      {type === "NIXPACKS" && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.nixpacksCmdHint")}</p>}
       {!noRepo && <>
         {/* Git group — how the repository is fetched. */}
         <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", margin: "16px 0 6px" }}>{t("apps.buildGitSection")}</div>
@@ -336,7 +336,7 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
               <option value="BUILD">{t("apps.buildSourceCommitBuild")}</option>
             </select>
           </label>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("apps.buildSourceCommitHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("apps.buildSourceCommitHint")}</p>
           {commitMode === "BUILD" && (
             <div role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t(type === "STATIC" ? "apps.buildSourceCommitStaticNote" : type === "DOCKERFILE" ? "apps.buildSourceCommitBuildNote" : "apps.buildSourceCommitBuildEnvNote")}</div>
           )}
@@ -355,7 +355,7 @@ function BuildToggle({ checked, onChange, disabled, label, hint }: { checked: bo
         <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
         {label}
       </label>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 22px" }}>{hint}</p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 22px" }}>{hint}</p>
     </div>
   );
 }
@@ -628,8 +628,8 @@ export function BuildConfigCard({ id, teamId, registryId, pushToRegistry, buildS
               </div>
             )}
           </div>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("apps.buildConfigImageNameHint")}</p>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.buildConfigAliasTagHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("apps.buildConfigImageNameHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.buildConfigAliasTagHint")}</p>
           {!effectivePush && <p role="note" style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("apps.buildConfigNeedsPush")}</p>}
           {nameInvalid && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 6 }}>{t("apps.buildConfigNameInvalid")}</div>}
           {tagInvalid && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 6 }}>{t("apps.buildConfigAliasInvalid")}</div>}
@@ -789,7 +789,7 @@ export function ContainerPortCard({ id, containerPort, hostPort = null, hostPort
             />
             {t("apps.hostPortLoopback", { port: hostPort })}
           </label>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>
             {t(hostPortBind === "loopback" ? "apps.hostPortLoopbackOnDesc" : clustered ? "apps.hostPortLoopbackCluster" : "apps.hostPortPublicWarning")}
           </p>
         </div>
@@ -850,19 +850,19 @@ export function DeployHooksCard({ id, pre, post, source = "IMAGE", composeHookSe
                 <Btn variant="ghost" onClick={() => detect.mutate()} disabled={detect.isPending}>{t(detect.isPending ? "apps.deployHooksDetecting" : "apps.deployHooksDetect")}</Btn>
               )}
             </div>
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.deployHooksServiceHint")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.deployHooksServiceHint")}</p>
             {needsService && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 4 }}>{t("apps.deployHooksServiceRequired")}</div>}
           </div>
         )}
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.preDeployCommand")}</span>
           <textarea style={field} placeholder={t("apps.preDeployPlaceholder")} value={preVal} onChange={(e) => setPreVal(e.target.value)} />
-          {isCompose && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.deployHooksPreComposeHint")}</span>}
+          {isCompose && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.deployHooksPreComposeHint")}</span>}
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.postDeployCommand")}</span>
           <textarea style={field} placeholder={t("apps.postDeployPlaceholder")} value={postVal} onChange={(e) => setPostVal(e.target.value)} />
-          {isCompose && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.deployHooksPostComposeHint")}</span>}
+          {isCompose && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.deployHooksPostComposeHint")}</span>}
         </label>
         <div><Btn onClick={() => save.mutate()} disabled={save.isPending || needsService}>{t("apps.save")}</Btn></div>
       </div>
@@ -934,7 +934,7 @@ export function CredentialsCard({
           <div>
             <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 6px" }}>{t("apps.deployKeyHint")}</p>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <input readOnly value={gitSshPublicKey} onFocus={(e) => e.currentTarget.select()} aria-label={t("apps.deployKey")} style={{ ...envField, flex: 1, minWidth: 200, fontFamily: "monospace", fontSize: 11 }} />
+              <input readOnly value={gitSshPublicKey} onFocus={(e) => e.currentTarget.select()} aria-label={t("apps.deployKey")} style={{ ...envField, flex: 1, minWidth: 200, fontFamily: "monospace", fontSize: 12 }} />
               <CopyBtn text={gitSshPublicKey} label={t("apps.copy")} />
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
@@ -962,7 +962,7 @@ export function CredentialsCard({
             />
             <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
           </div>
-          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("apps.gitTokenHint")}</p>
+          <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("apps.gitTokenHint")}</p>
         </div>
       ) : null}
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
@@ -1060,7 +1060,7 @@ export function BuildSecretsCard({ id, buildType, source }: { id: string; buildT
           {isError && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{t("apps.buildSecretsLoadFailed")}</div>}
           {dups.length > 0 && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{t("apps.envDupWarning", { keys: dups.join(", ") })}</div>}
           {badKeys.length > 0 && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{t("apps.buildSecretsInvalidKey", { keys: badKeys.join(", ") })}</div>}
-          <p className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("apps.buildSecretsHow", { key: example })}</p>
+          <p className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("apps.buildSecretsHow", { key: example })}</p>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <Btn variant="ghost" onClick={() => setRows((rs) => [...rs, { key: "", value: "", stored: false, reveal: true }])} disabled={!isSuccess}>{t("apps.buildSecretsAdd")}</Btn>
             <div style={{ flex: 1 }} />

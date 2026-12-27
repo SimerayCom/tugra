@@ -168,7 +168,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
                   <span style={{ color: "var(--c-tx3)" }}>{v.parts > 0 ? t("apps.moveBannerParts", { done: v.partsDone, total: v.parts }) : "…"}</span>
                 </div>
               ))}
-              {current.progress.bytesTotal > 0 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.moveBannerBytes", { done: fmtBytes(current.progress.bytesDone), total: fmtBytes(current.progress.bytesTotal) })}</span>}
+              {current.progress.bytesTotal > 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.moveBannerBytes", { done: fmtBytes(current.progress.bytesDone), total: fmtBytes(current.progress.bytesTotal) })}</span>}
             </div>
           )}
         </>

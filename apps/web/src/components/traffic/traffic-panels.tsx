@@ -106,7 +106,7 @@ export function StatTiles({ summary }: { summary: TrafficSummary }) {
         {bots.classified > 0 ? (
           <>
             <div className="mono" style={tileStyle}>{formatPercent(bots.botPct, 1)}</div>
-            <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>
               {t("traffic.statBotsDetail", { human: formatNumber(totals.humanRequests), bot: formatNumber(totals.botRequests) })}
             </div>
           </>
@@ -225,7 +225,7 @@ export function PathsTable({ data }: { data: TrafficPaths | undefined }) {
         <div className="tg-tablewrap">
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
-              <tr style={{ color: "var(--c-tx3)", fontSize: 11, textAlign: "left" }}>
+              <tr style={{ color: "var(--c-tx3)", fontSize: 12, textAlign: "left" }}>
                 <th scope="col" style={{ ...cellBase, fontWeight: 600 }}>{t("traffic.colPath")}</th>
                 <th scope="col" style={{ ...cellBase, fontWeight: 600, textAlign: "right" }}>{t("traffic.colRequests")}</th>
                 <th scope="col" style={{ ...cellBase, fontWeight: 600, textAlign: "right" }}>{t("traffic.colBytes")}</th>
@@ -296,12 +296,12 @@ export function CountriesList({ rows, totalRequests, lang }: { rows: { country: 
         </div>
       )}
       {showCoverage && (
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "12px 0 0" }}>
+        <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "12px 0 0" }}>
           {t("traffic.countriesCoverage", { located: formatNumber(located), total: formatNumber(totalRequests) })}
         </p>
       )}
       {/* CC-BY attribution for the bundled DB-IP Lite database. */}
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "12px 0 0" }}>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "12px 0 0" }}>
         <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" className="tg-link">{t("traffic.geoCredit")}</a>
       </p>
     </ChartCard>

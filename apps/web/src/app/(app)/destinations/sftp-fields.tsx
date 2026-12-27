@@ -73,7 +73,7 @@ export function useHostKey(teamId: string, host: string, port: number, saved = "
   };
 }
 
-const hint = { fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 } as const;
+const hint = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 } as const;
 
 export function HostKeyField({ state, saved }: { state: ReturnType<typeof useHostKey>; saved?: string }) {
   const t = useT();

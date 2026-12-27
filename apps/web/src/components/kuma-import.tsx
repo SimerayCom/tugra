@@ -28,7 +28,7 @@ function readText(file: File): Promise<string> {
 }
 
 const chip = (color: string): React.CSSProperties => ({
-  fontSize: 11,
+  fontSize: 12,
   fontWeight: 600,
   color,
   border: `1px solid ${color}`,
@@ -251,7 +251,7 @@ export function KumaImport() {
                     ) : (
                       <span style={{ fontWeight: 600, fontSize: 13, color: "var(--c-tx2)" }}>{m.name}</span>
                     )}
-                    <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere", flex: "1 1 160px" }}>
+                    <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere", flex: "1 1 160px" }}>
                       {m.type === "HEARTBEAT" ? t("monitors.typeJob") : (m.type ?? m.kumaType)}
                       {m.target ? ` · ${m.target}` : ""}
                     </span>

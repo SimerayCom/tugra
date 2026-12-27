@@ -126,7 +126,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
               role="region"
               tabIndex={0}
               aria-label={t("feedback.previewLabel")}
-              style={{ margin: "6px 0 0", padding: 10, fontSize: 11, color: "var(--c-tx2)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 200, overflowY: "auto" }}
+              style={{ margin: "6px 0 0", padding: 10, fontSize: 12, color: "var(--c-tx2)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 200, overflowY: "auto" }}
             >
               {previewBody}
             </pre>

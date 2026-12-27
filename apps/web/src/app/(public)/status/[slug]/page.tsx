@@ -135,7 +135,7 @@ function StatusView({ slug, data }: { slug: string; data: PublicStatus }) {
 
       <Subscribe slug={slug} emailUpdates={data.emailUpdates} />
 
-      <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)" }}>{t("statusPage.updatedAt", { time: formatClock(data.updatedAt) })}</p>
+      <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("statusPage.updatedAt", { time: formatClock(data.updatedAt) })}</p>
     </div>
   );
 }

@@ -11,7 +11,7 @@ export function PanelChips({ panels }: { panels: ServerView["panels"] }) {
   return (
     <ul aria-label={t("servers.panelsAlso")} style={{ display: "inline-flex", flexWrap: "wrap", gap: 4, listStyle: "none", margin: 0, padding: 0 }}>
       {panels.map((p) => (
-        <li key={p.id} title={t("servers.panelAlso", { name: p.name })} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "1px 7px 1px 4px", borderRadius: 6, background: "var(--c-el)", color: "var(--c-tx2)", fontSize: 11, fontWeight: 500, lineHeight: "18px", whiteSpace: "nowrap" }}>
+        <li key={p.id} title={t("servers.panelAlso", { name: p.name })} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "1px 7px 1px 4px", borderRadius: 6, background: "var(--c-el)", color: "var(--c-tx2)", fontSize: 12, fontWeight: 500, lineHeight: "18px", whiteSpace: "nowrap" }}>
           <span aria-hidden style={{ display: "inline-flex" }}><TemplateLogo slug={p.logo ?? p.id} name={p.name} size={14} monogram={!p.logo} /></span>
           {p.name}
         </li>

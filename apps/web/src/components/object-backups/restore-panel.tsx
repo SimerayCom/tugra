@@ -46,7 +46,7 @@ export function RestorePanel({ buckets, busy, disabled, onRestore }: { buckets: 
         <Field label={t("objectBackups.restore.confirmLabel")} htmlFor="ob-rs-confirm" hint={target ? t("objectBackups.restore.confirmHint", { name: target }) : undefined}>
           <TextInput id="ob-rs-confirm" mono value={confirm} autoComplete="off" spellCheck={false} onChange={(e) => setConfirm(e.target.value)} />
         </Field>
-        <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)" }}>{t("objectBackups.restore.limits")}</p>
+        <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.restore.limits")}</p>
         <div>
           <Btn type="submit" variant={overwrite ? "danger" : "primary"} disabled={!ready} loading={busy}>
             {busy ? t("objectBackups.restore.submitting") : t("objectBackups.restore.submit")}

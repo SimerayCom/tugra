@@ -100,7 +100,7 @@ export default function AppsPage() {
                         <TagChips tags={a.tags} onSelect={toggleTag} selected={selectedTags} />
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                        <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{appSourceSummary(a)}</div>
+                        <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{appSourceSummary(a)}</div>
                         <ImageUpdateBadge app={a} />
                       </div>
                     </div>

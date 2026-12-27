@@ -187,7 +187,7 @@ function Snapshots({ id, serverName }: { id: string; serverName: string }) {
           {t("oob.snapshots.name")}
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={30} style={{ ...fieldStyle, minHeight: 44 }} />
         </label>
-        <span style={{ fontSize: 11, color: name && !valid ? "var(--c-r)" : "var(--c-tx3)" }}>{t("oob.snapshots.nameHint")}</span>
+        <span style={{ fontSize: 12, color: name && !valid ? "var(--c-r)" : "var(--c-tx3)" }}>{t("oob.snapshots.nameHint")}</span>
         <label style={{ ...muted, display: "grid", gap: 4 }}>
           {t("oob.snapshots.description")}
           <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={255} style={{ ...fieldStyle, minHeight: 44 }} />

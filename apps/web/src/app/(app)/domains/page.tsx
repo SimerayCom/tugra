@@ -60,7 +60,7 @@ export default function DomainsPage() {
                   <a href={d.url ?? `https://${d.domain}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600, fontSize: 14, color: "var(--c-lapis)", textDecoration: "none" }}>
                     {d.domain}
                   </a>
-                  <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                  <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                     <span title={statusLabel(t, d.appStatus)} style={{ width: 7, height: 7, borderRadius: "50%", background: appColor(d.appStatus), flexShrink: 0 }} />
                     <Link href={`/apps/${d.appId}`} style={{ color: "var(--c-tx2)", textDecoration: "none" }}>{d.name}</Link>
                     {(d.domainRedirect || d.securityHeaders) && (
@@ -73,7 +73,7 @@ export default function DomainsPage() {
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 12, color: sslColor(ssl.state, d.https), fontWeight: 600 }}>{sslText}</div>
-                  {ssl.issuer && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{ssl.issuer}</div>}
+                  {ssl.issuer && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{ssl.issuer}</div>}
                   <CheckDomainLink appId={d.appId} hostname={d.domain} />
                 </div>
               </ListRow>
