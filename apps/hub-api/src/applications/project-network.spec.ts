@@ -63,6 +63,13 @@ describe("the network of a project", () => {
     expect(off).toEqual({});
   });
 
+  it("a preview keeps to its own networks: no project network, and no record of one", async () => {
+    const { prisma, upsert } = db();
+    expect(await projectNetworkOf(prisma, { ...app, isPreview: true })).toBeNull();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await projectNetworkOf(prisma, { ...app, isPreview: false })).not.toBeNull();
+  });
+
   it("does not cover compose, swarm or an app with its own --network", async () => {
     const { prisma, upsert } = db();
     for (const other of [{ source: "COMPOSE" }, { clusterId: "c1" }, { dockerOptions: "--network host" }]) {
