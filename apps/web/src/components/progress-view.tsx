@@ -41,6 +41,8 @@ export interface ProgressData {
   /** Ended, for a run that keeps no time of its end: reads as finished, with no duration. */
   over?: boolean;
   haltedReason?: string;
+  /** A person stopped it: said as such, not as a problem. */
+  stopped?: boolean;
   staged?: boolean;
 }
 
@@ -173,6 +175,9 @@ export function ProgressView({ data, title, indeterminate, steps, bar, keepOrder
         </span>
       </div>
       <ProgressBar value={bar ? bar.value : data.done} max={bar ? bar.max : data.total} indeterminate={indeterminate} label={headline ?? t("progressRun.progress", count)} color={stopped ? "var(--c-am-mark)" : ended ? "var(--c-g-mark)" : "var(--c-run)"} style={{ marginBottom: 10 }} />
+      {data.stopped && (
+        <div role="status" data-testid="progress-stopped" style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 8 }}>{t("progressRun.stoppedByYou")}</div>
+      )}
       {data.haltedReason && (
         <div role="alert" data-testid="progress-halted" style={{ fontSize: 12, color: "var(--c-r)", marginBottom: 8 }}>{t("progressRun.halted", { reason: data.haltedReason })}</div>
       )}

@@ -34,6 +34,8 @@ export interface FleetJob {
   /** Staged runs: the stages in order (server ids) and, when the run stopped early, why (later servers are "halted"). */
   stages?: string[][];
   haltedReason?: string;
+  /** Set when its starter stopped it: the servers that had not started are "halted", the ones already running were left to finish. */
+  stoppedAt?: string;
 }
 
 /** A job in the list: what it is and how far it got, without the per-server lines and results. */
@@ -57,6 +59,8 @@ const LOG_RAW_MAX = 16_384;
 const LOG_SHOWN_MAX = 8_192;
 const LOG_SAVE_MS = 1_000;
 const LIST_MAX = 20;
+/** `haltedReason` of a run its starter stopped; clients that know `stoppedAt` use words of their own. */
+export const STOPPED_REASON = "stopped on request";
 const userKey = (userId: string) => `fleet:jobs:user:${userId}`;
 const key = (id: string) => `fleet:job:${id}`;
 
@@ -68,6 +72,8 @@ const key = (id: string) => `fleet:job:${id}`;
 @Injectable()
 export class FleetJobsService {
   private readonly log = new Logger(FleetJobsService.name);
+  /** The jobs this process drives: their state is changed here, never over the driver's head in the store. */
+  private readonly live = new Map<string, { job: FleetJob; update: Update }>();
 
   constructor(
     private readonly redis: RedisService,
@@ -152,11 +158,13 @@ export class FleetJobsService {
     let reason: string | null = null;
     for (const stage of stages) {
       await Promise.all(stage.map((id) => this.runItem(job, itemOf(id), update, opts)));
-      const failedHere = stage.filter((id) => itemOf(id).state === "failed");
+      const ran = stage.filter((id) => itemOf(id).state !== "halted");
+      if (ran.length === 0) break; // stopped before this stage
+      const failedHere = ran.filter((id) => itemOf(id).state === "failed");
       if (failedHere.length > 0) reason = `failed: ${failedHere.length} server(s) in this stage`;
       else {
         try {
-          reason = await opts.gate(stage);
+          reason = await opts.gate(ran);
         } catch (e) {
           reason = `health check could not run: ${e instanceof Error ? e.message : String(e)}`;
         }
@@ -180,11 +188,25 @@ export class FleetJobsService {
     const update: Update = (fn) => (chain = chain.then(async () => { fn(); await this.save(job); }).catch((e) => this.log.warn(`fleet job ${job.id}: could not record progress: ${String(e)}`)));
     const beat = setInterval(() => void update(() => { job.beatAt = new Date().toISOString(); }), BEAT_MS);
     beat.unref();
-    return { update, close: () => clearInterval(beat) };
+    this.live.set(job.id, { job, update });
+    return {
+      update,
+      close: () => {
+        clearInterval(beat);
+        this.live.delete(job.id);
+      },
+    };
   }
 
   private async runItem<R>(job: FleetJob, item: FleetJobItem, update: Update, opts: { run: RunOne<R>; failed?: (result: R) => boolean }): Promise<void> {
-    await update(() => { item.state = "running"; item.startedAt = new Date().toISOString(); });
+    let mine = false as boolean;
+    await update(() => {
+      if (item.state !== "pending") return; // the run was stopped before this server's turn
+      mine = true;
+      item.state = "running";
+      item.startedAt = new Date().toISOString();
+    });
+    if (!mine) return;
     const live = liveLog(item, update);
     let result: R | { error: string };
     let bad: boolean;
@@ -254,6 +276,43 @@ export class FleetJobsService {
     return this.settle(raw);
   }
 
+  /**
+   * Stop a job: the servers that have not started are left out ("halted"), the ones that run now are left to finish. Asking again, or asking
+   * for a job that is over or has nothing left to start, changes nothing and answers the job as it is.
+   */
+  async stop(userId: string, id: string): Promise<FleetJob> {
+    await this.get(userId, id); // only the starter's own job; one whose hub is gone is ended here
+    const driven = this.live.get(id);
+    let left: string[] = [];
+    let answer: FleetJob;
+    if (driven) {
+      await driven.update(() => { left = haltWaiting(driven.job); });
+      answer = structuredClone(driven.job);
+    } else {
+      [answer, left] = await this.stopStored(userId, id);
+    }
+    for (const serverId of left) {
+      try {
+        await this.audit?.log({ actor: userId, action: "fleet.job.stopped", target: serverId, meta: { job: id, kind: answer.kind } });
+      } catch (e) {
+        this.log.warn(`fleet job ${id}: could not record that it was stopped: ${String(e)}`);
+      }
+    }
+    return answer;
+  }
+
+  /** A job this process does not drive (the hub was just restarted): written only over the very state that was read. */
+  private async stopStored(userId: string, id: string): Promise<[FleetJob, string[]]> {
+    for (let i = 0; i < 5; i++) {
+      const raw = await this.redis.get(key(id));
+      if (!raw) break;
+      const job = JSON.parse(raw) as FleetJob;
+      const left = haltWaiting(job);
+      if (left.length === 0 || (await this.redis.compareAndSet(key(id), raw, JSON.stringify(job), JOB_TTL_S))) return [job, left];
+    }
+    return [await this.get(userId, id), []];
+  }
+
   /** The caller's own jobs, newest first: the same rule as get(). Expired ones drop out of the index. */
   async list(userId: string): Promise<FleetJobSummary[]> {
     const ids = await this.redis.smembers(userKey(userId));
@@ -300,6 +359,16 @@ export class FleetJobsService {
   private async save(job: FleetJob): Promise<void> {
     await this.redis.set(key(job.id), JSON.stringify(job), JOB_TTL_S);
   }
+}
+
+/** Leave out every server of a job that has not started; answers which ones. */
+function haltWaiting(job: FleetJob): string[] {
+  const waiting = job.finishedAt ? [] : job.items.filter((i) => i.state === "pending");
+  if (waiting.length === 0) return [];
+  for (const it of waiting) it.state = "halted";
+  job.stoppedAt = new Date().toISOString();
+  job.haltedReason = STOPPED_REASON;
+  return waiting.map((i) => i.serverId);
 }
 
 /** Collects an item's output. The mask runs over the kept raw text each time, so a value that arrives in two pieces is hidden too. */

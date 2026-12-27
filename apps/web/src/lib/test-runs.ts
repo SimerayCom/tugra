@@ -1,4 +1,4 @@
-import type { TestRunView } from "./types";
+import type { TestRunAttempt, TestRunView } from "./types";
 
 export const testRunActive = (r: Pick<TestRunView, "state">): boolean => r.state !== "FINISHED";
 
@@ -18,4 +18,18 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 export function formatSeconds(t: T, s: number | null): string {
   if (s === null) return "—";
   return s < 60 ? t("testRuns.seconds", { n: s }) : t("testRuns.minutes", { m: Math.floor(s / 60), s: s % 60 });
+}
+
+/** Where a part of a split run is, as told by the room it was given. */
+export interface PartPlace {
+  part: number;
+  state: "waiting" | "on" | "left" | "never";
+  /** Its latest attempt; null: it was never given room. */
+  last: TestRunAttempt | null;
+}
+export function partPlaces(count: number, attempts: readonly TestRunAttempt[], over: boolean): PartPlace[] {
+  return Array.from({ length: count }, (_, i) => {
+    const last = attempts.filter((a) => a.shard === i + 1).reduce<TestRunAttempt | null>((a, b) => (a && a.attempt > b.attempt ? a : b), null);
+    return { part: i + 1, state: last ? (last.releasedAt ? "left" : "on") : over ? "never" : "waiting", last };
+  });
 }

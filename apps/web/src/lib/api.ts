@@ -253,6 +253,8 @@ import type {
   MigrationRunReport,
   VerificationView,
   SnapshotView,
+  SaveTestProfileInput,
+  TestProfileView,
   TestRunList,
   TestRunResults,
   TestRunView,
@@ -895,6 +897,12 @@ export const api = {
   },
   cancelTestRun(id: string) {
     return apiFetch<TestRunView>(`/test-runs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" });
+  },
+  listTestProfiles(teamId?: string | null) {
+    return apiFetch<TestProfileView[]>(`/test-profiles${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  saveTestProfile(id: string, input: SaveTestProfileInput) {
+    return apiFetch<TestProfileView>(`/test-profiles/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
   },
   getTestEngine() {
     return apiFetch<{ enabled: boolean }>("/instance/test-engine");
@@ -1569,6 +1577,10 @@ export const api = {
   },
   getFleetJob<R>(id: string) {
     return apiFetch<FleetJob<R>>(`/fleet/jobs/${encodeURIComponent(id)}`);
+  },
+  /** Servers that have not started are left out; the ones at work finish. */
+  stopFleetJob<R>(id: string) {
+    return apiFetch<FleetJob<R>>(`/fleet/jobs/${encodeURIComponent(id)}/stop`, { method: "POST" });
   },
   bulkCheckUpdates(serverIds: string[]) {
     return apiFetch<FleetPatchCheckResult>(`/fleet/updates/check`, {
@@ -2293,6 +2305,10 @@ export const api = {
   },
   getBulk(id: string) {
     return apiFetch<BulkOperation>(`/bulk/${id}`);
+  },
+  /** Servers the run has not reached are skipped; the ones at work finish. */
+  stopBulk(id: string) {
+    return apiFetch<{ opId: string; stopped: boolean }>(`/bulk/${encodeURIComponent(id)}/stop`, { method: "POST" });
   },
 
   // ── applications (deploy) ──

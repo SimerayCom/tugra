@@ -67,6 +67,15 @@ export class RolloutsController {
     return this.rollouts.resume(user.userId, id);
   }
 
+  /** Stop for good: apps not reached yet are skipped, a running deploy finishes. Unlike cancel, a rollout that is already over is answered as it is. */
+  @Post(":id/stop")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodResponse(RolloutViewSchema)
+  stop(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.rollouts.stop(user.userId, id);
+  }
+
   /** Fleet rollback: revert every app this rollout moved to its pre-rollout baseline (from HALTED or COMPLETED). */
   @Post(":id/rollback")
   @RequireScopes("deploy")

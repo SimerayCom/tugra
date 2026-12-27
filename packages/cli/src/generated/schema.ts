@@ -6940,6 +6940,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fleet/jobs/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["FleetController_stopJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams": {
         parameters: {
             query?: never;
@@ -8476,6 +8492,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bulk/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["BulkController_stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bulk/{id}": {
         parameters: {
             query?: never;
@@ -8566,6 +8598,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["RolloutsController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rollouts/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["RolloutsController_stop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -53201,6 +53249,70 @@ export interface operations {
             };
         };
     };
+    FleetController_stopJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     TeamsController_list: {
         parameters: {
             query?: {
@@ -61710,6 +61822,70 @@ export interface operations {
             };
         };
     };
+    BulkController_stop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     BulkController_get: {
         parameters: {
             query?: never;
@@ -62477,6 +62653,148 @@ export interface operations {
         };
     };
     RolloutsController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        teamId: string;
+                        createdBy: string;
+                        name: string | null;
+                        kind: string;
+                        /** @enum {string} */
+                        status: "RUNNING" | "HALTED" | "ROLLING_BACK" | "COMPLETED" | "ROLLED_BACK" | "ROLLBACK_FAILED" | "CANCELLED";
+                        haltReason: string | null;
+                        haltDetail: {
+                            [key: string]: unknown;
+                        } | null;
+                        config: {
+                            /** @default 1 */
+                            canary: number;
+                            /**
+                             * @default [
+                             *       25,
+                             *       50,
+                             *       100
+                             *     ]
+                             */
+                            steps: number[];
+                            /** @default 3 */
+                            concurrency: number;
+                            /** @default 0 */
+                            maxFailuresPerWave: number;
+                            /** @default 60 */
+                            bakeSec: number;
+                            /** @default 2700 */
+                            dispatchTimeoutSec: number;
+                            /** @default 300 */
+                            waitOnlineSec: number;
+                            /** @default false */
+                            allowUngated: boolean;
+                            /** @default false */
+                            noCache: boolean;
+                        };
+                        currentWave: number;
+                        waveCount: number;
+                        waveSizes: number[];
+                        /** Format: date-time */
+                        bakeUntil: string | null;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        finishedAt: string | null;
+                        summary: {
+                            total: number;
+                            pending: number;
+                            deploying: number;
+                            succeeded: number;
+                            failed: number;
+                            skipped: number;
+                            cancelled: number;
+                        };
+                        targets: {
+                            id: string;
+                            appId: string;
+                            serverId: string;
+                            label: string;
+                            wave: number;
+                            position: number;
+                            /** @enum {string} */
+                            status: "PENDING" | "DEPLOYING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "SKIPPED" | "REVERTING" | "ROLLED_BACK" | "ROLLBACK_FAILED";
+                            attempt: number;
+                            deploymentId: string | null;
+                            baselineDeploymentId: string | null;
+                            rollbackDeploymentId: string | null;
+                            outcome: string | null;
+                            detail: string | null;
+                            /** Format: date-time */
+                            dispatchedAt: string | null;
+                            /** Format: date-time */
+                            finishedAt: string | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    RolloutsController_stop: {
         parameters: {
             query?: never;
             header?: never;
@@ -67163,7 +67481,7 @@ export interface operations {
                             /** @enum {string|null} */
                             result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                             /** @enum {string|null} */
-                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
                             waits: {
                                 /** @enum {string} */
                                 reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn";
@@ -67178,6 +67496,7 @@ export interface operations {
                             attempt: number;
                             exitCode: number | null;
                             cancelRequested: boolean;
+                            shards: number;
                             requestedBy: string;
                             serverId: string | null;
                             serverName: string | null;
@@ -67193,6 +67512,19 @@ export interface operations {
                             startedAt: string | null;
                             endedAt: string | null;
                             finishedAt: string | null;
+                            parts?: {
+                                index: number;
+                                /** @enum {string} */
+                                state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
+                                /** @enum {string|null} */
+                                result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
+                                /** @enum {string|null} */
+                                reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
+                                attempt: number;
+                                serverName: string | null;
+                                startedAt: string | null;
+                                endedAt: string | null;
+                            }[];
                         }[];
                         nextCursor: string | null;
                     };
@@ -67273,7 +67605,7 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
                         waits: {
                             /** @enum {string} */
                             reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn";
@@ -67288,6 +67620,7 @@ export interface operations {
                         attempt: number;
                         exitCode: number | null;
                         cancelRequested: boolean;
+                        shards: number;
                         requestedBy: string;
                         serverId: string | null;
                         serverName: string | null;
@@ -67303,6 +67636,19 @@ export interface operations {
                         startedAt: string | null;
                         endedAt: string | null;
                         finishedAt: string | null;
+                        parts?: {
+                            index: number;
+                            /** @enum {string} */
+                            state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
+                            /** @enum {string|null} */
+                            result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
+                            /** @enum {string|null} */
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
+                            attempt: number;
+                            serverName: string | null;
+                            startedAt: string | null;
+                            endedAt: string | null;
+                        }[];
                         duplicate: boolean;
                     };
                 };
@@ -67488,7 +67834,7 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
                         waits: {
                             /** @enum {string} */
                             reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn";
@@ -67503,6 +67849,7 @@ export interface operations {
                         attempt: number;
                         exitCode: number | null;
                         cancelRequested: boolean;
+                        shards: number;
                         requestedBy: string;
                         serverId: string | null;
                         serverName: string | null;
@@ -67518,6 +67865,19 @@ export interface operations {
                         startedAt: string | null;
                         endedAt: string | null;
                         finishedAt: string | null;
+                        parts?: {
+                            index: number;
+                            /** @enum {string} */
+                            state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
+                            /** @enum {string|null} */
+                            result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
+                            /** @enum {string|null} */
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
+                            attempt: number;
+                            serverName: string | null;
+                            startedAt: string | null;
+                            endedAt: string | null;
+                        }[];
                     };
                 };
             };
@@ -67594,11 +67954,12 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
                         exitCode: number | null;
                         output: string;
                         command: string[];
                         attempts: {
+                            shard: number | null;
                             attempt: number;
                             serverId: string;
                             acquiredAt: string;
@@ -67696,7 +68057,7 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
                         waits: {
                             /** @enum {string} */
                             reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn";
@@ -67711,6 +68072,7 @@ export interface operations {
                         attempt: number;
                         exitCode: number | null;
                         cancelRequested: boolean;
+                        shards: number;
                         requestedBy: string;
                         serverId: string | null;
                         serverName: string | null;
@@ -67726,6 +68088,19 @@ export interface operations {
                         startedAt: string | null;
                         endedAt: string | null;
                         finishedAt: string | null;
+                        parts?: {
+                            index: number;
+                            /** @enum {string} */
+                            state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
+                            /** @enum {string|null} */
+                            result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
+                            /** @enum {string|null} */
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "hosts_apps" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | "shard_unreported" | "shard_mismatch" | null;
+                            attempt: number;
+                            serverName: string | null;
+                            startedAt: string | null;
+                            endedAt: string | null;
+                        }[];
                     };
                 };
             };
@@ -67819,6 +68194,7 @@ export interface operations {
                         timeoutSec: number;
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
+                        shards: number;
                         createdAt: string;
                         updatedAt: string;
                     }[];
@@ -67900,6 +68276,7 @@ export interface operations {
                      * @enum {string}
                      */
                     priority?: "interactive" | "gate" | "background";
+                    shards?: number;
                     teamId: string;
                 };
             };
@@ -67928,6 +68305,7 @@ export interface operations {
                         timeoutSec: number;
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
+                        shards: number;
                         createdAt: string;
                         updatedAt: string;
                     };
@@ -68020,6 +68398,7 @@ export interface operations {
                      * @enum {string}
                      */
                     priority?: "interactive" | "gate" | "background";
+                    shards?: number;
                 };
             };
         };
@@ -68047,6 +68426,7 @@ export interface operations {
                         timeoutSec: number;
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
+                        shards: number;
                         createdAt: string;
                         updatedAt: string;
                     };

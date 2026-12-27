@@ -236,6 +236,23 @@ describe("RolloutsService — read + transitions", () => {
     expect(c.rolloutRow.status).toBe("CANCELLED");
     await expect(make({ rollout: { status: "COMPLETED" } }).svc.cancel("u1", "r1")).rejects.toBeInstanceOf(ConflictException);
   });
+  it("stop ends a live rollout like cancel; asked for again, or once it is over, it answers the rollout and changes nothing", async () => {
+    const c = make();
+    expect((await c.svc.stop("u1", "r1")).status).toBe("CANCELLED");
+    expect(c.audit).toHaveBeenCalledTimes(1);
+    expect((await c.svc.stop("u1", "r1")).status).toBe("CANCELLED");
+    expect(c.audit).toHaveBeenCalledTimes(1);
+    const over = make({ rollout: { status: "COMPLETED" } });
+    expect((await over.svc.stop("u1", "r1")).status).toBe("COMPLETED");
+    expect(over.tx.rollout.updateMany).not.toHaveBeenCalled();
+    await expect(make({ rollout: { status: "ROLLING_BACK" } }).svc.stop("u1", "r1")).rejects.toBeInstanceOf(ConflictException);
+    await expect(make({ perms: [] }).svc.stop("u1", "r1")).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("plan asks for the permission as it is now, like create", async () => {
+    await expect(make({ perms: [] }).svc.plan("u1", { appIds: ["app1"], config: {} as never })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it("rollback: from HALTED/COMPLETED only, never with a deploy in flight; flips REVERTING for moved targets with a baseline and fails the rest, takeover + audit", async () => {
     const m = make({ rollout: { status: "HALTED", haltReason: "wave_failed" } });
     m.targetRows[0] = { ...m.targetRows[0], status: "SUCCEEDED", outcome: "passed", baselineDeploymentId: "base-a" };

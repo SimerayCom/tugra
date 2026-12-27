@@ -11,6 +11,7 @@ import { useT } from "../../../../i18n/provider";
 import { api, ApiError } from "../../../../lib/api";
 import { formatDateTime } from "../../../../lib/format-time";
 import { formatSeconds, testRunActive, testRunSeconds, testRunStatus } from "../../../../lib/test-runs";
+import { TestRunParts } from "../test-run-parts";
 
 const mono = { fontFamily: "var(--font-mono, monospace)", fontSize: 12, overflowWrap: "anywhere" } as const;
 
@@ -30,7 +31,9 @@ export default function TestRunPage() {
   const toast = useToast();
   const run = useQuery({ queryKey: ["test-runs", id], queryFn: () => api.getTestRun(id), refetchInterval: (q) => (q.state.data && testRunActive(q.state.data) ? 3_000 : false) });
   const r = run.data;
-  const results = useQuery({ queryKey: ["test-runs", id, "results", r?.result ?? null], queryFn: () => api.getTestRunResults(id), enabled: !!r, retry: false });
+  const split = (r?.shards ?? 1) > 1;
+  // where the parts of a split run are comes with its results, so those are asked for again until all of them are done
+  const results = useQuery({ queryKey: ["test-runs", id, "results", r?.result ?? null, ...(split ? [r?.state] : [])], queryFn: () => api.getTestRunResults(id), enabled: !!r, retry: false, refetchInterval: (q) => (r && split && testRunActive(r) && !q.state.error ? 5_000 : false) });
   const cancel = useMutation({
     mutationFn: () => api.cancelTestRun(id),
     onSuccess: (next) => qc.setQueryData(["test-runs", id], next),
@@ -63,7 +66,7 @@ export default function TestRunPage() {
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(r.revisionMatch === null ? "testRuns.revisionUnknown" : r.revisionMatch ? "testRuns.revisionMatch" : "testRuns.revisionOther")}</div>
           </Fact>
           <Fact label={t("testRuns.image")}><span style={mono}>{r.image}</span></Fact>
-          <Fact label={t("testRuns.server")}>{r.serverName ?? "—"}</Fact>
+          {split ? <Fact label={t("testRuns.parts")}>{t("testRuns.shardsValue", { n: r.shards! })}</Fact> : <Fact label={t("testRuns.server")}>{r.serverName ?? "—"}</Fact>}
           <Fact label={t("testRuns.created")}>{formatDateTime(r.createdAt)}</Fact>
           <Fact label={t("testRuns.duration")}>{formatSeconds(t, testRunSeconds(r))}</Fact>
           {r.waits.length > 0 && (
@@ -74,11 +77,13 @@ export default function TestRunPage() {
           <Fact label={t("testRuns.platform")}>{t(`testRuns.os.${r.os}`)}{r.arch ? ` · ${r.arch}` : ""}</Fact>
           <Fact label={t("testRuns.limits")}>{t("testRuns.limitsValue", { cpu: r.cpuMilli / 1000, mem: r.memMb, time: formatSeconds(t, r.timeoutSec) })}</Fact>
           <Fact label={t("testRuns.used")}>{r.cpuSec === null && r.memPeakMb === null ? "—" : t("testRuns.usedValue", { cpu: r.cpuSec ?? "—", mem: r.memPeakMb ?? "—" })}</Fact>
-          <Fact label={t("testRuns.attempt")}>{r.attempt || "—"}</Fact>
+          {!split && <Fact label={t("testRuns.attempt")}>{r.attempt || "—"}</Fact>}
           <Fact label={t("testRuns.exitCode")}>{r.exitCode ?? "—"}</Fact>
           <Fact label={t("testRuns.cleanupTitle")}><span style={r.cleanup === "unverified" ? { color: "var(--c-am)" } : undefined}>{t(`testRuns.cleanup.${r.cleanup}`)}</span></Fact>
         </dl>
       </SectionCard>
+
+      {split && results.data?.attempts && <TestRunParts count={r.shards!} attempts={results.data.attempts} parts={r.parts} over={!!r.result} />}
 
       <SectionCard title={t("testRuns.output")} style={{ marginTop: 16 }}>
         {results.isError ? (

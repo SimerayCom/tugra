@@ -11,6 +11,7 @@ import { useT } from "../../../i18n/provider";
 import { api } from "../../../lib/api";
 import { relativeTime } from "../../../lib/fleet";
 import { formatSeconds, testRunActive, testRunSeconds, testRunStatus } from "../../../lib/test-runs";
+import { TestProfilesCard } from "./test-profiles-card";
 
 const cell = { padding: "10px" } as const;
 
@@ -62,7 +63,7 @@ export default function TestRunsPage() {
                         <StatusPill label={t(s.key)} color={s.color} />
                         {r.reason && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{t(`testRuns.reason.${r.reason}`)}</div>}
                       </td>
-                      <td style={{ ...cell, color: "var(--c-tx2)" }}>{r.serverName ?? "—"}</td>
+                      <td style={{ ...cell, color: "var(--c-tx2)" }}>{r.serverName ?? ((r.shards ?? 1) > 1 ? t("testRuns.shardsValue", { n: r.shards! }) : "—")}</td>
                       <td style={{ ...cell, color: "var(--c-tx2)", whiteSpace: "nowrap" }}>{formatSeconds(t, testRunSeconds(r))}</td>
                       <td style={{ ...cell, color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{relativeTime(r.createdAt)}</td>
                     </tr>
@@ -78,6 +79,7 @@ export default function TestRunsPage() {
           <Btn variant="ghost" onClick={() => fetchNextPage()} loading={isFetchingNextPage}>{t("testRuns.loadMore")}</Btn>
         </div>
       )}
+      <TestProfilesCard teamId={teamId} />
     </div>
   );
 }

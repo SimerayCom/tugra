@@ -45,6 +45,37 @@ and the MCP tool `submit_test_run` do the same and return at once with the run's
 - If the image has an `org.opencontainers.image.revision` label, it must name the commit of the run, or the run is refused.
   Without the label the run says that the commit was not confirmed by the image.
 
+## Split a run into parts
+
+A long Jest suite can run in up to 16 parts, each a container of its own on whatever server has room. Whoever starts the run changes
+nothing: how many parts there are is a setting of the profile (*Test runs*, *Profiles*, or `shards` in `PUT /api/v1/test-profiles/{id}`), and
+the run keeps one id, one key and one verdict.
+
+The image has to bring the split runner, a single file that needs only Node. Build it from the Tugra repository with
+`pnpm --filter @tugra/test-select build`, copy `packages/test-select/dist/shard.js` into the image, and start Jest through it:
+
+```json
+["node", "/opt/shard.js", "--", "npx", "jest"]
+```
+
+The command must start Jest itself, not a shell or a package script, and may have at most 63 words and 8,000 bytes. With `shards` at 1 the
+runner starts the command as it stands, so the same image and command serve both ways. Paths are counted from the folder the command starts in.
+
+- **How it is cut.** Every part lists the test files and works out the same split: the files that took longest when a split run of this
+  profile last passed are dealt out first, each to the part with the least so far. The first time all files count the same.
+- **When it passes.** Only when every part passed and the parts together ran every test file exactly once. A part that ends well without
+  saying what it ran gives `ERROR` with `shard_unreported`; parts that do not add up give `shard_mismatch`. An image without the runner
+  therefore never passes by running everything several times.
+- **When a part fails.** The others go on, so that you see every failure. A part whose server or container was lost is started again,
+  a few times at most; the parts that are done are not.
+- **What it takes.** Each part takes the CPU, memory and time limits of the profile for itself, and waits in the queue like any run. The
+  image must be on every server a part can go to. With one server that takes one run at a time the parts run one after another, and
+  nothing is gained.
+- **How much it can report.** The list of files is read from the end of the output, which holds 1,000 lines and 60 KB. When a part has
+  more files than that, use more parts.
+
+The run's page shows where each part is; its output holds the end of what the parts that did not pass printed.
+
 ## What a test can reach
 
 The container has no network, no root user, no added privileges, no volumes, no variables of your apps and no Docker

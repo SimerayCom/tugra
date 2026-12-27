@@ -4,6 +4,7 @@ import { useContext, useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ProgressView, type RunResult } from "./progress-view";
+import { StopRun } from "./stop-run";
 import type { BulkOperation, FleetJob, FleetJobItem } from "../lib/types";
 
 export type { RunResult } from "./progress-view";
@@ -66,7 +67,10 @@ export function useFleetJob<R>(kind: string) {
   return { job: (jobId && !old ? q.data : undefined) ?? null, begin, forget, loading: !!jobId && q.isLoading };
 }
 
-/** A fleet job in the shared live view (ProgressView): one line per server. */
+/** The hub's own words for a run its starter stopped; shown in the panel's language instead. */
+const STOPPED_REASON = "stopped on request";
+
+/** A fleet job in the shared live view (ProgressView): one line per server, and a way to stop it while servers still wait. */
 export function ProgressRun<R>({ job, nameOf, resultOf, title, footer }: {
   job: FleetJob<R>;
   nameOf: (id: string) => string;
@@ -96,10 +100,16 @@ export function ProgressRun<R>({ job, nameOf, resultOf, title, footer }: {
         skipped: job.skipped.length,
         startedAt: job.createdAt,
         finishedAt: job.finishedAt,
-        haltedReason: job.haltedReason,
+        haltedReason: job.stoppedAt && job.haltedReason === STOPPED_REASON ? undefined : job.haltedReason,
+        stopped: !!job.stoppedAt,
         staged: !!job.stages && job.stages.length > 1,
       }}
-      footer={footer}
+      footer={
+        <>
+          <StopRun job={job} />
+          {footer}
+        </>
+      }
     />
   );
 }
@@ -122,5 +132,6 @@ export function bulkOpAsJob(op: BulkOperation, startedAt: string): FleetJob {
     failed: items.filter((i) => i.state === "failed").length,
     skipped: [],
     items,
+    ...(op.cancelRequestedAt ? { stoppedAt: op.cancelRequestedAt } : {}),
   };
 }

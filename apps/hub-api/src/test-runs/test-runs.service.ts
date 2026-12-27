@@ -5,8 +5,10 @@ import { AuditService } from "../audit/audit.service";
 import { canAccessProject, isScoped, TeamAccessService } from "../common/team-access.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
+  NO_ROOM_FOR_SHARD_WORD,
   PRIORITIES,
   priorityName,
+  roomForShardWord,
   type CreateTestProfileInput,
   type ListTestRunsInput,
   type PlanTestRunInput,
@@ -27,6 +29,7 @@ import {
   type TestWorkerView,
   type WaitReason,
 } from "./dto";
+import { shardCommands, type FileTime, type ShardReport } from "./shards";
 import { describeLiving, isFree, livesOn } from "./test-worker-role";
 import { archOf, MAX_OPEN_RUNS, TestEngineService, waitedUntil } from "./test-engine.service";
 
@@ -34,6 +37,13 @@ const HISTORY = 20;
 
 const LAST_LEASE = {
   leases: { orderBy: { attempt: "desc" }, take: 1, select: { attempt: true, serverId: true, releasedAt: true, cleanTries: true, worker: { select: { server: { select: { name: true, teamId: true } } } } } },
+  parts: {
+    orderBy: { shardIndex: "asc" },
+    select: {
+      shardIndex: true, state: true, result: true, reason: true, attempt: true, startedAt: true, endedAt: true,
+      leases: { orderBy: { attempt: "desc" }, select: { releasedAt: true, cleanTries: true, worker: { select: { server: { select: { name: true, teamId: true } } } } } },
+    },
+  },
 } satisfies Prisma.TestRunInclude;
 type RunRow = Prisma.TestRunGetPayload<{ include: typeof LAST_LEASE }>;
 
@@ -42,8 +52,8 @@ const iso = (d: Date | null): string | null => d?.toISOString() ?? null;
 
 type Spec = Pick<TestRun, "profileId" | "image" | "os" | "arch" | "commitSha" | "command" | "cpuMilli" | "memMb" | "scratchMb" | "pids" | "timeoutSec">;
 /** What decides the outcome of a run, in a fixed order: the same digest means the same thing would run. */
-export function inputDigest(s: Spec): string {
-  return createHash("sha256").update(JSON.stringify([s.profileId, s.image, s.os, s.arch, s.commitSha, s.command, s.cpuMilli, s.memMb, s.scratchMb, s.pids, s.timeoutSec])).digest("hex");
+export function inputDigest(s: Spec, shards = 1): string {
+  return createHash("sha256").update(JSON.stringify([s.profileId, s.image, s.os, s.arch, s.commitSha, s.command, s.cpuMilli, s.memMb, s.scratchMb, s.pids, s.timeoutSec, ...(shards > 1 ? [shards] : [])])).digest("hex");
 }
 
 /** Test runs as people and their tools see them: profiles, submissions, results and workers. The engine moves them along. */
@@ -89,6 +99,7 @@ export class TestRunsService {
     const old = await this.profile(userId, id);
     await this.access.requirePermission(userId, old.teamId, "apps:config");
     await this.checkProject(userId, old.teamId, input.projectId);
+    if ((input.shards ?? old.shards) > 1 && !roomForShardWord(input.command)) throw new BadRequestException(`command: ${NO_ROOM_FOR_SHARD_WORD}`);
     const row = await this.saved(() => this.prisma.testProfile.update({ where: { id }, data: { ...input, priority: PRIORITIES[input.priority] } }));
     await this.audit.log({ actor: userId, action: "test_profile.update", target: id, teamId: old.teamId, meta: { name: row.name, image: row.image } });
     return profileView(row);
@@ -111,13 +122,13 @@ export class TestRunsService {
       this.engine.workersOf([p.teamId]),
       this.prisma.testRun.count({ where: { teamId: p.teamId, state: "QUEUED", priority: { lte: p.priority } } }),
       this.prisma.testRun.findMany({
-        where: { profileId: p.id, state: "FINISHED", result: { in: ["PASSED", "FAILED"] }, startedAt: { not: null }, endedAt: { not: null } },
+        where: { profileId: p.id, parentId: null, state: "FINISHED", result: { in: ["PASSED", "FAILED"] }, startedAt: { not: null }, endedAt: { not: null } },
         orderBy: { createdAt: "desc" },
         take: HISTORY,
         select: { startedAt: true, endedAt: true },
       }),
       this.prisma.testRun.findFirst({
-        where: { teamId: p.teamId, inputDigest: inputDigest(spec), result: { in: ["PASSED", "FAILED"] }, endedAt: { not: null } },
+        where: { teamId: p.teamId, parentId: null, inputDigest: inputDigest(spec, p.shards), result: { in: ["PASSED", "FAILED"] }, endedAt: { not: null } },
         orderBy: { endedAt: "desc" },
         select: { id: true, result: true, endedAt: true },
       }),
@@ -154,18 +165,22 @@ export class TestRunsService {
     const p = await this.profile(userId, input.profileId);
     await this.access.requirePermission(userId, p.teamId, "apps:deploy");
     const spec = specOf(p, input);
-    const digest = inputDigest(spec);
+    const digest = inputDigest(spec, p.shards);
     // Asked before: the answer is that run, also when the engine was turned off or the profile edited since.
     const known = await this.byKey(p.teamId, input.idempotencyKey);
     if (known) return this.duplicate(userId, known, digest, p.id, input);
     if (!(await this.engine.enabled())) throw new ConflictException({ message: "test runs are turned off on this Tugra", code: "TEST_ENGINE_OFF" });
-    if ((await this.prisma.testRun.count({ where: { teamId: p.teamId, state: { not: "FINISHED" } } })) >= MAX_OPEN_RUNS) {
+    const split = p.shards > 1;
+    if ((await this.prisma.testRun.count({ where: { teamId: p.teamId, state: { not: "FINISHED" } } })) + (split ? 1 + p.shards : 1) > MAX_OPEN_RUNS) {
       throw new ConflictException({ message: `this team already has ${MAX_OPEN_RUNS} unfinished test runs`, code: "TEST_QUEUE_FULL" });
     }
+    const data = { ...spec, teamId: p.teamId, projectId: p.projectId, profileName: p.name, priority: p.priority, idempotencyKey: input.idempotencyKey, inputDigest: digest, requestedBy: userId };
+    // The run that was asked for holds no room and is never scheduled: its parts are, like any other run. A key cannot hold a "#", so theirs are free.
+    const parts = split ? shardCommands(p.command, p.shards, await this.fileTimes(p.id)).map((command, i) => ({ ...data, command, shardIndex: i, idempotencyKey: `${input.idempotencyKey}#${i}` })) : [];
     let row: RunRow;
     try {
       row = await this.prisma.testRun.create({
-        data: { ...spec, teamId: p.teamId, projectId: p.projectId, profileName: p.name, priority: p.priority, idempotencyKey: input.idempotencyKey, inputDigest: digest, requestedBy: userId },
+        data: split ? { ...data, state: "RUNNING", shardCount: p.shards, parts: { create: parts } } : data,
         include: LAST_LEASE,
       });
     } catch (e) {
@@ -182,6 +197,7 @@ export class TestRunsService {
   async list(userId: string, q: ListTestRunsInput): Promise<TestRunListView> {
     const where: Prisma.TestRunWhereInput = {
       ...(await this.visible(userId, q.teamId)),
+      parentId: null,
       ...(q.profileId ? { profileId: q.profileId } : {}),
       ...(q.state ? { state: q.state === "finished" ? "FINISHED" : { not: "FINISHED" } } : {}),
     };
@@ -203,7 +219,11 @@ export class TestRunsService {
     const r = await this.run(userId, id);
     // What a test prints is read by whoever may run it, like an app's logs are by whoever may configure it.
     await this.access.requirePermission(userId, r.teamId, "apps:deploy");
-    const leases = await this.prisma.testLease.findMany({ where: { runId: id }, orderBy: { attempt: "asc" } });
+    const leases = await this.prisma.testLease.findMany({
+      where: r.shardCount ? { run: { parentId: id } } : { runId: id },
+      orderBy: [{ run: { shardIndex: "asc" } }, { attempt: "asc" }],
+      include: { run: { select: { shardIndex: true } } },
+    });
     return {
       id: r.id,
       commit: r.commitSha,
@@ -216,6 +236,7 @@ export class TestRunsService {
       output: r.output ?? "",
       command: r.command,
       attempts: leases.map((l) => ({
+        shard: l.run.shardIndex === null ? null : l.run.shardIndex + 1,
         attempt: l.attempt,
         serverId: l.serverId,
         acquiredAt: l.acquiredAt.toISOString(),
@@ -236,6 +257,7 @@ export class TestRunsService {
     if (asked.count) {
       await this.audit.log({ actor: userId, action: "test_run.cancel", target: id, teamId: r.teamId, meta: { state: r.state, ...(reason ? { reason } : {}) } });
       await this.engine.settleCancelled();
+      await this.engine.settleParents();
       this.engine.kick();
     }
     return this.get(userId, id);
@@ -334,6 +356,16 @@ export class TestRunsService {
     return r;
   }
 
+  /** How long each test file took when a split run of this profile last passed: what the next one is cut by. */
+  private async fileTimes(profileId: string): Promise<FileTime[]> {
+    const last = await this.prisma.testRun.findFirst({
+      where: { profileId, shardCount: { not: null }, state: "FINISHED", result: "PASSED" },
+      orderBy: { endedAt: "desc" },
+      select: { parts: { select: { shardReport: true } } },
+    });
+    return last?.parts.flatMap((p) => (p.shardReport as unknown as ShardReport | null)?.files ?? []) ?? [];
+  }
+
   private byKey(teamId: string, idempotencyKey: string): Promise<RunRow | null> {
     return this.prisma.testRun.findUnique({ where: { teamId_idempotencyKey: { teamId, idempotencyKey } }, include: LAST_LEASE });
   }
@@ -372,13 +404,23 @@ function specOf(p: TestProfile, input: PlanTestRunInput): Spec {
 function profileView(p: TestProfile): TestProfileView {
   return {
     id: p.id, teamId: p.teamId, projectId: p.projectId, name: p.name, image: p.image, os: p.os as TestOs, arch: p.arch as TestArch | null, command: p.command, cpuMilli: p.cpuMilli, memMb: p.memMb, scratchMb: p.scratchMb,
-    pids: p.pids, timeoutSec: p.timeoutSec, priority: priorityName(p.priority) as PriorityName, createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString(),
+    pids: p.pids, timeoutSec: p.timeoutSec, priority: priorityName(p.priority) as PriorityName, shards: p.shards, createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString(),
   };
+}
+
+/** What is known of the cleanup. A split run holds no room itself: it is clean when all of its parts are. */
+function cleanupOf(r: RunRow): TestRunView["cleanup"] {
+  const held: { releasedAt: Date | null; cleanTries: number }[] = r.shardCount ? r.parts.flatMap((p) => p.leases) : r.leases;
+  const open = held.filter((l) => !l.releasedAt);
+  if (!held.length) return "none";
+  if (open.some((l) => l.cleanTries > 0)) return "unverified";
+  return open.length || r.parts.some((p) => p.state !== "FINISHED") ? "pending" : "verified";
 }
 
 function runView(r: RunRow, mayDeploy: boolean): TestRunView {
   const lease = r.leases[0];
-  const server = lease?.worker.server;
+  // one that went to another team since: its name is theirs
+  const nameOf = (server?: { name: string; teamId: string }): string | null => (server?.teamId === r.teamId ? server.name : null);
   return {
     id: r.id,
     teamId: r.teamId,
@@ -400,19 +442,34 @@ function runView(r: RunRow, mayDeploy: boolean): TestRunView {
     attempt: r.attempt,
     exitCode: r.exitCode,
     cancelRequested: !!r.cancelRequestedAt,
+    shards: r.shardCount ?? 1,
     requestedBy: r.requestedBy,
     serverId: lease?.serverId ?? null,
-    serverName: server?.teamId === r.teamId ? server.name : null, // one that went to another team since: its name is theirs
+    serverName: nameOf(lease?.worker.server),
     cpuMilli: r.cpuMilli,
     memMb: r.memMb,
     timeoutSec: r.timeoutSec,
     cpuSec: r.cpuMs === null ? null : Number(r.cpuMs) / 1000,
     memPeakMb: r.memPeakBytes === null ? null : Math.round(Number(r.memPeakBytes) / 104_857.6) / 10,
-    cleanup: !lease ? "none" : lease.releasedAt ? "verified" : lease.cleanTries > 0 ? "unverified" : "pending",
+    cleanup: cleanupOf(r),
     canCancel: mayDeploy && !r.result && !r.cancelRequestedAt && r.state !== "FINISHED",
     createdAt: r.createdAt.toISOString(),
     startedAt: iso(r.startedAt),
     endedAt: iso(r.endedAt),
     finishedAt: iso(r.finishedAt),
+    ...(r.shardCount
+      ? {
+          parts: r.parts.map((p) => ({
+            index: p.shardIndex ?? 0,
+            state: p.state as RunState,
+            result: p.result as RunResult | null,
+            reason: p.reason as TestRunView["reason"],
+            attempt: p.attempt,
+            serverName: nameOf(p.leases[0]?.worker.server),
+            startedAt: iso(p.startedAt),
+            endedAt: iso(p.endedAt),
+          })),
+        }
+      : {}),
   };
 }

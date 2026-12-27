@@ -65,6 +65,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /public/status/:slug/subscribe": "A status page is public by its address.",
   "DELETE /oauth/grants/:id": "OAuthService.revokeGrant deletes by id and user together.",
   "GET /fleet/jobs/:id": "FleetJobsService.get answers only the user who started the job.",
+  "POST /fleet/jobs/:id/stop": "FleetRunsService.stopJob reads the job through FleetJobsService.get first, which answers only the user who started it.",
   "POST /auth/passkeys/login body.id": "The key names itself with this id; the permission is its signature over a challenge this browser was given. An unknown key and a wrong signature are refused in the same words.",
   "POST /webhooks/otlp/v1/:signal": "The token in the header is the credential and says which app it is; :signal is traces, logs or metrics.",
   "POST /webhooks/deploy/:token": "The token in the address is the credential.",

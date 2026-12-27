@@ -8,7 +8,8 @@ import { AgentOfflineException } from "../src/agent-gateway/agent-offline.except
 import { PrismaService } from "../src/prisma/prisma.service";
 import { ServersService } from "../src/servers/servers.service";
 import type { SubmitTestRunInput, WaitReason } from "../src/test-runs/dto";
-import { CLEAN_TRIES, LOST_MS, MAX_ATTEMPTS, START_LOST_MS, TestEngineService } from "../src/test-runs/test-engine.service";
+import { filesDigest, shardWordOf, type FileTime } from "../src/test-runs/shards";
+import { CLEAN_TRIES, LOST_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, START_LOST_MS, TestEngineService } from "../src/test-runs/test-engine.service";
 import { TEST_EXECUTOR, type AttemptRef, type Leftovers, type StartAnswer, type StartSpec, type StatusAnswer, type TestExecutor } from "../src/test-runs/test-executor";
 import { TestRunsService } from "../src/test-runs/test-runs.service";
 
@@ -598,6 +599,238 @@ describe("test runs (e2e)", () => {
     await engine.tick();
     expect(await row(a.id)).toMatchObject({ state: "FINISHED", result: "PASSED" });
     expect(await row(b.id)).toMatchObject({ state: "QUEUED", reason: "engine_off" });
+  });
+
+  describe("a run split into parts", () => {
+    const FILES = ["a", "b", "c", "d", "e", "f"].map((f) => `src/${f}.spec.ts`);
+    let split: Side;
+    const body = { projectId: null, name: "split", image: "ghcr.io/acme/tests", os: "linux" as const, arch: null, command: ["node", "shard.js", "npx", "jest"], cpuMilli: 500, memMb: 256, scratchMb: 64, pids: 128, timeoutSec: 600, priority: "gate" as const };
+    const partsOf = (id: string) => prisma.testRun.findMany({ where: { parentId: id }, orderBy: { shardIndex: "asc" }, include: { leases: { orderBy: { attempt: "asc" } } } });
+    type Part = Awaited<ReturnType<typeof partsOf>>[number];
+    /** What the runner in the image prints at the end. */
+    const report = (p: Part, ran: FileTime[], all = FILES, set = filesDigest(all)) => {
+      const { k, i, n: of } = shardWordOf(p.command)!;
+      return [`TUGRA_SHARD v=1 k=${k} i=${i} n=${of} total=${all.length} ran=${ran.length} set=${set}`, ...ran.map(([path, ms]) => `TUGRA_SHARD_FILE ${ms} ${path}`)].join("\n") + "\n";
+    };
+    const share = (i: number): FileTime[] => FILES.filter((_, f) => f % 4 === i).map((path) => [path, path.includes("/a.") ? 9000 : 100]);
+    const pass = (p: Part) => worker.end(p.id, 0, `PASS\n${report(p, share(p.shardIndex!))}`);
+    /** A split run with all four parts running. */
+    const running = async () => {
+      const r = await submit(split);
+      await engine.tick();
+      const parts = await partsOf(r.id);
+      expect(parts.map((p) => p.state)).toEqual(Array(4).fill("RUNNING"));
+      return { id: r.id, parts };
+    };
+
+    beforeAll(async () => {
+      split = { ...ann, profile: (await tests.createProfile(ann.user, { ...body, teamId: ann.team, shards: 4 })).id };
+    });
+    beforeEach(async () => {
+      await prisma.testWorker.update({ where: { serverId: ann.server }, data: { maxRuns: 4 } });
+    });
+    afterAll(() => prisma.testProfile.delete({ where: { id: split.profile } }));
+
+    it("passes once, when all parts did, and is one run to whoever asked", async () => {
+      const r = await submit(split);
+      expect(r).toMatchObject({ state: "RUNNING", shards: 4, duplicate: false, cleanup: "none", startedAt: null });
+      await engine.tick();
+      const parts = await partsOf(r.id);
+      expect(parts.map((p) => p.command.slice(0, -1))).toEqual(Array(4).fill(body.command));
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "RUNNING", result: null, cleanup: "pending", startedAt: expect.any(String), parts: [0, 1, 2, 3].map((index) => expect.objectContaining({ index, state: "RUNNING", attempt: 1 })) });
+      parts.slice(0, 3).forEach(pass);
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "RUNNING", result: null, cleanup: "pending" }); // three of four are no verdict
+      pass(parts[3]);
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "FINISHED", result: "PASSED", reason: null, exitCode: 0, cleanup: "verified", canCancel: false });
+      expect((await tests.list(ann.user, { teamId: ann.team, limit: 30 })).runs.map((x) => x.id)).toEqual([r.id]);
+      const res = await tests.results(ann.user, r.id);
+      expect(res.command).toEqual(body.command);
+      expect(res.attempts.map((a) => [a.shard, a.attempt, !!a.receipt])).toEqual([[1, 1, true], [2, 1, true], [3, 1, true], [4, 1, true]]);
+      expect(await tests.plan(ann.user, input(split))).toMatchObject({ previous: { id: r.id, result: "PASSED" }, history: { runs: 1 } });
+      expect(worker.started).toHaveLength(4);
+    });
+
+    it("a run that is not split has no parts and keeps its command", async () => {
+      const r = await submit(ann);
+      expect(r).toMatchObject({ state: "QUEUED", shards: 1 });
+      expect(r).not.toHaveProperty("parts");
+      expect(await row(r.id)).toMatchObject({ command: ["npm", "test"], parentId: null, shardIndex: null, shardCount: null });
+      await engine.tick();
+      worker.end(r.id, 0, "no report");
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ result: "PASSED", reason: null });
+      expect((await tests.results(ann.user, r.id)).attempts).toEqual([expect.objectContaining({ shard: null, attempt: 1 })]);
+    });
+
+    it("a failed part decides over one without a verdict, and the others still run to their end", async () => {
+      const { id, parts } = await running();
+      worker.end(parts[1].id, 1, "FAIL src/b.spec.ts");
+      await engine.tick();
+      expect((await partsOf(id)).map((p) => p.state)).toEqual(["RUNNING", "FINISHED", "RUNNING", "RUNNING"]);
+      worker.end(parts[0].id, 0, "no report at all");
+      pass(parts[2]);
+      pass(parts[3]);
+      await engine.tick();
+      expect(await tests.get(ann.user, id)).toMatchObject({ state: "FINISHED", result: "FAILED", exitCode: 1 });
+      expect((await tests.results(ann.user, id)).output).toContain("FAIL src/b.spec.ts");
+    });
+
+    it("a part that ended well but does not say what it ran is no pass", async () => {
+      const { id, parts } = await running();
+      parts.slice(1).forEach(pass);
+      worker.end(parts[0].id, 0, "Tests: 974 passed");
+      await engine.tick();
+      expect((await partsOf(id))[0]).toMatchObject({ result: "ERROR", reason: "shard_unreported" });
+      expect(await tests.get(ann.user, id)).toMatchObject({ state: "FINISHED", result: "ERROR", reason: "shard_unreported" });
+    });
+
+    it.each<[string, (p: Part) => string]>([
+      ["a file nobody ran", (p) => report(p, p.shardIndex === 0 ? share(0).slice(1) : share(p.shardIndex!))],
+      ["a file that ran twice", (p) => report(p, p.shardIndex === 0 ? [...share(0), ["src/b.spec.ts", 1]] : share(p.shardIndex!))],
+      ["parts that saw different files", (p) => report(p, share(p.shardIndex!), FILES, p.shardIndex === 0 ? "0".repeat(64) : undefined)],
+      ["no test file at all", (p) => report(p, [], [])],
+    ])("%s: no pass", async (_name, says) => {
+      const { id, parts } = await running();
+      for (const p of parts) worker.end(p.id, 0, says(p));
+      await engine.tick();
+      expect((await partsOf(id)).map((p) => p.result)).toEqual(Array(4).fill("PASSED"));
+      expect(await tests.get(ann.user, id)).toMatchObject({ state: "FINISHED", result: "ERROR", reason: "shard_mismatch" });
+    });
+
+    it("a lost part runs again and only that one; what its old attempt says no longer counts", async () => {
+      const { id, parts } = await running();
+      pass(parts[1]);
+      pass(parts[2]);
+      const old = await prisma.testLease.findFirstOrThrow({ where: { runId: parts[0].id }, include: { run: true } });
+      worker.containers.delete(`${parts[0].id}-1`);
+      await engine.tick();
+      expect((await partsOf(id)).map((p) => [p.state, p.attempt])).toEqual([["RUNNING", 2], ["FINISHED", 1], ["FINISHED", 1], ["RUNNING", 1]]);
+      expect(worker.started).toHaveLength(5);
+      await engine["end"](old, "FAILED", null); // a pass that read the run before
+      expect((await partsOf(id))[0]).toMatchObject({ state: "RUNNING", result: null, attempt: 2 });
+      pass(parts[0]);
+      pass(parts[3]);
+      await engine.tick();
+      expect(await tests.get(ann.user, id)).toMatchObject({ state: "FINISHED", result: "PASSED", cleanup: "verified" });
+      expect(await prisma.testRun.count({ where: { parentId: id } })).toBe(4);
+    });
+
+    it("a part whose server stays away goes to another one, a few times and not for ever", async () => {
+      const { id, parts } = await running();
+      worker.down = true;
+      await prisma.testLease.updateMany({ where: { runId: parts[0].id }, data: { seenAt: long(LOST_MS) } });
+      await engine.tick();
+      expect((await partsOf(id))[0]).toMatchObject({ state: "QUEUED", attempt: 1, result: null, startedAt: null });
+      worker.down = false;
+      for (let i = 2; i <= MAX_ATTEMPTS; i++) {
+        await engine.tick();
+        expect((await partsOf(id))[0]).toMatchObject({ state: "RUNNING", attempt: i });
+        worker.containers.delete(`${parts[0].id}-${i}`);
+      }
+      await engine.tick();
+      expect((await partsOf(id))[0]).toMatchObject({ state: "FINISHED", result: "ERROR", reason: "container_lost" });
+      parts.slice(1).forEach(pass);
+      await engine.tick();
+      expect(await tests.get(ann.user, id)).toMatchObject({ state: "FINISHED", result: "ERROR", reason: "container_lost" });
+    });
+
+    it("asked for at the same moment it is there once, and two hubs write one verdict", async () => {
+      const one = input(split);
+      const all = await Promise.all(Array.from({ length: 6 }, () => tests.submit(ann.user, one)));
+      expect(new Set(all.map((r) => r.id)).size).toBe(1);
+      expect(await prisma.testRun.count({ where: { teamId: ann.team } })).toBe(5);
+      const hubs = [engine, restarted(), restarted()];
+      await Promise.all(hubs.map((h) => h.tick()));
+      await engine.tick();
+      const parts = await partsOf(all[0].id);
+      parts.forEach(pass);
+      await Promise.all(hubs.map((h) => h.tick()));
+      await engine.tick();
+      const done = await row(all[0].id);
+      expect(done).toMatchObject({ state: "FINISHED", result: "PASSED" });
+      await Promise.all(hubs.map((h) => h.tick()));
+      expect(await row(all[0].id)).toEqual(done);
+      expect(new Set(worker.started).size).toBe(4);
+      expect(await tests.submit(ann.user, one)).toMatchObject({ id: done.id, duplicate: true, result: "PASSED" });
+    });
+
+    it("cancelled: the parts that wait are over at once, those that run are stopped, then the run is", async () => {
+      await prisma.testWorker.update({ where: { serverId: ann.server }, data: { maxRuns: 2 } });
+      const r = await submit(split);
+      await engine.tick();
+      expect(await tests.cancel(ann.user, r.id, "not needed")).toMatchObject({ state: "RUNNING", result: null, cancelRequested: true, canCancel: false });
+      expect((await partsOf(r.id)).map((p) => p.state).sort()).toEqual(["FINISHED", "FINISHED", "RUNNING", "RUNNING"]);
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "FINISHED", result: "CANCELLED", cleanup: "verified" });
+      expect(worker.containers.size).toBe(0);
+      expect(worker.started).toHaveLength(2);
+      // before anything began
+      worker.busy = "server_busy";
+      const waiting = await submit(split);
+      await engine.tick();
+      expect(await tests.cancel(ann.user, waiting.id)).toMatchObject({ state: "FINISHED", result: "CANCELLED", startedAt: null });
+    });
+
+    it("holds no room itself and is not taken for a run whose server is gone; a part whose server is gone ends it", async () => {
+      worker.busy = "server_busy";
+      const r = await submit(split);
+      await engine.tick();
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "RUNNING", result: null });
+      expect(await prisma.testLease.count({ where: { runId: r.id } })).toBe(0);
+      worker.busy = null;
+      await engine.tick();
+      const parts = await partsOf(r.id);
+      await prisma.testLease.deleteMany({ where: { runId: parts[0].id } }); // what deleting its server does
+      parts.slice(1).forEach(pass);
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "FINISHED", result: "ERROR", reason: "worker_removed" });
+    });
+
+    it("turned off: parts that run are seen through, no other starts", async () => {
+      await prisma.testWorker.update({ where: { serverId: ann.server }, data: { maxRuns: 2 } });
+      const r = await submit(split);
+      await engine.tick();
+      await tests.setEnabled(ann.user, false);
+      (await partsOf(r.id)).filter((p) => p.state === "RUNNING").forEach(pass);
+      await engine.tick();
+      expect((await partsOf(r.id)).map((p) => p.state).sort()).toEqual(["FINISHED", "FINISHED", "QUEUED", "QUEUED"]);
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "RUNNING", result: null });
+      expect(worker.started).toHaveLength(2);
+    });
+
+    it("the next run is cut by how long the files took in the last one that passed", async () => {
+      const { id, parts } = await running();
+      expect(shardWordOf(parts[0].command)).toMatchObject({ i: 0, n: 4, d: 1000, w: {} });
+      parts.forEach(pass);
+      await engine.tick();
+      expect(await tests.get(ann.user, id)).toMatchObject({ result: "PASSED" });
+      const next = await partsOf((await submit(split)).id);
+      expect(next.map((p) => shardWordOf(p.command)!.w)).toEqual(Array(4).fill({ "src/a.spec.ts": 9000 }));
+      expect(shardWordOf(next[0].command)!.d).toBe(100);
+      // and it asks for the same thing as before
+      expect((await row(next[0].parentId!)).inputDigest).toBe((await row(id)).inputDigest);
+    });
+
+    it("its parts count among the unfinished runs of the team, and are deleted with it", async () => {
+      const r = await submit(split);
+      await prisma.testRun.delete({ where: { id: r.id } });
+      expect(await prisma.testRun.count({ where: { teamId: ann.team } })).toBe(0);
+      const one = await submit(ann);
+      const { profileName, image, commitSha, command, cpuMilli, memMb, scratchMb, pids, timeoutSec, priority, inputDigest, requestedBy } = await row(one.id);
+      const data = { teamId: ann.team, profileName, image, commitSha, command, cpuMilli, memMb, scratchMb, pids, timeoutSec, priority, inputDigest, requestedBy };
+      await prisma.testRun.createMany({ data: Array.from({ length: MAX_OPEN_RUNS - 5 }, (_, i) => ({ ...data, idempotencyKey: `${tag}-full-${i}` })) });
+      await expect(submit(split)).rejects.toMatchObject({ response: { code: "TEST_QUEUE_FULL" } }); // 496 and 5 more
+      expect(await submit(ann)).toMatchObject({ duplicate: false });
+    });
+
+    it("saving the profile without the number keeps it, and a command too long for parts is refused", async () => {
+      expect(await tests.updateProfile(ann.user, split.profile, body)).toMatchObject({ shards: 4 });
+      await expect(tests.updateProfile(ann.user, split.profile, { ...body, command: Array(64).fill("x") })).rejects.toMatchObject({ status: 400 });
+      expect((await tests.listProfiles(ann.user, ann.team)).find((p) => p.id === ann.profile)).toMatchObject({ shards: 1 });
+    });
   });
 
   describe("between teams", () => {

@@ -79454,6 +79454,84 @@
         ]
       }
     },
+    "/api/v1/fleet/jobs/{id}/stop": {
+      "post": {
+        "operationId": "FleetController_stopJob",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "operationId": "TeamsController_list",
@@ -93404,6 +93482,84 @@
         ]
       }
     },
+    "/api/v1/bulk/{id}/stop": {
+      "post": {
+        "operationId": "BulkController_stop",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "bulk"
+        ]
+      }
+    },
     "/api/v1/bulk/{id}": {
       "get": {
         "operationId": "BulkController_get",
@@ -95252,6 +95408,368 @@
     "/api/v1/rollouts/{id}/resume": {
       "post": {
         "operationId": "RolloutsController_resume",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "RUNNING",
+                        "HALTED",
+                        "ROLLING_BACK",
+                        "COMPLETED",
+                        "ROLLED_BACK",
+                        "ROLLBACK_FAILED",
+                        "CANCELLED"
+                      ]
+                    },
+                    "haltReason": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "haltDetail": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    "config": {
+                      "type": "object",
+                      "properties": {
+                        "canary": {
+                          "default": 1,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10
+                        },
+                        "steps": {
+                          "default": [
+                            25,
+                            50,
+                            100
+                          ],
+                          "minItems": 1,
+                          "maxItems": 9,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                          }
+                        },
+                        "concurrency": {
+                          "default": 3,
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10
+                        },
+                        "maxFailuresPerWave": {
+                          "default": 0,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 50
+                        },
+                        "bakeSec": {
+                          "default": 60,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 3600
+                        },
+                        "dispatchTimeoutSec": {
+                          "default": 2700,
+                          "type": "integer",
+                          "minimum": 60,
+                          "maximum": 18000
+                        },
+                        "waitOnlineSec": {
+                          "default": 300,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 3600
+                        },
+                        "allowUngated": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "noCache": {
+                          "default": false,
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "currentWave": {
+                      "type": "number"
+                    },
+                    "waveCount": {
+                      "type": "number"
+                    },
+                    "waveSizes": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "bakeUntil": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "finishedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "pending": {
+                          "type": "number"
+                        },
+                        "deploying": {
+                          "type": "number"
+                        },
+                        "succeeded": {
+                          "type": "number"
+                        },
+                        "failed": {
+                          "type": "number"
+                        },
+                        "skipped": {
+                          "type": "number"
+                        },
+                        "cancelled": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "pending",
+                        "deploying",
+                        "succeeded",
+                        "failed",
+                        "skipped",
+                        "cancelled"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "targets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "appId": {
+                            "type": "string"
+                          },
+                          "serverId": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "wave": {
+                            "type": "number"
+                          },
+                          "position": {
+                            "type": "number"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "PENDING",
+                              "DEPLOYING",
+                              "SUCCEEDED",
+                              "FAILED",
+                              "CANCELLED",
+                              "SKIPPED",
+                              "REVERTING",
+                              "ROLLED_BACK",
+                              "ROLLBACK_FAILED"
+                            ]
+                          },
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "deploymentId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "baselineDeploymentId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "rollbackDeploymentId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "outcome": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "detail": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "dispatchedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "finishedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "appId",
+                          "serverId",
+                          "label",
+                          "wave",
+                          "position",
+                          "status",
+                          "attempt",
+                          "deploymentId",
+                          "baselineDeploymentId",
+                          "rollbackDeploymentId",
+                          "outcome",
+                          "detail",
+                          "dispatchedAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "teamId",
+                    "createdBy",
+                    "name",
+                    "kind",
+                    "status",
+                    "haltReason",
+                    "haltDetail",
+                    "config",
+                    "currentWave",
+                    "waveCount",
+                    "waveSizes",
+                    "bakeUntil",
+                    "createdAt",
+                    "finishedAt",
+                    "summary",
+                    "targets"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "rollouts"
+        ]
+      }
+    },
+    "/api/v1/rollouts/{id}/stop": {
+      "post": {
+        "operationId": "RolloutsController_stop",
         "parameters": [
           {
             "name": "id",
@@ -103318,7 +103836,9 @@
                               "out_of_memory",
                               "container_lost",
                               "worker_lost",
-                              "worker_removed"
+                              "worker_removed",
+                              "shard_unreported",
+                              "shard_mismatch"
                             ]
                           },
                           "waits": {
@@ -103386,6 +103906,9 @@
                           "cancelRequested": {
                             "type": "boolean"
                           },
+                          "shards": {
+                            "type": "integer"
+                          },
                           "requestedBy": {
                             "type": "string"
                           },
@@ -103440,6 +103963,94 @@
                           "finishedAt": {
                             "nullable": true,
                             "type": "string"
+                          },
+                          "parts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "index": {
+                                  "type": "integer"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "QUEUED",
+                                    "STARTING",
+                                    "RUNNING",
+                                    "CLEANING",
+                                    "FINISHED"
+                                  ]
+                                },
+                                "result": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "enum": [
+                                    "PASSED",
+                                    "FAILED",
+                                    "TIMED_OUT",
+                                    "CANCELLED",
+                                    "ERROR"
+                                  ]
+                                },
+                                "reason": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "enum": [
+                                    "engine_off",
+                                    "no_worker",
+                                    "wrong_platform",
+                                    "too_large",
+                                    "quarantined",
+                                    "offline",
+                                    "agent_outdated",
+                                    "not_granted",
+                                    "hosts_apps",
+                                    "server_busy",
+                                    "no_room",
+                                    "waiting_turn",
+                                    "no_docker",
+                                    "no_limits",
+                                    "image_missing",
+                                    "image_volumes",
+                                    "revision_mismatch",
+                                    "start_failed",
+                                    "out_of_memory",
+                                    "container_lost",
+                                    "worker_lost",
+                                    "worker_removed",
+                                    "shard_unreported",
+                                    "shard_mismatch"
+                                  ]
+                                },
+                                "attempt": {
+                                  "type": "integer"
+                                },
+                                "serverName": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "startedAt": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "endedAt": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "index",
+                                "state",
+                                "result",
+                                "reason",
+                                "attempt",
+                                "serverName",
+                                "startedAt",
+                                "endedAt"
+                              ],
+                              "additionalProperties": false
+                            }
                           }
                         },
                         "required": [
@@ -103461,6 +104072,7 @@
                           "attempt",
                           "exitCode",
                           "cancelRequested",
+                          "shards",
                           "requestedBy",
                           "serverId",
                           "serverName",
@@ -103664,7 +104276,9 @@
                         "out_of_memory",
                         "container_lost",
                         "worker_lost",
-                        "worker_removed"
+                        "worker_removed",
+                        "shard_unreported",
+                        "shard_mismatch"
                       ]
                     },
                     "waits": {
@@ -103732,6 +104346,9 @@
                     "cancelRequested": {
                       "type": "boolean"
                     },
+                    "shards": {
+                      "type": "integer"
+                    },
                     "requestedBy": {
                       "type": "string"
                     },
@@ -103787,6 +104404,94 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "QUEUED",
+                              "STARTING",
+                              "RUNNING",
+                              "CLEANING",
+                              "FINISHED"
+                            ]
+                          },
+                          "result": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "PASSED",
+                              "FAILED",
+                              "TIMED_OUT",
+                              "CANCELLED",
+                              "ERROR"
+                            ]
+                          },
+                          "reason": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "wrong_platform",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "hosts_apps",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn",
+                              "no_docker",
+                              "no_limits",
+                              "image_missing",
+                              "image_volumes",
+                              "revision_mismatch",
+                              "start_failed",
+                              "out_of_memory",
+                              "container_lost",
+                              "worker_lost",
+                              "worker_removed",
+                              "shard_unreported",
+                              "shard_mismatch"
+                            ]
+                          },
+                          "attempt": {
+                            "type": "integer"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "endedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "state",
+                          "result",
+                          "reason",
+                          "attempt",
+                          "serverName",
+                          "startedAt",
+                          "endedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "duplicate": {
                       "type": "boolean"
                     }
@@ -103810,6 +104515,7 @@
                     "attempt",
                     "exitCode",
                     "cancelRequested",
+                    "shards",
                     "requestedBy",
                     "serverId",
                     "serverName",
@@ -104259,7 +104965,9 @@
                         "out_of_memory",
                         "container_lost",
                         "worker_lost",
-                        "worker_removed"
+                        "worker_removed",
+                        "shard_unreported",
+                        "shard_mismatch"
                       ]
                     },
                     "waits": {
@@ -104327,6 +105035,9 @@
                     "cancelRequested": {
                       "type": "boolean"
                     },
+                    "shards": {
+                      "type": "integer"
+                    },
                     "requestedBy": {
                       "type": "string"
                     },
@@ -104381,6 +105092,94 @@
                     "finishedAt": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "QUEUED",
+                              "STARTING",
+                              "RUNNING",
+                              "CLEANING",
+                              "FINISHED"
+                            ]
+                          },
+                          "result": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "PASSED",
+                              "FAILED",
+                              "TIMED_OUT",
+                              "CANCELLED",
+                              "ERROR"
+                            ]
+                          },
+                          "reason": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "wrong_platform",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "hosts_apps",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn",
+                              "no_docker",
+                              "no_limits",
+                              "image_missing",
+                              "image_volumes",
+                              "revision_mismatch",
+                              "start_failed",
+                              "out_of_memory",
+                              "container_lost",
+                              "worker_lost",
+                              "worker_removed",
+                              "shard_unreported",
+                              "shard_mismatch"
+                            ]
+                          },
+                          "attempt": {
+                            "type": "integer"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "endedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "state",
+                          "result",
+                          "reason",
+                          "attempt",
+                          "serverName",
+                          "startedAt",
+                          "endedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -104402,6 +105201,7 @@
                     "attempt",
                     "exitCode",
                     "cancelRequested",
+                    "shards",
                     "requestedBy",
                     "serverId",
                     "serverName",
@@ -104563,7 +105363,9 @@
                         "out_of_memory",
                         "container_lost",
                         "worker_lost",
-                        "worker_removed"
+                        "worker_removed",
+                        "shard_unreported",
+                        "shard_mismatch"
                       ]
                     },
                     "exitCode": {
@@ -104584,6 +105386,10 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "shard": {
+                            "nullable": true,
+                            "type": "integer"
+                          },
                           "attempt": {
                             "type": "integer"
                           },
@@ -104624,6 +105430,7 @@
                           }
                         },
                         "required": [
+                          "shard",
                           "attempt",
                           "serverId",
                           "acquiredAt",
@@ -104824,7 +105631,9 @@
                         "out_of_memory",
                         "container_lost",
                         "worker_lost",
-                        "worker_removed"
+                        "worker_removed",
+                        "shard_unreported",
+                        "shard_mismatch"
                       ]
                     },
                     "waits": {
@@ -104892,6 +105701,9 @@
                     "cancelRequested": {
                       "type": "boolean"
                     },
+                    "shards": {
+                      "type": "integer"
+                    },
                     "requestedBy": {
                       "type": "string"
                     },
@@ -104946,6 +105758,94 @@
                     "finishedAt": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "QUEUED",
+                              "STARTING",
+                              "RUNNING",
+                              "CLEANING",
+                              "FINISHED"
+                            ]
+                          },
+                          "result": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "PASSED",
+                              "FAILED",
+                              "TIMED_OUT",
+                              "CANCELLED",
+                              "ERROR"
+                            ]
+                          },
+                          "reason": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "wrong_platform",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "hosts_apps",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn",
+                              "no_docker",
+                              "no_limits",
+                              "image_missing",
+                              "image_volumes",
+                              "revision_mismatch",
+                              "start_failed",
+                              "out_of_memory",
+                              "container_lost",
+                              "worker_lost",
+                              "worker_removed",
+                              "shard_unreported",
+                              "shard_mismatch"
+                            ]
+                          },
+                          "attempt": {
+                            "type": "integer"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "endedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "state",
+                          "result",
+                          "reason",
+                          "attempt",
+                          "serverName",
+                          "startedAt",
+                          "endedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -104967,6 +105867,7 @@
                     "attempt",
                     "exitCode",
                     "cancelRequested",
+                    "shards",
                     "requestedBy",
                     "serverId",
                     "serverName",
@@ -105140,6 +106041,9 @@
                           "background"
                         ]
                       },
+                      "shards": {
+                        "type": "integer"
+                      },
                       "createdAt": {
                         "type": "string"
                       },
@@ -105162,6 +106066,7 @@
                       "pids",
                       "timeoutSec",
                       "priority",
+                      "shards",
                       "createdAt",
                       "updatedAt"
                     ],
@@ -105311,6 +106216,11 @@
                       "background"
                     ]
                   },
+                  "shards": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
                   "teamId": {
                     "type": "string",
                     "minLength": 1,
@@ -105397,6 +106307,9 @@
                         "background"
                       ]
                     },
+                    "shards": {
+                      "type": "integer"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -105419,6 +106332,7 @@
                     "pids",
                     "timeoutSec",
                     "priority",
+                    "shards",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -105587,6 +106501,11 @@
                       "gate",
                       "background"
                     ]
+                  },
+                  "shards": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
                   }
                 },
                 "required": [
@@ -105668,6 +106587,9 @@
                         "background"
                       ]
                     },
+                    "shards": {
+                      "type": "integer"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -105690,6 +106612,7 @@
                     "pids",
                     "timeoutSec",
                     "priority",
+                    "shards",
                     "createdAt",
                     "updatedAt"
                   ],

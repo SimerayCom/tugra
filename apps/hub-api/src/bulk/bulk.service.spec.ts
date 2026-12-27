@@ -1,4 +1,5 @@
-import { BulkService, planTargets } from "./bulk.service";
+import { ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BulkService, planTargets, STOPPED_SKIP } from "./bulk.service";
 import { unwrapHostScript } from "../common/host-exec";
 
 describe("planTargets (bulk permission gating)", () => {
@@ -67,6 +68,7 @@ describe("BulkService.runTask: the command is about the SERVER, not the agent's 
       bulkTask: {
         findUnique: jest.fn(async ({ where }: { where: { id: string } }) => tasks.get(where.id)),
         update: jest.fn(async () => undefined),
+        updateMany: jest.fn(async () => ({ count: 1 })),
       },
     };
     const sendCommand = jest.fn(async () => ({ exitCode: 0, output: "ok" }));
@@ -81,5 +83,72 @@ describe("BulkService.runTask: the command is about the SERVER, not the agent's 
     expect(sent).toContain("timeout -k 5 115 nsenter"); // the helper's own deadline: 5 s under the command's
     expect(unwrapHostScript(sent)).toBe("df -h / && free -h");
     expect(sent).not.toContain("df -h"); // the command travels encoded, never as text on the agent's shell line
+  });
+});
+
+describe("BulkService.stop", () => {
+  interface Task { id: string; opId: string; serverId: string; status: string; output?: string }
+  function make(over: { statuses?: string[]; actorId?: string; kind?: string; perms?: string[] } = {}) {
+    const tasks: Task[] = (over.statuses ?? ["DONE", "RUNNING", "PENDING", "PENDING"]).map((status, i) => ({ id: `t${i}`, opId: "op1", serverId: `s${i}`, status }));
+    const op = { id: "op1", actorId: over.actorId ?? "u1", kind: over.kind ?? "command", cancelRequestedAt: null as Date | null };
+    const prisma = {
+      server: { findMany: jest.fn(async () => tasks.map((t) => ({ id: t.serverId, teamId: "t1" }))) },
+      bulkOperation: {
+        findUnique: jest.fn(async () => ({ ...op, tasks })),
+        updateMany: jest.fn(async ({ data }: { data: { cancelRequestedAt: Date } }) => (op.cancelRequestedAt ? { count: 0 } : (Object.assign(op, data), { count: 1 }))),
+      },
+      bulkTask: {
+        findUnique: jest.fn(async ({ where }: { where: { id: string } }) => tasks.find((t) => t.id === where.id)),
+        findMany: jest.fn(async () => tasks.map(({ serverId, status }) => ({ serverId, status }))),
+        update: jest.fn(),
+        updateMany: jest.fn(async ({ where, data }: { where: { id?: string; status: string }; data: Partial<Task> }) => {
+          const hit = tasks.filter((t) => t.status === where.status && (!where.id || t.id === where.id));
+          hit.forEach((t) => Object.assign(t, data));
+          return { count: hit.length };
+        }),
+      },
+    };
+    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(over.perms ?? ["bulk"])]])) };
+    const audit = { log: jest.fn() };
+    const sendCommand = jest.fn(async () => ({ exitCode: 0, output: "ok" }));
+    const svc = new BulkService(prisma as never, access as never, audit as never, { sendCommand } as never, { get: jest.fn() } as never);
+    return { svc, tasks, op, audit, sendCommand };
+  }
+
+  it("skips the servers the run has not reached, leaves the ones at work alone, and says which is which", async () => {
+    const { svc, tasks, op, audit } = make();
+    const r = await svc.stop("u1", "op1");
+    expect(r).toEqual({ opId: "op1", stopped: true, tasks: [{ serverId: "s0", status: "DONE" }, { serverId: "s1", status: "RUNNING" }, { serverId: "s2", status: "SKIPPED" }, { serverId: "s3", status: "SKIPPED" }] });
+    expect(tasks[2].output).toBe(STOPPED_SKIP);
+    expect(op.cancelRequestedAt).toBeInstanceOf(Date);
+    expect(audit.log.mock.calls).toEqual([[{ actor: "u1", action: "bulk.stop", target: "op1", meta: { total: 4, skipped: 2 } }]]);
+  });
+
+  it("asked for twice, or for a run that is over, changes nothing and records nothing more", async () => {
+    const { svc, audit } = make();
+    await svc.stop("u1", "op1");
+    expect(await svc.stop("u1", "op1")).toMatchObject({ stopped: false });
+    expect(audit.log).toHaveBeenCalledTimes(1);
+    const over = make({ statuses: ["DONE", "FAILED"] });
+    expect(await over.svc.stop("u1", "op1")).toMatchObject({ stopped: false });
+    expect(over.audit.log).not.toHaveBeenCalled();
+    expect(over.op.cancelRequestedAt).toBeNull();
+  });
+
+  it("a server that was skipped is never sent the command", async () => {
+    const { svc, sendCommand, tasks } = make({ statuses: ["PENDING"] });
+    await svc.stop("u1", "op1");
+    await (svc as unknown as { runTask(id: string, c: string): Promise<void> }).runTask("t0", "uptime");
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(tasks[0].status).toBe("SKIPPED");
+  });
+
+  it("is refused to anyone but the starter, to a starter who may no longer run commands, and for another kind of operation", async () => {
+    for (const over of [{ actorId: "u2" }, { perms: ["servers:ops"] }]) {
+      const { svc, tasks } = make(over);
+      await expect(svc.stop("u1", "op1")).rejects.toBeInstanceOf(ForbiddenException);
+      expect(tasks.filter((t) => t.status === "PENDING")).toHaveLength(2);
+    }
+    await expect(make({ kind: "import" }).svc.stop("u1", "op1")).rejects.toBeInstanceOf(NotFoundException);
   });
 });

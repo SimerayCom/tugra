@@ -49,7 +49,9 @@
     "out_of_memory": "The test went over its memory limit.",
     "container_lost": "The container was gone before the test ended.",
     "worker_lost": "The server stopped answering, so the result is not known.",
-    "worker_removed": "The server was removed while the test ran."
+    "worker_removed": "The server was removed while the test ran.",
+    "shard_unreported": "A part of the run did not report which test files it ran.",
+    "shard_mismatch": "The parts together did not run every test file exactly once."
   },
   "waited": "Waited for",
   "waitedValue": "{what}: {time}",
@@ -97,6 +99,27 @@
   "cancel": "Cancel run",
   "cancelling": "Stopping…",
   "cancelFailed": "The run could not be cancelled.",
+  "parts": "Parts",
+  "partsDesc": "The run passes only when every part does and no test file was left out. What went wrong in a part is in the output below.",
+  "part": "Part",
+  "partOf": "{i} of {total}",
+  "partState": {
+    "waiting": "Waiting for a server",
+    "on": "On a server",
+    "left": "Left the server",
+    "never": "Did not start"
+  },
+  "profilesTitle": "Profiles",
+  "profilesDesc": "The parts of a split run go to whatever servers have room, and each takes the full limits of the profile. The image has to start Jest with the split runner.",
+  "profileImage": "Image",
+  "shards": "Split a run into",
+  "shardsFor": "Split a run of {name} into",
+  "shardsValue": {
+    "one": "Not split",
+    "other": "{n} parts"
+  },
+  "shardsSaved": "Saved. It counts from the next run on.",
+  "shardsFailed": "The profile could not be saved.",
   "settingsTitle": "Test runs",
   "settingsDesc": "Run tests in containers without network or privileges, on servers a team opens to them.",
   "settingsSwitch": "Allow test runs",

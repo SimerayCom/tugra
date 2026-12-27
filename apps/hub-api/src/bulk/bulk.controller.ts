@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Post,
   UseGuards,
@@ -38,6 +39,14 @@ export class BulkController {
     @Body(new ZodValidationPipe(RunSchema)) body: RunInput,
   ) {
     return this.bulk.run(user.userId, body.serverIds, body.command);
+  }
+
+  /** Stop a run: servers it has not reached are skipped, the ones at work finish. Asking twice is fine. */
+  @Post(":id/stop")
+  @RequireScopes("admin") // what starting it asks for
+  @HttpCode(200)
+  stop(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.bulk.stop(user.userId, id);
   }
 
   @Get(":id")

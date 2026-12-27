@@ -1036,6 +1036,8 @@ export interface FleetJob<R = unknown> {
   /** Staged runs: the stages in order; why the run stopped early (later servers are "halted"). */
   stages?: string[][];
   haltedReason?: string;
+  /** Its starter stopped it: the servers that had not started are "halted". */
+  stoppedAt?: string;
 }
 /** One row of GET /fleet/jobs: a job the caller started, without its per-server lines. */
 export type FleetJobSummary = Pick<FleetJob, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
@@ -1752,6 +1754,8 @@ export interface BulkTask {
 export interface BulkOperation {
   id: string;
   command: string;
+  /** When its starter stopped it; the servers it had not reached are SKIPPED. */
+  cancelRequestedAt?: string | null;
   tasks: BulkTask[];
 }
 
@@ -4566,7 +4570,40 @@ export interface TestRunView {
   startedAt: string | null;
   endedAt: string | null;
   finishedAt: string | null;
+  /** Into how many parts it was split; 1, or not there from an older hub: it was not. */
+  shards?: number;
+  /** Of a split run: how each part stands, by its number from 0. */
+  parts?: TestRunPart[];
 }
+export interface TestRunPart {
+  index: number;
+  state: TestRunView["state"];
+  result: TestRunView["result"];
+  /** Why it waits, or why it has no verdict of its own. */
+  reason: string | null;
+}
+/** What a run may be (GET /test-profiles). */
+export interface TestProfileView {
+  id: string;
+  teamId: string;
+  projectId: string | null;
+  name: string;
+  image: string;
+  os: string;
+  arch: string | null;
+  command: string[];
+  cpuMilli: number;
+  memMb: number;
+  scratchMb: number;
+  pids: number;
+  timeoutSec: number;
+  priority: TestRunView["priority"];
+  /** How many parts a run is split into; 1: it is not. */
+  shards: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export type SaveTestProfileInput = Omit<TestProfileView, "id" | "teamId" | "createdAt" | "updatedAt">;
 export interface TestRunList {
   enabled: boolean;
   runs: TestRunView[];
@@ -4578,4 +4615,15 @@ export interface TestRunResults {
   exitCode: number | null;
   output: string;
   command: string[];
+  /** Each time the run, or a part of it, was given room on a server. */
+  attempts?: TestRunAttempt[];
+}
+export interface TestRunAttempt {
+  /** Which part of a split run it was, from 1; null: the run was not split. */
+  shard?: number | null;
+  attempt: number;
+  serverId: string;
+  acquiredAt: string;
+  /** When the server was shown to hold nothing of it any more. */
+  releasedAt: string | null;
 }

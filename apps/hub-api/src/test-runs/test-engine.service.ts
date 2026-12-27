@@ -6,13 +6,14 @@ import { AuditService } from "../audit/audit.service";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
 import type { EndReason, RunResult, TestArch, WaitReason } from "./dto";
+import { mergeParts, readShardReport, shardWordOf } from "./shards";
 import { isFree, livesOn } from "./test-worker-role";
 import { TEST_CAPABILITY, TEST_EXECUTOR, type AttemptRef, type TestExecutor } from "./test-executor";
 
 const BUSY_TICK_MS = 5_000;
 const IDLE_TICK_MS = 30_000;
 const AT_ONCE = 8;
-/** A run whose worker went away before the test began is put back in the queue this many times in all. */
+/** A run whose worker went away before the test began is put back in the queue this many times in all; a part of a split run also when it went away later. */
 export const MAX_ATTEMPTS = 3;
 /** Cleanups that answered "something is left", or could not be read, before the worker is closed for new runs. */
 export const CLEAN_TRIES = 3;
@@ -171,6 +172,7 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     await this.settleOrphans();
     await this.settleQuarantines();
     await this.settleCancelled();
+    await this.settleParents();
     // Turned off: what runs is seen through to its cleanup, nothing new starts.
     if (await this.enabled()) await this.schedule();
     else {
@@ -179,7 +181,10 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     }
     if (Date.now() - this.prunedAt > PRUNE_EVERY_MS) {
       this.prunedAt = Date.now();
-      await this.prisma.testRun.deleteMany({ where: { state: "FINISHED", finishedAt: { lt: new Date(Date.now() - KEEP_MS) }, leases: { none: { releasedAt: null } } } });
+      await this.prisma.testRun.deleteMany({
+        // a part goes with the run it belongs to, never before it
+        where: { parentId: null, state: "FINISHED", finishedAt: { lt: new Date(Date.now() - KEEP_MS) }, leases: { none: { releasedAt: null } }, parts: { none: { leases: { some: { releasedAt: null } } } } },
+      });
     }
   }
 
@@ -231,22 +236,35 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     if (back.count) await this.clean(l); // none: another pass got its answer meanwhile, and the test is running
   }
 
+  /**
+   * What became of a test that ran is not known. A part of a split run starts over, so that the other parts are not run again for it; whatever
+   * the lost attempt still answers is about an older attempt by then, and changes nothing.
+   */
+  private async lost(l: Held, reason: EndReason, more: Prisma.TestRunUpdateManyMutationInput = {}): Promise<void> {
+    if (!l.run.parentId || l.attempt >= MAX_ATTEMPTS) return this.end(l, "ERROR", reason, more);
+    const back = await this.prisma.testRun.updateMany({
+      where: { id: l.runId, attempt: l.attempt, state: "RUNNING", result: null },
+      data: { state: "QUEUED", reason: null, reasonAt: null, startedAt: null, cpuMs: null, memPeakBytes: null },
+    });
+    if (back.count) await this.clean(l);
+  }
+
   private async watch(l: Held): Promise<void> {
     const r = l.run;
     if (r.cancelRequestedAt) return this.end(l, "CANCELLED", null, { output: await this.output(l) });
     const late = !!r.startedAt && Date.now() > r.startedAt.getTime() + r.timeoutSec * 1000 + TIMEOUT_SLACK_MS;
     let s;
-    let output = "";
+    let raw = "";
     try {
       s = await this.executor.status(l.serverId, this.ref(l));
-      if (s.state === "ended") output = cleanOutput(await this.executor.logs(l.serverId, this.ref(l)));
+      if (s.state === "ended") raw = await this.executor.logs(l.serverId, this.ref(l));
     } catch (e) {
       if (this.silence(l) < LOST_MS) return;
       this.logger.warn(`test run ${r.id}: no answer from worker ${l.serverId}: ${e instanceof Error ? e.message : e}`);
-      return this.end(l, "ERROR", "worker_lost");
+      return this.lost(l, "worker_lost");
     }
     await this.prisma.testLease.updateMany({ where: { id: l.id }, data: { seenAt: new Date() } });
-    if (s.state === "missing") return this.end(l, "ERROR", "container_lost");
+    if (s.state === "missing") return this.lost(l, "container_lost");
     if (s.state === "running") {
       const more = {
         ...(s.cpuMs !== null && BigInt(s.cpuMs) > (r.cpuMs ?? 0n) ? { cpuMs: BigInt(s.cpuMs) } : {}),
@@ -256,10 +274,17 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
       if (late) return this.end(l, "TIMED_OUT", null, { output: await this.output(l) });
       return;
     }
-    const at = { output, exitCode: s.exitCode };
-    if (s.exitCode === null) return this.end(l, "ERROR", "container_lost", at);
+    const at = { output: cleanOutput(raw), exitCode: s.exitCode };
+    if (s.exitCode === null) return this.lost(l, "container_lost", at);
     // Past its limit it is no pass, also when it ended by itself before anybody stopped it.
     if (s.pastDeadline && s.exitCode === 0) return this.end(l, "TIMED_OUT", null, at);
+    if (s.exitCode === 0 && r.parentId) {
+      // A part that does not say what it ran may have run everything, or nothing: no pass.
+      const word = shardWordOf(r.command);
+      const report = word && readShardReport(raw, word);
+      if (!report) return this.end(l, "ERROR", "shard_unreported", at);
+      return this.end(l, "PASSED", null, { ...at, shardReport: { ...report } });
+    }
     if (s.exitCode === 0) return this.end(l, "PASSED", null, at);
     if (s.oom) return this.end(l, "FAILED", "out_of_memory", at);
     // killed at its limit by the worker's own watch
@@ -330,7 +355,8 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
 
   /** The worker of a run was removed from Tugra, and its room with it: there is nobody left to ask. */
   private async settleOrphans(): Promise<void> {
-    const gone = { state: { in: ["STARTING", "RUNNING", "CLEANING"] }, leases: { none: { releasedAt: null } } } satisfies Prisma.TestRunWhereInput;
+    // A split run never has a lease of its own: settleParents looks after it.
+    const gone = { shardCount: null, state: { in: ["STARTING", "RUNNING", "CLEANING"] }, leases: { none: { releasedAt: null } } } satisfies Prisma.TestRunWhereInput;
     const now = new Date();
     await this.prisma.testRun.updateMany({ where: { ...gone, result: null }, data: { state: "FINISHED", result: "ERROR", reason: "worker_removed", endedAt: now, finishedAt: now } });
     await this.prisma.testRun.updateMany({ where: { ...gone, state: "CLEANING" }, data: { state: "FINISHED", finishedAt: now } });
@@ -344,6 +370,38 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
         where: { id: r.id, state: "QUEUED" },
         data: { state: "FINISHED", result: "CANCELLED", reason: null, reasonAt: null, waitedMs: waitedUntil(r, now), endedAt: now, finishedAt: now },
       });
+    }
+  }
+
+  /**
+   * A split run follows its parts: it is cancelled through them, began with the first of them, gets its verdict once all of them have
+   * theirs, and is over when nothing of any of them is left. Every write asks for the state it was read in, so two hubs write it once.
+   */
+  async settleParents(): Promise<void> {
+    const told = await this.prisma.testRun.updateMany({
+      where: { cancelRequestedAt: null, result: null, state: { in: ["QUEUED", "STARTING", "RUNNING"] }, parent: { cancelRequestedAt: { not: null } } },
+      data: { cancelRequestedAt: new Date() },
+    });
+    if (told.count) {
+      await this.settleCancelled();
+      this.again = true; // those that run are stopped by the next pass
+    }
+    const open = await this.prisma.testRun.findMany({
+      where: { shardCount: { not: null }, state: { not: "FINISHED" } },
+      select: { id: true, shardCount: true, startedAt: true, result: true, parts: { select: { state: true, result: true, startedAt: true } } },
+    });
+    for (const r of open) {
+      const starts = r.parts.flatMap((p) => (p.startedAt ? [p.startedAt.getTime()] : []));
+      const first = starts.length ? new Date(Math.min(...starts)) : null;
+      if (first && (!r.startedAt || first < r.startedAt)) {
+        await this.prisma.testRun.updateMany({ where: { id: r.id, OR: [{ startedAt: null }, { startedAt: { gt: first } }] }, data: { startedAt: first } });
+      }
+      if (r.parts.some((p) => !p.result)) continue;
+      if (!r.result) {
+        const parts = await this.prisma.testRun.findMany({ where: { parentId: r.id }, orderBy: { shardIndex: "asc" } });
+        await this.prisma.testRun.updateMany({ where: { id: r.id, state: "RUNNING", result: null }, data: { ...mergeParts(parts, r.shardCount!), state: "CLEANING" } });
+      }
+      if (r.parts.every((p) => p.state === "FINISHED")) await this.prisma.testRun.updateMany({ where: { id: r.id, state: "CLEANING" }, data: { state: "FINISHED", finishedAt: new Date() } });
     }
   }
 

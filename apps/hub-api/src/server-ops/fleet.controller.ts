@@ -187,9 +187,18 @@ export class FleetController {
     return this.jobs.list(user.userId);
   }
 
-  // A fleet job's live state: one line per server (pending / running / done / failed) and its result. Only its starter sees it.
+  // A fleet job's live state: one line per server (pending / running / done / failed / halted) and its result. Only its starter sees it, while
+  // they may still operate its servers.
   @Get("jobs/:id")
   getJob(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.jobs.get(user.userId, id);
+    return this.runs.getJob(user.userId, id);
+  }
+
+  // Stop a running job: servers that have not started are left out, the ones at work finish. Asking twice is fine. Answers the job.
+  @Post("jobs/:id/stop")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  stopJob(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.runs.stopJob(user.userId, id);
   }
 }

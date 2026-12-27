@@ -7,6 +7,7 @@ export const WAIT_REASONS = ["engine_off", "no_worker", "wrong_platform", "too_l
 /** Why a run has no verdict of its own (ERROR), or what a FAILED one ran into. */
 export const END_REASONS = [
   "no_docker", "no_limits", "image_missing", "image_volumes", "revision_mismatch", "start_failed", "out_of_memory", "container_lost", "worker_lost", "worker_removed",
+  "shard_unreported", "shard_mismatch",
 ] as const;
 export type RunState = (typeof RUN_STATES)[number];
 export type RunResult = (typeof RUN_RESULTS)[number];
@@ -39,6 +40,11 @@ const limits = {
   timeoutSec: z.number().int().min(10).max(21_600),
 };
 
+export const MAX_SHARDS = 16;
+/** A part of a split run gets one more word than the profile's command, and the agent takes 64 words and 16 KiB in all. */
+export const roomForShardWord = (command: string[]): boolean => command.length <= 63 && Buffer.byteLength(JSON.stringify(command)) <= 8_000;
+export const NO_ROOM_FOR_SHARD_WORD = "a run in parts needs a command of at most 63 words and 8,000 bytes";
+
 export const SaveTestProfileSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -54,9 +60,12 @@ export const SaveTestProfileSchema = z
     pids: limits.pids.default(512),
     timeoutSec: limits.timeoutSec.default(1800),
     priority: PrioritySchema.default("gate"),
+    /** Into how many parts a run is split, each on whatever server has room. Left out: 1 for a new profile, unchanged for an existing one. */
+    shards: z.number().int().min(1).max(MAX_SHARDS).optional(),
   })
   .strict()
-  .refine((p) => p.scratchMb <= p.memMb, { path: ["scratchMb"], message: "scratch space is part of the memory limit and cannot be larger" });
+  .refine((p) => p.scratchMb <= p.memMb, { path: ["scratchMb"], message: "scratch space is part of the memory limit and cannot be larger" })
+  .refine((p) => (p.shards ?? 1) === 1 || roomForShardWord(p.command), { path: ["command"], message: NO_ROOM_FOR_SHARD_WORD });
 export type SaveTestProfileInput = z.infer<typeof SaveTestProfileSchema>;
 
 export const CreateTestProfileSchema = SaveTestProfileSchema.safeExtend({ teamId: id });
@@ -77,6 +86,7 @@ export const TestProfileViewSchema = z.object({
   pids: z.number().int(),
   timeoutSec: z.number().int(),
   priority: PrioritySchema,
+  shards: z.number().int(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -136,6 +146,19 @@ export const TestPlanViewSchema = z.object({
 });
 export type TestPlanView = z.infer<typeof TestPlanViewSchema>;
 
+/** One part of a split run: it waits, runs and is cleaned up like a run of its own. */
+const TestRunPartSchema = z.object({
+  /** From 0. */
+  index: z.number().int(),
+  state: z.enum(RUN_STATES),
+  result: ResultSchema.nullable(),
+  reason: z.enum([...WAIT_REASONS, ...END_REASONS]).nullable(),
+  attempt: z.number().int(),
+  serverName: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+});
+
 export const TestRunViewSchema = z.object({
   id: z.string(),
   teamId: z.string(),
@@ -158,6 +181,8 @@ export const TestRunViewSchema = z.object({
   attempt: z.number().int(),
   exitCode: z.number().int().nullable(),
   cancelRequested: z.boolean(),
+  /** How many parts it was split into; 1: it was not. A split run has no server of its own, its parts do. */
+  shards: z.number().int(),
   requestedBy: z.string(),
   serverId: z.string().nullable(),
   serverName: z.string().nullable(),
@@ -173,6 +198,8 @@ export const TestRunViewSchema = z.object({
   startedAt: z.string().nullable(),
   endedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
+  /** Of a split run, in their order. They are not runs of the list. */
+  parts: z.array(TestRunPartSchema).optional(),
 });
 export type TestRunView = z.infer<typeof TestRunViewSchema>;
 export const SubmittedTestRunSchema = TestRunViewSchema.extend({ /** The key was already used for these inputs: this is that run. */ duplicate: z.boolean() });
@@ -194,6 +221,8 @@ export const TestResultsViewSchema = z.object({
   command: z.array(z.string()),
   attempts: z.array(
     z.object({
+      /** Which part of a split run it was, from 1; null: the run was not split. */
+      shard: z.number().int().nullable(),
       attempt: z.number().int(),
       serverId: z.string(),
       acquiredAt: z.string(),

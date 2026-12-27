@@ -3974,6 +3974,7 @@ model TestProfile {
   pids       Int
   timeoutSec Int
   priority   Int       @default(1) // 0 interactive, 1 gate, 2 background
+  shards     Int       @default(1) // into how many parts a run of it is split; 1 = not split
   runs       TestRun[]
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
@@ -4017,6 +4018,13 @@ model TestRun {
   memPeakBytes      BigInt?
   cancelRequestedAt DateTime?
   cancelReason      String?
+  // A split run is one row that holds no room (shardCount) and one ordinary run per part (parentId, shardIndex), see test-runs/shards.ts.
+  parentId          String?
+  parent            TestRun?     @relation("TestRunParts", fields: [parentId], references: [id], onDelete: Cascade)
+  parts             TestRun[]    @relation("TestRunParts")
+  shardIndex        Int? // which part this is, from 0
+  shardCount        Int? // how many parts this run was split into
+  shardReport       Json? // { total, set, files: [[path, ms]] }: what a part that ended well said it ran
   leases            TestLease[]
   createdAt         DateTime     @default(now())
   startedAt         DateTime?
@@ -4024,6 +4032,7 @@ model TestRun {
   finishedAt        DateTime? // and nothing of it is left on the worker
 
   @@unique([teamId, idempotencyKey])
+  @@unique([parentId, shardIndex])
   @@index([teamId, createdAt])
   @@index([state, priority, createdAt])
 }

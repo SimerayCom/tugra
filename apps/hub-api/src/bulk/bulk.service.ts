@@ -22,6 +22,9 @@ export interface PlannedTarget {
 /** Why a protected server was left out, in the words a task row and a result show. */
 export const PROTECTED_SKIP = "skipped: this server is protected from fleet-wide operations";
 
+/** Why a server of a stopped run was left out. */
+export const STOPPED_SKIP = "skipped: the run was stopped before this server";
+
 /** Decide which selected targets the user may act on — needs the domain permission the bulk op
  *  requires (shared across bulk-run, backup/monitor/cleanup bulk config). Pure → unit-tested. */
 export function planTargets(
@@ -104,10 +107,12 @@ export class BulkService {
   private async runTask(taskId: string, command: string): Promise<void> {
     const t = await this.prisma.bulkTask.findUnique({ where: { id: taskId } });
     if (!t) return;
-    await this.prisma.bulkTask.update({
-      where: { id: taskId },
+    // Taken only while it still waits: a stop that came first has already left this server out.
+    const taken = await this.prisma.bulkTask.updateMany({
+      where: { id: taskId, status: "PENDING" },
       data: { status: "RUNNING", startedAt: new Date() },
     });
+    if (taken.count !== 1) return;
     try {
       const timeoutMs = this.config.get<number>("BULK_COMMAND_TIMEOUT_MS") ?? 300_000;
       // The operator means the SERVER: `df`, `free`, `uptime`, `systemctl`, `ss`, `apt`, `hostname` in the agent's own container would
@@ -133,6 +138,36 @@ export class BulkService {
         },
       });
     }
+  }
+
+  /**
+   * Stop a command run: the servers it has not reached are skipped, the ones at work finish. Only its starter, and only while they may
+   * still run commands on one of its servers. Asking again, or for a run that is over, changes nothing. The answer carries no output.
+   */
+  async stop(userId: string, opId: string): Promise<{ opId: string; stopped: boolean; tasks: { serverId: string; status: string }[] }> {
+    const op = await this.prisma.bulkOperation.findUnique({
+      where: { id: opId },
+      select: { actorId: true, kind: true, tasks: { select: { serverId: true } } },
+    });
+    // an import has a cancel of its own
+    if (!op || op.kind !== "command") throw new NotFoundException("operation not found");
+    if (op.actorId !== userId) throw new ForbiddenException("not your operation");
+    const ids = [...new Set(op.tasks.map((t) => t.serverId))];
+    const servers = await this.prisma.server.findMany({ where: { id: { in: ids } }, select: { id: true, teamId: true } });
+    if (!planTargets(ids, servers, await this.access.permissionsByTeam(userId), "bulk").some((p) => p.run)) {
+      throw new ForbiddenException("insufficient permission for this team");
+    }
+    const now = new Date();
+    const { count } = await this.prisma.bulkTask.updateMany({
+      where: { opId, status: "PENDING" },
+      data: { status: "SKIPPED", output: STOPPED_SKIP, finishedAt: now },
+    });
+    if (count > 0) {
+      await this.prisma.bulkOperation.updateMany({ where: { id: opId, cancelRequestedAt: null }, data: { cancelRequestedAt: now } });
+      await this.audit.log({ actor: userId, action: "bulk.stop", target: opId, meta: { total: op.tasks.length, skipped: count } });
+    }
+    const tasks = await this.prisma.bulkTask.findMany({ where: { opId }, select: { serverId: true, status: true }, orderBy: { serverId: "asc" } });
+    return { opId, stopped: count > 0, tasks };
   }
 
   async get(userId: string, opId: string) {

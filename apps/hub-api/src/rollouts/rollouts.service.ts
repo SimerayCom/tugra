@@ -385,6 +385,21 @@ export class RolloutsService {
     return this.get(userId, id);
   }
 
+  /** Cancel that can be asked for twice: a rollout that is already over is answered as it is. One that is rolling back is left to finish (409). */
+  async stop(userId: string, id: string): Promise<RolloutView> {
+    const over = (s: Rollout["status"]) => s !== "RUNNING" && s !== "HALTED" && s !== "ROLLING_BACK";
+    const r = await this.requireDeploy(userId, id);
+    if (over(r.status)) return this.view(r);
+    try {
+      return await this.cancel(userId, id);
+    } catch (e) {
+      if (!(e instanceof ConflictException)) throw e;
+      const now = await this.get(userId, id); // it ended, or someone else stopped it, meanwhile
+      if (over(now.status)) return now;
+      throw e;
+    }
+  }
+
   /**
    * Fleet ROLLBACK: revert every app this rollout moved (SUCCEEDED, or left on a failed deploy) to the baseline
    * recorded at its dispatch, through the per-app rollback pipeline, detached and health-gated per app. Allowed
