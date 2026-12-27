@@ -102,7 +102,7 @@ EOF
 image_prepare() {
   local version="${TUGRA_VERSION:-}" log="$IM_ROOT/var/log/tugra-prepare-image.log" rc=0
   im_need_root
-  printf '%s\n' "$version" | grep -Eq "$IM_VERSION_RE" || die "an image is made from a release: set TUGRA_VERSION (the one-line installer does it)"
+  [[ "$version" =~ $IM_VERSION_RE ]] || die "an image is made from a release: set TUGRA_VERSION (the one-line installer does it)"
   case "$IM_REPO" in *[!A-Za-z0-9/._-]*) die "this checkout's path has a space or a special character: use a plain path such as /opt/tugra" ;; esac
   [ ! -e "$IM_ENV" ] || die "$IM_ENV exists, so Tugra was installed here. Its secrets would be in every server made from the image: use a new build server."
   [ ! -e "$IM_ROOT/etc/tugra/host-facts.json" ] || die "Tugra or its agent was installed on this server: use a new build server."
@@ -259,7 +259,7 @@ image_first_boot() {
   version="$(tr -d '[:space:]' < "$IM_VERSION_FILE" 2>/dev/null || true)"
   # A second run keeps the release the first one wrote: the owner may have finished it by hand and updated since, and a hub never goes back.
   if [ -e "$IM_ENV" ] && [ -n "$(im_env TUGRA_VERSION)" ]; then version="$(im_env TUGRA_VERSION)"; fi
-  printf '%s\n' "$version" | grep -Eq "$IM_VERSION_RE" || im_boot_die "$IM_VERSION_FILE does not name a release"
+  [[ "$version" =~ $IM_VERSION_RE ]] || im_boot_die "$IM_VERSION_FILE does not name a release"
   # The address goes into the panel's configuration, so wait for one instead of installing with "localhost".
   until im_network_up; do
     n=$((n + 1)); [ "$n" -lt "${TUGRA_IMAGE_IP_TRIES:-60}" ] || im_boot_die "this server has no IPv4 route yet"
