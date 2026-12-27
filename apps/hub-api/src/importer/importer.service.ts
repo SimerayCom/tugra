@@ -335,11 +335,14 @@ export class ImporterService {
         const link = said && said.serverId === null && v?.status === "certain" ? undefined : said;
         if (link) return ownerAnswer(h, link, rows, v, online, ownerIdentity.get(h.ref) ?? []);
         if (!v) return m ? { ...h, tugra: m, agentOnline: online(m.serverId) } : { ...h, agentOnline: false };
-        const best = v.candidates.find((c) => c.serverId === v.tugraServerId);
+        // the ladder looks at every team of the caller; only a server they may import to is named here
+        const best = v.candidates.find((c) => c.serverId === v.tugraServerId && teamIds.includes(c.teamId));
         const tugra = best && (v.status === "certain" || v.status === "probable")
           ? { serverId: best.serverId, name: best.name, teamId: best.teamId, via: m && m.serverId === best.serverId ? m.via : ("reported-ip" as const), confidence: v.status }
           : undefined;
-        return { ...h, ...(tugra ? { tugra } : {}), match: preflightMatchOf(v), agentOnline: online(tugra?.serverId) };
+        // a match with a server that is not named is none, or the host would read as matched with no server beside it
+        const match = tugra || !v.tugraServerId ? preflightMatchOf(v) : { status: "none" as const, linkedBy: null, evidence: [] };
+        return { ...h, ...(tugra ? { tugra } : {}), match, agentOnline: online(tugra?.serverId) };
       });
       // items that live on no named server (a Dokploy panel box) are matched through the panel's own address
       const unnamed = items.some((i) => i.itemRef.split(":")[1] === UNKNOWN_HOST_REF);
@@ -543,9 +546,9 @@ export class ImporterService {
     return { id: session.id, teamId: session.teamId, sourceKind: kind, baseUrl: session.baseUrl, scopeKey: session.scopeKey ?? "" };
   }
 
-  /** The teams the caller is in. */
-  teamIdsOf(userId: string): Promise<string[]> {
-    return this.access.teamIds(userId);
+  /** The teams the caller may import into (the permission the apply asks of the target team). A review speaks of these teams' apps only. */
+  async importTeamIdsOf(userId: string): Promise<string[]> {
+    return [...(await this.access.permissionsByTeam(userId))].filter(([, held]) => held.has("apps:config")).map(([teamId]) => teamId);
   }
 
   /**
@@ -565,8 +568,8 @@ export class ImporterService {
       const plan = planImport(fleet, { sourceKind: session.sourceKind });
       const choices = validateServiceChoices(fleet, plan.items, input.choices);
       const services = fleet.services.filter((s) => !only || only.has(ns("service", s.serverRef, s.sourceRef))).sort((a, b) => (ns("service", a.serverRef, a.sourceRef) < ns("service", b.serverRef, b.sourceRef) ? -1 : 1));
-      const callerTeamIds = await this.teamIdsOf(userId);
-      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, callerTeamIds, services, choices, importAppNames: fleet.apps.map((a) => a.name) });
+      const importTeamIds = await this.importTeamIdsOf(userId);
+      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, importTeamIds, services, choices, importAppNames: fleet.apps.map((a) => a.name) });
       const cards = await mapLimit(services, 4, async (svc) => {
         let bundle;
         try {
@@ -581,7 +584,7 @@ export class ImporterService {
       await this.prisma.importSession.update({ where: { id: session.id }, data: { lastUsedAt: new Date() } });
       const targetOf = (c: ServicePreview): string | undefined => choices[c.itemRef]?.targetServerId;
       const withPorts = cards.filter((c) => c.ports.length > 0 && targetOf(c));
-      const used = await portsInUse(this.prisma, [...new Set(withPorts.map((c) => targetOf(c)!))], callerTeamIds);
+      const used = await portsInUse(this.prisma, [...new Set(withPorts.map((c) => targetOf(c)!))], importTeamIds);
       for (const c of withPorts) {
         const others = withPorts.filter((o) => o !== c && targetOf(o) === targetOf(c)).flatMap((o) => o.ports.map((p) => ({ ...p, name: o.name })));
         c.ports = markPorts(c.ports, [...(used.get(targetOf(c)!) ?? []), ...others]);

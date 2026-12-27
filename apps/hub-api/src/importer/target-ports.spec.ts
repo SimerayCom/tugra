@@ -40,7 +40,7 @@ describe("portsInUse", () => {
     expect(used.map((u) => [u.name, u.hostPort])).toEqual([["one", 8080], ["two", 8081], ["three", 8082], ["pg", 5432]]);
   });
 
-  it("a server of a team the caller is not in tells nothing, and no app is read", async () => {
+  it("a server of a team the caller may not import into tells nothing, and no app is read", async () => {
     const p = prismaOf([app({ serverId: "s9", hostPort: 443 })]);
     expect((await portsInUse(p as never, ["s9"], ["t1"])).size).toBe(0);
     expect(p.application.findMany).not.toHaveBeenCalled();

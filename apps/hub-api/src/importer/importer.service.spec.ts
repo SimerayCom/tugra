@@ -32,7 +32,7 @@ const makeFakeClient = () => ({
   }),
 });
 
-function make(over: { session?: unknown; clientGet?: jest.Mock; teamApps?: Array<{ teamId: string; name: string }> } = {}) {
+function make(over: { session?: unknown; clientGet?: jest.Mock; teamApps?: Array<{ teamId: string; name: string }>; held?: Array<[string, string[]]>; servers?: Array<{ id: string; teamId: string }> } = {}) {
   const migrator = { discover: jest.fn().mockResolvedValue({ containers: [localContainer] }) };
   const importSession = {
     create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "sess-1", ...data })),
@@ -40,9 +40,9 @@ function make(over: { session?: unknown; clientGet?: jest.Mock; teamApps?: Array
     update: jest.fn().mockResolvedValue({}),
     deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
   };
-  const prisma = { importSession, application: { findMany: jest.fn(async () => over.teamApps ?? []) }, server: { findMany: jest.fn(async () => []) } } as never;
+  const prisma = { importSession, application: { findMany: jest.fn(async () => over.teamApps ?? []) }, database: { findMany: jest.fn(async () => []) }, server: { findMany: jest.fn(async (q: { where: { id: { in: string[] }; teamId?: { in: string[] } } }) => (over.servers ?? []).filter((s) => q.where.id.in.includes(s.id) && q.where.teamId?.in.includes(s.teamId))) } } as never;
   const crypto = { encrypt: jest.fn((s: string) => `enc(${s})`), decrypt: jest.fn((s: string) => s.replace(/^enc\(|\)$/g, "")) };
-  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamIds: jest.fn().mockResolvedValue(["t1"]) };
+  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamIds: jest.fn().mockResolvedValue((over.held ?? [["t1", []]]).map(([id]) => id)), permissionsByTeam: jest.fn().mockResolvedValue(new Map((over.held ?? [["t1", ["apps:config"]]]).map(([id, held]) => [id, new Set(held)]))) };
   const audit = { log: jest.fn() };
   const client = over.clientGet ? { get: over.clientGet } : makeFakeClient();
   // The source factory builds the adapter (a CoolifySource over the fake client), mirroring ImportSourceFactory
@@ -323,6 +323,34 @@ describe("ImporterService.previewServices", () => {
     expect((await free.svc.previewServices("u1", { sessionId: "sess-1" })).services[0].nameClash).toBeUndefined();
   });
 
+  it("speaks of the apps on a target server only where the caller may import", async () => {
+    const compose = "services:\n  web:\n    image: 'nginx:1.27'\n    ports: ['8080:80']\n";
+    const source = { ...routes([]), "/services": [{ uuid: "svc1", name: "search", service_type: null, docker_compose_raw: compose, applications: [{ uuid: "m1", name: "web", fqdn: null }], databases: [] }] };
+    const at = async (held: Array<[string, string[]]>) => {
+      const teamApps = [{ teamId: "t2", name: "search", serverId: "srv-2", hostPort: 8080 }];
+      const { svc, sources } = make({ session: liveSession, clientGet: getFrom(source), teamApps, held, servers: [{ id: "srv-2", teamId: "t2" }] });
+      const create = sources.create.getMockImplementation()!;
+      sources.create.mockImplementation((kind) => {
+        const s = create(kind);
+        const discover = s.discover.bind(s);
+        s.discover = async () => {
+          const fleet = await discover();
+          return { ...fleet, services: fleet.services.map((x) => ({ ...x, keepPorts: true })) }; // a source whose ports come along
+        };
+        return s;
+      });
+      return (await svc.previewServices("u1", { sessionId: "sess-1", choices: { "service:srv-a:svc1": { targetServerId: "srv-2" } } })).services[0];
+    };
+    const own = await at([["t1", ["apps:config"]], ["t2", ["apps:config"]]]);
+    expect(own.nameClash).toBe("team");
+    expect(own.ports).toEqual([{ service: "web", hostPort: 8080, protocol: "tcp", inUse: true, usedBy: "search" }]);
+    for (const limited of [[], ["apps:deploy"]]) {
+      const card = await at([["t1", ["apps:config"]], ["t2", limited]]);
+      expect(card.nameClash).toBeUndefined();
+      expect(card.ports).toEqual([{ service: "web", hostPort: 8080, protocol: "tcp" }]);
+    }
+  });
+
   it("when the token cannot read the variables the card says so and lists the NAMES it would need", async () => {
     const { svc } = make({ session: liveSession, clientGet: getFrom(routes(Object.assign(new Error("Coolify API error 403"), { status: 403 }))) });
     const card = (await svc.previewServices("u1", { sessionId: "sess-1" })).services[0];
@@ -358,7 +386,7 @@ describe("ImporterService — editable mapping (additive)", () => {
   const liveSession = { id: "sess-1", sourceKind: "coolify", actorId: "u1", teamId: "t1", baseUrl: "https://c.example.com", tokenEnc: "enc(TOK)", status: "active", scopeKey: "team-3", expiresAt: new Date(Date.now() + 60_000) };
   const withMappings = (mappings: unknown, session: unknown = liveSession) => {
     const base = make({ session });
-    const svc = new ImporterService({} as never, { importSession: base.importSession, server: { findUnique: jest.fn().mockResolvedValue({ id: "srv", teamId: "t1" }) } } as never, base.crypto as never, base.access as never, base.audit as never, base.sources as never, mappings as never);
+    const svc = new ImporterService({} as never, { importSession: base.importSession, server: { findUnique: jest.fn().mockResolvedValue({ id: "srv", teamId: "t1" }), findMany: jest.fn().mockResolvedValue([]) } } as never, base.crypto as never, base.access as never, base.audit as never, base.sources as never, mappings as never);
     return { ...base, svc };
   };
 
@@ -402,7 +430,7 @@ describe("ImporterService — editable mapping (additive)", () => {
     const base = make({ session: liveSession });
     const pgFleet = { servers: [], apps: [], databases: [{ sourceRef: "pg", name: "pg", engine: "POSTGRES", version: "16", image: "postgres:16", serverRef: "srv-a" }], services: [], volumes: [], sharedEnv: [], warnings: [] };
     (base.sources.create as jest.Mock).mockReturnValue({ discover: jest.fn().mockResolvedValue(pgFleet), close: jest.fn() });
-    const svc = new ImporterService({} as never, { importSession: base.importSession, server: { findUnique: jest.fn().mockResolvedValue({ id: "srv", teamId: "t1" }) } } as never, base.crypto as never, base.access as never, base.audit as never, base.sources as never, { planBlock: jest.fn(), resolve } as never);
+    const svc = new ImporterService({} as never, { importSession: base.importSession, server: { findUnique: jest.fn().mockResolvedValue({ id: "srv", teamId: "t1" }), findMany: jest.fn().mockResolvedValue([]) } } as never, base.crypto as never, base.access as never, base.audit as never, base.sources as never, { planBlock: jest.fn(), resolve } as never);
     const dbDataModes = { "database:srv-a:pg": "volume" as const };
     const volPlan = await svc.plan("u1", { sourceKind: "coolify", sessionId: "sess-1", dbDataModes });
     const body = { sessionId: "sess-1", sourceKind: "coolify" as const, planHash: volPlan.planHash, targetServerId: "srv", mapping: { version: 1 as const, items: {}, projects: {}, gitSources: {}, acks: [] } };
