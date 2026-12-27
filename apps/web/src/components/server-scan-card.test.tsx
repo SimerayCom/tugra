@@ -181,7 +181,7 @@ describe("ServerScanCard", () => {
     show();
     const cards = within(await screen.findByRole("list", { name: "Containers" })).getAllByRole("listitem");
     expect(cards.map((c) => c.querySelector(".mono")?.textContent)).toEqual(["cache-b", "coolify", "cache-a", "db"]);
-    expect(within(cards[0]).getByText("Exited").getAttribute("style")).toContain("var(--c-r)");
+    expect(within(cards[0]).getByText("Exited").getAttribute("data-tone")).toBe("danger");
   });
 
   it("filters the lists to one software when its chip is clicked, and clears", async () => {
@@ -250,7 +250,7 @@ describe("ServerScanCard", () => {
     // the real config is not on this server: reading the Coolify host that this very server runs is the primary path, the token import a quiet link
     const read = within(block).getByRole("link", { name: "Read this Coolify" });
     expect(read.getAttribute("href")).toBe("/import/coolify-host?server=s1");
-    expect(read.getAttribute("style")).toContain("var(--c-a)"); // primary chrome
+    expect(read.dataset.variant).toBe("primary");
     expect(within(block).queryByRole("link", { name: "Use your Coolify API token" })).toBeNull();
     const token = within(block).getByRole("link", { name: "Or use a Coolify API token instead" });
     expect(token.getAttribute("href")).toBe("/import");

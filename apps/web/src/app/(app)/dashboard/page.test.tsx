@@ -232,18 +232,22 @@ describe("DashboardPage fleet cockpit", () => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockApi({ latest: [{ serverId: "a", sample: sample(20, 85) }], trend: [{ serverId: "a", points: pts([10, 20, 30]) }] });
     wrap(<DashboardPage />);
-    await screen.findByText("20%");
+    await screen.findAllByText("20%"); // in the fleet tile and on the badge of the busiest server
     expect(tileMinHeights()).toEqual(empty);
   });
 
   it("lists the busiest servers by latest CPU, linking to each server", async () => {
-    mockApi({ latest: [{ serverId: "a", sample: sample(20) }, { serverId: "b", sample: sample(80) }] });
+    mockApi({ latest: [{ serverId: "a", sample: sample(20) }, { serverId: "b", sample: sample(80) }], trend: [{ serverId: "b", points: pts([50, 60, 80]) }] });
     wrap(<DashboardPage />);
     const title = await screen.findByText("Busiest servers");
     const list = title.parentElement!;
     const links = within(list).getAllByRole("link");
     expect(links.map((l) => l.getAttribute("href"))).toEqual(["/servers/b", "/servers/a"]);
-    expect(within(links[0]).getByText("80% CPU")).toBeTruthy();
+    const badges = [...links[0].querySelectorAll("[data-tone]")];
+    expect(badges.map((b) => b.textContent!.replace(/[\d.]+%|—/, ""))).toEqual(["CPU", "RAM", "Disk"]);
+    expect(badges[0].textContent).toBe("CPU80%");
+    expect(badges[0].getAttribute("data-tone")).toBe("warning"); // from 80 on
+    expect(await within(links[0]).findByRole("img", { name: "CPU, last 30 minutes" })).toBeTruthy(); // the trend line stays next to the numbers
   });
 });
 

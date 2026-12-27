@@ -26,7 +26,7 @@ const mount = (o: object = {}) =>
     </QueryClientProvider>,
   );
 /** The gold buttons on screen. */
-const primaries = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
+const primaries = () => screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary").map((b) => b.textContent);
 
 beforeEach(() => {
   window.localStorage.clear();

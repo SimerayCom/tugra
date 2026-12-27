@@ -3,6 +3,7 @@
 import { AlertTriangle } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/shadcn/empty";
 
 /**
  * Shown in place of a list/detail when its query fails — so a failed fetch reads
@@ -12,23 +13,25 @@ import { Btn } from "./ui";
 export function ErrorState({ onRetry, title, error }: { onRetry?: () => void; title?: string; error?: unknown }) {
   const t = useT();
   return (
-    <div style={{ padding: "44px 28px", textAlign: "center" }}>
-      <div style={{ width: 44, height: 44, borderRadius: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}>
-        <AlertTriangle size={20} color="var(--c-r)" />
-      </div>
-      <div style={{ fontSize: 15, fontWeight: 600, color: "var(--c-tx)", marginBottom: 4 }}>{title ?? t("errors.errorTitle")}</div>
-      {!title && <div style={{ fontSize: 13, color: "var(--c-tx3)", maxWidth: 380, margin: "0 auto", lineHeight: 1.5 }}>{t("errors.errorDesc")}</div>}
+    <Empty className="px-6 py-10">
+      <EmptyHeader>
+        <EmptyMedia variant="icon" className="bg-destructive/10 text-destructive">
+          <AlertTriangle aria-hidden />
+        </EmptyMedia>
+        <EmptyTitle>{title ?? t("errors.errorTitle")}</EmptyTitle>
+        {!title && <EmptyDescription>{t("errors.errorDesc")}</EmptyDescription>}
+      </EmptyHeader>
       {onRetry && (
-        <div style={{ marginTop: 16 }}>
+        <EmptyContent>
           <Btn variant="ghost" onClick={onRetry}>{t("errors.retry")}</Btn>
-        </div>
+        </EmptyContent>
       )}
       {error instanceof Error && error.message && (
-        <details style={{ marginTop: 14, fontSize: 12, color: "var(--c-tx3)" }}>
-          <summary style={{ cursor: "pointer", minHeight: 24 }}>{t("screenStates.details")}</summary>
-          <p className="mono" style={{ margin: "6px 0 0", overflowWrap: "anywhere" }}>{error.message}</p>
+        <details className="text-xs text-muted-foreground">
+          <summary className="min-h-6 cursor-pointer">{t("screenStates.details")}</summary>
+          <p className="mono m-0 mt-1.5 wrap-anywhere">{error.message}</p>
         </details>
       )}
-    </div>
+    </Empty>
   );
 }

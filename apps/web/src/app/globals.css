@@ -1,16 +1,20 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+
+/* shadcn/ReUI "dark:" classes: every theme except light is dark (dark, custom and the server-rendered default). */
+@custom-variant dark (&:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *));
 
 /* ── Tugra theme tokens ─────────────────────────────────────────── */
 :root,
 [data-theme="dark"] {
   --c-bg: #0d0d11;
-  --c-sb: #121218;
-  --c-sur: #17171f;
-  --c-el: #1c1c24;
-  --c-bd: #2e2e3a; /* brand kit border */
-  --c-tx: #f6f3ec;
-  --c-tx2: #b8b4ac;
-  --c-tx3: #8d8b93; /* muted — lightened to clear WCAG AA on bg */
+  --c-sb: #101015; /* cards, sidebar */
+  --c-sur: #16161d; /* hover, cells */
+  --c-el: #1c1c25; /* raised, selected */
+  --c-bd: #26262f;
+  --c-tx: #ede9e1;
+  --c-tx2: #a19b8f;
+  --c-tx3: #8d877c; /* muted: 4.7:1 on the lightest surface */
   --c-a: #d4af6a; /* gold — the seal (brand kit) */
   --c-ad: rgba(212, 175, 106, 0.15);
   --c-on-a: #0d0d11; /* text/icon placed ON a --c-a gold fill (gold is light here → dark text) */
@@ -30,7 +34,7 @@
   --c-r-mark: #ff4d4f;
   --c-ctl: #6b6b7a; /* outline of a control (input, checkbox, radio card, empty track): 3:1 on every surface; --c-bd is only a divider */
   /* Chart categorical slots 1-5 (fixed order, never cycled) — blue/orange/aqua/yellow/magenta stepped for the
-     dark surface; validated (dataviz validate_palette --mode dark, surface #121218): adjacent CVD dE >= 8.4,
+     dark surface; validated (dataviz validate_palette --mode dark, surface #101015): adjacent CVD dE >= 8.4,
      normal-vision >= 19.3, all >= 3:1 contrast. */
   --chart-1: #3987e5;
   --chart-2: #d95926;
@@ -82,8 +86,8 @@
   --c-tx: #18181b;
   --c-tx2: #52525b;
   --c-tx3: #64646e; /* muted — neutral gray, clears WCAG AA on the canvas */
-  --c-a: #7f6414; /* gold — darkened so it clears WCAG AA as TEXT on the light surface */
-  --c-ad: rgba(127, 100, 20, 0.1);
+  --c-a: #705811; /* gold — darkened so it clears WCAG AA as TEXT on the light surfaces and on its own badge wash */
+  --c-ad: rgba(112, 88, 17, 0.1);
   --c-on-a: #ffffff; /* text/icon on a gold fill (fill is dark-gold in light → white text) */
   --c-on-danger: #ffffff; /* text/icon on a solid --c-r danger fill */
   --c-tile: #eaedf2; /* icon-tile surface on white cards (dark theme uses a translucent white wash) */
@@ -215,11 +219,17 @@ body {
 }
 /* Live feedback on every Btn (component adds class "tg-btn"): brighten on hover, press down on click.
    Coolify-style affordance so actions don't feel dead. Disabled buttons stay inert. */
-.tg-btn:not(:disabled):hover {
+.tg-btn:not(:disabled, [data-slot="button"]):hover {
   filter: brightness(1.07);
 }
-.tg-btn:not(:disabled):active {
+.tg-btn:not(:disabled, [data-slot="button"]):active {
   transform: translateY(1px);
+}
+/* A finger needs 44px whatever the density of the screen is. */
+@media (pointer: coarse) {
+  .tg-btn {
+    min-height: 44px;
+  }
 }
 /* The in-progress spinner stands still for people who ask for less motion (it sets its animation inline, hence !important). */
 @media (prefers-reduced-motion: reduce) {
@@ -1549,5 +1559,78 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
   }
   .tg-bottom-bar .tg-way-back {
     display: none;
+  }
+}
+
+/* ── shadcn / ReUI semantic tokens ──────────────────────────────────────────
+   Every shadcn and ReUI part reads these names. They point at the --c-* tokens above, so the dark, light and custom
+   themes (lib/theme-custom.ts writes --c-* inline) tint the installed parts with no second palette to keep in sync. */
+:root {
+  --background: var(--c-bg);
+  --foreground: var(--c-tx);
+  --card: var(--c-sb);
+  --card-foreground: var(--c-tx);
+  --popover: var(--c-el);
+  --popover-foreground: var(--c-tx);
+  --primary: var(--c-a);
+  --primary-foreground: var(--c-on-a);
+  --secondary: var(--c-el);
+  --secondary-foreground: var(--c-tx);
+  --muted: var(--c-sur);
+  --muted-foreground: var(--c-tx2);
+  --accent: color-mix(in srgb, var(--c-tx) 7%, var(--c-sb));
+  --accent-foreground: var(--c-tx);
+  --destructive: var(--c-r);
+  --destructive-foreground: var(--c-r);
+  --success: var(--c-g);
+  --success-foreground: var(--c-g);
+  --info: var(--c-run);
+  --info-foreground: var(--c-run);
+  --warning: var(--c-am);
+  --warning-foreground: var(--c-am);
+  --border: var(--c-bd);
+  --input: var(--c-ctl);
+  --ring: var(--c-a);
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/* Hairlines take the theme border (Tailwind 4 defaults `border` to currentColor). */
+@layer base {
+  * {
+    @apply border-border;
   }
 }

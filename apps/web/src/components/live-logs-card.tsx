@@ -7,7 +7,7 @@ import { logLineLevel } from "../lib/log-lines";
 import { useDebounce } from "../hooks/useDebounce";
 import { useContainerLogStream } from "../hooks/useContainerLogStream";
 import { useT } from "../i18n/provider";
-import { Btn, Card, Spinner, btnChrome } from "./ui";
+import { Btn, Card, Spinner, btnClass } from "./ui";
 import { TextInput, Select } from "./form";
 
 // Strip the leading `docker logs --timestamps` ISO prefix for the "hide timestamps" view (display only;
@@ -104,7 +104,7 @@ export function LiveLogsCard({
           ]}
         />
         <Btn variant="ghost" onClick={() => setPaused((p) => !p)}>{paused ? t("apps.resume") : t("apps.pause")}</Btn>
-        <a className="tg-btn" href={downloadHref} download data-testid="logs-download" title={t("apps.downloadLogHint")} style={{ ...btnChrome("ghost", false), textDecoration: "none" }}>
+        <a className={btnClass("ghost")} data-slot="button" href={downloadHref} download data-testid="logs-download" title={t("apps.downloadLogHint")}>
           {t("apps.download")}
         </a>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>

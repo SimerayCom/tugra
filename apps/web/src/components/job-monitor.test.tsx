@@ -107,7 +107,7 @@ describe("the page of a scheduled job's monitor", () => {
   });
 
   it("has one main button: Save, the address while no ping came yet, the missed pings while they do not come", async () => {
-    const gold = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
+    const gold = () => screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary").map((b) => b.textContent);
     show(mon());
     await screen.findByText(OLD);
     expect(gold()).toEqual(["Save"]);

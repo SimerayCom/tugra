@@ -28,7 +28,7 @@ describe("ScanServices", () => {
     render(<I18nProvider><ScanServices services={[svc("nginx", true), svc("mariadb", false, "database"), svc("varnish", true)]} /></I18nProvider>);
     const cards = within(screen.getByRole("list", { name: "Services" })).getAllByRole("listitem");
     expect(cards.map((c) => c.querySelector(".mono")?.textContent)).toEqual(["mariadb", "nginx", "varnish"]);
-    expect(within(cards[0]).getByText("Stopped").getAttribute("style")).toContain("var(--c-r)");
+    expect(within(cards[0]).getByText("Stopped").getAttribute("data-tone")).toBe("danger");
     expect(cards[0].querySelector("img")?.getAttribute("src")).toBe("/icons/mariadb.svg");
     expect(cards[2].querySelector("img")).toBeNull(); // no vendored logo: a plain glyph
     expect(cards[2].querySelector("svg")).not.toBeNull();

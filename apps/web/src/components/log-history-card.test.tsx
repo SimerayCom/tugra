@@ -226,7 +226,7 @@ describe("LogHistoryCard", () => {
 
   it("has one gold button, none when another card holds it", async () => {
     vi.spyOn(api, "searchAppLogs").mockResolvedValue(answer());
-    const gold = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
+    const gold = () => screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary").map((b) => b.textContent);
     const { unmount } = show();
     await screen.findByRole("button", { name: "Download results" });
     expect(gold()).toEqual(["Search"]);

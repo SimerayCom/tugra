@@ -21,7 +21,9 @@ const wash = (color: number[], on: number[], share: number) => color.map((v, i) 
 
 const SURFACES = ["--c-bg", "--c-sb", "--c-sur", "--c-el"];
 const WORDS = ["--c-g", "--c-am", "--c-r", "--c-run"];
-const badge = readFileSync(join(__dirname, "../components/ui.tsx"), "utf8");
+const badge = readFileSync(join(__dirname, "../components/reui/badge.tsx"), "utf8");
+/** The words on a badge and the wash they stand on, as components/reui/badge.tsx mixes them (dark: has its own share). */
+const BADGES = { "--c-g": "success", "--c-am": "warning", "--c-r": "destructive", "--c-run": "info", "--c-a": "primary" } as const;
 
 describe.each([["dark", ':root,\n[data-theme="dark"]'], ["light", '[data-theme="light"] {']])("%s theme tokens", (_name, selector) => {
   const t = block(selector);
@@ -30,9 +32,16 @@ describe.each([["dark", ':root,\n[data-theme="dark"]'], ["light", '[data-theme="
     for (const s of SURFACES) expect(contrast(rgb(t[token]), rgb(t[s])), `${token} on ${s}`).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each(WORDS)("%s reads as text on its own badge wash (4.5:1)", (token) => {
-    const share = Number(badge.match(new RegExp(`var\\(${token}\\) (\\d+)%, transparent\\)", color: "var\\(${token}\\)"`))![1]) / 100;
+  it.each(Object.keys(BADGES) as (keyof typeof BADGES)[])("%s reads as text on its own badge wash (4.5:1)", (token) => {
+    const name = BADGES[token];
+    const line = badge.slice(badge.indexOf(`"${name}-light":`));
+    const share = Number(line.match(new RegExp(_name === "dark" ? `dark:bg-${name}/(\\d+)` : `[" ]bg-${name}/(\\d+)`))![1]) / 100;
     for (const s of SURFACES) expect(contrast(rgb(t[token]), wash(rgb(t[token]), rgb(t[s]), share)), `${token} badge on ${s}`).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("the words of a neutral badge read on its own wash (4.5:1)", () => {
+    const share = _name === "dark" ? Number(badge.match(/outline: "[^"]*dark:bg-input\/(\d+)/)![1]) / 100 : 0;
+    for (const s of SURFACES) expect(contrast(rgb(t["--c-tx2"]), wash(rgb(t["--c-ctl"]), rgb(t[s]), share)), `neutral badge on ${s}`).toBeGreaterThanOrEqual(4.5);
   });
 
   it.each(["--c-g-mark", "--c-am-mark", "--c-r-mark", "--c-run", "--c-ctl"])("%s is visible as a mark or an outline (3:1)", (token) => {

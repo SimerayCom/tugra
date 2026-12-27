@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { Modal } from "./modal";
+import { Btn } from "./ui";
 
 afterEach(cleanup);
 
@@ -52,6 +53,25 @@ describe("Modal", () => {
     first.focus();
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(last);
+  });
+
+  it("a disabled button is no stop of the trap, first or last", () => {
+    render(
+      <Modal onClose={vi.fn()}>
+        <Btn disabled>back</Btn>
+        <Btn>cancel</Btn>
+        <Btn>more</Btn>
+        <Btn disabled>confirm</Btn>
+      </Modal>,
+    );
+    const cancel = screen.getByRole("button", { name: "cancel" });
+    const more = screen.getByRole("button", { name: "more" });
+    expect(document.activeElement).toBe(cancel);
+    more.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(more);
   });
 
   it("does not close on Escape when closeOnEsc is false (terminal: ESC is a real key)", () => {

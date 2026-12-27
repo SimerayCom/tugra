@@ -131,7 +131,7 @@ describe("LiveContainerLogsCard — the container list stays fresh", () => {
 
 describe("LogsTab", () => {
   const props = { id: "a1", canWrite: true, isCompose: false, neverDeployed: false, streamActive: false, liveLines: "", lastDeployLog: null };
-  const gold = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
+  const gold = () => screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary").map((b) => b.textContent);
   beforeEach(() => {
     vi.spyOn(api, "getDeployments").mockResolvedValue([]);
   });

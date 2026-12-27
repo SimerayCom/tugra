@@ -192,7 +192,7 @@ describe("DeploymentDetailPage", () => {
     const log = screen.getByRole("region", { name: "Build log" });
     expect(box.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // one primary button in the whole page
-    const primary = screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)");
+    const primary = screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary");
     expect(primary.map((b) => b.textContent)).toEqual(["Change port"]);
     fireEvent.click(primary[0]);
     expect(nav.push).toHaveBeenCalledWith("/apps/app1?section=domains");
@@ -211,7 +211,7 @@ describe("DeploymentDetailPage", () => {
     wrap();
     expect(await screen.findByText("We could not tell why this failed")).toBeTruthy();
     expect(screen.getByText(/image is no longer kept/)).toBeTruthy();
-    const primary = screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)");
+    const primary = screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary");
     expect(primary.map((b) => b.textContent)).toEqual(["Redeploy"]);
     fireEvent.click(primary[0]);
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/apps/app1/deployments/d10"));
@@ -234,7 +234,7 @@ describe("DeploymentDetailPage", () => {
     wrap();
     expect(await screen.findByText("The cause could not be loaded.", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByText("We could not tell why this failed")).toBeNull();
-    expect(screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent)).toEqual(["Redeploy"]);
+    expect(screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary").map((b) => b.textContent)).toEqual(["Redeploy"]);
     get.mockResolvedValue(failure({ code: "missing_env", certain: false, variable: "SESSION_SECRET" }));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Probably: The variable SESSION_SECRET is not set.")).toBeTruthy();

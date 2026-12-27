@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { FolderTree } from "lucide-react";
-import { Btn, EmptyState, Badge, ActivitySpinner } from "./ui";
+import { Btn, EmptyState, Badge, ActivitySpinner, LinkBtn, StatusPill } from "./ui";
 
 afterEach(cleanup);
 
@@ -9,14 +9,15 @@ describe("Badge", () => {
   it("defaults to the muted tone", () => {
     render(<Badge>system</Badge>);
     const el = screen.getByText("system");
-    expect(el.style.color).toContain("--c-tx3");
+    expect(el.dataset.tone).toBe("muted");
+    expect(el.className).toContain("text-muted-foreground");
   });
 
   it("paints the danger tone from the red token (for Exit/OOM)", () => {
     render(<Badge tone="danger">Exit 137</Badge>);
     const el = screen.getByText("Exit 137");
-    expect(el.style.color).toContain("--c-r");
-    expect(el.style.background).toContain("--c-r");
+    expect(el.className).toContain("text-destructive");
+    expect(el.className).toContain("bg-destructive/");
   });
 
   it("paints warn (amber) and ok (green) tones", () => {
@@ -26,8 +27,8 @@ describe("Badge", () => {
         <Badge tone="ok">running</Badge>
       </>,
     );
-    expect(screen.getByText("Restarts 3").style.color).toContain("--c-am");
-    expect(screen.getByText("running").style.color).toContain("--c-g");
+    expect(screen.getByText("Restarts 3").className).toContain("text-warning");
+    expect(screen.getByText("running").className).toContain("text-success");
   });
 });
 
@@ -108,6 +109,47 @@ describe("Btn", () => {
     const svgs = Array.from(container.querySelectorAll("svg")) as SVGElement[];
     expect(svgs).toHaveLength(2);
     for (const svg of svgs) expect(svg.style.color).toBe(""); // inherits currentColor (--c-on-a / --c-on-danger)
+  });
+});
+
+describe("Btn looks", () => {
+  it("tells the four variants apart, so a confirmed destructive step stays solid red", () => {
+    render(
+      <>
+        <Btn>Save</Btn>
+        <Btn variant="ghost">Cancel</Btn>
+        <Btn variant="danger">Delete</Btn>
+        <Btn variant="dangerGhost">Remove</Btn>
+        <LinkBtn href="/new">New</LinkBtn>
+      </>,
+    );
+    const cls = (name: string) => screen.getByText(name).className;
+    expect(cls("Save")).toContain("bg-primary");
+    expect(cls("Cancel")).not.toContain("bg-primary");
+    expect(cls("Delete")).toContain("bg-(--c-danger-fill)");
+    expect(cls("Delete")).not.toContain("bg-primary");
+    expect(cls("Remove")).toContain("text-destructive");
+    expect(cls("New")).toContain("bg-primary");
+  });
+
+  it("keeps the reason of a disabled button reachable for the pointer", () => {
+    render(<Btn disabled title="The app is being moved">Roll back</Btn>);
+    const own = screen.getByRole("button").className.split(" ").filter((c) => !c.startsWith("[&_svg]")); // its icons may let the pointer through
+    expect(own.join(" ")).not.toContain("pointer-events-none");
+  });
+});
+
+describe("StatusPill", () => {
+  it("turns the colour of a status helper into the tone of the badge", () => {
+    for (const [color, tone] of [["var(--c-g)", "success"], ["var(--c-run)", "run"], ["var(--c-am)", "warning"], ["var(--c-r)", "danger"], ["var(--c-tx3)", "neutral"]]) {
+      render(<StatusPill label={tone} color={color} />);
+      expect(screen.getByText(tone).dataset.tone).toBe(tone);
+    }
+  });
+
+  it("shows a spinner instead of the dot while something runs", () => {
+    render(<StatusPill label="Deploying" color="var(--c-run)" busy />);
+    expect(screen.getByTestId("activity-spinner").className).toContain("tg-activity-spin");
   });
 });
 

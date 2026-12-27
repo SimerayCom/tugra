@@ -3,6 +3,11 @@
 import Link from "next/link";
 import { ArrowLeft, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
+import { cn } from "@/lib/cn";
+import { Badge as ReuiBadge } from "@/components/reui/badge";
+import { Button, buttonVariants } from "@/components/shadcn/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/shadcn/empty";
+import { StatusBadge, toneOf } from "./status-badge";
 import type { ServerStatus } from "../lib/types";
 import { useT } from "../i18n/provider";
 
@@ -21,43 +26,19 @@ export function BackLink({ href, label }: { href: string; label: string }) {
 
 type BtnVariant = "primary" | "ghost" | "danger" | "dangerGhost";
 
-/** Button chrome shared by Btn and LinkBtn so a link styled as a button never drifts from a real one. */
-export function btnChrome(variant: BtnVariant, disabled: boolean): CSSProperties {
-  const base: CSSProperties = {
-    fontFamily: "inherit",
-    fontSize: 13,
-    fontWeight: 600,
-    padding: "8px 14px",
-    borderRadius: "var(--r1)",
-    cursor: disabled ? "not-allowed" : "pointer",
-    opacity: disabled ? 0.5 : 1,
-    border: "1px solid transparent",
-    transition: "filter .15s, transform .05s",
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  };
-  const variants: Record<string, CSSProperties> = {
-    primary: { background: "var(--c-a)", color: "var(--c-on-a)" },
-    ghost: {
-      background: "var(--c-el)",
-      color: "var(--c-tx)",
-      border: "1px solid var(--c-bd)",
-    },
-    danger: { background: "var(--c-danger-fill)", color: "var(--c-on-danger)" },
-    // Quiet destructive: red label + icon (via currentColor) on the normal ghost chrome. For
-    // destructive actions in dense rows/toolbars where a solid-red fill would shout and sit
-    // dangerously next to a primary button. The real guard stays the confirm step.
-    dangerGhost: {
-      // Faint red wash + red border so destructive actions read as "danger" at a glance (not just on
-      // hover) without the shout of a solid-red fill. The real guard stays the confirm step.
-      background: "color-mix(in srgb, var(--c-r) 8%, var(--c-el))",
-      color: "var(--c-r)",
-      border: "1px solid color-mix(in srgb, var(--c-r) 35%, var(--c-bd))",
-    },
-  };
-  return { ...base, ...variants[variant] };
+/** The panel's four buttons on the shadcn Button: one gold primary per view, an outline for the rest, a solid red for the
+ *  confirmed destructive step, and a quiet red (label, faint wash, border) for destructive actions in rows and toolbars. */
+const BTN_VARIANT = { primary: "default", ghost: "outline", danger: "default", dangerGhost: "destructive" } as const;
+const BTN_EXTRA: Record<BtnVariant, string> = {
+  primary: "",
+  ghost: "bg-(--c-el) dark:bg-(--c-el) border-border dark:border-border",
+  danger: "bg-(--c-danger-fill) text-(--c-on-danger) not-disabled:hover:bg-(--c-danger-fill)/85",
+  dangerGhost: "",
+};
+
+/** The button look for anything that is not a Btn (a download link, for one). Long labels wrap instead of leaving the screen. */
+export function btnClass(variant: BtnVariant, className?: string): string {
+  return cn("tg-btn", buttonVariants({ variant: BTN_VARIANT[variant], size: "lg" }), "h-auto min-h-9 shrink cursor-pointer px-3 py-1.5 whitespace-normal no-underline", BTN_EXTRA[variant], className);
 }
 
 export function Btn({
@@ -88,16 +69,15 @@ export function Btn({
   // icon vanished on the app header's gold primary button).
   const solid = variant === "primary" || variant === "danger";
   const toneColor = solid ? undefined : iconTone === "success" ? "var(--c-g)" : iconTone === "warn" ? "var(--c-am)" : iconTone === "danger" ? "var(--c-r)" : undefined;
-  const chrome = btnChrome(variant, isDisabled);
   return (
-    <button type={type} className={["tg-btn", className].filter(Boolean).join(" ")} aria-busy={loading || undefined} style={{ ...chrome, ...style }} {...rest} disabled={isDisabled}>
+    <Button type={type} data-variant={variant} className={btnClass(variant, className)} aria-busy={loading || undefined} style={style} {...rest} disabled={isDisabled}>
       {loading ? (
         <span aria-hidden style={{ width: 14, height: 14, flexShrink: 0, border: "2px solid currentColor", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", opacity: 0.85 }} />
       ) : (
         Icon && <Icon size={14} aria-hidden style={{ flexShrink: 0, ...(toneColor ? { color: toneColor } : {}) }} />
       )}
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -126,32 +106,26 @@ export function LinkBtn({
   onClick?: () => void;
 }) {
   return (
-    <Link href={href} className="tg-btn" onClick={onClick} style={{ ...btnChrome(variant, false), textDecoration: "none", ...style }}>
+    <Link href={href} data-slot="button" data-variant={variant} className={btnClass(variant)} onClick={onClick} style={style}>
       {children}
     </Link>
   );
 }
 
+/** The panel surface: a hairline border on the card colour. Padding stays with the caller. */
 export function Card({
   children,
   style,
   id,
+  className,
 }: {
   children: ReactNode;
   style?: CSSProperties;
   id?: string; // optional anchor target (e.g. deep-link #wildcard)
+  className?: string;
 }) {
   return (
-    <div
-      id={id}
-      className="tg-card"
-      style={{
-        background: "var(--c-sb)",
-        border: "1px solid var(--c-bd)",
-        borderRadius: "var(--r2)",
-        ...style,
-      }}
-    >
+    <div id={id} data-slot="card" className={cn("tg-card rounded-xl border bg-card text-card-foreground", className)} style={style}>
       {children}
     </div>
   );
@@ -210,17 +184,17 @@ export function StatusDot({ status, stale = false }: { status: ServerStatus; sta
   return <span role="img" aria-label={label} title={label} className={`tg-dot tg-dot-${state}`} data-liveness={state} />;
 }
 
-/** Coloured status dot + label (RUNNING / OFFLINE / SUCCESS …). */
-export function StatusPill({ label, color }: { label: string; color: string }) {
+/** The status pill (RUNNING / OFFLINE / SUCCESS …). `color` is what the status helpers answer with, a theme token; `busy` shows a spinner. */
+export function StatusPill({ label, color, busy, size = "sm" }: { label: string; color: string; busy?: boolean; size?: "sm" | "md" }) {
+  const tone = toneOf(color);
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color }}>
-      <span style={{ width: 8, height: 8, borderRadius: "50%", background: color, boxShadow: `0 0 0 3px color-mix(in srgb, ${color} 14%, transparent)` }} />
+    <StatusBadge tone={tone ?? "neutral"} busy={busy} size={size} style={tone ? undefined : { color }}>
       {label}
-    </span>
+    </StatusBadge>
   );
 }
 
-/** Card with a consistent uppercase title + optional description and right slot. */
+/** Card with a title + optional description and right slot. */
 export function SectionCard({
   title,
   desc,
@@ -241,21 +215,17 @@ export function SectionCard({
   id?: string;
 }) {
   return (
-    <Card id={id} style={{ padding: 16, marginBottom: 16, ...style }}>
+    <Card id={id} className="mb-4 p-4" style={style}>
       {(title || right) && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: desc ? 4 : 12 }}>
-          {title && (
-            // A real heading (was a styled <div>) so the card is a landmark for assistive tech.
-            <h3 style={{ margin: 0, fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", flex: 1 }}>
-              {title}
-            </h3>
-          )}
+        <div className={cn("flex items-center gap-2.5", desc ? "mb-1" : "mb-3")}>
+          {/* A real heading, so the card is a landmark for assistive tech. */}
+          {title && <h3 className="m-0 min-w-0 flex-1 text-sm font-semibold tracking-tight">{title}</h3>}
           {right}
         </div>
       )}
-      {desc && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{desc}</p>}
+      {desc && <p className="m-0 mb-3 text-xs text-muted-foreground">{desc}</p>}
       {children}
-      {footer && <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--c-bd)" }}>{footer}</div>}
+      {footer && <div className="mt-3.5 border-t pt-3.5">{footer}</div>}
     </Card>
   );
 }
@@ -277,19 +247,32 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div style={{ padding: "44px 28px", textAlign: "center" }}>
-      {Icon && (
-        <div style={{ width: 44, height: 44, borderRadius: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 14 }}>
-          <Icon size={20} color="var(--c-tx3)" />
-        </div>
-      )}
-      {title && <div style={{ fontSize: 15, fontWeight: 600, color: "var(--c-tx)", marginBottom: 4 }}>{title}</div>}
-      {children && <div style={{ fontSize: 13, color: "var(--c-tx3)", maxWidth: 380, margin: "0 auto", lineHeight: 1.5 }}>{children}</div>}
-      {action && <div style={{ marginTop: 16 }}>{action}</div>}
-    </div>
+    <Empty className="px-6 py-10">
+      <EmptyHeader>
+        {Icon && (
+          <EmptyMedia variant="icon">
+            <Icon aria-hidden />
+          </EmptyMedia>
+        )}
+        {title && <EmptyTitle>{title}</EmptyTitle>}
+        {children && <EmptyDescription>{children}</EmptyDescription>}
+      </EmptyHeader>
+      {action && <EmptyContent>{action}</EmptyContent>}
+    </Empty>
   );
 }
 
+const BADGE_TONE = {
+  muted: "outline",
+  gold: "primary-light",
+  lapis: "info-light",
+  danger: "destructive-light",
+  warn: "warning-light",
+  ok: "success-light",
+  run: "info-light",
+} as const;
+
+/** Small state or label badge (the ReUI Badge: light variants for states, outline for neutral). */
 export function Badge({
   children,
   tone = "muted",
@@ -298,28 +281,9 @@ export function Badge({
   /** `run` = in progress (queued, building, checking): never the warning tone */
   tone?: "muted" | "gold" | "lapis" | "danger" | "warn" | "ok" | "run";
 }) {
-  const tones: Record<string, CSSProperties> = {
-    muted: { background: "var(--c-el)", color: "var(--c-tx3)" },
-    gold: { background: "var(--c-ad)", color: "var(--c-a)" },
-    lapis: { background: "color-mix(in srgb, var(--c-lapis) 10%, transparent)", color: "var(--c-lapis)" },
-    danger: { background: "color-mix(in srgb, var(--c-r) 10%, transparent)", color: "var(--c-r)" },
-    warn: { background: "color-mix(in srgb, var(--c-am) 10%, transparent)", color: "var(--c-am)" },
-    ok: { background: "color-mix(in srgb, var(--c-g) 10%, transparent)", color: "var(--c-g)" },
-    run: { background: "color-mix(in srgb, var(--c-run) 10%, transparent)", color: "var(--c-run)" },
-  };
   return (
-    <span
-      style={{
-        fontSize: "var(--fs-xs)",
-        fontWeight: 700,
-        letterSpacing: "0.04em",
-        padding: "2px 7px",
-        borderRadius: 6,
-        textTransform: "uppercase",
-        ...tones[tone],
-      }}
-    >
+    <ReuiBadge variant={BADGE_TONE[tone]} data-tone={tone} className={cn("h-auto min-h-5 whitespace-normal", tone === "muted" && "text-muted-foreground")}>
       {children}
-    </span>
+    </ReuiBadge>
   );
 }

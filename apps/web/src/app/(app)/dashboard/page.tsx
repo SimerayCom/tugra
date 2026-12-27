@@ -22,6 +22,7 @@ import { ListCard, ListRow } from "../../../components/list";
 import { ChartCard, MetricChart, Sparkline } from "../../../components/charts";
 import { HostIcons } from "../../../components/host-icons";
 import { TrendCell } from "../../../components/trend-cell";
+import { UsageBadge } from "../../../components/status-badge";
 import { HottestContainersCard } from "../../../components/hottest-containers-card";
 import { Skeleton, SkeletonCard, SkeletonStat, SkeletonTable } from "../../../components/skeleton";
 import { DashCard, sectionTitle } from "../../../components/dashboard/dash-card";
@@ -286,11 +287,15 @@ export default function DashboardPage() {
               {busiest.length > 0 ? (
                 <ListCard>
                   {busiest.map((r, i) => (
-                    <ListRow key={r.server.id} index={i} href={`/servers/${r.server.id}`} style={{ padding: "10px 16px" }}>
-                      <div style={{ flex: 1, minWidth: 0, fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.server.name}</div>
+                    <ListRow key={r.server.id} index={i} href={`/servers/${r.server.id}`} style={{ padding: "10px 16px", flexWrap: "wrap", rowGap: 6 }}>
+                      <div style={{ flex: "1 1 120px", minWidth: 0, fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.server.name}</div>
                       <HostIcons server={r.server} />
                       <TrendCell row={trends.get(r.server.id)} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} width={44} height={20} />
-                      <span className="mono" style={{ fontSize: 12, fontWeight: 600, minWidth: 64, textAlign: "right", color: toneColor(metricTone(r.cpu)) }}>{t("dashboard.busiestCpu", { n: Math.round(r.cpu as number) })}</span>
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        <UsageBadge label={t("servers.cpu")} value={r.cpu} />
+                        <UsageBadge label={t("servers.ram")} value={r.memPct} />
+                        {r.diskPct !== null && <UsageBadge label={t("servers.diskUsage")} value={r.diskPct} />}
+                      </div>
                     </ListRow>
                   ))}
                 </ListCard>

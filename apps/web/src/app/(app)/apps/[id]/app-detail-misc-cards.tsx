@@ -11,7 +11,7 @@ import { IconBtn } from "../../../../components/icon-btn";
 import { IconKeyPicker } from "../../../../components/icon-key-picker";
 import { Modal } from "../../../../components/modal";
 import { useToast } from "../../../../components/toast";
-import { Badge, Btn, Card, SectionCard, Spinner } from "../../../../components/ui";
+import { Badge, Btn, Card, SectionCard, Spinner, StatusPill } from "../../../../components/ui";
 import { useUnsavedChanges } from "../../../../hooks/useUnsavedChanges";
 import { useT } from "../../../../i18n/provider";
 import { api, ApiError } from "../../../../lib/api";
@@ -40,7 +40,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
   if (app.memorySwapMb != null) resourceParts.push(app.memorySwapMb === -1 ? t("apps.ovSwapUnlimited") : t("apps.ovSwap", { n: app.memorySwapMb }));
   if (app.pidsLimit != null) resourceParts.push(app.pidsLimit === -1 ? t("apps.ovPidsUnlimited") : t("apps.ovPids", { n: app.pidsLimit }));
   const stats: { label: string; node: ReactNode }[] = [
-    { label: t("apps.status"), node: <span style={{ color: appStatusDisplay(app).color, fontWeight: 600 }}>{statusLabel(t, appStatusDisplay(app).key)}</span> },
+    { label: t("apps.status"), node: <StatusPill label={statusLabel(t, appStatusDisplay(app).key)} color={appStatusDisplay(app).color} /> },
     { label: t("apps.source"), node: appSourceSummary(app) ? <TruncatedValue className="mono" value={appSourceSummary(app)} /> : "—" },
     { label: t("apps.exposeTitle"), node: t(`apps.exposeMode_${app.exposeMode}`) },
     { label: t("apps.placementTitle"), node: app.clusterId ? t("apps.ovSwarm", { n: app.replicas ?? 1 }) : t("apps.ovSingleServer") },
@@ -51,7 +51,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
       label: t("apps.ovLastDeploy"),
       node: last ? (
         <span>
-          <span style={{ color: deploymentColor(last.status), fontWeight: 600 }}>{statusLabel(t, last.status)}</span>
+          <StatusPill label={statusLabel(t, last.status)} color={deploymentColor(last.status)} busy={last.status === "RUNNING" || last.status === "QUEUED"} />
           {" · "}
           {relativeTime(last.createdAt)}
         </span>
@@ -470,7 +470,7 @@ export function TaskRunHistory({ appId, taskId }: { appId: string; taskId: strin
       {runs.map((r) => (
         <div key={r.id} style={{ display: "flex", flexDirection: "column", gap: 4, borderLeft: "2px solid var(--c-bd)", paddingLeft: 10 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11 }}>
-            <span style={{ color: taskRunColor(r.status), fontWeight: 600 }}>{t(`apps.taskStatus_${r.status}`)}</span>
+            <StatusPill label={t(`apps.taskStatus_${r.status}`)} color={taskRunColor(r.status)} />
             <Badge tone="muted">{r.trigger === "manual" ? t("apps.taskTriggerManual") : t("apps.taskTriggerSchedule")}</Badge>
             {r.exitCode != null && <span className="mono" style={{ color: "var(--c-tx3)" }}>{t("apps.taskExitCode")}: {r.exitCode}</span>}
             <span style={{ color: "var(--c-tx3)" }} title={formatDateTime(r.startedAt)}>{relativeTime(r.startedAt)}</span>

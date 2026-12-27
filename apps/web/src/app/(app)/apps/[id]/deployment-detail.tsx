@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowDown, ExternalLink, Lock } from "lucide-react";
 import { useToast } from "../../../../components/toast";
 import { LevelLog } from "../../../../components/level-log";
-import { ActivitySpinner, Btn, Card } from "../../../../components/ui";
+import { Btn, Card, StatusPill } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { useChartTimes } from "../../../../lib/appearance";
 import { formatClock, formatDateTime } from "../../../../lib/format-time";
@@ -24,7 +24,6 @@ import { formatFixed } from "../../../../lib/format";
 import { statusLabel } from "../../../../lib/status";
 
 const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
-const chip = (color: string): React.CSSProperties => ({ fontSize: 11, fontWeight: 700, color, border: `1px solid ${color}`, borderRadius: "999px", padding: "1px 7px", letterSpacing: "0.02em" });
 
 /**
  * The deployment DETAIL view (Coolify/Dokploy pattern), presentational: status + notes, the queued → started →
@@ -167,13 +166,10 @@ export function DeploymentDetailView({
     <Card style={{ padding: 16 }}>
       {/* Header: status, kind, rollout, current-version badge, actions */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
-        <span style={{ fontSize: 15, fontWeight: 700, color: deploymentColor(d.status), display: "inline-flex", alignItems: "center", gap: 7 }}>
-          {(d.status === "RUNNING" || d.status === "QUEUED") && <ActivitySpinner size={13} />}
-          {statusLabel(t, d.status)}
-        </span>
+        <StatusPill size="md" label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} />
         {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
-        {d.rollout && <span style={chip(rolloutColor(d.rollout))}>{ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout}</span>}
-        {d.isCurrent && <span style={chip("var(--c-g)")}>{t("apps.depCurrentVersion")}</span>}
+        {d.rollout && <StatusPill label={ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout} color={rolloutColor(d.rollout)} />}
+        {d.isCurrent && <StatusPill label={t("apps.depCurrentVersion")} color="var(--c-g)" />}
         {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} />}
         <span style={{ flex: 1 }} />
         {d.cancellable && app.canWrite && (

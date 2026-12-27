@@ -12,7 +12,7 @@ import { AppMetricsCard } from "../../../../components/app-metrics-card";
 import { type ChartEvent } from "../../../../components/charts";
 import { LiveLogsCard } from "../../../../components/live-logs-card";
 import { LogHistoryCard } from "../../../../components/log-history-card";
-import { ActivitySpinner, Btn, Card, EmptyState, SectionCard, Spinner } from "../../../../components/ui";
+import { Btn, Card, EmptyState, SectionCard, Spinner, StatusPill } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { api } from "../../../../lib/api";
 import { containerListRefetchMs, friendlyContainer, pickDefaultLogContainer } from "../../../../lib/log-container";
@@ -242,15 +242,10 @@ export function DeploymentsTab({
               className="dep-row"
               style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: 1, minWidth: 0, textAlign: "left", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", background: "transparent", color: "inherit", font: "inherit", cursor: "pointer", textDecoration: "none", transition: "background .12s, border-color .12s" }}
             >
-              <span style={{ fontSize: 11, fontWeight: 700, color: deploymentColor(d.status), display: "inline-flex", alignItems: "center", gap: 6 }}>
-                {(d.status === "RUNNING" || d.status === "QUEUED") && <ActivitySpinner size={11} />}
-                {statusLabel(t, d.status)}
-              </span>
+              <StatusPill label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} />
               {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
               {rollout && (
-                <span style={{ fontSize: 11, fontWeight: 700, color: rolloutColor(rollout), border: `1px solid ${rolloutColor(rollout)}`, borderRadius: "999px", padding: "1px 7px", letterSpacing: "0.02em" }}>
-                  {ROLLOUT_KNOWN.has(rollout) ? t(`apps.rollout_${rollout}`) : rollout}
-                </span>
+                <StatusPill label={ROLLOUT_KNOWN.has(rollout) ? t(`apps.rollout_${rollout}`) : rollout} color={rolloutColor(rollout)} />
               )}
               {d.registryImage && <span title={d.registryImage} style={{ display: "inline-flex", alignItems: "center", color: "var(--c-tx3)" }}><CloudUpload size={12} aria-hidden /></span>}
               {d.imageDigest && (
