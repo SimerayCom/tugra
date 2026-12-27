@@ -1,5 +1,5 @@
-import { decodeOtlpProto } from "./otlp-proto";
-import { levelOf, readLogs, readMetrics, readSpans } from "./otlp";
+import { OtlpTooMuchError, decodeOtlpProto, parseOtlpJson } from "./otlp-proto";
+import { MAX_ITEMS, MAX_POINTS, levelOf, readLogs, readMetrics, readSpans } from "./otlp";
 
 const NOW = 1_800_000_000_000;
 const NS = BigInt(NOW) * 1_000_000n;
@@ -65,6 +65,52 @@ describe("OTLP as protobuf", () => {
     let deep = bytes(1, "end");
     for (let i = 0; i < 40; i++) deep = bytes(5, bytes(1, deep));
     expect(() => decodeOtlpProto("logs", request(bytes(5, deep)))).toThrow("nested too deeply");
+  });
+});
+
+describe("what one request may hold", () => {
+  const all = (list: object[]) => ({ resourceMetrics: [{ scopeMetrics: [{ metrics: list }] }] });
+  const metrics = (...list: object[]) => all(list);
+  const points = (n: number) => Array.from({ length: n }, () => ({ asInt: "1" }));
+  const read = (body: unknown) => {
+    const digest = jest.fn(() => "series");
+    let out: unknown;
+    try {
+      out = readMetrics(body, "shop", NOW, digest).length;
+    } catch (e) {
+      out = e;
+    }
+    return { out, made: digest.mock.calls.length };
+  };
+
+  it("counts the points of a metric, of every kind, and makes nothing of a request with too many", () => {
+    for (const kind of ["gauge", "sum", "histogram", "exponentialHistogram", "summary"]) expect(read(metrics({ name: "m", [kind]: { dataPoints: points(MAX_POINTS + 1) } }))).toEqual({ out: expect.any(OtlpTooMuchError), made: 0 });
+    const half = points(MAX_POINTS / 2 + 1);
+    expect(read(metrics({ name: "a", gauge: { dataPoints: half } }, { name: "b", sum: { dataPoints: half } }))).toEqual({ out: expect.any(OtlpTooMuchError), made: 0 });
+    expect(read(metrics({ name: "a", gauge: { dataPoints: half }, sum: { dataPoints: half } }))).toEqual({ out: expect.any(OtlpTooMuchError), made: 0 });
+    expect(read(metrics({ name: "m", gauge: { dataPoints: points(MAX_POINTS) } }))).toEqual({ out: MAX_POINTS, made: MAX_POINTS });
+  });
+
+  it("the same as protobuf", () => {
+    const point = bytes(1, num(99, 1));
+    const metric = (n: number) => request(Buffer.concat([bytes(1, "m"), bytes(5, Buffer.concat(Array.from({ length: n }, () => point)))]));
+    expect(read(decodeOtlpProto("metrics", metric(MAX_POINTS + 1)))).toEqual({ out: expect.any(OtlpTooMuchError), made: 0 });
+  });
+
+  it("spans, log lines and metrics without points count one each; nothing is left out silently", () => {
+    const many = Array.from({ length: MAX_ITEMS + 1 }, () => ({}));
+    expect(() => readSpans({ resourceSpans: [{ scopeSpans: [{ spans: many }] }] }, "shop", NOW)).toThrow(OtlpTooMuchError);
+    expect(() => readLogs({ resourceLogs: [{ scopeLogs: [{ logRecords: many }] }] }, "shop", NOW)).toThrow(OtlpTooMuchError);
+    expect(read(all(Array.from({ length: MAX_POINTS + 1 }, () => ({})))).out).toBeInstanceOf(OtlpTooMuchError);
+  });
+
+  it("a body of nothing but objects is refused before it is parsed", () => {
+    const parse = jest.spyOn(JSON, "parse");
+    expect(() => parseOtlpJson(Buffer.from(`{"x":[${"{},".repeat(1_000_000)}{}]}`))).toThrow(OtlpTooMuchError);
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
+    expect(parseOtlpJson(Buffer.from('{"resourceLogs":[]}'))).toEqual({ resourceLogs: [] });
+    expect(() => decodeOtlpProto("logs", request(Buffer.concat(Array.from({ length: 400_001 }, () => bytes(6, "")))))).toThrow(OtlpTooMuchError);
   });
 });
 

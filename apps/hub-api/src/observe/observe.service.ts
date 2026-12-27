@@ -19,7 +19,7 @@ import type { ObserveLogs, ObserveMetrics, ObserveView, TraceDetail, TraceList, 
 import { maskFor, maskLog, maskMetric, maskSpan, type Mask } from "./mask";
 import { OTLP_PATH, otlpVariables } from "./observe-env";
 import { readLogs, readMetrics, readSpans, type LogLevel, type LogRecord, type MetricRecord, type Signal, type SpanRecord } from "./otlp";
-import { OtlpFormatError, decodeOtlpProto } from "./otlp-proto";
+import { OtlpFormatError, OtlpTooMuchError, decodeOtlpProto, parseOtlpJson } from "./otlp-proto";
 import { S3Error, s3Object } from "./s3-object";
 import { MetricTable, TraceTable } from "./tables";
 
@@ -60,6 +60,13 @@ interface Batch {
   to: number;
   /** Where it goes, once decided: a second attempt writes the same object. */
   target?: { key: string; destinationId: string };
+}
+/** One request, ready to be kept. */
+interface Lines {
+  lines: string[];
+  bytes: number;
+  from: number;
+  to: number;
 }
 interface Waiting {
   /** The id the file of `lines` will have: a reader that saw the lines must not read that file too. */
@@ -266,25 +273,39 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async ingest(sender: Sender, signal: Signal, json: boolean, body: Buffer, now = Date.now()): Promise<void> {
     this.count(sender.appId, body.length, now);
-    let request: unknown;
-    try {
-      request = json ? JSON.parse(body.toString("utf8")) : decodeOtlpProto(signal, body);
-    } catch (e) {
-      throw new BadRequestException(e instanceof OtlpFormatError ? `not an OTLP request: ${e.message}` : "not an OTLP request");
-    }
+    // before the body is taken apart: what that makes is many times its size, and must not wait for anything
     const values = await this.maskValues(sender.appId, now);
-    const masked = <T extends AnyRecord>(read: T[], hide: (r: T, mask: Mask) => T): T[] => {
-      const mask = maskFor(read, values);
-      return read.map((r) => hide(r, mask));
-    };
-    const records: AnyRecord[] =
-      signal === "traces"
-        ? masked(readSpans(request, sender.name, now), maskSpan)
-        : signal === "logs"
-          ? masked(readLogs(request, sender.name, now), maskLog)
-          : masked(readMetrics(request, sender.name, now, digest), maskMetric);
-    if (records.length) this.keep(sender.appId, signal, records, now);
+    const batch = this.read(sender, signal, json, body, values, now);
+    if (batch.lines.length) this.keep(sender.appId, signal, batch, now);
     await this.seen(sender.appId, now);
+  }
+
+  /** The body as the lines that are kept, secrets hidden. Stops as soon as it is too much. */
+  private read(sender: Sender, signal: Signal, json: boolean, body: Buffer, values: string[] | null, now: number): Lines {
+    const batch: Lines = { lines: [], bytes: 0, from: Infinity, to: 0 };
+    const add = <T extends AnyRecord>(read: T[], hide: (r: T, mask: Mask) => T): void => {
+      const mask = maskFor(read, values);
+      for (const r of read) {
+        const line = JSON.stringify(hide(r, mask));
+        batch.bytes += Buffer.byteLength(line) + 1;
+        if (batch.bytes > BATCH_MAX) throw new OtlpTooMuchError("too much data in one request");
+        batch.lines.push(line);
+        batch.from = Math.min(batch.from, r.t);
+        batch.to = Math.max(batch.to, r.t);
+      }
+    };
+    try {
+      const request = json ? parseOtlpJson(body) : decodeOtlpProto(signal, body);
+      if (signal === "traces") add(readSpans(request, sender.name, now), maskSpan);
+      else if (signal === "logs") add(readLogs(request, sender.name, now), maskLog);
+      else add(readMetrics(request, sender.name, now, digest), maskMetric);
+    } catch (e) {
+      if (e instanceof OtlpTooMuchError) throw new PayloadTooLargeException(e.message);
+      if (e instanceof OtlpFormatError) throw new BadRequestException(`not an OTLP request: ${e.message}`);
+      if (e instanceof SyntaxError) throw new BadRequestException("not an OTLP request");
+      throw e;
+    }
+    return batch;
   }
 
   private usedOf(appId: string, now: number): { minute: number; bytes: number; seen: boolean } {
@@ -328,10 +349,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     return values;
   }
 
-  private keep(appId: string, signal: Signal, records: AnyRecord[], now: number): void {
-    const lines = records.map((r) => JSON.stringify(r));
-    const bytes = lines.reduce((n, l) => n + Buffer.byteLength(l) + 1, 0);
-    if (bytes > BATCH_MAX) throw new PayloadTooLargeException("too much data in one request");
+  private keep(appId: string, signal: Signal, { lines, bytes, from, to }: Lines, now: number): void {
     let all = 0;
     let own = 0;
     for (const w of this.waiting.values()) {
@@ -351,10 +369,8 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     if (!w.lines.length) Object.assign(w, { since: now, from: Infinity, to: 0 });
     for (const l of lines) w.lines.push(l);
     w.bytes += bytes;
-    for (const r of records) {
-      w.from = Math.min(w.from, r.t);
-      w.to = Math.max(w.to, r.t);
-    }
+    w.from = Math.min(w.from, from);
+    w.to = Math.max(w.to, to);
     if (w.bytes >= FILE_BYTES) void this.flush(w);
   }
 
