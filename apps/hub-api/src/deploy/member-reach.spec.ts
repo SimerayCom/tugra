@@ -2,11 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertSafeCompose, exceptionGivesHost } from "./compose-safety";
-import { classifyViolation } from "./compose-policy-rules";
+import { assertSafeCompose, evaluateComposePolicy, exceptionGivesHost } from "./compose-safety";
 import { buildBuildOnlyScript, builderSymlinkSteps, dockerfileInCloneSteps } from "./deploy-script";
 import { assertSafeDockerOptions } from "./docker-options-safety";
-import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 
 const APP = "cmabcdefghijklmnopqrstuv1";
 const OTHER = "cmabcdefghijklmnopqrstuv2";
@@ -107,7 +105,7 @@ describe("where a member may send a container's logs", () => {
   });
 
   it("the refusal has a rule and a fix of its own", () => {
-    for (const m of [logDriverProblem("syslog"), logOptionProblem("splunk-url")]) expect(classifyViolation(String(m))).toMatchObject({ rule: "log-driver", field: "logging" });
+    for (const l of ["{ driver: syslog }", '{ options: { splunk-url: "http://10.0.0.1" } }']) expect(evaluateComposePolicy(compose(l))).toEqual([expect.objectContaining({ rule: "log-driver", field: "logging" })]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { ALL_RULES, CRITICAL_RULES, classifyViolation, decideViolations, type ComposePolicyStance } from "./compose-policy-rules";
+import { ALL_RULES, CRITICAL_RULES, decideViolations, violationOf, type ComposePolicyStance } from "./compose-policy-rules";
 import { evaluateComposePolicy } from "./compose-safety";
 import { buildComposeUpScript } from "./compose-script";
 import type { AppSpec } from "./deploy-script";
@@ -45,9 +45,9 @@ describe("host reads and cross-container references block in every stance, grace
     expect(() => buildComposeUpScript(app)).toThrow(/compose policy blocks this deploy/);
   });
 
-  it("a violation no rule recognises is critical too (an unclassified directive is not a warning)", () => {
-    const v = classifyViolation("a message no rule matches");
-    expect(v.rule).toBe("other");
+  it("a violation without a rule of its own is critical too (it is not a warning)", () => {
+    const [v] = evaluateComposePolicy("services:\n  web:\n    image: nginx\nnetworks:\n  n:\n    some_future_key: 1\n", DEPLOY);
+    expect(v).toEqual(violationOf("other", v.message));
     expect(v.severity).toBe("critical");
     expect(decideViolations([v], EVERYTHING_EXCUSED).blocking).toHaveLength(1);
   });

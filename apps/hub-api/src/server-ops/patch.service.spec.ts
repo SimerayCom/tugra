@@ -29,7 +29,7 @@ function make(
   logs: DeployLogHub = makeLogs(),
   reboots?: { request: jest.Mock; cancelWindowReboot?: jest.Mock },
 ) {
-  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, { supportsOp: () => false, agentSupports: () => false, ...agentWs } as unknown as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
+  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, { supportsOp: () => false, agentSupports: () => false, ...agentWs } as unknown as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never, prisma as never, access as never), reboots as never);
 }
 
 const server = { id: "s1", teamId: "t1" };

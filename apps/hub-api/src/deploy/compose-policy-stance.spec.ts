@@ -42,6 +42,9 @@ describe("decideViolations: new apps are strict, existing apps get a recorded ex
     expect(text).toContain("running version, if any, is untouched");
     expect(text).toContain("up to 30 days");
     expect(formatBlocking([crit("a")], { ...legacy(), legacy: false })).toContain("no exception for it");
+    // an exception that does not reach the blocking rule is named, so it is clear why it did not help
+    expect(text).not.toContain("exceptions running");
+    expect(formatBlocking([crit("host-bind")], legacy({ excusedRules: ["host-device"] }))).toContain("The exceptions running for this app cover host-device, and only those rules.");
     // it never promises more than the checks do
     expect(text).not.toMatch(/isolated like a VM|virtual machine|fully isolated/i);
   });
