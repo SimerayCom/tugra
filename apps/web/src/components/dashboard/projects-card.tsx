@@ -85,8 +85,8 @@ export function ProjectsCard({ projects, teams, apps, databases, teamId }: { pro
                       </div>
                     </div>
                     <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                      <Link href={`/resources/new?project=${p.id}&env=${env}`} style={chip}><Plus size={13} aria-hidden /> {t("dashboard.addResource")}</Link>
-                      <Link href={`/projects/${p.id}`} style={chip}><Settings size={13} aria-hidden /> {t("dashboard.settings")}</Link>
+                      <Link href={`/resources/new?project=${p.id}&env=${env}`} data-slot="button" style={chip}><Plus size={13} aria-hidden /> {t("dashboard.addResource")}</Link>
+                      <Link href={`/projects/${p.id}`} data-slot="button" style={chip}><Settings size={13} aria-hidden /> {t("dashboard.settings")}</Link>
                     </div>
                   </Card>
                 );

@@ -157,7 +157,7 @@ export default function LoginPage() {
         <>
       {/* OAuth start is exempt from the hub's /api/v1 prefix (its callback is registered externally); a
           dedicated next.config rewrite proxies this bare path to the hub, so DON'T route it via API_BASE. */}
-      <a href="/api/auth/oauth/github" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, width: "100%", padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 14, fontWeight: 600, textDecoration: "none", boxSizing: "border-box" }}>
+      <a href="/api/auth/oauth/github" data-slot="button" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, width: "100%", padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 14, fontWeight: 600, textDecoration: "none", boxSizing: "border-box" }}>
         <SiGithub size={16} /> {t("auth.signInGithub")}
       </a>
         </>
@@ -165,7 +165,7 @@ export default function LoginPage() {
       {/* SSO start is exempt from the /api/v1 prefix (its callback is registered with the IdP); a dedicated
           next.config rewrite proxies this bare path to the hub. Shown only when the instance enables SSO. */}
       {ssoEnabled && (
-        <a href="/api/auth/oidc" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, width: "100%", padding: "10px 12px", marginTop: 10, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 14, fontWeight: 600, textDecoration: "none", boxSizing: "border-box" }}>
+        <a href="/api/auth/oidc" data-slot="button" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, width: "100%", padding: "10px 12px", marginTop: 10, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 14, fontWeight: 600, textDecoration: "none", boxSizing: "border-box" }}>
           <KeyRound size={16} /> {t("auth.signInSso")}
         </a>
       )}

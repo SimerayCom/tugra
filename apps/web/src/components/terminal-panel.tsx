@@ -43,6 +43,7 @@ export function TerminalPanel({ target, unavailableReason, height = 460 }: { tar
           onMouseDown={(e) => e.preventDefault()}
           title={t("terminal.fullscreen")}
           aria-label={t("terminal.fullscreen")}
+          data-slot="button"
           style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--c-tx2)", textDecoration: "none", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "3px 8px" }}
         >
           <Maximize2 size={13} aria-hidden /> {t("terminal.fullscreen")}

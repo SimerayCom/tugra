@@ -307,9 +307,9 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
         <div style={{ flex: 1 }} />
         {canWrite && (
           <>
-            <Link href={newHref("app")} style={chip}><Plus size={13} /> {t("projects.newApp")}</Link>
-            <Link href={newHref("service")} style={chip}><Plus size={13} /> {t("projects.newService")}</Link>
-            <Link href={newHref("database")} style={chip}><Plus size={13} /> {t("projects.newDatabase")}</Link>
+            <Link href={newHref("app")} data-slot="button" style={chip}><Plus size={13} /> {t("projects.newApp")}</Link>
+            <Link href={newHref("service")} data-slot="button" style={chip}><Plus size={13} /> {t("projects.newService")}</Link>
+            <Link href={newHref("database")} data-slot="button" style={chip}><Plus size={13} /> {t("projects.newDatabase")}</Link>
           </>
         )}
         {canWrite && empty && (
