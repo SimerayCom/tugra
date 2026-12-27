@@ -9980,6 +9980,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/apps/{id}/domains/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DomainDiagnosisController_diagnose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/domains/retry-certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DomainDiagnosisController_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/api-tokens": {
         parameters: {
             query?: never;
@@ -38940,7 +38972,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    sourceKind: "coolify" | "dokploy" | "caprover";
+                    sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                     teamId: string;
                     /** Format: uri */
                     baseUrl: string;
@@ -39087,7 +39119,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    sourceKind: "coolify" | "dokploy" | "caprover";
+                    sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                     teamId: string;
                     /** Format: uri */
                     baseUrl: string;
@@ -39183,6 +39215,13 @@ export interface operations {
                     dbDataModes?: {
                         [key: string]: "volume";
                     };
+                } | {
+                    /** @enum {string} */
+                    sourceKind: "portainer";
+                    sessionId: string;
+                    dbDataModes?: {
+                        [key: string]: "volume";
+                    };
                 };
             };
         };
@@ -39252,7 +39291,7 @@ export interface operations {
                 "application/json": {
                     sessionId: string;
                     /** @enum {string} */
-                    sourceKind?: "coolify" | "dokploy" | "caprover";
+                    sourceKind?: "coolify" | "dokploy" | "caprover" | "portainer";
                     choices?: {
                         [key: string]: {
                             skip?: boolean;
@@ -39356,7 +39395,7 @@ export interface operations {
                 "application/json": {
                     sessionId: string;
                     /** @enum {string} */
-                    sourceKind?: "coolify" | "dokploy" | "caprover";
+                    sourceKind?: "coolify" | "dokploy" | "caprover" | "portainer";
                     opId?: string;
                     teamId?: string;
                 };
@@ -39428,7 +39467,7 @@ export interface operations {
                 "application/json": {
                     sessionId: string;
                     /** @enum {string} */
-                    sourceKind?: "coolify" | "dokploy" | "caprover";
+                    sourceKind?: "coolify" | "dokploy" | "caprover" | "portainer";
                     opId?: string;
                     teamId?: string;
                     select: string[];
@@ -39569,7 +39608,7 @@ export interface operations {
                         version: 1;
                         scope?: {
                             /** @enum {string} */
-                            sourceKind: "coolify" | "dokploy" | "caprover";
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                             scopeKey?: string;
                         };
                         /** @default {} */
@@ -39664,7 +39703,7 @@ export interface operations {
                         version: 1;
                         scope?: {
                             /** @enum {string} */
-                            sourceKind: "coolify" | "dokploy" | "caprover";
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                             scopeKey?: string;
                         };
                         /** @default {} */
@@ -39759,7 +39798,102 @@ export interface operations {
                         version: 1;
                         scope?: {
                             /** @enum {string} */
-                            sourceKind: "coolify" | "dokploy" | "caprover";
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
+                            scopeKey?: string;
+                        };
+                        /** @default {} */
+                        items?: {
+                            [key: string]: {
+                                include?: boolean;
+                                name?: string;
+                                project?: string;
+                                environment?: string;
+                                containerAlias?: string | null;
+                                dbIdentifier?: string;
+                            };
+                        };
+                        /** @default {} */
+                        projects?: {
+                            [key: string]: {
+                                name?: string;
+                                environments?: {
+                                    [key: string]: string;
+                                };
+                            };
+                        };
+                        /** @default {} */
+                        gitSources?: {
+                            [key: string]: {
+                                name: string;
+                            };
+                        };
+                        /** @default [] */
+                        acks?: string[];
+                    };
+                    mappingHash?: string;
+                    reconcile?: boolean;
+                    ignoreStoredMapping?: boolean;
+                    saveMapping?: boolean;
+                    dbDataModes?: {
+                        [key: string]: "volume";
+                    };
+                    serverMap?: {
+                        [key: string]: string;
+                    };
+                } | {
+                    /** @enum {string} */
+                    sourceKind: "portainer";
+                    sessionId: string;
+                    targetServerId: string;
+                    environmentId?: string;
+                    planHash: string;
+                    acks?: {
+                        /** @enum {string} */
+                        code: "app.env.unresolved" | "app.env.key.invalid";
+                        itemRef?: string;
+                    }[];
+                    serviceChoices?: {
+                        [key: string]: {
+                            skip?: boolean;
+                            name?: string;
+                            environmentId?: string;
+                            targetServerId?: string;
+                            serviceDomains?: {
+                                service: string;
+                                hostname: string;
+                                port: number;
+                            }[];
+                            hostnameMap?: {
+                                [key: string]: string;
+                            };
+                            volumes?: {
+                                [key: string]: {
+                                    /** @enum {string} */
+                                    policy: "copy" | "empty" | "skip";
+                                    owner?: {
+                                        uid: number;
+                                        gid: number;
+                                    };
+                                };
+                            };
+                            dropMembers?: string[];
+                            pinImages?: boolean;
+                            pins?: {
+                                [key: string]: string;
+                            };
+                            privateNetwork?: boolean;
+                            hold?: boolean;
+                        };
+                    };
+                    imagePins?: {
+                        [key: string]: string;
+                    };
+                    mapping?: {
+                        /** @enum {number} */
+                        version: 1;
+                        scope?: {
+                            /** @enum {string} */
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                             scopeKey?: string;
                         };
                         /** @default {} */
@@ -40020,7 +40154,7 @@ export interface operations {
                 "application/json": {
                     sessionId: string;
                     /** @enum {string} */
-                    sourceKind: "coolify" | "dokploy" | "caprover";
+                    sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                     planHash: string;
                     targetServerId: string;
                     environmentId?: string;
@@ -40041,7 +40175,7 @@ export interface operations {
                         version: 1;
                         scope?: {
                             /** @enum {string} */
-                            sourceKind: "coolify" | "dokploy" | "caprover";
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                             scopeKey?: string;
                         };
                         /** @default {} */
@@ -40438,7 +40572,7 @@ export interface operations {
                         version: 1;
                         scope?: {
                             /** @enum {string} */
-                            sourceKind: "coolify" | "dokploy" | "caprover";
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                             scopeKey?: string;
                         };
                         /** @default {} */
@@ -44853,6 +44987,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
                         color: string | null;
@@ -44961,6 +45096,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
                         color: string | null;
@@ -45349,6 +45485,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
                         color: string | null;
@@ -45467,6 +45604,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
                         color: string | null;
@@ -45658,6 +45796,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
                         color: string | null;
@@ -46071,6 +46210,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
                         color: string | null;
@@ -56370,7 +56510,7 @@ export interface operations {
                         version: 1;
                         scope?: {
                             /** @enum {string} */
-                            sourceKind: "coolify" | "dokploy" | "caprover";
+                            sourceKind: "coolify" | "dokploy" | "caprover" | "portainer";
                             scopeKey?: string;
                         };
                         /** @default {} */
@@ -72244,6 +72384,209 @@ export interface operations {
             };
         };
     };
+    DomainDiagnosisController_diagnose: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    hostname?: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        hostname: string;
+                        hostnames: string[];
+                        checkedAt: string;
+                        /** @enum {string} */
+                        result: "ok" | "partial" | "failed";
+                        /** @enum {string|null} */
+                        failedStep: "record" | "target" | "proxy" | "port80" | "port443" | "route" | "app" | "certificate" | null;
+                        steps: {
+                            /** @enum {string} */
+                            key: "record" | "target" | "proxy" | "port80" | "port443" | "route" | "app" | "certificate";
+                            /** @enum {string} */
+                            status: "ok" | "info" | "warning" | "failed" | "unknown" | "waiting" | "skipped";
+                            /** @enum {string} */
+                            code: "waiting" | "found" | "no_record" | "dns_unreadable" | "points_here" | "elsewhere" | "partly_elsewhere" | "ipv6_elsewhere" | "proxied_elsewhere" | "behind_proxy" | "server_address_unknown" | "tunnel" | "tunnel_missing" | "no_proxy" | "cloudflare" | "cloudflare_unlocked" | "open" | "closed" | "proxy_cannot_connect" | "proxy_answers_first" | "own_server" | "private_address" | "http_only" | "routed" | "no_route" | "app_not_running" | "locked_to_cloudflare" | "tunnel_down" | "no_answer" | "answers" | "app_down" | "app_error" | "redirect_loop" | "valid" | "expiring" | "not_issued" | "wrong_host" | "expired" | "untrusted" | "certificate_unread" | "origin_certificate_needed" | "full_strict_mismatch";
+                            expected: string[];
+                            found: string[];
+                        }[];
+                        /** @enum {string|null} */
+                        special: "cloudflare_proxy" | "origin_certificate" | "full_strict" | "no_dns_token" | null;
+                        sslMode: string | null;
+                        certificate: {
+                            issuer: string | null;
+                            validTo: string | null;
+                            daysRemaining: number | null;
+                            names: string[];
+                        } | null;
+                        records: {
+                            /** @enum {string} */
+                            type: "A" | "AAAA";
+                            name: string;
+                            content: string;
+                        }[];
+                        canRetryCertificate: boolean;
+                        nextAttemptAt: string | null;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DomainDiagnosisController_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    hostname?: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "issued" | "asked" | "waiting";
+                        /** @enum {string|null} */
+                        reason: "dns" | "proxy" | "limit" | "server_offline" | null;
+                        nextAttemptAt: string | null;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     ApiTokensController_list: {
         parameters: {
             query?: never;
@@ -72273,6 +72616,10 @@ export interface operations {
                             id: string;
                             name: string | null;
                             email: string;
+                        } | null;
+                        project: {
+                            id: string;
+                            name: string | null;
                         } | null;
                     }[];
                 };
@@ -72333,6 +72680,7 @@ export interface operations {
                      */
                     scopes?: ("read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs" | "tests" | "delete")[];
                     expiresInDays?: number;
+                    projectId?: string;
                 };
             };
         };
@@ -72359,6 +72707,10 @@ export interface operations {
                                 id: string;
                                 name: string | null;
                                 email: string;
+                            } | null;
+                            project: {
+                                id: string;
+                                name: string | null;
                             } | null;
                         };
                     };
@@ -72588,6 +72940,10 @@ export interface operations {
                             name: string | null;
                             email: string;
                         } | null;
+                        project: {
+                            id: string;
+                            name: string | null;
+                        } | null;
                     };
                 };
             };
@@ -72686,6 +73042,10 @@ export interface operations {
                                 id: string;
                                 name: string | null;
                                 email: string;
+                            } | null;
+                            project: {
+                                id: string;
+                                name: string | null;
                             } | null;
                         };
                     };
