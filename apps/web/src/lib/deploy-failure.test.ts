@@ -29,7 +29,7 @@ describe("the failure box", () => {
   it("links the place where the cause is fixed, and never a card the app does not have", () => {
     expect(failureFix("build_oom", git)?.href).toBe("/apps/a1?section=build");
     expect(failureFix("health_check", git)?.href).toBe("/apps/a1?section=health-resources");
-    expect(failureFix("disk_full", git)?.href).toBe("/servers/s1?tab=maintenance#cleanup-card");
+    expect(failureFix("disk_full", git)?.href).toBe("/servers/s1?tab=maintenance#cleanup-disk");
     expect(failureFix("health_check", { ...git, source: "COMPOSE" })?.labelKey).toBe("apps.depFix_compose");
     expect(failureFix("health_check", { ...git, source: "COMPOSE", composePath: "c.yml" })).toBeNull();
     expect(failureFix("port_problem", { ...git, isPreview: true })).toBeNull();

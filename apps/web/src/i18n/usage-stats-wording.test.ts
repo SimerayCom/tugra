@@ -10,13 +10,16 @@ function strings(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/** The product calls it "usage stats" everywhere a person reads it; the word appears in no user-facing string. */
+/**
+ * The product calls it "usage stats" everywhere a person reads it; the word appears in no user-facing string.
+ * The one exception is the name of the open standard apps send their traces with, which is not about this product's own stats.
+ */
 describe("usage stats wording", () => {
   it("no English UI string says telemetry", () => {
     const bad: string[] = [];
     for (const f of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
       for (const s of strings(JSON.parse(readFileSync(path.join(dir, f), "utf8")))) {
-        if (/telemetry/i.test(s)) bad.push(`${f}: ${s}`);
+        if (/telemetry/i.test(s.replaceAll("OpenTelemetry", ""))) bad.push(`${f}: ${s}`);
       }
     }
     expect(bad).toEqual([]);
