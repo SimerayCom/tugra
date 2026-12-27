@@ -10,6 +10,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { setBounded } from "../common/bounded-map";
+import { ReadCoalescer, ckey } from "../common/read-coalescer";
 import { CleanupRunnerService } from "./cleanup-runner.service";
 import { CleanupSchedulerService } from "./cleanup.scheduler.service";
 import { buildDiskUsageScript, parseDiskUsage, parseLogsUsage, type DiskUsage } from "./cleanup-script";
@@ -19,9 +21,16 @@ import type { CleanupConfigInput } from "./dto";
 import { CleanupPreviewSchema, type CleanupPreview, type CleanupState } from "./cleanup-preview";
 import { DEFAULT_CLEANUP_CRON } from "./cleanup-defaults";
 
+/** How long one disk-usage measurement of a server is shared: each one starts helpers on the host and walks its disk. */
+export const DISK_USAGE_TTL_MS = 30_000;
 
 @Injectable()
 export class CleanupService {
+  // its own instance: the shared one is emptied by every mutating request
+  private readonly usage = new ReadCoalescer();
+  /** Cleanups asked for here, per server: one that ended, however it ended, makes the next read measure again. */
+  private readonly cleaned = new Map<string, number>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: TeamAccessService,
@@ -35,7 +44,13 @@ export class CleanupService {
    *  reuses the "cleanup" capability (same docker-housekeeping surface, no new capability). An offline agent
    *  or a non-zero exit surfaces as 503 so the UI shows "unavailable" rather than a 500. */
   async diskUsage(userId: string, serverId: string): Promise<DiskUsage> {
-    await this.requireRead(userId, serverId);
+    const server = await this.requireRead(userId, serverId); // asked on every call, before anything shared is handed out
+    // lastCleanupAt covers the cleanups the schedule runs
+    const key = ckey(serverId, server.lastCleanupAt?.getTime(), this.cleaned.get(serverId));
+    return this.usage.run(key, () => this.measureDisk(serverId), DISK_USAGE_TTL_MS);
+  }
+
+  private async measureDisk(serverId: string): Promise<DiskUsage> {
     let r: { exitCode: number; output: string };
     try {
       // from the agent's own operation catalog when it has it (protocol v3), else the signed script: the same command either way
@@ -53,7 +68,7 @@ export class CleanupService {
   async cleanupNow(userId: string, serverId: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
     await this.requireWrite(userId, serverId);
     // A manual "Clean now" passes no opts → it always runs (no threshold / deploy skip). Forward the outcome.
-    return this.runner.runCleanup(serverId, userId);
+    return this.clean(serverId, userId);
   }
 
   /** The server's cleanup mode and the preview that waits for approval, for any team member. */
@@ -78,7 +93,7 @@ export class CleanupService {
   /** Run the cleanup that waits for approval. `preparedAt` names the preview the person saw: a newer one needs a new look. */
   async approve(userId: string, serverId: string, preparedAt: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
     await this.claim(userId, serverId, preparedAt);
-    return this.runner.runCleanup(serverId, userId);
+    return this.clean(serverId, userId);
   }
 
   /**
@@ -88,7 +103,15 @@ export class CleanupService {
   async prepareRun(userId: string, serverId: string, preparedAt?: string): Promise<(onOutput: (chunk: string) => void) => Promise<{ ok: boolean; reclaimed: string; output: string }>> {
     if (preparedAt) await this.claim(userId, serverId, preparedAt);
     else await this.requireWrite(userId, serverId);
-    return (onOutput) => this.runner.runCleanup(serverId, userId, { onOutput });
+    return (onOutput) => this.clean(serverId, userId, { onOutput });
+  }
+
+  private async clean(serverId: string, ...args: [actor: string, opts?: { onOutput: (chunk: string) => void }]) {
+    try {
+      return await this.runner.runCleanup(serverId, ...args);
+    } finally {
+      setBounded(this.cleaned, serverId, (this.cleaned.get(serverId) ?? 0) + 1, 1000);
+    }
   }
 
   private async claim(userId: string, serverId: string, preparedAt: string): Promise<void> {

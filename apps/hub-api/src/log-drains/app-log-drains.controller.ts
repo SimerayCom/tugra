@@ -7,6 +7,7 @@ import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
+import { canReadSecrets } from "../api-tokens/scopes";
 import {
   CreateAppLogDrainInput,
   CreateAppLogDrainSchema,
@@ -37,7 +38,7 @@ export class AppLogDrainsController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(CreateAppLogDrainSchema)) body: CreateAppLogDrainInput,
   ) {
-    return this.drains.create(user.userId, id, body);
+    return this.drains.create(user.userId, id, body, canReadSecrets(user.scopes));
   }
 
   @Put(":drainId")
@@ -49,7 +50,7 @@ export class AppLogDrainsController {
     @Param("drainId") drainId: string,
     @Body(new ZodValidationPipe(UpdateAppLogDrainSchema)) body: UpdateAppLogDrainInput,
   ) {
-    return this.drains.update(user.userId, id, drainId, body);
+    return this.drains.update(user.userId, id, drainId, body, canReadSecrets(user.scopes));
   }
 
   @Delete(":drainId")

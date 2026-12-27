@@ -103,6 +103,12 @@ describe("post-quantum SSH only card", () => {
     expect(screen.getByText("2 more, of other teams")).toBeTruthy();
   });
 
+  it("destinations outside this team are said before the trial, and do not stop it", async () => {
+    await check(view({ sftpDestinations: { names: [], others: 2, unknown: 0 } }));
+    expect(screen.getByText(texts.sftpOutside.replace("{count}", "2"))).toBeTruthy();
+    expect(button(texts.trial)).toBeTruthy();
+  });
+
   it("destinations that could not be looked up are said, and do not stop the trial", async () => {
     await check(view({ sftpDestinations: { names: [], others: 0, unknown: 2 } }));
     expect(screen.getByText(texts.sftpUnknown.replace("{count}", "2"))).toBeTruthy();

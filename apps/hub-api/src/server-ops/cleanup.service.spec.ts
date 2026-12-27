@@ -217,6 +217,40 @@ describe("CleanupService", () => {
       expect(await logs({ exitCode: 1, output: "TUGRA_HOST_UNAVAILABLE reason=userns" })).toBeNull();
     });
 
+    it("measures a server once for callers that ask together or shortly after, and asks each one for membership", async () => {
+      const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
+      const teamRole = jest.fn().mockResolvedValue("VIEWER");
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: dfOut });
+      const svc = make(prisma, { teamRole } as unknown as TeamAccessService, {}, {}, { sendCommand });
+      const measured = () => sendCommand.mock.calls.filter((c) => String(c[1]).includes("docker system df")).length;
+      await Promise.all(Array.from({ length: 10 }, () => svc.diskUsage("u1", "s1")));
+      await svc.diskUsage("u2", "s1");
+      expect(measured()).toBe(1);
+      expect(teamRole).toHaveBeenCalledTimes(11);
+      teamRole.mockResolvedValue(null);
+      await expect(svc.diskUsage("u3", "s1")).rejects.toThrow(/not a member/);
+    });
+
+    it("measures again after a cleanup, after the schedule's cleanup and after a failed read", async () => {
+      const row: { lastCleanupAt: Date | null } & typeof server = { ...server, lastCleanupAt: null };
+      const prisma = { server: { findUnique: jest.fn(async () => row) } } as unknown as PrismaService;
+      const access = { teamRole: jest.fn().mockResolvedValue("OWNER"), requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: dfOut }).mockResolvedValueOnce({ exitCode: 1, output: "boom" });
+      const runner = { runCleanup: jest.fn().mockRejectedValue(new Error("stopped")) } as unknown as CleanupRunnerService;
+      const svc = make(prisma, access, runner, {}, { sendCommand });
+      const measured = () => sendCommand.mock.calls.filter((c) => String(c[1]).includes("docker system df")).length;
+      await expect(svc.diskUsage("u1", "s1")).rejects.toThrow();
+      await svc.diskUsage("u1", "s1");
+      expect(measured()).toBe(2);
+      await expect(svc.cleanupNow("u1", "s1")).rejects.toThrow("stopped");
+      await svc.diskUsage("u1", "s1");
+      expect(measured()).toBe(3);
+      row.lastCleanupAt = new Date();
+      await svc.diskUsage("u1", "s1");
+      await svc.diskUsage("u1", "s1");
+      expect(measured()).toBe(4);
+    });
+
     it("forbids a non-member", async () => {
       const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
       const access = { teamRole: jest.fn().mockResolvedValue(null) } as unknown as TeamAccessService;

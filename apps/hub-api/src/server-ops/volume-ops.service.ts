@@ -6,6 +6,8 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { composeProject } from "../deploy/compose-script";
+import { ReadCoalescer, ckey } from "../common/read-coalescer";
+import { DISK_USAGE_TTL_MS } from "./cleanup.service";
 import { sendFixed } from "./fixed-ops";
 import { sendTemplated } from "./template-ops";
 import {
@@ -52,6 +54,9 @@ const RESOURCE_RE = /^tugra_(?:(appv|dbv)_)?([a-z0-9]{20,})(?:_|$)/;
 /** The Docker volumes of a server: what uses each one, and the removal of one that nothing uses (team owner or admin, the name typed). */
 @Injectable()
 export class VolumeOpsService {
+  // its own instance: the shared one is emptied by every mutating request
+  private readonly measured = new ReadCoalescer();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: TeamAccessService,
@@ -70,9 +75,15 @@ export class VolumeOpsService {
   /** Bytes by volume name. Docker walks every volume for it, so the page asks only when told to. */
   async sizes(userId: string, serverId: string): Promise<{ sizes: Record<string, number> }> {
     await this.server(userId, serverId);
-    const r = await sendFixed(this.agentWs, serverId, "volume.sizes", 90_000);
-    if (r.exitCode !== 0) throw new ServiceUnavailableException(`could not measure the volumes (exit ${r.exitCode})`);
-    return { sizes: parseVolumeSizes(r.output) };
+    return this.measured.run(
+      ckey(serverId),
+      async () => {
+        const r = await sendFixed(this.agentWs, serverId, "volume.sizes", 90_000);
+        if (r.exitCode !== 0) throw new ServiceUnavailableException(`could not measure the volumes (exit ${r.exitCode})`);
+        return { sizes: parseVolumeSizes(r.output) };
+      },
+      DISK_USAGE_TTL_MS,
+    );
   }
 
   async remove(userId: string, serverId: string, name: string, confirmName: string): Promise<void> {

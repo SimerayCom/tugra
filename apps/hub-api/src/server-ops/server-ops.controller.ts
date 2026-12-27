@@ -37,6 +37,7 @@ import { ScanViewSchema } from "./server-scan";
 import { PatchService } from "./patch.service";
 import { RebootService } from "./reboot.service";
 import { SshKexService } from "./ssh-kex.service";
+import { canReadSecrets } from "../api-tokens/scopes";
 import { LogDrainService } from "./log-drain.service";
 import { ProxyOpsService } from "./proxy-ops.service";
 import { ContainerOpsService } from "./container-ops.service";
@@ -292,7 +293,7 @@ export class ServerOpsController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(CreateLogDrainSchema)) body: CreateLogDrainInput,
   ) {
-    return this.logDrains.create(user.userId, id, body);
+    return this.logDrains.create(user.userId, id, body, canReadSecrets(user.scopes));
   }
 
   @Put("log-drains/:drainId")
@@ -304,7 +305,7 @@ export class ServerOpsController {
     @Param("drainId") drainId: string,
     @Body(new ZodValidationPipe(UpdateLogDrainSchema)) body: UpdateLogDrainInput,
   ) {
-    return this.logDrains.update(user.userId, drainId, body, id);
+    return this.logDrains.update(user.userId, drainId, body, id, canReadSecrets(user.scopes));
   }
 
   @Delete("log-drains/:drainId")
@@ -369,7 +370,9 @@ export class ServerOpsController {
   }
 
   // ── Post-quantum SSH only: read what would change, start a trial that the server undoes by itself, keep it, undo it. Same gate as patching.
+  // deploy-tier: reading starts a privileged helper on the host, so a read-only PAT must not reach it.
   @Get("ssh-kex")
+  @RequireScopes("deploy")
   @ApiZodResponse(SshKexViewSchema)
   sshKexRead(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.sshKex.read(user.userId, id);

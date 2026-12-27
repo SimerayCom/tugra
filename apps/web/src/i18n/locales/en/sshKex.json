@@ -29,6 +29,7 @@
   "loginsNone": "The server's log shows no SSH login in the last 30 days.",
   "loginsUnknown": "The server's log could not be read, so Tugra cannot say who logs in over SSH.",
   "sftpOthers": "{count} more, of other teams",
+  "sftpOutside": "SFTP backup destinations outside this team that point at this server: {count}. Their backups would stop while this is on. You can still start the trial.",
   "sftpUnknown": "SFTP backup destinations whose host name could not be looked up: {count}. If one of them is this server, its backups would stop.",
   "trialHow": "The trial lasts 15 minutes. Then the server goes back by itself, even if you lose the connection or it restarts. Open sessions stay open, and Tugra's agent does not use SSH.",
   "trial": "Start a 15-minute trial",

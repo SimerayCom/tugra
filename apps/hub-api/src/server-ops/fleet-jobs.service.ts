@@ -2,6 +2,8 @@ import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common"
 import { randomUUID } from "crypto";
 import { AuditService } from "../audit/audit.service";
 import { maskSecretAssignments } from "../applications/deployment-log-mask";
+import { TeamAccessService } from "../common/team-access.service";
+import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 
 /** One server's line in a fleet job. */
@@ -71,6 +73,8 @@ export class FleetJobsService {
 
   constructor(
     private readonly redis: RedisService,
+    private readonly prisma: PrismaService,
+    private readonly access: TeamAccessService,
     @Optional() private readonly audit?: AuditService,
   ) {}
 
@@ -251,7 +255,32 @@ export class FleetJobsService {
     const job = raw ? (JSON.parse(raw) as FleetJob) : null;
     // A job is only ever shown to the user who started it (it lists that user's servers and their results).
     if (!raw || !job || job.userId !== userId) throw new NotFoundException("job not found");
-    return this.settle(raw);
+    const readable = await this.readable(userId, [job]);
+    if (!readable.has(job.id)) throw new NotFoundException("job not found");
+    return this.onlyLines(await this.settle(raw), readable.get(job.id)!);
+  }
+
+  /**
+   * Which of these jobs the caller may read now: servers:ops on every server of the job that still exists (and at least one does).
+   * The value is those servers: the line of a server that is gone is left out. A job with no server line holds nothing to guard.
+   */
+  private async readable(userId: string, jobs: FleetJob[]): Promise<Map<string, Set<string>>> {
+    const ids = [...new Set(jobs.flatMap((j) => j.items.map((i) => i.serverId)))];
+    const [servers, perms]: [Array<{ id: string; teamId: string }>, Map<string, Set<string>>] = ids.length
+      ? await Promise.all([this.prisma.server.findMany({ where: { id: { in: ids } }, select: { id: true, teamId: true } }), this.access.permissionsByTeam(userId)])
+      : [[], new Map()];
+    const teamOf = new Map(servers.map((s) => [s.id, s.teamId]));
+    const out = new Map<string, Set<string>>();
+    for (const job of jobs) {
+      const there = job.items.map((i) => i.serverId).filter((id) => teamOf.has(id));
+      const allowed = there.every((id) => perms.get(teamOf.get(id)!)?.has("servers:ops"));
+      if (job.items.length === 0 || (there.length > 0 && allowed)) out.set(job.id, new Set(there));
+    }
+    return out;
+  }
+
+  private onlyLines(job: FleetJob, servers: Set<string>): FleetJob {
+    return job.items.every((i) => servers.has(i.serverId)) ? job : { ...job, items: job.items.filter((i) => servers.has(i.serverId)) };
   }
 
   /** The caller's own jobs, newest first: the same rule as get(). Expired ones drop out of the index. */
@@ -269,7 +298,9 @@ export class FleetJobsService {
         if (job.userId === userId) jobs.push(await this.settle(raw));
       }),
     );
+    const readable = await this.readable(userId, jobs);
     return jobs
+      .filter((j) => readable.has(j.id))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, LIST_MAX)
       .map(({ id, kind, createdAt, finishedAt, total, done, failed, haltedReason }) => ({ id, kind, createdAt, finishedAt, total, done, failed, haltedReason }));

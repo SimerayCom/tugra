@@ -53,7 +53,7 @@ export class SshKexService {
     return this.view(await this.requireServer(userId, serverId));
   }
 
-  /** Start a trial. Refused before anything is sent when Tugra's own SFTP backups would stop. */
+  /** Start a trial. Refused before anything is sent when SFTP backups of the server's team would stop; destinations of other teams are only said. */
   async trial(userId: string, serverId: string): Promise<SshKexView> {
     const server = await this.requireServer(userId, serverId);
     const before = await this.view(server);
@@ -90,7 +90,7 @@ export class SshKexService {
     const r = parseSshKexRead(await this.run(server.id, "ssh.kex-read"));
     if (!r) throw new ServiceUnavailableException("the server's SSH settings could not be read");
     const sftpDestinations = await this.sftpOn(server, r.ports);
-    return { ...describeSshKex(r, sftpDestinations.names.length + sftpDestinations.others > 0), logins: r.logins?.map(({ user, address, count }) => ({ user, address, count })) ?? null, sftpDestinations };
+    return { ...describeSshKex(r, sftpDestinations.names.length > 0), logins: r.logins?.map(({ user, address, count }) => ({ user, address, count })) ?? null, sftpDestinations };
   }
 
   private async run(serverId: string, op: FixedOp): Promise<string> {
@@ -105,7 +105,8 @@ export class SshKexService {
 
   /**
    * SFTP destinations of any team whose host is this server and whose port is its sshd's (an SFTP container on another port is not concerned).
-   * A private address says which server only within the team. A name that cannot be looked up is counted, not taken for another server.
+   * Only the server's own team's block a trial; other teams' are counted, never named. A private address says which server only within
+   * the team. A name that cannot be looked up is counted, not taken for another server.
    */
   private async sftpOn(server: ServerRow, ports: number[]): Promise<SshKexView["sftpDestinations"]> {
     const known = [server.publicIp ?? "", server.publicIpv6 ?? "", ...server.reportedIps].map(normalizeIp);

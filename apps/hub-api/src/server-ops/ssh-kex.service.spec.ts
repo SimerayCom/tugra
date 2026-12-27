@@ -85,7 +85,7 @@ describe("SshKexService", () => {
     expect(t.order).not.toContain("ssh.kex-trial");
   });
 
-  it("Tugra's own SFTP backups to this server's sshd block it: by address, by name, of any team, but not on another port", async () => {
+  it("Tugra's own SFTP backups to this server's sshd block it: by address or name, other teams' counted, but not on another port", async () => {
     const t = make({
       dns: { "backup.example.com": ["203.0.113.10"], "else.example.com": ["192.0.2.1"] },
       dests: [
@@ -101,6 +101,20 @@ describe("SshKexService", () => {
     expect(v.blocker).toBe("tugra_sftp");
     await expect(t.svc.trial("u1", "s1")).rejects.toThrow(/SFTP/);
     expect(t.order).not.toContain("ssh.kex-trial");
+  });
+
+  it("destinations of other teams alone are a warning with no names, and the trial still starts", async () => {
+    const t = make({
+      reads: [read(), read(), read({ FILE: "trial 1798300000", TIMER: "1", NOW: PQ })],
+      trial: "TUGRA_SK_TRIAL=trial",
+      dests: [{ name: "other-team", teamId: "t2", sftpHost: "203.0.113.10", sftpPort: 22 }],
+    });
+    const v = await t.svc.read("u1", "s1");
+    expect(v.blocker).toBeNull();
+    expect(v.sftpDestinations).toEqual({ names: [], others: 1, unknown: 0 });
+    expect(JSON.stringify(v)).not.toContain("other-team");
+    expect((await t.svc.trial("u1", "s1")).state).toBe("trial");
+    expect(t.order).toContain("ssh.kex-trial");
   });
 
   it("a private address names this server within its team only, a Docker bridge address never, and a failed lookup is said", async () => {

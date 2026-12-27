@@ -179,4 +179,14 @@ describe("VolumeOpsService", () => {
     await expect(off.svc.list("u1", "s1")).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(off.sendCommand).not.toHaveBeenCalled();
   });
+
+  it("measures the volumes once for everyone who asks at about the same time, and asks each for their own access", async () => {
+    const { svc, access, sendCommand } = make({ output: "data\t1.5GB\n" });
+    const all = await Promise.all([svc.sizes("u1", "s1"), svc.sizes("u2", "s1"), svc.sizes("u1", "s1")]);
+    expect(all.map((a) => Object.keys(a.sizes))).toEqual([["data"], ["data"], ["data"]]);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    access.requirePermission.mockRejectedValueOnce(new ForbiddenException());
+    await expect(svc.sizes("u3", "s1")).rejects.toBeInstanceOf(ForbiddenException);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+  });
 });
