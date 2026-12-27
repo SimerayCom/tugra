@@ -1426,6 +1426,7 @@ a.log-divider:hover {
   }
   /* The box stands at the edge of the row: its touch frame ends with the row, or the table would scroll sideways. */
   .tg-cutover-table .tg-check::after {
+    left: -18px;
     right: -10px;
   }
 }

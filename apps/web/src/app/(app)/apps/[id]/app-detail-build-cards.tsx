@@ -1031,7 +1031,7 @@ export function BuildSecretsCard({ id, buildType, source }: { id: string; buildT
               const isDup = !!r.key.trim() && dupSet.has(r.key.trim());
               const masked = r.stored && !r.reveal;
               return (
-                <div key={i} style={{ display: "flex", gap: 6 }}>
+                <div key={i} style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   <input style={{ ...envField, flex: "0 1 200px", minWidth: 0, ...(isDup ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.envKey")} value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} aria-invalid={isDup} aria-label={t("apps.envKey")} />
                   <input
                     style={{ ...envField, flex: "1 1 150px", minWidth: 0 }}

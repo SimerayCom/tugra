@@ -272,11 +272,11 @@ export default function NotificationsPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 24 }}>
           {visible.map((c) => (
             <Card key={c.id} style={{ padding: 14, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   {renamingId === c.id ? (
-                    <form onSubmit={(e) => { e.preventDefault(); if (rName.trim()) renameCh.mutate(c.id); }} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input value={rName} onChange={(e) => setRName(e.target.value)} autoFocus style={{ padding: "4px 8px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 13, fontFamily: "inherit" }} />
+                    <form onSubmit={(e) => { e.preventDefault(); if (rName.trim()) renameCh.mutate(c.id); }} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
+                      <input value={rName} onChange={(e) => setRName(e.target.value)} autoFocus style={{ minWidth: 0, padding: "4px 8px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 13, fontFamily: "inherit" }} />
                       <Btn type="submit" disabled={renameCh.isPending || !rName.trim()}>{renameCh.isPending ? "…" : t("common.save")}</Btn>
                       <Btn variant="ghost" onClick={() => setRenamingId(null)}>{t("common.cancel")}</Btn>
                     </form>
