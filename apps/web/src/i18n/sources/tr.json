@@ -433,6 +433,7 @@
   "common.severity.unknown": "5fa0890f87",
   "common.severity.warn": "5128de8b5a",
   "databases.notStarted": "dcd4de3cb3",
+  "databases.selectColumn": "101f30b75e",
   "domains.app": "68ba9eb197",
   "domains.check.again": "875e8b17da",
   "domains.check.allGood": "b62e2cb601",

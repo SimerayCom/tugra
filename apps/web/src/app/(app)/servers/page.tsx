@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +10,7 @@ import { ServerTable } from "../../../components/server-table";
 import { SavedViewsBar } from "../../../components/saved-views-bar";
 import { AgentFleetNotice } from "../../../components/agent-fleet-notice";
 import { TagFilter, userTags } from "../../../components/tags";
-import { Btn } from "../../../components/ui";
+import { LinkBtn } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { scopeByTeam, scopeTeamName } from "../../../lib/team-scope";
 import { statusFromParam } from "../../../lib/fleet";
@@ -24,6 +23,7 @@ import { HelpLink } from "../../../components/help-link";
 import { useOptionalConfirm } from "../../../components/confirm";
 import { cutRestoresText, heldFromError, heldSummary, inFlightLines, restoreIds, updateAnywayLabel } from "../../../lib/in-flight";
 import { useCan } from "../../../hooks/useCan";
+import { PageTitle } from "../../../components/page-header";
 
 export default function ServersPage() {
   // useSearchParams needs a Suspense boundary for the static prerender.
@@ -105,13 +105,15 @@ function ServersPageInner() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("servers.title")}</h1>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {canAdd && <Link href="/servers/new"><Btn>{t("servers.add")}</Btn></Link>}
-          <HelpLink guide="add-a-server" />
-        </div>
-      </div>
+      <PageTitle
+        title={t("servers.title")}
+        actions={
+          <>
+            {canAdd && <LinkBtn href="/servers/new">{t("servers.add")}</LinkBtn>}
+            <HelpLink guide="add-a-server" />
+          </>
+        }
+      />
       <AgentFleetNotice />
       {isLoading && <SkeletonTable rows={6} />}
       {isError && !servers && <ErrorState onRetry={() => refetch()} />}

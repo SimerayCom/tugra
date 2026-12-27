@@ -261,14 +261,14 @@ export function DeploymentsTab({
               <ChevronRight size={15} aria-hidden style={{ color: "var(--c-tx3)", flexShrink: 0 }} />
             </Link>
             {cancellable && (
-              <button
-                type="button"
+              <Btn
+                variant="dangerGhost"
                 onClick={() => onCancel(d.id)}
                 disabled={cancelPending}
-                style={{ flexShrink: 0, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", background: "transparent", color: "var(--c-r)", fontSize: 12, cursor: "pointer", padding: "0 14px", font: "inherit" }}
+                className="shrink-0 px-3.5 text-xs"
               >
                 {t("apps.cancel")}
-              </button>
+              </Btn>
             )}
             </div>
           );

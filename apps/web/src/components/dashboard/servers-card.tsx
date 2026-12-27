@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import type { CSSProperties } from "react";
 import { Server } from "lucide-react";
 import { limitRows, realHostname, sortServersProblemsFirst } from "../../lib/dashboard-lists";
@@ -8,7 +7,7 @@ import type { FleetRow } from "../../lib/fleet-view";
 import type { ServerStatus } from "../../lib/types";
 import { statusLabel } from "../../lib/status";
 import { useT } from "../../i18n/provider";
-import { Btn, EmptyState, StatusPill } from "../ui";
+import { EmptyState, StatusPill, LinkBtn } from "../ui";
 import { ErrorState } from "../error-state";
 import { HostIcons } from "../host-icons";
 import { ListCard, ListRow } from "../list";
@@ -52,7 +51,7 @@ export function ServersCard({ rows, down, onRetry }: { rows: FleetRow[]; down: b
         {down ? (
           <ErrorState onRetry={onRetry} />
         ) : rows.length === 0 && (
-          <EmptyState icon={Server} title={t("dashboard.noServersTitle")} action={canAdd && <Link href="/servers/new"><Btn>{t("dashboard.addServer")}</Btn></Link>}>
+          <EmptyState icon={Server} title={t("dashboard.noServersTitle")} action={canAdd && <LinkBtn href="/servers/new">{t("dashboard.addServer")}</LinkBtn>}>
             {canAdd ? t("dashboard.noServers") : t("screenStates.readOnly")}
           </EmptyState>
         )}

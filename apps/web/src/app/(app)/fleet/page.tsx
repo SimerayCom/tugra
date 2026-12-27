@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../lib/api";
 import { useT } from "../../../i18n/provider";
+import { Chip as FilterChip } from "@/components/choice";
+import { cn } from "@/lib/cn";
 import { useTeamScope } from "../../../components/team-scope";
 import { scopeByTeam, scopeTeamName } from "../../../lib/team-scope";
 import { statusCounts, filterByStatus } from "../../../lib/fleet";
@@ -21,6 +23,7 @@ import {
 import { ErrorState } from "../../../components/error-state";
 import { SkeletonTable } from "../../../components/skeleton";
 import type { FleetLatestRow, ServerStatus } from "../../../lib/types";
+import { PageTitle } from "../../../components/page-header";
 
 /** The label of each column that can be hidden: the table header's own text. */
 const COLUMN_LABEL: Record<FleetOptionalColumn, string> = {
@@ -126,10 +129,7 @@ export default function FleetPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("fleet.title")}</h1>
-        <span style={{ fontSize: 12.5, color: "var(--c-tx3)" }}>{t("fleet.subtitle")}</span>
-      </div>
+      <PageTitle title={t("fleet.title")} subtitle={t("fleet.subtitle")} />
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
         <div role="group" aria-label={t("fleet.filterStatus")} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -211,43 +211,31 @@ export default function FleetPage() {
 
 function Chip({ active, onClick, color, children }: { active: boolean; onClick: () => void; color: string; children: React.ReactNode }) {
   return (
-    <button
-      type="button"
-      className="fleet-chip"
+    <FilterChip
+      on={active}
       onClick={onClick}
-      aria-pressed={active}
-      style={{
-        all: "unset", cursor: "pointer", padding: "7px 12px", borderRadius: 999, fontSize: 12, fontWeight: 500,
-        color: active ? "var(--c-tx)" : "var(--c-tx3)", background: active ? "var(--c-el)" : "transparent",
-        border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`, display: "inline-flex", alignItems: "center", gap: 5,
-      }}
+      className={cn("fleet-chip", active && "border-(--c-a) bg-(--c-el) text-foreground not-disabled:hover:bg-(--c-el) dark:bg-(--c-el)")}
     >
       <span style={{ color }}>{children}</span>
-    </button>
+    </FilterChip>
   );
 }
 
 /** Segmented control: a labelled group of toggle buttons (aria-pressed), one active. */
 function Segmented<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: string }[] }) {
   return (
-    <div role="group" aria-label={label} style={{ display: "inline-flex", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", overflow: "hidden" }}>
+    <div role="group" aria-label={label} style={{ display: "inline-flex", gap: 4 }}>
       {options.map((o) => {
         const active = o.value === value;
         return (
-          <button
+          <FilterChip
             key={o.value}
-            type="button"
             className="fleet-chip"
-            aria-pressed={active}
+            on={active}
             onClick={() => onChange(o.value)}
-            style={{
-              all: "unset", cursor: "pointer", padding: "6px 12px", fontSize: 12, fontWeight: active ? 600 : 500,
-              color: active ? "var(--c-tx)" : "var(--c-tx3)", background: active ? "var(--c-el)" : "transparent",
-              boxShadow: active ? "inset 0 -2px 0 var(--c-a)" : "none",
-            }}
           >
             {o.label}
-          </button>
+          </FilterChip>
         );
       })}
     </div>

@@ -8,7 +8,7 @@ import { api, projectIconUrl, teamIconUrl } from "../../lib/api";
 import { projectCards, splitEmptyDefaults, limitRows, teamColor } from "../../lib/dashboard-lists";
 import type { Application, Database, Project, Team } from "../../lib/types";
 import { useT } from "../../i18n/provider";
-import { Badge, Btn, Card, EmptyState } from "../ui";
+import { Badge, Card, EmptyState, LinkBtn } from "../ui";
 import { useDashboardInsights } from "./insight-cards";
 import { showTeamContext } from "../../lib/team-context";
 import { DashCard, SeeAll } from "./dash-card";
@@ -43,8 +43,8 @@ export function ProjectsCard({ projects, teams, apps, databases, teamId }: { pro
         <Card>
           <EmptyState icon={FolderTree} title={t("dashboard.noProjectsTitle")} action={(canAdd || canImport) &&
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              {canAdd && <Link href="/projects"><Btn style={{ minHeight: 44 }}>{t("dashboard.createFirstProject")}</Btn></Link>}
-              {canImport && <Link href="/import"><Btn variant="ghost" style={{ minHeight: 44 }}>{t("dashboard.importProjects")}</Btn></Link>}
+              {canAdd && <LinkBtn href="/projects" style={{ minHeight: 44 }}>{t("dashboard.createFirstProject")}</LinkBtn>}
+              {canImport && <LinkBtn href="/import" variant="ghost" style={{ minHeight: 44 }}>{t("dashboard.importProjects")}</LinkBtn>}
             </div>
           }>
             {canAdd || canImport ? t("dashboard.noProjects") : t("screenStates.readOnly")}

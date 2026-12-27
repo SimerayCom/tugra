@@ -22,6 +22,8 @@ import { InFlightList } from "../../../../components/in-flight-list";
 import { UpdateAnywayDialog } from "../../../../components/update-anyway-dialog";
 import { heldFromError, heldSummary, restoreIds } from "../../../../lib/in-flight";
 import { useT } from "../../../../i18n/provider";
+import { Button } from "@/components/shadcn/button";
+import { DataTable } from "@/components/data-table";
 import { MetricChart, METRIC_GRID_STYLE, METRIC_CHART_HEIGHT } from "../../../../components/charts";
 import { ServerContainersCard } from "../../../../components/server-containers-card";
 import { ServerVolumesCard } from "../../../../components/server-volumes-card";
@@ -46,7 +48,7 @@ import { ServerTeamCard } from "../../../../components/server-team-card";
 import { AcmeDnsCredentialPicker } from "../../../../components/acme-dns-credential-picker";
 import { useToast } from "../../../../components/toast";
 import { TrafficAnalyticsCard } from "../../../../components/traffic-analytics-card";
-import { Badge, Btn, Card, EmptyState, SectionCard, Spinner, StatusPill } from "../../../../components/ui";
+import { Badge, Btn, Card, EmptyState, SectionCard, Spinner, StatusPill, LinkBtn } from "../../../../components/ui";
 import { Skeleton, SkeletonCard } from "../../../../components/skeleton";
 import type { ProxyStatus } from "../../../../lib/types";
 import { PageHeader } from "../../../../components/page-header";
@@ -169,7 +171,7 @@ export default function ServerDetailPage() {
         badge={<>{!server.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}<ScopedTeamBadge teamId={server.teamId} /><PanelChips panels={server.panels} /><ServerMoveSign serverId={id} teamId={server.teamId} role={teamOf(server.teamId)?.role} /></>}
         actions={server.canWrite ? (
           <>
-            <Link href={`/resources/new?server=${id}`}><Btn icon={Plus}>{t("servers.addResource")}</Btn></Link>
+            <LinkBtn href={`/resources/new?server=${id}`} icon={Plus}>{t("servers.addResource")}</LinkBtn>
             <Btn icon={Terminal} variant="ghost" onClick={() => setTab("shell")} disabled={server.status !== "ONLINE"} title={server.status === "ONLINE" ? undefined : t("servers.shellOffline")}>{t("servers.openHostShell")}</Btn>
             <Btn icon={Pencil} variant="ghost" onClick={() => setRenaming(true)}>{t("servers.rename")}</Btn>
           </>
@@ -197,7 +199,7 @@ export default function ServerDetailPage() {
         <Card style={{ padding: 14, marginBottom: 20, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", borderColor: "var(--c-g)" }}>
           <span style={{ fontWeight: 600 }}>{t("servers.enrolledTitle")}</span>
           <div style={{ flex: 1 }} />
-          <Link href={`/resources/new?server=${id}&kind=app`}><Btn>{t("servers.addFirstApp")}</Btn></Link>
+          <LinkBtn href={`/resources/new?server=${id}&kind=app`}>{t("servers.addFirstApp")}</LinkBtn>
           <Btn variant="ghost" onClick={() => setEnrolled(false)}>{t("common.cancel")}</Btn>
         </Card>
       )}
@@ -677,26 +679,16 @@ function ServerAuditCard({ id }: { id: string }) {
             aria-label={t("audit.search")}
             style={{ ...fieldStyle, width: "100%", marginBottom: 12 }}
           />
-          <div className="tg-tablewrap">
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr style={{ textAlign: "left", color: "var(--c-tx3)" }}>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.actor")}</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.action")}</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.time")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((e) => (
-                  <tr key={e.id} style={{ borderTop: "1px solid var(--c-bd)" }}>
-                    <td style={{ padding: "8px 10px", color: "var(--c-tx2)" }}>{e.actor}</td>
-                    <td style={{ padding: "8px 10px" }}><code style={{ fontSize: 12 }}>{e.action}</code></td>
-                    <td style={{ padding: "8px 10px", color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{fmt(e.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={t("audit.title")}
+            rows={shown}
+            rowKey={(e) => e.id}
+            columns={[
+              { id: "actor", label: t("audit.actor"), wide: true, cell: (e) => <span style={{ color: "var(--c-tx2)" }}>{e.actor}</span> },
+              { id: "action", label: t("audit.action"), cell: (e) => <code style={{ fontSize: 12 }}>{e.action}</code> },
+              { id: "time", label: t("audit.time"), cell: (e) => <span style={{ color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{fmt(e.createdAt)}</span> },
+            ]}
+          />
           {shown.length === 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)", padding: "10px 0" }}>{t("audit.noMatch")}</div>}
           {hasNextPage && (
             <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
@@ -1080,14 +1072,15 @@ function PatchCard({
                           <div key={p.name} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 10px", fontSize: 12 }}>
                             <span style={{ fontWeight: 600, minWidth: 0, flex: "1 1 140px", overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</span>
                             <span className="mono" style={{ color: "var(--c-tx3)", flex: "2 1 160px", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{p.current ? `${p.current} → ${p.candidate}` : `↑ ${p.candidate}`}</span>
-                            <button
+                            <Btn
+                              variant="ghost"
                               onClick={() => runOne(p.name)}
                               disabled={busy || list.applyRunning}
                               aria-busy={(phase === "applying" && applyTarget === p.name) || undefined}
-                              style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}
+                              className="min-h-7 px-2 py-0.5 text-xs text-(--c-lapis)"
                             >
                               {phase === "applying" && applyTarget === p.name ? t("patching.running") : t("patching.update")}
-                            </button>
+                            </Btn>
                           </div>
                         ))}
                       </div>
@@ -1107,14 +1100,15 @@ function PatchCard({
                   <div key={p.name} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12 }}>
                     <span style={{ fontWeight: 600, width: 180, overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</span>
                     <span className="mono" style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{p.current ? `${p.current} → ${p.candidate}` : `↑ ${p.candidate}`}</span>
-                    <button
+                    <Btn
+                      variant="ghost"
                       onClick={() => runPhased(p.name)}
                       disabled={busy || list.applyRunning}
                       aria-busy={(phase === "applying" && applyTarget === p.name) || undefined}
-                      style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}
+                      className="min-h-7 px-2 py-0.5 text-xs text-(--c-lapis)"
                     >
                       {phase === "applying" && applyTarget === p.name ? t("patching.running") : t("patching.installNow")}
-                    </button>
+                    </Btn>
                   </div>
                 ))}
               </div>
@@ -1688,7 +1682,7 @@ function ProxyCard({ id, canWrite, online = true }: { id: string; canWrite: bool
       <Btn variant="ghost" icon={ScrollText} onClick={() => viewLogs.mutate()} disabled={viewLogs.isPending || !online} title={offTitle}>
         {viewLogs.isPending ? "…" : t("servers.proxyViewLogs")}
       </Btn>
-      <button onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} style={{ marginLeft: 8, background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", verticalAlign: "middle" }} className="tg-hint" data-tip={t("servers.proxyRefresh")}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></button>
+      <Button variant="ghost" size="icon-sm" onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} className="tg-hint ml-2 cursor-pointer align-middle text-(--c-tx3)" data-tip={t("servers.proxyRefresh")}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></Button>
       {logs && (
         <pre className="mono" style={{ margin: "10px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logs}</pre>
       )}

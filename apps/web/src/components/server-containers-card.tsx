@@ -1,23 +1,22 @@
 "use client";
 
-import { useState, type ReactNode, type CSSProperties } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { fmtBytes } from "../lib/fleet";
-import { metricTone } from "../lib/fleet-view";
 import { containerBadges } from "../lib/container-badges";
 import type { ContainerInventoryRow, HostContainer } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Card, EmptyState, Spinner, Badge, Btn } from "./ui";
-import { MeterBar } from "./meter-bar";
-import { Server, Cpu, MemoryStick, HardDrive, ArrowDownUp, Play, RotateCw, Square, ScrollText, Trash2, Boxes, Database, Box, type LucideIcon } from "lucide-react";
+import { usageColumns } from "./container-columns";
+import { DataTable, type DataTableColumn } from "./data-table";
+import { Server, Play, RotateCw, Square, ScrollText, Trash2, Boxes, Database, Box, type LucideIcon } from "lucide-react";
 import { Modal } from "./modal";
 import { LiveLogsCard } from "./live-logs-card";
 import { useToast } from "./toast";
 import { useShowSystemContainers, splitSystem } from "../lib/system-containers";
 import { TypedConfirmField } from "./typed-confirm-field";
-import { formatPercent } from "../lib/format";
 
 /** Live inventory of every container on a server (Tugra + others) with its latest CPU/RAM/Net/Disk.
  *  Read-level stats; writers can also open any container's live logs from here. Polls (no SSE for stats). */
@@ -81,6 +80,36 @@ export function ServerContainersCard({ id, canWrite = false, online = true }: { 
     return <Card style={{ padding: 16 }}><EmptyState>{t("servers.noContainers")}</EmptyState></Card>;
   }
 
+  const busy = act.isPending || !online;
+  const list: ListedContainer[] = [...visible, ...stopped];
+  const columns: DataTableColumn<ListedContainer>[] = [
+    { id: "name", label: t("servers.containerName"), icon: Server, wide: true, cell: (r) => <NameCell row={r} /> },
+    ...usageColumns<ListedContainer>(t, (r) => (isStopped(r) ? null : r)),
+    ...(canWrite
+      ? [{
+          id: "actions",
+          label: t("servers.rowActions"),
+          header: <span className="sr-only">{t("servers.rowActions")}</span>,
+          wide: true,
+          className: "text-right",
+          cell: (r: ListedContainer) => (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {r.kind !== "system" && (isStopped(r) ? (
+                <Btn variant="ghost" icon={Play} onClick={() => act.mutate({ container: r.name, action: "start" })} disabled={busy}>{t("servers.containerStart")}</Btn>
+              ) : (
+                <>
+                  <Btn variant="ghost" icon={RotateCw} onClick={() => act.mutate({ container: r.name, action: "restart" })} disabled={busy}>{t("servers.containerRestart")}</Btn>
+                  <Btn variant="dangerGhost" icon={Square} onClick={() => act.mutate({ container: r.name, action: "stop" })} disabled={busy}>{t("servers.containerStop")}</Btn>
+                </>
+              ))}
+              {!isStopped(r) && <Btn variant="ghost" icon={ScrollText} onClick={() => setLogsFor(r.name)}>{t("servers.containerLogs")}</Btn>}
+              {r.kind === "other" && <Btn variant="dangerGhost" icon={Trash2} onClick={() => { setRemoveFor(r.name); setConfirmText(""); }} disabled={busy}>{t("servers.containerRemove")}</Btn>}
+            </div>
+          ),
+        }]
+      : []),
+  ];
+
   return (
     <>
       {!online && <p role="note" data-testid="containers-offline" style={{ margin: "0 0 8px", fontSize: 12.5, color: "var(--c-am)" }}>{t("servers.containersOffline")}</p>}
@@ -91,53 +120,20 @@ export function ServerContainersCard({ id, canWrite = false, online = true }: { 
           </Btn>
         </div>
       )}
-      <Card style={{ padding: 0, overflowX: "auto", overflowY: "hidden" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-          <thead>
-            <tr style={{ textAlign: "left", color: "var(--c-tx3)", borderBottom: "1px solid var(--c-bd)" }}>
-              <Th icon={Server}>{t("servers.containerName")}</Th>
-              <Th icon={Cpu}>{t("servers.cpu")}</Th>
-              <Th icon={MemoryStick}>{t("servers.ram")}</Th>
-              <Th icon={ArrowDownUp}>{t("servers.net")}</Th>
-              <Th icon={HardDrive}>{t("servers.disk")}</Th>
-              {canWrite && <Th>{""}</Th>}
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((r) => (
-              <ContainerRow
-                key={r.name}
-                row={r}
-                canWrite={canWrite}
-                busy={act.isPending || !online}
-                onLogs={() => setLogsFor(r.name)}
-                onAction={(action) => act.mutate({ container: r.name, action })}
-                onRemove={() => { setRemoveFor(r.name); setConfirmText(""); }}
-              />
-            ))}
-            {stopped.map((c) => (
-              <StoppedRow
-                key={c.name}
-                row={c}
-                canWrite={canWrite}
-                busy={act.isPending || !online}
-                onStart={() => act.mutate({ container: c.name, action: "start" })}
-                onRemove={() => { setRemoveFor(c.name); setConfirmText(""); }}
-              />
-            ))}
-            {!showSystem && systemCount > 0 && (
-              <tr style={{ borderBottom: "1px solid var(--c-bd)", color: "var(--c-tx3)" }}>
-                <Td colSpan={canWrite ? 6 : 5}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <KindIcon kind="system" />
-                    {t("servers.systemSummary", { count: systemCount, cpu: system.cpu.toFixed(0), ram: fmtBytes(system.memUsed) })}
-                  </span>
-                </Td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </Card>
+      <DataTable
+        label={t("servers.tabContainers")}
+        columns={columns}
+        rows={list}
+        rowKey={(r) => r.name}
+        minWidth={820}
+        rowStyle={(r) => (isStopped(r) ? { opacity: 0.8 } : undefined)}
+        footer={!showSystem && systemCount > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <KindIcon kind="system" />
+            {t("servers.systemSummary", { count: systemCount, cpu: system.cpu.toFixed(0), ram: fmtBytes(system.memUsed) })}
+          </span>
+        )}
+      />
 
       {logsFor && (
         <Modal
@@ -181,104 +177,30 @@ export function ServerContainersCard({ id, canWrite = false, online = true }: { 
   );
 }
 
-function ContainerRow({ row, canWrite, busy, onLogs, onAction, onRemove }: {
-  row: ContainerInventoryRow;
-  canWrite: boolean;
-  busy: boolean;
-  onLogs: () => void;
-  onAction: (action: "restart" | "stop") => void;
-  onRemove: () => void;
-}) {
-  const t = useT();
-  const href = row.resourceId ? (row.kind === "db" ? `/databases/${row.resourceId}` : `/apps/${row.resourceId}`) : null;
-  return (
-    <tr style={{ borderBottom: "1px solid var(--c-bd)" }}>
-      <Td>
-        <div style={{ fontWeight: 500, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <KindIcon kind={row.kind} />
-          {href ? (
-            <Link href={href} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{row.label}</Link>
-          ) : (
-            row.label
-          )}
-          {row.kind === "system" && <Badge tone="muted">{t("servers.systemBadge")}</Badge>}
-          {/* These rows are running (they reported docker stats), so pass status=running: the exit badge
-              is suppressed here and belongs to the stopped list; restarts/unhealthy/OOM still surface. */}
-          {containerBadges({ ...row, status: "running" }).map((b) => (
-            <Badge key={b.key} tone={b.tone}>{t(`servers.badge_${b.key}`, b.vars)}</Badge>
-          ))}
-        </div>
-        <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 2 }}>{row.name}</div>
-      </Td>
-      <Td><MeterBar value={row.cpu} tone={metricTone(row.cpu)} text={formatPercent(row.cpu)} label={t("servers.cpu")} /></Td>
-      <Td>
-        <MeterBar value={row.memPct} tone={metricTone(row.memPct)} text={formatPercent(row.memPct)} label={t("servers.ram")} />
-        <span style={{ display: "block", color: "var(--c-tx3)", fontSize: 12, marginTop: 3 }}>{fmtBytes(row.memUsed)} / {fmtBytes(row.memTotal)}</span>
-      </Td>
-      <Td className="mono" style={{ color: "var(--c-tx2)" }}>↓{fmtBytes(row.netRx)}/s ↑{fmtBytes(row.netTx)}/s</Td>
-      <Td className="mono" style={{ color: "var(--c-tx2)" }}>r{fmtBytes(row.blkRead)}/s w{fmtBytes(row.blkWrite)}/s</Td>
-      {canWrite && (
-        <Td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-          <div style={{ display: "inline-flex", gap: 6, justifyContent: "flex-end" }}>
-            {row.kind !== "system" && (
-              <>
-                <Btn variant="ghost" icon={RotateCw} onClick={() => onAction("restart")} disabled={busy}>{t("servers.containerRestart")}</Btn>
-                <Btn variant="dangerGhost" icon={Square} onClick={() => onAction("stop")} disabled={busy}>{t("servers.containerStop")}</Btn>
-              </>
-            )}
-            <Btn variant="ghost" icon={ScrollText} onClick={onLogs}>{t("servers.containerLogs")}</Btn>
-            {row.kind === "other" && <Btn variant="dangerGhost" icon={Trash2} onClick={onRemove} disabled={busy}>{t("servers.containerRemove")}</Btn>}
-          </div>
-        </Td>
-      )}
-    </tr>
-  );
-}
+/** A running container with its numbers, or one that exists but does not run (no numbers, only its state). */
+type ListedContainer = ContainerInventoryRow | HostContainer;
+const isStopped = (r: ListedContainer): r is HostContainer => !("cpu" in r);
 
-/** A container that exists but isn't running — no stats, just a state badge + a Start action. */
-function StoppedRow({ row, canWrite, busy, onStart, onRemove }: {
-  row: HostContainer;
-  canWrite: boolean;
-  busy: boolean;
-  onStart: () => void;
-  onRemove: () => void;
-}) {
+function NameCell({ row }: { row: ListedContainer }) {
   const t = useT();
   const href = row.resourceId ? (row.kind === "db" ? `/databases/${row.resourceId}` : `/apps/${row.resourceId}`) : null;
+  const stopped = isStopped(row);
   return (
-    <tr style={{ borderBottom: "1px solid var(--c-bd)", opacity: 0.8 }}>
-      <Td>
-        <div style={{ fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>
-          <KindIcon kind={row.kind} />
-          {href ? (
-            <Link href={href} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{row.label}</Link>
-          ) : (
-            row.label
-          )}
-          {row.kind === "system" && <Badge tone="muted">{t("servers.systemBadge")}</Badge>}
-        </div>
-        <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 2 }}>{row.name}</div>
-      </Td>
-      <Td colSpan={4}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <Badge tone="muted">{t("servers.stopped")}</Badge>
-          <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{row.state}</span>
-          {/* A dead container is where "Exit 137" / "OOM" matter most — pass the real docker state so the
-              exit badge fires for an exited container. */}
-          {containerBadges({ ...row, status: row.state }).map((b) => (
-            <Badge key={b.key} tone={b.tone}>{t(`servers.badge_${b.key}`, b.vars)}</Badge>
-          ))}
-        </span>
-      </Td>
-      {canWrite && (
-        <Td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-          <div style={{ display: "inline-flex", gap: 6, justifyContent: "flex-end" }}>
-            {row.kind !== "system" && <Btn variant="ghost" icon={Play} onClick={onStart} disabled={busy}>{t("servers.containerStart")}</Btn>}
-            {row.kind === "other" && <Btn variant="dangerGhost" icon={Trash2} onClick={onRemove} disabled={busy}>{t("servers.containerRemove")}</Btn>}
-          </div>
-        </Td>
-      )}
-    </tr>
+    <>
+      <div className="flex flex-wrap items-center gap-1.5 font-medium">
+        <KindIcon kind={row.kind} />
+        {href ? <Link href={href} className="text-foreground no-underline">{row.label}</Link> : row.label}
+        {row.kind === "system" && <Badge tone="muted">{t("servers.systemBadge")}</Badge>}
+        {stopped && <Badge tone="muted">{t("servers.stopped")}</Badge>}
+        {stopped && <span className="mono text-xs font-normal text-(--c-tx3)">{row.state}</span>}
+        {/* A running row reported docker stats, so it gets status=running: the exit badge belongs to a stopped one, where
+            "Exit 137" / "OOM" matter most; restarts/unhealthy/OOM still surface on both. */}
+        {containerBadges({ ...row, status: stopped ? row.state : "running" }).map((b) => (
+          <Badge key={b.key} tone={b.tone}>{t(`servers.badge_${b.key}`, b.vars)}</Badge>
+        ))}
+      </div>
+      <div className="mono mt-0.5 text-xs break-all text-(--c-tx3)">{row.name}</div>
+    </>
   );
 }
 
@@ -293,18 +215,4 @@ const KIND_ICON: Record<ContainerInventoryRow["kind"], LucideIcon> = {
 function KindIcon({ kind }: { kind: ContainerInventoryRow["kind"] }) {
   const Icon = KIND_ICON[kind] ?? Box;
   return <Icon size={15} strokeWidth={2} aria-hidden style={{ flexShrink: 0, opacity: 0.65 }} />;
-}
-
-function Th({ children, icon: Icon }: { children: ReactNode; icon?: LucideIcon }) {
-  return (
-    <th style={{ padding: "10px 14px", fontWeight: 500, whiteSpace: "nowrap" }}>
-      <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-        {Icon && <Icon size={13} aria-hidden strokeWidth={2} style={{ flexShrink: 0, opacity: 0.6 }} />}
-        {children}
-      </span>
-    </th>
-  );
-}
-function Td({ children, className, style, colSpan }: { children: ReactNode; className?: string; style?: CSSProperties; colSpan?: number }) {
-  return <td className={className} colSpan={colSpan} style={{ padding: "10px 14px", whiteSpace: "nowrap", ...style }}>{children}</td>;
 }

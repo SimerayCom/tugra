@@ -358,7 +358,7 @@ describe("ServerTable list overhaul", () => {
     expect(order()).toEqual(["charlie"]);
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by team" }), { target: { value: "__all__" } });
     fireEvent.click(screen.getByRole("button", { name: "Group by team" }));
-    const groups = screen.getAllByTestId("team-group-row");
+    const groups = screen.getAllByTestId("group-row");
     expect(groups.map((g) => g.textContent)).toEqual(["AlphaServers: 2", "BetaServers: 1"]);
     expect(order()).toEqual(["alpha", "bravo", "charlie"]);
   });
@@ -366,7 +366,7 @@ describe("ServerTable list overhaul", () => {
   it("collapses a team group to its header and expands it again", () => {
     renderTable(fleet);
     fireEvent.click(screen.getByRole("button", { name: "Group by team" }));
-    const header = screen.getAllByTestId("team-group-row")[0].querySelector("button") as HTMLElement;
+    const header = screen.getAllByTestId("group-row")[0].querySelector("button") as HTMLElement;
     expect(header.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(header);
     expect(header.getAttribute("aria-expanded")).toBe("false");

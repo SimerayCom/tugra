@@ -471,6 +471,95 @@ a.log-divider:hover {
   overflow-y: hidden;
 }
 
+/* The link of the row lies over the cells; a badge paints itself above it and must not swallow the click. */
+.tg-dt tr:has(.tg-row-cover) [data-slot="badge"] {
+  pointer-events: none;
+}
+
+/* DataTable on a phone: every row is a block, each value has its column name in front. Of the header only the controls show.
+   The `empty` check below needs the cell to render nothing, see DataTableColumn.cell. */
+@media (max-width: 767px) {
+  .tg-dt[data-phone="none"] {
+    display: none;
+  }
+  .tg-dt[data-phone="stack"] [data-slot="data-grid-table-viewport"],
+  .tg-dt[data-phone="stack"] table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .tg-dt[data-phone="stack"] :is(table, tbody, tr, tbody th) {
+    display: block;
+  }
+  .tg-dt[data-phone="stack"] thead {
+    display: block;
+  }
+  .tg-dt[data-phone="stack"] thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    height: auto;
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--c-bd);
+  }
+  .tg-dt[data-phone="stack"] thead th {
+    display: flex;
+    align-items: center;
+    width: auto !important;
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  /* A name without a control is only read out, and so is a whole header without one. */
+  .tg-dt[data-phone="stack"] thead:not(:has(button, input)),
+  .tg-dt[data-phone="stack"] thead th:not(:has(button, input)) {
+    position: absolute;
+    width: 1px !important;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .tg-dt[data-phone="stack"] tbody tr {
+    height: auto;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--c-bd);
+  }
+  .tg-dt[data-phone="stack"] tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .tg-dt[data-phone="stack"] tbody td {
+    display: block;
+    width: 100% !important;
+    max-width: none;
+    height: auto;
+    padding: 4px 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow: visible;
+  }
+  .tg-dt[data-phone="stack"] .tg-dt-cell[data-label] {
+    display: grid;
+    grid-template-columns: minmax(84px, 34%) minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+  .tg-dt[data-phone="stack"] .tg-dt-cell[data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .tg-dt[data-phone="stack"] .tg-dt-cell[data-label]::before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--c-tx3);
+  }
+  /* A value the row does not have takes no line. */
+  .tg-dt[data-phone="stack"] td:has(> .tg-dt-cell:empty) {
+    display: none;
+  }
+}
+
 /* Liveness dot (StatusDot). online pulses softly; stale/pending/offline stay still. The pulse is a ring that
    scales and fades on a pseudo-element, so it costs no layout, and it is removed for reduced-motion users. */
 .tg-dot {
@@ -635,17 +724,18 @@ a.log-divider:hover {
 
 /* Fleet overview table. Keyboard focus rings for the inline-styled (all:unset) controls, and a
    stretched link so the whole row opens the server while staying a single, native, keyboard link. */
-.fleet-sort:focus-visible,
 .fleet-chip:focus-visible,
+.tg-row-cover:focus-visible,
 .fleet-namelink:focus-visible,
 .fleet-heat-name:focus-visible,
 .fleet-clusterlink:focus-visible {
-  /* !important: fleet-sort/fleet-chip carry inline `all:unset`; an inline style outranks this rule, so
+  /* !important: fleet-chip carries inline `all:unset`; an inline style outranks this rule, so
      without !important the keyboard focus ring never appears (WCAG 2.4.7). */
   outline: 2px solid var(--c-a) !important;
   outline-offset: 2px !important;
   border-radius: 3px;
 }
+.tg-row-cover::after,
 .fleet-namelink::after {
   content: "";
   position: absolute;
@@ -1552,6 +1642,30 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
     width: 100%;
     min-height: 44px;
     justify-content: center;
+  }
+}
+
+/* A list of rows as one panel, like a table: hairlines between the rows, none above the first. On a phone `.tg-phone-cards`
+   turns the rows into cards of their own instead. */
+.tg-list-panel {
+  margin: 0;
+  padding: 0 16px;
+  background: var(--card);
+  border: 1px solid var(--c-bd);
+  border-radius: calc(var(--radius) + 4px);
+}
+.tg-list-panel > li:first-child {
+  border-top: none !important;
+}
+@media (max-width: 640px) {
+  .tg-list-panel.tg-phone-cards {
+    padding: 0;
+    background: none;
+    border: none;
+  }
+  .tg-list-panel.tg-phone-cards > li {
+    background: var(--card);
+    border: 1px solid var(--c-bd) !important;
   }
 }
 

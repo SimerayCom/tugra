@@ -23,6 +23,9 @@ import { resourceBreadcrumb } from "../../../../lib/breadcrumb";
 import { useTabState } from "../../../../hooks/useTabState";
 import { CopyRow } from "../../../../components/copy-row";
 import { useT } from "../../../../i18n/provider";
+import { IconBtn } from "../../../../components/icon-btn";
+import { TextBtn } from "@/components/choice";
+import { Button } from "@/components/shadcn/button";
 import { ActivitySpinner, Btn, Card, EmptyState, SectionCard, Spinner } from "../../../../components/ui";
 import { IconKeyPicker } from "../../../../components/icon-key-picker";
 import { ResourceIcon } from "../../../../components/resource-icon";
@@ -508,22 +511,22 @@ export default function DatabaseDetailPage() {
                   <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{b.filename}</span>
                   <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatSize(b.sizeBytes)}</span>
                   <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
-                  <button onClick={() => setRunDetailId(b.id)} style={linkBtn}>{t("databases.runDetails")}</button>
+                  <TextBtn onClick={() => setRunDetailId(b.id)} className="text-xs">{t("databases.runDetails")}</TextBtn>
                   {b.destinationType === "S3" && b.status === "SUCCESS" && (
-                    <button onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("databases.exportHint")} style={{ ...linkBtn, color: "var(--c-a)" }}>
+                    <TextBtn onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("databases.exportHint")} className="text-xs text-(--c-a)">
                       {exportUrl.isPending && exportUrl.variables === b.id ? "…" : t("databases.exportUrl")}
-                    </button>
+                    </TextBtn>
                   )}
-                  <button
+                  <TextBtn
                     onClick={async () => { if (await confirm({ body: t("databases.restoreConfirm"), danger: true })) restore.mutate(b.id); }}
-                    style={linkBtn}
+                    className="text-xs"
                   >
                     {t("databases.restore")}
-                  </button>
+                  </TextBtn>
                   {b.status === "SUCCESS" && db.canWrite && compatibleRestoreTargets(allDatabases, db).length > 0 && (
-                    <button onClick={() => { setRestoreTarget(""); setRestoreToBackup(b.id); }} style={linkBtn}>{t("databases.restoreTo")}</button>
+                    <TextBtn onClick={() => { setRestoreTarget(""); setRestoreToBackup(b.id); }} className="text-xs">{t("databases.restoreTo")}</TextBtn>
                   )}
-                  <button aria-label={t("common.delete")} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: b.filename }), danger: true })) delBackup.mutate(b.id); }} disabled={delBackup.isPending && delBackup.variables === b.id} aria-busy={(delBackup.isPending && delBackup.variables === b.id) || undefined} style={{ ...linkBtn, color: "var(--c-r)", display: "inline-flex", alignItems: "center" }}>{delBackup.isPending && delBackup.variables === b.id ? <ActivitySpinner /> : <Trash2 size={14} />}</button>
+                  <Button variant="ghost" size="icon" aria-label={t("common.delete")} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: b.filename }), danger: true })) delBackup.mutate(b.id); }} disabled={delBackup.isPending && delBackup.variables === b.id} aria-busy={(delBackup.isPending && delBackup.variables === b.id) || undefined} className="cursor-pointer text-(--c-r)">{delBackup.isPending && delBackup.variables === b.id ? <ActivitySpinner /> : <Trash2 size={14} />}</Button>
                 </div>
                 {b.status === "FAILED" && (
                   // A failed row must say WHY (not look empty): the last line of the scrubbed output, full text in the modal.
@@ -605,15 +608,6 @@ const fieldSm: React.CSSProperties = {
   borderRadius: "var(--r1)",
   color: "var(--c-tx)",
   fontSize: 12,
-  fontFamily: "inherit",
-};
-
-const linkBtn: React.CSSProperties = {
-  background: "transparent",
-  border: "none",
-  color: "var(--c-lapis)",
-  fontSize: 12,
-  cursor: "pointer",
   fontFamily: "inherit",
 };
 
@@ -1034,13 +1028,9 @@ function DbVolumesCard({ id, volumes }: { id: string; volumes: DbVolume[] }) {
           <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input style={{ ...limField, width: 160 }} placeholder={t("databases.volumeName")} aria-label={t("databases.volumeName")} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} spellCheck={false} autoComplete="off" />
             <input style={{ ...limField, flex: 1 }} placeholder={t("databases.volumePath")} aria-label={t("databases.volumePath")} value={r.path} onChange={(e) => setRow(i, { path: e.target.value })} spellCheck={false} autoComplete="off" />
-            <button
-              onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
-              aria-label={t("common.remove")}
-              style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", cursor: "pointer", padding: "4px 9px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
-            >
+            <IconBtn label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
               <X size={14} />
-            </button>
+            </IconBtn>
           </div>
         ))}
         <div style={{ display: "flex", gap: 8 }}>

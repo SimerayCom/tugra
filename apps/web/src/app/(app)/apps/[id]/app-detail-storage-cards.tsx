@@ -14,6 +14,10 @@ import { VolumePolicyTable, type PolicyVolume } from "../../../../components/bac
 import { scheduleFromFields, scheduleToFields, type ScheduleValue } from "../../../../components/backups/schedule-field";
 import { retentionFromFields, retentionToFields, type RetentionValue } from "../../../../components/backups/retention-fields";
 import { CopyRow } from "../../../../components/copy-row";
+import { IconBtn } from "../../../../components/icon-btn";
+import { TextBtn } from "@/components/choice";
+import { Button } from "@/components/shadcn/button";
+import { cn } from "@/lib/cn";
 import { ActivitySpinner, Btn, SectionCard } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { api, ApiError } from "../../../../lib/api";
@@ -54,13 +58,9 @@ export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] 
           <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input style={{ ...envField, width: 160 }} placeholder={t("apps.volumeName")} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} aria-label={t("apps.volumeName")} />
             <input style={{ ...envField, flex: 1 }} placeholder={t("apps.volumePath")} value={r.path} onChange={(e) => setRow(i, { path: e.target.value })} aria-label={t("apps.volumePath")} />
-            <button
-              onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
-              aria-label={t("common.remove")}
-              style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", cursor: "pointer", padding: "4px 9px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
-            >
+            <IconBtn label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
               <X size={14} />
-            </button>
+            </IconBtn>
           </div>
         ))}
         <div style={{ display: "flex", gap: 8 }}>
@@ -110,13 +110,9 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
               <input type="checkbox" checked={r.readOnly !== false} onChange={(e) => setRow(i, { readOnly: e.target.checked })} />
               {t("apps.hostMountReadOnly")}
             </label>
-            <button
-              onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
-              aria-label={t("common.remove")}
-              style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", cursor: "pointer", padding: "4px 9px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
-            >
+            <IconBtn label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
               <X size={14} />
-            </button>
+            </IconBtn>
           </div>
         ))}
         <div style={{ display: "flex", gap: 8 }}>
@@ -333,21 +329,21 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
               <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", width: 90 }}>{b.volumeName}</span>
               <span style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{formatSize(b.sizeBytes)}</span>
               <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
-              <button onClick={() => setRunDetailId(b.id)} style={{ background: "transparent", border: "none", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>{t("databases.runDetails")}</button>
+              <TextBtn onClick={() => setRunDetailId(b.id)} className="text-xs text-(--c-tx2)">{t("databases.runDetails")}</TextBtn>
               {b.destinationType === "S3" && b.status === "SUCCESS" && (
-                <button onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("apps.volExportHint")} style={{ background: "transparent", border: "none", color: "var(--c-a)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>
+                <TextBtn onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("apps.volExportHint")} className="text-xs text-(--c-a)">
                   {exportUrl.isPending && exportUrl.variables === b.id ? "…" : t("apps.volExportUrl")}
-                </button>
+                </TextBtn>
               )}
-              <button
+              <TextBtn
                 onClick={() => void restoreBackup(b.id, b.filename)}
                 disabled={restore.isPending}
                 aria-busy={restore.isPending && restore.variables?.bid === b.id}
-                style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: restore.isPending ? "default" : "pointer", opacity: restore.isPending && restore.variables?.bid !== b.id ? 0.5 : 1, fontFamily: "inherit" }}
+                className={cn("text-xs disabled:cursor-default", restore.variables?.bid === b.id && "disabled:opacity-100")}
               >
                 {restore.isPending && restore.variables?.bid === b.id ? t("apps.volRestoring") : t("databases.restore")}
-              </button>
-              <button aria-label={t("common.delete")} aria-busy={(del.isPending && del.variables === b.id) || undefined} disabled={del.isPending && del.variables === b.id} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: formatDateTime(b.createdAt) }), danger: true })) del.mutate(b.id); }} style={{ background: "transparent", border: "none", color: "var(--c-r)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", opacity: del.isPending && del.variables === b.id ? 0.5 : 1 }}>{del.isPending && del.variables === b.id ? <ActivitySpinner /> : <X size={14} />}</button>
+              </TextBtn>
+              <Button variant="ghost" size="icon" aria-label={t("common.delete")} aria-busy={(del.isPending && del.variables === b.id) || undefined} disabled={del.isPending && del.variables === b.id} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: formatDateTime(b.createdAt) }), danger: true })) del.mutate(b.id); }} className="cursor-pointer text-(--c-r)">{del.isPending && del.variables === b.id ? <ActivitySpinner /> : <X size={14} />}</Button>
             </div>
             {b.status === "FAILED" && (
               // A failed row must say WHY (not look empty): the last line of the scrubbed output, full text in the modal.

@@ -15,6 +15,7 @@ import type { DbEngine } from "../../../../lib/types";
 import { useLoadError } from "../../../../hooks/useLoadError";
 import { useTabState } from "../../../../hooks/useTabState";
 import { useT } from "../../../../i18n/provider";
+import { Tile } from "@/components/choice";
 import { BACKUP_HEALTH_PATH, DatabasesTabs } from "../../../../components/backups/databases-tabs";
 import { OfflineWhy } from "../../../../components/backups/offline-why";
 import { RESTORE_TESTS_PATH, RestoreTestNotice } from "../../../../components/backups/restore-test-notice";
@@ -135,16 +136,16 @@ function Tiles({ rows, tiles, active, onPick }: { rows: HealthRow[]; tiles: Heal
         const n = rows.filter((r) => inTile(r, k)).length;
         const on = active === k;
         return (
-          <button
+          <Tile
             key={k}
-            type="button"
+            on={on}
             aria-pressed={on}
             onClick={() => onPick(on ? null : k)}
-            style={{ textAlign: "left", fontFamily: "inherit", cursor: "pointer", minHeight: 64, padding: "10px 14px", background: on ? "var(--c-el)" : "var(--c-sb)", border: `1px solid ${on ? "var(--c-tx2)" : "var(--c-bd)"}`, borderRadius: "var(--r2)", color: "var(--c-tx)" }}
+            className="min-h-16 flex-col items-start justify-center gap-0 px-3.5 py-2.5"
           >
             <span style={{ display: "block", fontSize: 20, fontWeight: 700 }}>{n}</span>
             <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t(`backupHealth.tile.${k}`)}</span>
-          </button>
+          </Tile>
         );
       })}
     </div>
@@ -155,7 +156,7 @@ function Problems({ count, shown, anyHealthy, allGood, children }: { count: numb
   const t = useT();
   if (!count) return anyHealthy ? <div style={{ padding: "16px 0" }}><SeverityMark severity="ok" label={allGood} /></div> : null;
   if (!shown) return <EmptyState title={t("common.noResults")} />;
-  return <ul className="tg-phone-cards" style={{ margin: 0, padding: 0 }} aria-label={t("backupHealth.needsLook")}>{children}</ul>;
+  return <ul className="tg-list-panel tg-phone-cards" aria-label={t("backupHealth.needsLook")}>{children}</ul>;
 }
 
 function Group<T>({ title, note, rows, children }: { title: string; note?: string; rows: T[]; children: (r: T) => ReactNode }) {
@@ -164,7 +165,7 @@ function Group<T>({ title, note, rows, children }: { title: string; note?: strin
     <details style={{ marginTop: 16, borderTop: "1px solid var(--c-bd)" }}>
       <summary style={{ cursor: "pointer", padding: "12px 0", fontSize: 13, fontWeight: 600 }}>{title}</summary>
       {note && <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--c-tx3)" }}>{note}</p>}
-      <ul style={{ margin: 0, padding: 0 }}>{rows.map(children)}</ul>
+      <ul className="tg-list-panel" style={{ marginBottom: 12 }}>{rows.map(children)}</ul>
     </details>
   );
 }

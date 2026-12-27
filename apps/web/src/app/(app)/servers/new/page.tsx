@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
 import { roleLabel } from "../../../../lib/status";
 import { useT } from "../../../../i18n/provider";
+import { Button } from "@/components/shadcn/button";
 import { BackLink, Btn } from "../../../../components/ui";
 import { Field, Select, TextInput, fieldStyle } from "../../../../components/form";
 import { CopyBtn } from "../../../../components/copy-row";
@@ -16,6 +17,7 @@ import { HelpLink } from "../../../../components/help-link";
 import { ServerAccessHelp } from "../../../../components/server-access-help";
 import type { ServerView } from "../../../../lib/types";
 import { HETZNER_LOCATIONS, HETZNER_SERVER_TYPES } from "../../../../lib/hetzner-catalog";
+import { PageTitle } from "../../../../components/page-header";
 
 export default function NewServerPage() {
   const t = useT();
@@ -25,10 +27,7 @@ export default function NewServerPage() {
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: wide ? 640 : 480 }}>
       <BackLink href="/servers" label={t("common.backTo", { target: t("nav.servers") })} />
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, margin: "0 0 16px" }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("servers.newTitle")}</h1>
-        <HelpLink guide="add-a-server" />
-      </div>
+      <PageTitle title={t("servers.newTitle")} actions={<HelpLink guide="add-a-server" />} />
 
       <div role="tablist" style={{ display: "flex", gap: 6, marginBottom: 18, flexWrap: "wrap" }}>
         <TabBtn active={mode === "manual"} onClick={() => setMode("manual")}>{t("servers.manualTab")}</TabBtn>
@@ -43,17 +42,16 @@ export default function NewServerPage() {
 
 function TabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
+    <Button
+      variant={active ? "default" : "outline"}
+      size="lg"
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      style={{
-        padding: "6px 12px", fontSize: 13, fontFamily: "inherit", cursor: "pointer", borderRadius: "var(--r1)",
-        border: "1px solid var(--c-bd)", background: active ? "var(--c-a)" : "transparent", color: active ? "var(--c-on-a)" : "var(--c-tx2)",
-      }}
+      className="h-auto min-h-8 cursor-pointer px-3 py-1.5 text-[13px]"
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

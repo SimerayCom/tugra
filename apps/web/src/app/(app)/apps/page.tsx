@@ -10,7 +10,9 @@ import { appStatusDisplay, appSourceSummary } from "../../../lib/apps";
 import { ImageUpdateBadge } from "./[id]/image-update-card";
 import { useT } from "../../../i18n/provider";
 import { Btn, EmptyState, LinkBtn, StatusPill } from "../../../components/ui";
-import { ListCard, ListRow } from "../../../components/list";
+import { DataTable, type DataTableColumn } from "../../../components/data-table";
+import { ListCard } from "../../../components/list";
+import type { Application } from "../../../lib/types";
 import { PageTitle } from "../../../components/page-header";
 import { SkeletonTable } from "../../../components/skeleton";
 import { statusLabel } from "../../../lib/status";
@@ -52,6 +54,45 @@ export default function AppsPage() {
   );
   const visibleApps = sort ? sortApps(filtered, sort.key, sort.dir) : filtered;
   const toggleTag = (tag: string) => setSelectedTags((cur) => (cur.includes(tag) ? cur.filter((x) => x !== tag) : [...cur, tag]));
+  // The whole row opens the app on a click; the name link is the keyboard path, so the tag chips (real buttons) can live inside.
+  const columns: DataTableColumn<Application>[] = [
+    {
+      id: "name",
+      label: t("apps.sortName"),
+      wide: true,
+      cell: (a) => (
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--c-tile)">
+            <AppLogo {...appLogoProps(a)} size={18} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold">
+              <Link href={`/apps/${a.id}`} className="text-foreground no-underline">{a.name}</Link>
+              {signs.has(a.id) && <ManagedBySign sign={signs.get(a.id)!} />}
+              <TagChips tags={a.tags} onSelect={toggleTag} selected={selectedTags} />
+            </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="max-w-90 truncate text-xs text-(--c-tx3)">{appSourceSummary(a)}</span>
+              <ImageUpdateBadge app={a} />
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    ...(showTeam ? [{ id: "team", label: t("servers.team"), cell: (a: Application) => <TeamBadge teamId={a.teamId} teams={teams} /> }] : []),
+    {
+      id: "project",
+      label: t("apps.sortProject"),
+      cell: (a) =>
+        a.projectName && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ProjectDot projectId={a.projectId} />
+            {a.projectName} / {a.environmentName}
+          </span>
+        ),
+    },
+    { id: "status", label: t("apps.sortStatus"), cell: (a) => <StatusPill label={statusLabel(t, appStatusDisplay(a).key)} color={appStatusDisplay(a).color} /> },
+  ];
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
@@ -86,35 +127,7 @@ export default function AppsPage() {
             teams={teams}
             grouped={showTeam}
             render={(rows) => (
-              <ListCard>
-                {rows.map((a, i) => (
-                  // Whole row navigates on click; the name link is the keyboard path, so the tag chips (real buttons) can live inside.
-                  <ListRow key={a.id} index={i} onClick={() => push(`/apps/${a.id}`)} tabbable={false}>
-                    <span style={{ width: 36, height: 36, borderRadius: 8, background: "var(--c-tile)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      <AppLogo {...appLogoProps(a)} size={18} />
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, minWidth: 0 }}>
-                        <Link href={`/apps/${a.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{a.name}</Link>
-                        {signs.has(a.id) && <ManagedBySign sign={signs.get(a.id)!} />}
-                        <TagChips tags={a.tags} onSelect={toggleTag} selected={selectedTags} />
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                        <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{appSourceSummary(a)}</div>
-                        <ImageUpdateBadge app={a} />
-                      </div>
-                    </div>
-                    {showTeam && <TeamBadge teamId={a.teamId} teams={teams} />}
-                    {a.projectName && (
-                      <span style={{ fontSize: 12, color: "var(--c-tx3)", whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 5 }}>
-                        <ProjectDot projectId={a.projectId} />
-                        {a.projectName} / {a.environmentName}
-                      </span>
-                    )}
-                    <StatusPill label={statusLabel(t, appStatusDisplay(a).key)} color={appStatusDisplay(a).color} />
-                  </ListRow>
-                ))}
-              </ListCard>
+              <DataTable label={t("apps.title")} columns={columns} rows={rows} rowKey={(a) => a.id} rowClassName="tg-row" onRowClick={(a) => push(`/apps/${a.id}`)} />
             )}
           />
           )}

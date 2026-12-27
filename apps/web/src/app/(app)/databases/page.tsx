@@ -7,7 +7,10 @@ import { Database } from "lucide-react";
 import { api, databaseIconUrl } from "../../../lib/api";
 import { dbColor, dbStatusLabel, engineLabel } from "../../../lib/databases";
 import { useT } from "../../../i18n/provider";
-import { Btn, EmptyState, Spinner, StatusPill } from "../../../components/ui";
+import { Btn, EmptyState, LinkBtn, Spinner, StatusPill } from "../../../components/ui";
+import { DataTable, type DataTableColumn } from "../../../components/data-table";
+import { ListCard } from "../../../components/list";
+import { PageTitle } from "../../../components/page-header";
 import { SortBar } from "../../../components/sort-bar";
 import { sortDatabases, toggleSort, defaultDbSortDir, readListSort, saveListSort, type DbSortKey, type SortState } from "../../../lib/list-sort";
 import { ErrorState } from "../../../components/error-state";
@@ -24,6 +27,7 @@ import { DatabasesTabs } from "../../../components/backups/databases-tabs";
 import { RestoreTestNotice } from "../../../components/backups/restore-test-notice";
 import { BackupBulkModal } from "../../../components/backup-bulk-modal";
 import { useCan } from "../../../hooks/useCan";
+import type { Database as DatabaseRow } from "../../../lib/types";
 
 export default function DatabasesPage() {
   const t = useT();
@@ -60,18 +64,80 @@ export default function DatabasesPage() {
       else next.add(id);
       return next;
     });
+  const columns: DataTableColumn<DatabaseRow>[] = [
+    {
+      id: "select",
+      label: "",
+      wide: true,
+      width: 36,
+      header: <span className="sr-only">{t("databases.selectColumn")}</span>,
+      cell: (d) => {
+        const selectable = d.canWrite && d.backupSupported;
+        return (
+          // The label fills its corner of the row: a click that just misses the box must not open the database.
+          <label className="relative z-1 -m-2 inline-flex min-h-9 min-w-9 items-center justify-center p-2">
+            <input
+              type="checkbox"
+              disabled={!selectable}
+              checked={selected.has(d.id)}
+              onChange={() => toggle(d.id)}
+              aria-label={t("servers.selectRow", { name: d.name })}
+              title={selectable ? "" : t("databases.backupUnsupported")}
+            />
+          </label>
+        );
+      },
+    },
+    {
+      id: "name",
+      label: t("apps.sortName"),
+      wide: true,
+      cell: (d) => (
+        // The link covers the whole row, so opening it in a new tab works from anywhere in it.
+        <Link href={`/databases/${d.id}`} className="tg-row-cover flex min-w-0 items-center gap-3 text-foreground no-underline">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--c-tile)">
+            <ResourceIcon
+              iconUrl={databaseIconUrl(d.id, d.iconUpdatedAt)}
+              iconKey={d.iconKey}
+              image={d.image}
+              brand={{ logo: ENGINE_LOGO[d.engine], slug: d.engine }}
+              name={engineLabel(d.engine)}
+              size={18}
+              fallback={null}
+            />
+          </span>
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+              {d.name}
+              <TagChips tags={d.tags} />
+            </span>
+            <span className="block text-xs text-(--c-tx3)">{engineLabel(d.engine)} · {d.version}</span>
+          </span>
+        </Link>
+      ),
+    },
+    ...(showTeam ? [{ id: "team", label: t("servers.team"), cell: (d: DatabaseRow) => <TeamBadge teamId={d.teamId} teams={teams} /> }] : []),
+    {
+      id: "project",
+      label: t("apps.sortProject"),
+      cell: (d) =>
+        d.projectName && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ProjectDot projectId={d.projectId} />
+            {d.projectName} / {d.environmentName}
+          </span>
+        ),
+    },
+    { id: "status", label: t("apps.sortStatus"), cell: (d) => <StatusPill label={dbStatusLabel(t, d.status)} color={dbColor(d.status)} /> },
+  ];
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 22 }}>
-        <div style={{ flex: 1 }}>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("databases.title")}</h1>
-          <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: 0 }}>{t("databases.subtitle")}</p>
-        </div>
-        {canAdd && <Link href="/resources/new?kind=database" style={{ background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, fontSize: 13, padding: "9px 14px", borderRadius: "var(--r1)", textDecoration: "none" }}>
-          {t("databases.newDatabase")}
-        </Link>}
-      </div>
+      <PageTitle
+        title={t("databases.title")}
+        subtitle={t("databases.subtitle")}
+        actions={canAdd && <LinkBtn href="/resources/new?kind=database">{t("databases.newDatabase")}</LinkBtn>}
+      />
 
       <DatabasesTabs active="list" />
       <RestoreTestNotice />
@@ -105,64 +171,20 @@ export default function DatabasesPage() {
             teams={teams}
             grouped={showTeam}
             render={(rows) => (
-              <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", overflow: "hidden" }}>
-                  {rows.map((d) => {
-                    const selectable = d.canWrite && d.backupSupported;
-                    return (
-                    <div key={d.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: "1px solid var(--c-bd)" }}>
-                      <input
-                        type="checkbox"
-                        disabled={!selectable}
-                        checked={selected.has(d.id)}
-                        onChange={() => toggle(d.id)}
-                        title={selectable ? "" : t("databases.backupUnsupported")}
-                        style={{ flexShrink: 0 }}
-                      />
-                      <Link href={`/databases/${d.id}`} style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, textDecoration: "none", color: "var(--c-tx)" }}>
-                        <span style={{ width: 36, height: 36, borderRadius: 8, background: "var(--c-tile)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                        <ResourceIcon
-                          iconUrl={databaseIconUrl(d.id, d.iconUpdatedAt)}
-                          iconKey={d.iconKey}
-                          image={d.image}
-                          brand={{ logo: ENGINE_LOGO[d.engine], slug: d.engine }}
-                          name={engineLabel(d.engine)}
-                          size={18}
-                          fallback={null}
-                        />
-                        </span>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}>
-                            {d.name}
-                            <TagChips tags={d.tags} />
-                          </div>
-                          <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{engineLabel(d.engine)} · {d.version}</div>
-                        </div>
-                        {showTeam && <TeamBadge teamId={d.teamId} teams={teams} />}
-                        {d.projectName && (
-                          <span style={{ fontSize: 12, color: "var(--c-tx3)", whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 5 }}>
-                          <ProjectDot projectId={d.projectId} />
-                            {d.projectName} / {d.environmentName}
-                          </span>
-                        )}
-                        <StatusPill label={dbStatusLabel(t, d.status)} color={dbColor(d.status)} />
-                      </Link>
-                    </div>
-                    );
-                  })}
-              </div>
+              <DataTable label={t("databases.title")} columns={columns} rows={rows} rowKey={(d) => d.id} rowClassName="row-link" />
             )}
           />
           )}
           {visible.length === 0 && (
-          <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", overflow: "hidden" }}>
+          <ListCard>
               <EmptyState
                 icon={Database}
                 title={t("databases.emptyTitle")}
-                action={canAdd && <Link href="/resources/new?kind=database"><Btn>{t("databases.newDatabase")}</Btn></Link>}
+                action={canAdd && <LinkBtn href="/resources/new?kind=database">{t("databases.newDatabase")}</LinkBtn>}
               >
                 {canAdd ? t("databases.empty") : t("screenStates.readOnly")}
               </EmptyState>
-          </div>
+          </ListCard>
           )}
 
           {selected.size > 0 && (

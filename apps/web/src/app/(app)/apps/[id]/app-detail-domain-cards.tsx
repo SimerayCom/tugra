@@ -7,6 +7,7 @@ import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
 import { Btn, SectionCard } from "../../../../components/ui";
 import { DnsChallengeToggle } from "../../../../components/dns-challenge-toggle";
+import { IconBtn } from "../../../../components/icon-btn";
 import { useUnsavedChanges } from "../../../../hooks/useUnsavedChanges";
 import { useT } from "../../../../i18n/provider";
 import { api } from "../../../../lib/api";
@@ -135,7 +136,7 @@ export function ServiceDomainsCard({ id }: { id: string }) {
             <input style={{ ...envField, width: 150 }} placeholder={t("apps.serviceDomainsService")} value={r.service} onChange={(e) => setRow(i, { service: e.target.value })} aria-label={t("apps.serviceDomainsService")} />
             <input style={{ ...envField, flex: "1 1 200px" }} placeholder={t("apps.serviceDomainsHost")} value={r.hostname} onChange={(e) => setRow(i, { hostname: e.target.value })} aria-label={t("apps.serviceDomainsHost")} />
             <input style={{ ...envField, width: 90 }} type="number" placeholder={t("apps.serviceDomainsPort")} value={r.port} onChange={(e) => setRow(i, { port: e.target.value })} aria-label={t("apps.serviceDomainsPort")} />
-            <button aria-label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} style={{ ...envField, cursor: "pointer", color: "var(--c-r)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
+            <IconBtn label={t("common.remove")} danger onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><X size={14} /></IconBtn>
           </div>
         ))}
       </div>

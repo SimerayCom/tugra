@@ -7,6 +7,7 @@ import { ArrowDown, ExternalLink, Lock } from "lucide-react";
 import { useToast } from "../../../../components/toast";
 import { LevelLog } from "../../../../components/level-log";
 import { Btn, Card, StatusPill } from "../../../../components/ui";
+import { Chip } from "@/components/choice";
 import { useT } from "../../../../i18n/provider";
 import { useChartTimes } from "../../../../lib/appearance";
 import { formatClock, formatDateTime } from "../../../../lib/format-time";
@@ -264,21 +265,21 @@ export function DeploymentDetailView({
           {shown && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.logLines", { n: lineCount })}</span>}
           <span style={{ flex: 1 }} />
           {hasCleaned && (
-            <div style={{ display: "inline-flex", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", overflow: "hidden" }}>
+            <div style={{ display: "inline-flex", gap: 4 }}>
               {([{ k: false, label: t("apps.viewRaw") }, { k: true, label: t("apps.viewCleaned") }] as const).map((o) => (
-                <button key={String(o.k)} type="button" onClick={() => setCleaned(o.k)} aria-pressed={cleaned === o.k} style={{ background: cleaned === o.k ? "var(--c-lapis-fill)" : "transparent", color: cleaned === o.k ? "var(--c-on-lapis)" : "var(--c-tx3)", border: "none", font: "inherit", fontSize: 12, padding: "2px 10px", cursor: "pointer" }}>{o.label}</button>
+                <Chip key={String(o.k)} on={cleaned === o.k} onClick={() => setCleaned(o.k)}>{o.label}</Chip>
               ))}
             </div>
           )}
-          <button type="button" onClick={copy} disabled={!shown} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", font: "inherit", fontSize: 12, padding: "2px 10px", cursor: shown ? "pointer" : "default" }}>{t("apps.copy")}</button>
+          <Btn variant="ghost" onClick={copy} disabled={!shown} className="min-h-7 px-2.5 py-0.5 text-xs">{t("apps.copy")}</Btn>
         </div>
         <pre ref={pre} onScroll={onScroll} tabIndex={0} role="region" aria-label={t("apps.buildLog")} className="mono dep-log" style={{ ...TERMINAL_PRE_STYLE, borderRadius: 0, overflow: "auto" }}>
           {shown ? <LevelLog text={shown} marked={cleaned ? null : marked} /> : <span style={{ color: "var(--c-term-mute)" }}>{isLive || d.status === "QUEUED" ? t("apps.depLogPending") : liveUnavailable ? t("apps.depLiveUnavailable") : t("apps.noBuildOutput")}</span>}
         </pre>
         {isLive && !following && (
-          <button type="button" onClick={() => { setFollowing(true); if (pre.current) pre.current.scrollTop = pre.current.scrollHeight; }} style={{ position: "absolute", right: 14, bottom: 14, display: "inline-flex", alignItems: "center", gap: 6, background: "var(--c-lapis-fill)", color: "var(--c-on-lapis)", border: "none", borderRadius: "999px", padding: "5px 12px", font: "inherit", fontSize: 12, cursor: "pointer" }}>
-            <ArrowDown size={12} aria-hidden /> {t("apps.depJumpToLatest")}
-          </button>
+          <Btn icon={ArrowDown} onClick={() => { setFollowing(true); if (pre.current) pre.current.scrollTop = pre.current.scrollHeight; }} className="absolute right-3.5 bottom-3.5 min-h-7 rounded-full bg-(--c-lapis-fill) px-3 py-1 text-xs text-(--c-on-lapis) not-disabled:hover:bg-(--c-lapis-fill)/85">
+            {t("apps.depJumpToLatest")}
+          </Btn>
         )}
         {isLive && <div style={{ fontSize: 12, color: "var(--c-tx3)", padding: "6px 12px", borderTop: "1px solid var(--c-bd)" }}>{t("apps.depLiveTruncated")}</div>}
       </div>

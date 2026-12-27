@@ -18,15 +18,16 @@ import { SkeletonTable } from "../skeleton";
 import { SeverityMark, type Severity } from "../status-parts";
 import { Btn, Card, LinkBtn } from "../ui";
 import { DashCard } from "./dash-card";
+import { TextBtn } from "../choice";
 
 const POLL_MS = 60_000;
 const TONE: Record<AttentionSeverity, Severity> = { down: "danger", failed: "danger", at_risk: "warn", heads_up: "info" };
 
 function textButton(label: string, onClick: () => void, expanded: boolean, controls?: string) {
   return (
-    <button type="button" className="tg-link" onClick={onClick} aria-expanded={expanded} aria-controls={controls} style={{ background: "none", border: "none", padding: "4px 0", cursor: "pointer", font: "inherit", fontSize: 12, fontWeight: 500 }}>
+    <TextBtn onClick={onClick} aria-expanded={expanded} aria-controls={controls} className="py-1 text-xs text-muted-foreground">
       {label}
-    </button>
+    </TextBtn>
   );
 }
 

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { memo, type ReactNode, type CSSProperties } from "react";
+import { memo } from "react";
 import { fmtBytes, formatUptime } from "../lib/fleet";
 import type { FleetTrendRow } from "../lib/types";
 import { TrendCell } from "./trend-cell";
 import { metricTone, tempTone, batteryTone, type FleetRow, type FleetSortKey, type SortDir, type MetricTone } from "../lib/fleet-view";
 import { useT } from "../i18n/provider";
+import { DataTable, type DataTableColumn } from "./data-table";
 import { Card, EmptyState, StatusDot } from "./ui";
 import { TeamDot } from "./team-scope";
 import { MeterBar } from "./meter-bar";
@@ -59,45 +60,60 @@ export function FleetTable({
     );
   }
 
-  const sortProps = { sortKey, sortDir, onSort };
   const clusterFor = (r: FleetRow): Cluster => {
     const cid = r.server.clusterId;
     return cid ? { id: cid, name: clusterName?.(cid) ?? t("fleet.clustered") } : null;
   };
   const staleLabel = t("fleet.stale");
+  const meter = (id: string, label: string, icon: LucideIcon, read: (r: FleetRow) => { value: number | null; tone: MetricTone; text: string }): DataTableColumn<FleetRow> => ({
+    id, label, icon, sortKey: id, num: true, className: "whitespace-nowrap",
+    cell: (r) => (
+      <div className="flex justify-end">
+        <MeterBar {...read(r)} stale={r.stale} label={label} />
+      </div>
+    ),
+  });
+  const pct = (v: number | null) => ({ value: v, tone: metricTone(v), text: pctText(v) });
+  const columns: (DataTableColumn<FleetRow> | false)[] = [
+    { id: "name", label: t("fleet.colServer"), icon: Server, sortKey: "name", className: "whitespace-nowrap", cell: (r) => <ServerCell row={r} staleLabel={staleLabel} /> },
+    meter("cpu", t("fleet.colCpu"), Cpu, (r) => pct(r.cpu)),
+    meter("mem", t("fleet.colMem"), MemoryStick, (r) => pct(r.memPct)),
+    meter("disk", t("fleet.colDisk"), HardDrive, (r) => pct(r.diskPct)),
+    !hidden.has("trend") && { id: "trend", label: t("fleet.colTrend"), cell: (r) => <TrendCell row={trends?.get(r.server.id)} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} /> },
+    !hidden.has("net") && { id: "net", label: t("fleet.colNet"), icon: ArrowDownUp, sortKey: "net", num: true, className: "whitespace-nowrap", cell: (r) => <span className={r.stale ? "text-(--c-tx3)" : "text-muted-foreground"}>{r.net === null ? "—" : `${fmtBytes(r.net)}/s`}</span> },
+    !hidden.has("temp") && meter("temp", t("fleet.colTemp"), Thermometer, (r) => ({ value: r.temp, tone: tempTone(r.temp), text: r.temp === null ? "—" : `${r.temp.toFixed(0)}°C` })),
+    !hidden.has("gpu") && meter("gpu", t("fleet.colGpu"), Gpu, (r) => pct(r.gpuUtil)),
+    !hidden.has("battery") && meter("battery", t("fleet.colBattery"), BatteryMedium, (r) => ({ value: r.battery, tone: batteryTone(r.battery, r.batteryState), text: pctText(r.battery) })),
+    !hidden.has("uptime") && { id: "uptime", label: t("fleet.colUptime"), icon: Clock, sortKey: "uptime", num: true, className: "whitespace-nowrap text-muted-foreground", cell: (r) => formatUptime(r.server.uptimeSeconds) },
+    !hidden.has("agent") && { id: "agent", label: t("fleet.colAgent"), className: "whitespace-nowrap text-muted-foreground", cell: (r) => r.server.agentVersion ?? "—" },
+    !hidden.has("cluster") && {
+      id: "cluster", label: t("fleet.colCluster"), className: "whitespace-nowrap",
+      cell: (r) => {
+        const cluster = clusterFor(r);
+        return cluster ? (
+          <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink text-(--c-lapis) no-underline">{cluster.name}</Link>
+        ) : (
+          <span className="text-(--c-tx3)">—</span>
+        );
+      },
+    },
+  ];
   // Desktop: dense table. Mobile (<768px): the same rows as cards. Both render; CSS shows one.
   return (
     <>
-      <div className="fleet-table-card">
-        <Card style={{ padding: 0 }}>
-          <div role="region" aria-label={t("fleet.title")} tabIndex={0} className="tg-tablewrap">
-            <table className="fleet-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-              <caption className="sr-only">{t("fleet.title")}</caption>
-              <thead>
-                <tr style={{ textAlign: "left", color: "var(--c-tx3)", borderBottom: "1px solid var(--c-bd)" }}>
-                  <SortTh k="name" label={t("fleet.colServer")} icon={Server} {...sortProps} />
-                  <SortTh k="cpu" label={t("fleet.colCpu")} icon={Cpu} num {...sortProps} />
-                  <SortTh k="mem" label={t("fleet.colMem")} icon={MemoryStick} num {...sortProps} />
-                  <SortTh k="disk" label={t("fleet.colDisk")} icon={HardDrive} num {...sortProps} />
-                  {!hidden.has("trend") && <Th>{t("fleet.colTrend")}</Th>}
-                  {!hidden.has("net") && <SortTh k="net" label={t("fleet.colNet")} icon={ArrowDownUp} num {...sortProps} />}
-                  {!hidden.has("temp") && <SortTh k="temp" label={t("fleet.colTemp")} icon={Thermometer} num {...sortProps} />}
-                  {!hidden.has("gpu") && <SortTh k="gpu" label={t("fleet.colGpu")} icon={Gpu} num {...sortProps} />}
-                  {!hidden.has("battery") && <SortTh k="battery" label={t("fleet.colBattery")} icon={BatteryMedium} num {...sortProps} />}
-                  {!hidden.has("uptime") && <SortTh k="uptime" label={t("fleet.colUptime")} icon={Clock} num {...sortProps} />}
-                  {!hidden.has("agent") && <Th>{t("fleet.colAgent")}</Th>}
-                  {!hidden.has("cluster") && <Th>{t("fleet.colCluster")}</Th>}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <FleetRowView key={r.server.id} row={r} cluster={clusterFor(r)} staleLabel={staleLabel} trend={trends?.get(r.server.id)} hidden={hidden} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      </div>
+      <DataTable
+        label={t("fleet.title")}
+        className="fleet-table-card"
+        tableClassName="fleet-table"
+        phone="none"
+        dense
+        rowClassName="fleet-row"
+        columns={columns.filter((c): c is DataTableColumn<FleetRow> => !!c)}
+        rows={rows}
+        rowKey={(r) => r.server.id}
+        sort={{ key: sortKey, dir: sortDir }}
+        onSort={(k) => onSort(k as FleetSortKey)}
+      />
       <ul className="fleet-cards" aria-label={t("fleet.title")}>
         {rows.map((r) => (
           <FleetCardView key={r.server.id} row={r} cluster={clusterFor(r)} staleLabel={staleLabel} trend={trends?.get(r.server.id)} />
@@ -112,75 +128,24 @@ const panelKey = (r: FleetRow) => [hostKey(r.server), ...(r.server.panels ?? [])
 const pctColor = (value: number | null, stale: boolean) =>
   value === null || stale ? "var(--c-tx3)" : TONE_COLOR[metricTone(value)];
 
-const FleetRowView = memo(
-  function FleetRowView({ row, cluster, staleLabel, trend, hidden }: { row: FleetRow; cluster: Cluster; staleLabel: string; trend?: FleetTrendRow; hidden: ReadonlySet<FleetOptionalColumn> }) {
-    const t = useT();
-    const s = row.server;
-    return (
-      <tr className="fleet-row" style={{ borderBottom: "1px solid var(--c-bd)", position: "relative" }}>
-        <Td>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <StatusDot status={s.status} stale={row.stale} />
-            <TeamDot teamId={s.teamId} />
-            <div style={{ minWidth: 0 }}>
-              <Link href={`/servers/${enc(s.id)}`} className="fleet-namelink" style={{ color: "var(--c-tx)", textDecoration: "none", fontWeight: 500 }}>
-                {s.name}
-                {row.stale && <span className="sr-only"> — {staleLabel}</span>}
-              </Link>
-              <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}><HostIcons server={s} />{s.hostname ?? s.publicIp ?? "—"}</div>
-              <PanelChips panels={s.panels} />
-            </div>
-          </div>
-        </Td>
-        <MeterTd value={row.cpu} tone={metricTone(row.cpu)} text={pctText(row.cpu)} stale={row.stale} label={t("fleet.colCpu")} />
-        <MeterTd value={row.memPct} tone={metricTone(row.memPct)} text={pctText(row.memPct)} stale={row.stale} label={t("fleet.colMem")} />
-        <MeterTd value={row.diskPct} tone={metricTone(row.diskPct)} text={pctText(row.diskPct)} stale={row.stale} label={t("fleet.colDisk")} />
-        {!hidden.has("trend") && (
-          <Td>
-            <TrendCell row={trend} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} />
-          </Td>
-        )}
-        {!hidden.has("net") && (
-          <Td num className="mono" style={{ color: row.stale ? "var(--c-tx3)" : "var(--c-tx2)" }}>
-            {row.net === null ? "—" : `${fmtBytes(row.net)}/s`}
-          </Td>
-        )}
-        {!hidden.has("temp") && <MeterTd value={row.temp} tone={tempTone(row.temp)} text={row.temp === null ? "—" : `${row.temp.toFixed(0)}°C`} stale={row.stale} label={t("fleet.colTemp")} />}
-        {!hidden.has("gpu") && <MeterTd value={row.gpuUtil} tone={metricTone(row.gpuUtil)} text={pctText(row.gpuUtil)} stale={row.stale} label={t("fleet.colGpu")} />}
-        {!hidden.has("battery") && <MeterTd value={row.battery} tone={batteryTone(row.battery, row.batteryState)} text={row.battery === null ? "—" : formatPercent(row.battery)} stale={row.stale} label={t("fleet.colBattery")} />}
-        {!hidden.has("uptime") && <Td num className="mono" style={{ color: "var(--c-tx2)" }}>{formatUptime(s.uptimeSeconds)}</Td>}
-        {!hidden.has("agent") && <Td className="mono" style={{ color: "var(--c-tx3)" }}>{s.agentVersion ?? "—"}</Td>}
-        {!hidden.has("cluster") && <Td>
-          {cluster ? (
-            <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ color: "var(--c-lapis)", textDecoration: "none", fontSize: 12 }}>
-              {cluster.name}
-            </Link>
-          ) : (
-            <span style={{ color: "var(--c-tx3)" }}>—</span>
-          )}
-        </Td>}
-      </tr>
-    );
-  },
-  (a, b) =>
-    a.staleLabel === b.staleLabel &&
-    a.cluster?.id === b.cluster?.id &&
-    a.cluster?.name === b.cluster?.name &&
-    panelKey(a.row) === panelKey(b.row) &&
-    a.row.stale === b.row.stale &&
-    a.row.cpu === b.row.cpu &&
-    a.row.memPct === b.row.memPct &&
-    a.row.diskPct === b.row.diskPct &&
-    a.row.net === b.row.net &&
-    a.row.temp === b.row.temp &&
-    a.row.gpuUtil === b.row.gpuUtil &&
-    a.row.gpuTemp === b.row.gpuTemp &&
-    a.row.battery === b.row.battery &&
-    a.row.batteryState === b.row.batteryState &&
-    a.trend === b.trend &&
-    a.hidden === b.hidden &&
-    a.row.server === b.row.server, // ServerView is replaced wholesale on a refetch; ref-equal when unchanged
-);
+/** The name covers the whole row (a stretched link), so the row is one native keyboard link. */
+function ServerCell({ row, staleLabel }: { row: FleetRow; staleLabel: string }) {
+  const s = row.server;
+  return (
+    <div className="flex items-center gap-2">
+      <StatusDot status={s.status} stale={row.stale} />
+      <TeamDot teamId={s.teamId} />
+      <div className="min-w-0">
+        <Link href={`/servers/${enc(s.id)}`} className="fleet-namelink font-medium text-foreground no-underline">
+          {s.name}
+          {row.stale && <span className="sr-only"> — {staleLabel}</span>}
+        </Link>
+        <div className="text-xs text-(--c-tx3)"><HostIcons server={s} />{s.hostname ?? s.publicIp ?? "—"}</div>
+        <PanelChips panels={s.panels} />
+      </div>
+    </div>
+  );
+}
 
 const FleetCardView = memo(
   function FleetCardView({ row, cluster, staleLabel, trend }: { row: FleetRow; cluster: Cluster; staleLabel: string; trend?: FleetTrendRow }) {
@@ -250,54 +215,4 @@ function Gauge({ label, value, stale }: { label: string; value: number | null; s
   );
 }
 
-function SortTh({ k, label, num, icon: Icon, sortKey, sortDir, onSort }: {
-  k: FleetSortKey; label: string; num?: boolean; icon?: LucideIcon; sortKey: FleetSortKey; sortDir: SortDir; onSort: (key: FleetSortKey) => void;
-}) {
-  const active = sortKey === k;
-  return (
-    <th
-      // aria-sort belongs on the column header, not the button, so screen readers announce the sort.
-      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
-      style={{ padding: 0, whiteSpace: "nowrap", textAlign: num ? "right" : "left" }}
-    >
-      <button
-        type="button"
-        className="fleet-sort"
-        onClick={() => onSort(k)}
-        style={{
-          all: "unset", cursor: "pointer", display: "inline-flex", gap: 5, alignItems: "center",
-          padding: "10px 14px", width: "100%", boxSizing: "border-box", justifyContent: num ? "flex-end" : "flex-start",
-          fontWeight: 500, color: active ? "var(--c-tx)" : "var(--c-tx3)", fontSize: 12,
-        }}
-      >
-        {Icon && <Icon size={13} aria-hidden strokeWidth={2} style={{ flexShrink: 0, opacity: active ? 0.9 : 0.5 }} />}
-        {label}
-        <span aria-hidden="true" style={{ opacity: active ? 1 : 0.25, fontSize: 12 }}>{active && sortDir === "asc" ? "▲" : "▼"}</span>
-      </button>
-    </th>
-  );
-}
-
 const pctText = (v: number | null) => (v === null ? "—" : formatPercent(v));
-
-/** A right-aligned table cell holding a MeterBar (bar + value). Replaces the old text-only PctTd. */
-function MeterTd({ value, tone, text, stale, label }: { value: number | null; tone: MetricTone; text: string; stale: boolean; label: string }) {
-  return (
-    <Td num>
-      <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <MeterBar value={value} tone={tone} text={text} stale={stale} label={label} />
-      </div>
-    </Td>
-  );
-}
-
-function Th({ children }: { children: ReactNode }) {
-  return <th style={{ padding: "10px 14px", fontWeight: 500, whiteSpace: "nowrap", fontSize: 12 }}>{children}</th>;
-}
-function Td({ children, num, className, style }: { children: ReactNode; num?: boolean; className?: string; style?: CSSProperties }) {
-  return (
-    <td className={className} style={{ padding: "9px 14px", whiteSpace: "nowrap", textAlign: num ? "right" : "left", fontVariantNumeric: "tabular-nums", ...style }}>
-      {children}
-    </td>
-  );
-}

@@ -9,6 +9,7 @@ import { appLogoProps } from "../../../../lib/app-icon";
 import { useConfirm } from "../../../../components/confirm";
 import { IconBtn } from "../../../../components/icon-btn";
 import { IconKeyPicker } from "../../../../components/icon-key-picker";
+import { Button } from "@/components/shadcn/button";
 import { Modal } from "../../../../components/modal";
 import { useToast } from "../../../../components/toast";
 import { Badge, Btn, Card, SectionCard, Spinner, StatusPill } from "../../../../components/ui";
@@ -188,14 +189,15 @@ export function ContainerPickerModal({ id, onClose, onPick }: { id: string; onCl
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {containers.map((c) => (
-            <button
+            <Button
               key={c.name}
+              variant="ghost"
               onClick={() => onPick(c.name)}
-              style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left", padding: "8px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", cursor: "pointer", fontFamily: "inherit" }}
+              className="h-auto w-full cursor-pointer justify-start gap-2 border-border bg-(--c-el) px-2.5 py-2 text-left font-normal whitespace-normal dark:border-border"
             >
               <span className="mono" style={{ fontSize: 12, flex: 1 }}>{c.name}</span>
               <span style={{ fontSize: 12, color: c.state === "running" ? "var(--c-g)" : "var(--c-tx3)" }}>{c.state}</span>
-            </button>
+            </Button>
           ))}
         </div>
       )}

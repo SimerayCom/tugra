@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Crumb } from "../lib/breadcrumb";
 import { StatusPill } from "./ui";
@@ -79,11 +79,13 @@ export function PageHeader({
  * so every top-level page opens the same way. Wraps on narrow screens instead of squeezing the title.
  */
 export function PageTitle({
+  icon: Icon,
   title,
   subtitle,
   actions,
   style,
 }: {
+  icon?: LucideIcon;
   title: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
@@ -92,7 +94,10 @@ export function PageTitle({
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap", marginBottom: 22, ...style }}>
       <div style={{ flex: 1, minWidth: 200 }}>
-        <h1 className="m-0 text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="m-0 flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight">
+          {Icon && <Icon size={20} color="var(--c-a)" aria-hidden />}
+          {title}
+        </h1>
         {subtitle && <p className="m-0 mt-0.5 text-sm text-muted-foreground">{subtitle}</p>}
       </div>
       {actions && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", flexShrink: 0 }}>{actions}</div>}

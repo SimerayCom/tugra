@@ -33,6 +33,7 @@ import { ServersCard } from "../../../components/dashboard/servers-card";
 import { BackupsCard, CertsCard, DeploysCard, DiskForecastCard, MigrationsCard, UpdatesCard, UptimeCard } from "../../../components/dashboard/insight-cards";
 import { useCan } from "../../../hooks/useCan";
 import { formatPercent } from "../../../lib/format";
+import { PageTitle } from "../../../components/page-header";
 /** Window of the fleet trend (the shared useFleetTrend hook asks /fleet/metrics/trend for 30 minutes). */
 const TREND_MINUTES = 30;
 const EMPTY_METRICS: FleetLatestRow[] = []; // stable identity → keeps the memos below from re-running every render
@@ -121,8 +122,7 @@ export default function DashboardPage() {
   if (isLoading) {
     return (
       <div style={{ padding: "var(--page-pad)" }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("dashboard.title")}</h1>
-        <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{subtitle}</p>
+        <PageTitle title={t("dashboard.title")} subtitle={subtitle} />
 
         <div style={loadingTitle}>{t("attention.title")}</div>
         <div style={{ marginBottom: 28 }}>
@@ -348,13 +348,11 @@ export default function DashboardPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap", margin: "0 0 22px" }}>
-        <div style={{ flex: "1 1 240px", minWidth: 0 }}>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("dashboard.title")}</h1>
-          <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: 0 }}>{subtitle}</p>
-        </div>
-        <Btn variant="ghost" icon={SlidersHorizontal} aria-expanded={customizing} onClick={() => setCustomizing((v) => !v)}>{t("dashboard.customize")}</Btn>
-      </div>
+      <PageTitle
+        title={t("dashboard.title")}
+        subtitle={subtitle}
+        actions={<Btn variant="ghost" icon={SlidersHorizontal} aria-expanded={customizing} onClick={() => setCustomizing((v) => !v)}>{t("dashboard.customize")}</Btn>}
+      />
 
       {customizing && <CustomizePanel layout={layout} onChange={setLayout} onReset={resetLayout} onClose={() => setCustomizing(false)} />}
       <RestoreTestNotice />

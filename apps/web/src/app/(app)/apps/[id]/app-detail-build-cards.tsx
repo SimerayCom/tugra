@@ -6,6 +6,7 @@ import { Eye, EyeOff, ExternalLink, X } from "lucide-react";
 import { useToast } from "../../../../components/toast";
 import { useConfirm } from "../../../../components/confirm";
 import { CopyBtn } from "../../../../components/copy-row";
+import { IconBtn } from "../../../../components/icon-btn";
 import { Select } from "../../../../components/form";
 import { Badge, Btn, SectionCard } from "../../../../components/ui";
 import { useUnsavedChanges } from "../../../../hooks/useUnsavedChanges";
@@ -416,7 +417,7 @@ export function BuildArgsCard({ id, source, buildType }: { id: string; source?: 
             <div key={i} style={{ display: "flex", gap: 6 }}>
               <input style={{ ...envField, width: 200, ...(isDup ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.envKey")} value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} aria-invalid={isDup} aria-label={t("apps.envKey")} />
               <input style={{ ...envField, flex: 1 }} placeholder={t("apps.envValue")} value={r.value} onChange={(e) => setRow(i, { value: e.target.value })} aria-label={t("apps.envValue")} />
-              <button aria-label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} style={{ ...envField, cursor: "pointer", color: "var(--c-r)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
+              <IconBtn label={t("common.remove")} danger onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><X size={14} /></IconBtn>
             </div>
           );
         })}
@@ -1042,17 +1043,15 @@ export function BuildSecretsCard({ id, buildType, source }: { id: string; buildT
                     aria-label={t("apps.envValue")}
                   />
                   {r.stored && (
-                    <button
-                      type="button"
-                      aria-label={r.reveal ? t("apps.buildSecretsHide") : t("apps.buildSecretsReveal")}
-                      aria-pressed={r.reveal}
+                    <IconBtn
+                      label={r.reveal ? t("apps.buildSecretsHide") : t("apps.buildSecretsReveal")}
+                      pressed={r.reveal}
                       onClick={() => setRow(i, { reveal: !r.reveal })}
-                      style={{ ...envField, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                     >
                       {r.reveal ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
+                    </IconBtn>
                   )}
-                  <button aria-label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} style={{ ...envField, cursor: "pointer", color: "var(--c-r)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
+                  <IconBtn label={t("common.remove")} danger onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><X size={14} /></IconBtn>
                 </div>
               );
             })}

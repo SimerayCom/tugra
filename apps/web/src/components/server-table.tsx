@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useGuardedPush } from "../hooks/useUnsavedChanges";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown, Power, RefreshCw, SearchX, Server, Terminal } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Power, RefreshCw, SearchX, Server, Terminal } from "lucide-react";
 import type { ServerView, ServerStatus, FleetTrendRow } from "../lib/types";
 import { MiniUsageBars } from "./mini-usage-bars";
 import { CapabilityBadges } from "./capability-badges";
@@ -13,9 +13,11 @@ import { TeamChip } from "./team-chip";
 import { latestTrendPoint } from "../lib/fleet-view";
 import { agentVersionState } from "../lib/agent-version";
 import { relativeTime, serverLiveness, clusterByTeam, statusCounts, writableIds, teamLabel, filterByStatus, filterByText, sortServers, defaultSortDir, type ServerSortKey, type SortDir } from "../lib/fleet";
-import { clickedInteractive } from "../lib/row-nav";
 import { useT } from "../i18n/provider";
-import { Badge, Btn, EmptyState, StatusDot } from "./ui";
+import { Badge, Btn, EmptyState, StatusDot, LinkBtn } from "./ui";
+import { Button } from "@/components/shadcn/button";
+import { cn } from "@/lib/cn";
+import { DataTable, SortButton, type DataTableColumn } from "./data-table";
 import { Select, TextInput } from "./form";
 import { TagChips } from "./tags";
 import { BulkRunModal } from "./bulk-run-modal";
@@ -145,14 +147,9 @@ export function ServerTable({
   const statusChip = (s: ServerStatus | null, label: string, color: string) => {
     const active = status === s;
     return (
-      <button
-        type="button"
-        onClick={() => onStatusChange?.(s)}
-        aria-pressed={active}
-        style={{ fontFamily: "inherit", fontSize: 12, cursor: "pointer", border: "1px solid", borderColor: active ? color : "var(--c-bd)", background: active ? `color-mix(in srgb, ${color} 14%, transparent)` : "transparent", color, borderRadius: 999, padding: "3px 11px" }}
-      >
+      <Button variant="outline" size="sm" onClick={() => onStatusChange?.(s)} aria-pressed={active} className="cursor-pointer rounded-full border-border bg-transparent dark:border-border dark:bg-transparent" style={{ color, ...(active ? { borderColor: color, background: `color-mix(in srgb, ${color} 10%, transparent)` } : {}) }}>
         {label}
-      </button>
+      </Button>
     );
   };
 
@@ -177,34 +174,150 @@ export function ServerTable({
       return next;
     });
   };
-  const ariaSort = (key: ServerSortKey): "ascending" | "descending" | "none" =>
-    sort?.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : "none";
-  const sortBtn = (key: ServerSortKey, label: string, opts?: { secondary?: boolean }) => {
-    const active = sort?.key === key;
-    const Caret = sort?.key === key ? (sort.dir === "asc" ? ChevronUp : ChevronDown) : ChevronsUpDown;
-    return (
-      <button
-        type="button"
-        className="tg-row"
-        data-sort-key={key}
-        // A secondary control inside a shared <th> can't use the th's aria-sort, so it carries its own state.
-        aria-pressed={opts?.secondary ? active : undefined}
-        onClick={() => toggleSort(key)}
-        style={{ fontFamily: "inherit", fontSize: "inherit", fontWeight: "inherit", color: sort?.key === key ? "var(--c-tx)" : "inherit", background: "transparent", border: "none", padding: "2px 4px", margin: "-2px -4px", borderRadius: 4, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
-      >
-        {label}
-        {opts?.secondary && active && sort && (
-          <span className="sr-only"> {t(sort.dir === "asc" ? "servers.sortedAsc" : "servers.sortedDesc")}</span>
-        )}
-        <Caret size={12} aria-hidden style={{ opacity: sort?.key === key ? 1 : 0.5 }} />
-      </button>
-    );
-  };
+  const sortBtn = (key: ServerSortKey, label: string) => (
+    // A second control inside a shared header can't use the header's aria-sort, so it carries its own state.
+    <SortButton label={label} sortKey={key} active={sort?.key === key} dir={sort?.dir ?? "asc"} onClick={() => toggleSort(key)} secondary={key === "status"} sortedLabel={t(sort?.dir === "desc" ? "servers.sortedDesc" : "servers.sortedAsc")} />
+  );
   // The clear button unmounts with the no-results state, so hand focus to the search box instead of body.
   const clearFilters = () => { setQuery(""); onStatusChange?.(null); if (tags.length) onTagsChange?.([]); searchRef.current?.focus(); };
   const pagerDisabledStyle: React.CSSProperties = { opacity: 0.5, cursor: "default" };
 
-  const cell: React.CSSProperties = { padding: "10px 14px", fontSize: 13 };
+  const columns: (DataTableColumn<ServerView> | false)[] = [
+    {
+      id: "select",
+      label: "",
+      width: 36,
+      wide: true,
+      header: (
+        <input
+          ref={selectAllRef}
+          type="checkbox"
+          aria-label={t("servers.selectAll")}
+          checked={allPageSelected}
+          disabled={pageWritable.length === 0}
+          onChange={toggleAllOnPage}
+        />
+      ),
+      cell: (s) => (
+        <input type="checkbox" disabled={!s.canWrite} checked={selected.has(s.id)} onChange={() => toggle(s.id)} aria-label={t("servers.selectRow", { name: serverDisplayName(s, t) })} title={s.canWrite ? "" : t("servers.readonly")} />
+      ),
+    },
+    {
+      id: "name",
+      label: t("servers.server"),
+      sortKey: "name",
+      wide: true,
+      header: (
+        <span className="inline-flex items-center gap-2">
+          {sortBtn("name", t("servers.server"))}
+          {sortBtn("status", t("servers.status"))}
+        </span>
+      ),
+      cell: (s) => {
+        const live = serverLiveness(s.status, s.lastSeenAt);
+        const verState = agentVersionState(s.agentVersion, agentTarget);
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <StatusDot status={s.status} stale={live === "stale"} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <Link href={`/servers/${s.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{serverDisplayName(s, t)}</Link>
+                <PanelChips panels={s.panels} />
+                <TagChips tags={s.tags} onSelect={toggleTag} selected={tags} />
+              </div>
+              <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>
+                <HostIcons server={s} />
+                {s.hostname ?? "—"}
+                {s.agentVersion && (
+                  <span data-agent-state={verState} data-tip={verState === "outdated" && agentTarget ? t("servers.agentOutdated", { from: s.agentVersion, to: agentTarget }) : verState === "current" ? t("servers.agentCurrent") : undefined} tabIndex={verState === "unknown" ? undefined : 0} style={{ marginLeft: 8, color: verState === "outdated" ? "var(--c-am)" : verState === "current" ? "var(--c-g)" : "var(--c-tx3)" }}>
+                    {s.agentVersion}
+                    {verState === "outdated" && <span className="sr-only"> — {t("servers.agentUpdateAvailable")}</span>}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      },
+    },
+    showTeamCol && {
+      id: "team",
+      label: t("servers.team"),
+      sortKey: "team",
+      cell: (s) => <TeamChip team={teams.find((x) => x.id === s.teamId)} fallbackName={teamLabel(teams, s.teamId)} />,
+    },
+    {
+      id: "cpu",
+      label: t("servers.colTrend"),
+      sortKey: "cpu",
+      cell: (s) => <MiniUsageBars row={trends?.get(s.id)} cpuLabel={t("servers.trendCpuNow")} memLabel={t("servers.trendMemNow")} cpuShort={t("servers.miniCpu")} memShort={t("servers.miniRam")} noDataLabel={t("servers.noRecentData")} />,
+    },
+    {
+      id: "access",
+      label: t("servers.accessColumn"),
+      cell: (s) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <CapabilityBadges capabilities={s.capabilities} />
+          {!s.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}
+        </div>
+      ),
+    },
+    {
+      id: "lastSeen",
+      label: t("servers.lastSeen"),
+      sortKey: "lastSeen",
+      className: "text-(--c-tx3) whitespace-nowrap",
+      cell: (s) => <span title={s.lastSeenAt ?? undefined}>{relativeTime(s.lastSeenAt, t)}</span>,
+    },
+    {
+      id: "actions",
+      label: t("servers.rowActions"),
+      header: <span className="sr-only">{t("servers.rowActions")}</span>,
+      width: 150,
+      wide: true,
+      cell: (s) => {
+        const verState = agentVersionState(s.agentVersion, agentTarget);
+        const updating = updatingAgentIds?.has(s.id) ?? false;
+        const canAct = s.canWrite;
+        const canTerminal = canAct && s.status === "ONLINE" && (s.capabilities ?? []).includes("terminal");
+        const canUpdate = canAct && !!onUpdateAgent && s.status === "ONLINE" && (s.capabilities ?? []).includes("deploy");
+        return (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
+            {canAct && (
+              <>
+                <ActionLink href={`/servers/${s.id}?tab=shell`} icon={Terminal} label={t("servers.quickTerminal")} disabled={!canTerminal} disabledLabel={canAct && s.status !== "ONLINE" ? t("servers.quickTerminalOffline") : t("servers.quickTerminalOff")} />
+                {onUpdateAgent && (
+                  <ActionButton icon={RefreshCw} label={t("servers.quickUpdateAgent")} disabled={!canUpdate || updating} tone={verState === "outdated" ? "warn" : "plain"} busy={updating} onClick={() => onUpdateAgent(s)} />
+                )}
+                <ActionLink href={`/servers/${s.id}?tab=maintenance`} icon={Power} label={t("servers.quickRestart")} disabled={false} disabledLabel="" />
+              </>
+            )}
+            <Link href={`/servers/${s.id}`} style={{ color: "var(--c-lapis)", fontSize: 12, textDecoration: "none", padding: "0 4px", whiteSpace: "nowrap" }}>{t("servers.view")}</Link>
+          </div>
+        );
+      },
+    },
+  ];
+  const groupHeader = (s: ServerView, i: number) => {
+    if (!groupTeams) return null;
+    const hidden = collapsedTeams.has(s.teamId);
+    if (i > 0 && pageRows[i - 1].teamId === s.teamId) return { hidden };
+    return {
+      hidden,
+      header: (
+        <Button
+          variant="ghost"
+          aria-expanded={!hidden}
+          onClick={() => setCollapsedTeams((c) => { const n = new Set(c); if (n.has(s.teamId)) n.delete(s.teamId); else n.add(s.teamId); return n; })}
+          className="min-h-11 cursor-pointer gap-2.5 px-0"
+        >
+          {hidden ? <ChevronRight size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+          <TeamChip team={teams.find((x) => x.id === s.teamId)} fallbackName={teamLabel(teams, s.teamId)} />
+          <span className="text-xs font-normal text-(--c-tx3)">{t("servers.groupCount", { n: rows.filter((r) => r.teamId === s.teamId).length })}</span>
+        </Button>
+      ),
+    };
+  };
 
   return (
     <div>
@@ -222,14 +335,9 @@ export function ServerTable({
               options={[{ value: ALL_TEAMS, label: t("servers.allTeams") }, ...teamsInUse.map((x) => ({ value: x.id, label: x.name }))]}
               style={{ width: "auto", minWidth: 130, fontSize: 12, padding: "4px 8px" }}
             />
-            <button
-              type="button"
-              aria-pressed={groupTeams}
-              onClick={() => setGroupTeams((g) => !g)}
-              style={{ fontFamily: "inherit", fontSize: 12, cursor: "pointer", border: "1px solid", borderColor: groupTeams ? "var(--c-a)" : "var(--c-bd)", background: groupTeams ? "var(--c-ad)" : "transparent", color: groupTeams ? "var(--c-a)" : "var(--c-tx2)", borderRadius: 999, padding: "3px 11px" }}
-            >
+            <Button variant="outline" size="sm" aria-pressed={groupTeams} onClick={() => setGroupTeams((g) => !g)} className={cn("cursor-pointer rounded-full border-border bg-transparent dark:border-border dark:bg-transparent", groupTeams ? "border-primary bg-primary/10 text-primary dark:border-primary dark:bg-primary/10" : "text-muted-foreground")}>
               {t("servers.groupByTeam")}
-            </button>
+            </Button>
           </>
         )}
         {servers.length > 0 && (
@@ -245,159 +353,37 @@ export function ServerTable({
         )}
       </div>
 
-      {/* One vertical scroll area: the page. This wrapper only scrolls sideways (overflow-y hidden, height auto), so it can never become a second vertical scroller. */}
-      <div className="tg-tablewrap" role="region" aria-label={t("servers.title")} tabIndex={0} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r2)" }}>
-        <table style={{ width: "100%", minWidth: 900, borderCollapse: "collapse" }}>
-          <thead>
-            <tr style={{ background: "var(--c-sb)", color: "var(--c-tx3)", textAlign: "left" }}>
-              <th scope="col" style={{ ...cell, width: 36 }}>
-                <input
-                  ref={selectAllRef}
-                  type="checkbox"
-                  aria-label={t("servers.selectAll")}
-                  checked={allPageSelected}
-                  disabled={pageWritable.length === 0}
-                  onChange={toggleAllOnPage}
-                />
-              </th>
-              <th scope="col" style={cell} aria-sort={ariaSort("name")}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 14 }}>
-                  {sortBtn("name", t("servers.server"))}
-                  {sortBtn("status", t("servers.status"), { secondary: true })}
-                </span>
-              </th>
-              {showTeamCol && <th scope="col" style={cell} aria-sort={ariaSort("team")}>{sortBtn("team", t("servers.team"))}</th>}
-              <th scope="col" style={cell} aria-sort={ariaSort("cpu")}>{sortBtn("cpu", t("servers.colTrend"))}</th>
-              <th scope="col" style={cell}>{t("servers.accessColumn")}</th>
-              <th scope="col" style={cell} aria-sort={ariaSort("lastSeen")}>{sortBtn("lastSeen", t("servers.lastSeen"))}</th>
-              <th scope="col" style={{ ...cell, width: 150 }}><span className="sr-only">{t("servers.rowActions")}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.map((s, i) => {
-              const live = serverLiveness(s.status, s.lastSeenAt);
-              const team = teams.find((x) => x.id === s.teamId);
-              const newGroup = groupTeams && (i === 0 || pageRows[i - 1].teamId !== s.teamId);
-              const hidden = groupTeams && collapsedTeams.has(s.teamId);
-              const verState = agentVersionState(s.agentVersion, agentTarget);
-              const updating = updatingAgentIds?.has(s.id) ?? false;
-              const canAct = s.canWrite;
-              const canTerminal = canAct && s.status === "ONLINE" && (s.capabilities ?? []).includes("terminal");
-              const canUpdate = canAct && !!onUpdateAgent && s.status === "ONLINE" && (s.capabilities ?? []).includes("deploy");
-              return (
-                <Fragment key={s.id}>
-                  {newGroup && (
-                    <tr data-testid="team-group-row" style={{ background: "var(--c-sb)" }}>
-                      <th scope="rowgroup" colSpan={showTeamCol ? 7 : 6} style={{ ...cell, padding: "2px 14px", textAlign: "left", borderTop: "1px solid var(--c-bd)" }}>
-                        <button
-                          type="button"
-                          aria-expanded={!hidden}
-                          onClick={() => setCollapsedTeams((c) => { const n = new Set(c); if (n.has(s.teamId)) n.delete(s.teamId); else n.add(s.teamId); return n; })}
-                          style={{ display: "inline-flex", alignItems: "center", gap: 10, minHeight: 44, background: "transparent", border: "none", padding: 0, fontFamily: "inherit", color: "inherit", cursor: "pointer" }}
-                        >
-                          {hidden ? <ChevronRight size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
-                          <TeamChip team={team} fallbackName={teamLabel(teams, s.teamId)} />
-                          <span style={{ fontSize: 12, color: "var(--c-tx3)", fontWeight: 400 }}>
-                            {t("servers.groupCount", { n: rows.filter((r) => r.teamId === s.teamId).length })}
-                          </span>
-                        </button>
-                      </th>
-                    </tr>
-                  )}
-                  {!hidden && (
-                  <tr
-                    className="row-link"
-                    onClick={(e) => { if (!clickedInteractive(e)) push(`/servers/${s.id}`); }}
-                    style={{ borderTop: "1px solid var(--c-bd)", opacity: s.canWrite ? 1 : 0.6 }}
-                  >
-                    <td style={cell}>
-                      <input type="checkbox" disabled={!s.canWrite} checked={selected.has(s.id)} onChange={() => toggle(s.id)} aria-label={t("servers.selectRow", { name: serverDisplayName(s, t) })} title={s.canWrite ? "" : t("servers.readonly")} />
-                    </td>
-                    <td style={cell}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <StatusDot status={s.status} stale={live === "stale"} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <Link href={`/servers/${s.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{serverDisplayName(s, t)}</Link>
-                            <PanelChips panels={s.panels} />
-                            <TagChips tags={s.tags} onSelect={toggleTag} selected={tags} />
-                          </div>
-                          <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-                            <HostIcons server={s} />
-                            {s.hostname ?? "—"}
-                            {s.agentVersion && (
-                              <span data-agent-state={verState} data-tip={verState === "outdated" && agentTarget ? t("servers.agentOutdated", { from: s.agentVersion, to: agentTarget }) : verState === "current" ? t("servers.agentCurrent") : undefined} tabIndex={verState === "unknown" ? undefined : 0} style={{ marginLeft: 8, color: verState === "outdated" ? "var(--c-am)" : verState === "current" ? "var(--c-g)" : "var(--c-tx3)" }}>
-                                {s.agentVersion}
-                                {verState === "outdated" && <span className="sr-only"> — {t("servers.agentUpdateAvailable")}</span>}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    {showTeamCol && (
-                      <td style={cell}>
-                        <TeamChip team={team} fallbackName={teamLabel(teams, s.teamId)} />
-                      </td>
-                    )}
-                    <td style={cell}>
-                      <MiniUsageBars row={trends?.get(s.id)} cpuLabel={t("servers.trendCpuNow")} memLabel={t("servers.trendMemNow")} cpuShort={t("servers.miniCpu")} memShort={t("servers.miniRam")} noDataLabel={t("servers.noRecentData")} />
-                    </td>
-                    <td style={cell}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <CapabilityBadges capabilities={s.capabilities} />
-                        {!s.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}
-                      </div>
-                    </td>
-                    <td style={{ ...cell, color: "var(--c-tx3)" }} title={s.lastSeenAt ?? undefined}>{relativeTime(s.lastSeenAt, t)}</td>
-                    <td style={cell}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
-                        {canAct && (
-                          <>
-                            <ActionLink href={`/servers/${s.id}?tab=shell`} icon={Terminal} label={t("servers.quickTerminal")} disabled={!canTerminal} disabledLabel={canAct && s.status !== "ONLINE" ? t("servers.quickTerminalOffline") : t("servers.quickTerminalOff")} />
-                            {onUpdateAgent && (
-                              <ActionButton icon={RefreshCw} label={t("servers.quickUpdateAgent")} disabled={!canUpdate || updating} tone={verState === "outdated" ? "warn" : "plain"} busy={updating} onClick={() => onUpdateAgent(s)} />
-                            )}
-                            <ActionLink href={`/servers/${s.id}?tab=maintenance`} icon={Power} label={t("servers.quickRestart")} disabled={false} disabledLabel="" />
-                          </>
-                        )}
-                        <Link href={`/servers/${s.id}`} style={{ color: "var(--c-lapis)", fontSize: 12, textDecoration: "none", padding: "0 4px", whiteSpace: "nowrap" }}>{t("servers.view")}</Link>
-                      </div>
-                    </td>
-                  </tr>
-                  )}
-                </Fragment>
-              );
-            })}
-            {servers.length === 0 && (
-              <tr>
-                <td colSpan={7} style={{ ...cell, padding: 0 }}>
-                  <EmptyState
-                    icon={Server}
-                    title={t("servers.emptyTitle")}
-                    action={canAdd && <Link href="/servers/new"><Btn>{t("servers.emptyAdd")}</Btn></Link>}
-                  >
-                    {canAdd ? t("servers.empty") : t("screenStates.readOnly")}
-                  </EmptyState>
-                </td>
-              </tr>
-            )}
-            {servers.length > 0 && rows.length === 0 && (
-              <tr>
-                <td colSpan={7} style={{ ...cell, padding: 0 }}>
-                  <EmptyState
-                    icon={SearchX}
-                    title={t("common.noResults")}
-                    action={<Btn variant="ghost" onClick={clearFilters}>{t("common.clearFilters")}</Btn>}
-                  >
-                    {t("common.noResultsHint")}
-                  </EmptyState>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        label={t("servers.title")}
+        minWidth={900}
+        columns={columns.filter((c): c is DataTableColumn<ServerView> => !!c)}
+        rows={pageRows}
+        rowKey={(s) => s.id}
+        sort={sort}
+        onSort={(k) => toggleSort(k as ServerSortKey)}
+        onRowClick={(s) => push(`/servers/${s.id}`)}
+        rowStyle={(s) => (s.canWrite ? undefined : { opacity: 0.6 })}
+        groupHeader={groupHeader}
+        empty={
+          servers.length === 0 ? (
+            <EmptyState
+              icon={Server}
+              title={t("servers.emptyTitle")}
+              action={canAdd && <LinkBtn href="/servers/new">{t("servers.emptyAdd")}</LinkBtn>}
+            >
+              {canAdd ? t("servers.empty") : t("screenStates.readOnly")}
+            </EmptyState>
+          ) : (
+            <EmptyState
+              icon={SearchX}
+              title={t("common.noResults")}
+              action={<Btn variant="ghost" onClick={clearFilters}>{t("common.clearFilters")}</Btn>}
+            >
+              {t("common.noResultsHint")}
+            </EmptyState>
+          )
+        }
+      />
 
       <span className="sr-only" role="status" aria-live="polite">
         {t("servers.matchCount", { n: rows.length, m: servers.length })}
@@ -517,8 +503,8 @@ function ActionLink({ href, icon: Icon, label, disabled, disabledLabel }: { href
 
 function ActionButton({ icon: Icon, label, disabled, busy, tone, onClick }: { icon: typeof Terminal; label: string; disabled: boolean; busy: boolean; tone: "plain" | "warn"; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} data-tip={label} aria-busy={busy || undefined} disabled={disabled} className="tg-row" onClick={onClick} style={actionStyle(disabled, tone)}>
+    <Button variant="ghost" size="icon" aria-label={label} data-tip={label} aria-busy={busy || undefined} disabled={disabled} onClick={onClick} style={actionStyle(disabled, tone)}>
       <Icon size={15} aria-hidden="true" />
-    </button>
+    </Button>
   );
 }

@@ -95,18 +95,21 @@ export function Working({ text }: { text: string }) {
 export function LinkBtn({
   href,
   variant = "primary",
+  icon: Icon,
   children,
   style,
   onClick,
 }: {
   href: string;
   variant?: Exclude<BtnVariant, "danger" | "dangerGhost">;
+  icon?: LucideIcon;
   children: ReactNode;
   style?: CSSProperties;
   onClick?: () => void;
 }) {
   return (
     <Link href={href} data-slot="button" data-variant={variant} className={btnClass(variant)} onClick={onClick} style={style}>
+      {Icon && <Icon size={14} aria-hidden className="shrink-0" />}
       {children}
     </Link>
   );
