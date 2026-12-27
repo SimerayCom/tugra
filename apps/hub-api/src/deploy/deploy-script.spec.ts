@@ -476,10 +476,13 @@ describe("digest pin", () => {
   });
 
   it("parseImageDigest pulls the full ref, tolerates absence + noise", () => {
-    expect(parseImageDigest("...\nTUGRA_DIGEST=nginx@sha256:abc123\n...")).toBe("nginx@sha256:abc123");
+    const [a, b] = ["a".repeat(64), "b".repeat(64)];
+    expect(parseImageDigest(`...\nTUGRA_DIGEST=nginx@sha256:${a}\n...`)).toBe(`nginx@sha256:${a}`);
+    // only a whole line with a full digest is the marker
+    for (const line of ["TUGRA_DIGEST=nginx@sha256:abc123", `#5 TUGRA_DIGEST=nginx@sha256:${a}`, `TUGRA_DIGEST=nginx@sha256:${a} x`, "TUGRA_DIGEST=nginx:latest"]) expect(parseImageDigest(line)).toBeNull();
     expect(parseImageDigest("no marker here")).toBeNull();
     // first marker wins if two ever appear
-    expect(parseImageDigest("TUGRA_DIGEST=a@sha256:1\nTUGRA_DIGEST=b@sha256:2")).toBe("a@sha256:1");
+    expect(parseImageDigest(`TUGRA_DIGEST=a@sha256:${a}\nTUGRA_DIGEST=b@sha256:${b}`)).toBe(`a@sha256:${a}`);
   });
 });
 
@@ -3043,10 +3046,15 @@ describe("container ops + networking", () => {
     it("whole swap scripts are unchanged when every new field is unset/null/0", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
       // the check of the image's labels is the one step added since these were recorded: taken out, the script is what it was
-      const bare = (script: string) => {
+      const bare = (script: string, said = "healthy") => {
         const step = ["v1", "v2"].map((v) => `${imageLabelSteps(`tugra_abc:${v}`, { hubProject: "tugra" }).join("\n")}\n`).find((t) => script.includes(t));
         expect(script.split(String(step))).toHaveLength(2);
-        return sha(script.replace(String(step), ""));
+        // and two texts were changed on purpose: what a deploy without a health check says of itself, and how the probe reads "no answer"
+        const was = script
+          .replace(String(step), "")
+          .replaceAll(`echo "TUGRA_ROLLOUT: ${said}"`, 'echo "TUGRA_ROLLOUT: healthy"')
+          .replace(/^(\s*code=\$\(.* 2>\/dev\/null)\) \|\| code=000$/gm, "$1 || echo 000)");
+        return sha(was);
       };
       expect(bare(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("b8847791455f40f136aacd0510cf242b5b860e289e24f298e74e8d2aa6b26962");
       expect(bare(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6f2a682b4abfedfa797b130a907a70b4cc925399786b803ef4762d653e738b17");
@@ -3055,7 +3063,7 @@ describe("container ops + networking", () => {
         bare(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
       ).toBe("0d73de2ad8fc2bdbc9422694cc92bdc827e69b72b219e450b97e4c17ed8326aa");
       expect(
-        bare(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
+        bare(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate }), "unverified"),
       ).toBe("0e1526ac57c73a2aba25236e53094f14f64a12c600d5f19760faa1b12a4c6ff1");
       // but for the two lines that ask Docker which network that is
       const raw = buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1");

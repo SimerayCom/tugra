@@ -63,6 +63,16 @@ export function finishedAtOf(row: Pick<Deployment, "startedAt" | "createdAt" | "
   return new Date(new Date(from).getTime() + row.durationMs);
 }
 
+/** Only an IMAGE app's deploy pulls a published image, so only its rows have an image digest; GIT and COMPOSE apps are built here. */
+export function pullsPublishedImage(source: string | null | undefined): boolean {
+  return source !== "GIT" && source !== "COMPOSE";
+}
+
+/** A deployment row as a rollback may use it: without a digest unless the app's source records one. */
+export function trustedRow<T extends { imageDigest: string | null }>(source: string | null | undefined, row: T): T {
+  return pullsPublishedImage(source) ? row : { ...row, imageDigest: null };
+}
+
 /** Is a SUCCESS row a rollback target? Its artifact must still exist: the compose YAML snapshot for compose apps
  *  (recorded at deploy START, hence the status gate), else a local tag / registry ref / pinned digest. */
 export function isRollbackable(
@@ -127,6 +137,8 @@ export function toPublicDeployment<T extends object>(row: T | null | undefined):
 
 export interface DeploymentRowOpts {
   isCompose: boolean;
+  /** The app's source: decides whether a row's image digest counts as an artifact. */
+  source?: string;
   /** The nearest OLDER snapshot to diff against (null = none → empty change list). */
   prevSnapshot: ConfigSnapshot | null;
   /** Omit `logs` (the list's heavy column) — `rollout` and `hasLogs` are computed before it is dropped. */
@@ -142,8 +154,8 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
   const row = {
     ...rest,
     configChanges: snapshot ? diffSnapshots(opts.prevSnapshot, snapshot) : [],
-    rollbackable: isRollbackable(d, snapshot, opts.isCompose, opts.currentServerId),
-    rollbackPredatesMove: !opts.isCompose && d.status === "SUCCESS" && predatesMove(d, opts.currentServerId),
+    rollbackable: isRollbackable(trustedRow(opts.source, d), snapshot, opts.isCompose, opts.currentServerId),
+    rollbackPredatesMove: !opts.isCompose && d.status === "SUCCESS" && predatesMove(trustedRow(opts.source, d), opts.currentServerId),
     rollout: parseRolloutState(d.logs),
     hasLogs: !!d.logs,
     // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued

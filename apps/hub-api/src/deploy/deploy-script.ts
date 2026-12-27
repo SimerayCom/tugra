@@ -627,10 +627,12 @@ export function imageRef(app: AppSpec): string {
 /**
  * Extract the resolved upstream image digest from an IMAGE deploy's output. The deploy script emits
  * `TUGRA_DIGEST=<repo>@sha256:<hex>` right after `docker pull` (see prepSteps). Returns the full
- * pullable ref (e.g. `nginx@sha256:…`) or null when the image had no registry digest.
+ * pullable ref (e.g. `nginx@sha256:…`) or null when the image had no registry digest. CALLERS must gate on
+ * pullsPublishedImage(source): a build's output carries no real marker.
  */
 export function parseImageDigest(output: string): string | null {
-  const m = /TUGRA_DIGEST=(\S+)/.exec(output);
+  // a whole line holding a full ref: nothing else counts
+  const m = /^TUGRA_DIGEST=([A-Za-z0-9][A-Za-z0-9._/:-]{0,300}@sha256:[a-f0-9]{64})\r?$/m.exec(output);
   return m ? m[1] : null;
 }
 

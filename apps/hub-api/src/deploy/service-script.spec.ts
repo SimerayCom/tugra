@@ -185,7 +185,10 @@ describe("service-script builders", () => {
   });
 
   it("parseServiceImageDigest extracts the swarm-pinned ref@sha256", () => {
-    expect(parseServiceImageDigest("noise\nTUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:abcd\nmore")).toBe("ghcr.io/org/app@sha256:abcd");
+    const ref = `ghcr.io/org/app:1.2@sha256:${"a".repeat(64)}`;
+    expect(parseServiceImageDigest(`noise\nTUGRA_SVC_DIGEST=${ref}\nmore`)).toBe(ref);
+    expect(parseServiceImageDigest("TUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:abcd")).toBeNull();
+    expect(parseServiceImageDigest(`step: TUGRA_SVC_DIGEST=${ref}`)).toBeNull();
     expect(parseServiceImageDigest("no marker here")).toBeNull();
   });
 

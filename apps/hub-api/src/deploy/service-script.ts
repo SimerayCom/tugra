@@ -577,7 +577,7 @@ export function buildServiceTaskContainerScript(name: string): string {
 
 /** Parse the swarm-resolved image digest (ref@sha256:…) echoed by the deploy script's convergence path. */
 export function parseServiceImageDigest(output: string): string | null {
-  const m = output.match(/TUGRA_SVC_DIGEST=(\S+)/);
+  const m = output.match(/^TUGRA_SVC_DIGEST=([A-Za-z0-9][A-Za-z0-9._/:-]{0,300}@sha256:[a-f0-9]{64})\r?$/m);
   return m ? m[1] : null;
 }
 
