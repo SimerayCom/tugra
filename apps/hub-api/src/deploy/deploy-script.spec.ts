@@ -3910,10 +3910,11 @@ describe("soak default + first-deploy guard (real bash, stub docker)", () => {
     const schema = readFileSync(join(__dirname, "../../prisma/schema.prisma"), "utf8");
     expect(schema).toMatch(/healthSilentAllowed\s+Boolean\s+@default\(false\)/);
     const sql = readFileSync(join(__dirname, "../../prisma/migrations/20261226004000_app_health_silent/migration.sql"), "utf8");
-    const add = sql.indexOf('ADD COLUMN "healthSilentAllowed" BOOLEAN NOT NULL DEFAULT true');
+    const add = sql.indexOf('ADD COLUMN "healthSilentAllowed" BOOLEAN NOT NULL DEFAULT false');
     expect(add).toBeGreaterThan(0);
-    expect(sql.indexOf('ALTER COLUMN "healthSilentAllowed" SET DEFAULT false')).toBeGreaterThan(add);
-    expect(sql.indexOf('UPDATE "Application" SET "healthSilentAllowed" = false')).toBeGreaterThan(add);
+    const keep = sql.indexOf('UPDATE "Application" SET "healthSilentAllowed" = true');
+    expect(keep).toBeGreaterThan(add);
+    expect(sql.slice(keep)).toMatch(/= 'HTTP'\s+AND NOT \(COALESCE\("domain", ''\) = '' AND "hostPort" IS NULL\);/);
   });
 
   it("schema.prisma and the migration agree with DEFAULT_POST_CUTOVER_SOAK_SEC", () => {
