@@ -20,7 +20,7 @@ function world(rows: Record<string, unknown>[], over: Record<string, unknown> = 
   // the list of apps is the only read with an order and a page size
   const application = { ...none, findMany: jest.fn(async (q: { take?: number; cursor?: unknown }) => (q.take && !q.cursor ? rows : [])) };
   const prisma = {
-    application, hubNetwork: none, policyException: none, sharedVariable: none, projectVariable: none, environmentVariable: none, gitSource: none, environment: none, instanceSettings: none, ...over,
+    application, hubNetwork: none, policyException: none, sharedVariable: none, projectVariable: none, environmentVariable: none, gitSource: none, environment: none, instanceSettings: none, privateImage: none, ...over,
   } as unknown as PrismaService;
   return { prisma, crypto, catalog };
 }

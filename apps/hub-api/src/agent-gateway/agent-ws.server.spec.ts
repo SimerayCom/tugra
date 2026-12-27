@@ -23,7 +23,7 @@ function harness() {
   const containerMetrics = { ingest: jest.fn() } as any;
   const server = new AgentWsServer({} as any, servers, metrics, containerMetrics, hubSign, {} as any);
   const socket = { readyState: 1, send: jest.fn(), on: jest.fn(), close: jest.fn() } as any; // 1 === WebSocket.OPEN
-  (server as any).state.set(socket, { nonce: "n", serverId: "s1", authed: true });
+  (server as any).state.set(socket, { nonce: "n", serverId: "s1", authed: true, features: new Set() });
   (server as any).sockets.set("s1", socket);
   const lastSent = () => JSON.parse(socket.send.mock.calls.at(-1)![0]);
   const deliver = (msg: object) => (server as any).onMessage(socket, JSON.stringify(msg));

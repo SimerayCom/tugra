@@ -21,35 +21,36 @@ import {
 
 const DEFAULTS = "sntrup761x25519-sha512@openssh.com,curve25519-sha256,ecdh-sha2-nistp256";
 const PQ_96 = "sntrup761x25519-sha512@openssh.com";
+// LAB, not R: the undo script has a variable R of its own, and an assignment to an exported name would move the stand-ins
 const STUBS: Record<string, string> = {
   sshd: `case "$1" in
--t) echo "sshd -t" >> "$R/log"; [ ! -f "$R/bad-config" ];;
--T) echo "port 22"; k=$(sed -n 's/^KexAlgorithms //p' "$R/etc/ssh/sshd_config.d/00-tugra-kex.conf" 2>/dev/null); [ -f "$R/overridden" ] && k=; echo "kexalgorithms \${k:-$(cat "$R/defaults")}";;
+-t) echo "sshd -t" >> "$LAB/log"; [ ! -f "$LAB/bad-config" ];;
+-T) echo "port 22"; k=$(sed -n 's/^KexAlgorithms //p' "$LAB/etc/ssh/sshd_config.d/00-tugra-kex.conf" 2>/dev/null); [ -f "$LAB/overridden" ] && k=; echo "kexalgorithms \${k:-$(cat "$LAB/defaults")}";;
 esac`,
   ssh: `case "$1" in
 -V) echo "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13" >&2;;
--Q) tr , '\\n' < "$R/supported";;
-*) echo "ssh $*" >> "$R/log"; if [ -f "$R/etc/ssh/sshd_config.d/00-tugra-kex.conf" ]; then cat "$R/probe-after" >&2; else cat "$R/probe-before" >&2; fi; exit 255;;
+-Q) tr , '\\n' < "$LAB/supported";;
+*) echo "ssh $*" >> "$LAB/log"; if [ -f "$LAB/etc/ssh/sshd_config.d/00-tugra-kex.conf" ]; then cat "$LAB/probe-after" >&2; else cat "$LAB/probe-before" >&2; fi; exit 255;;
 esac`,
-  systemctl: `echo "systemctl $*" >> "$R/log"
+  systemctl: `echo "systemctl $*" >> "$LAB/log"
 case "$1 $2" in
-"is-active tugra-ssh-kex-undo.timer") [ -f "$R/timer" ];;
-"is-active ssh") [ ! -f "$R/not-running" ];;
-"is-active tugra-ssh-kex-undo.service") [ -f "$R/job" ];;
-"stop tugra-ssh-kex-undo.service") rm -f "$R/job";;
-"is-active ssh.socket") [ -f "$R/socket" ];;
-"show ssh.socket") cat "$R/socket";;
-"enable tugra-ssh-kex-boot.service") [ ! -f "$R/no-enable" ];;
+"is-active tugra-ssh-kex-undo.timer") [ -f "$LAB/timer" ];;
+"is-active ssh") [ ! -f "$LAB/not-running" ];;
+"is-active tugra-ssh-kex-undo.service") [ -f "$LAB/job" ];;
+"stop tugra-ssh-kex-undo.service") rm -f "$LAB/job";;
+"is-active ssh.socket") [ -f "$LAB/socket" ];;
+"show ssh.socket") cat "$LAB/socket";;
+"enable tugra-ssh-kex-boot.service") [ ! -f "$LAB/no-enable" ];;
 "is-active "*) exit 3;;
-"stop tugra-ssh-kex-undo.timer") rm -f "$R/timer";;
-"reload "*) [ ! -f "$R/no-reload" ];;
+"stop tugra-ssh-kex-undo.timer") rm -f "$LAB/timer";;
+"reload "*) [ ! -f "$LAB/no-reload" ];;
 esac`,
-  "systemd-run": `echo "systemd-run $*" >> "$R/log"; [ ! -f "$R/no-timer" ] || exit 1; touch "$R/timer"; for a; do :; done; printf '%s' "$a" > "$R/undo"`,
-  journalctl: `[ -f "$R/journal" ] && cat "$R/journal"`,
+  "systemd-run": `echo "systemd-run $*" >> "$LAB/log"; [ ! -f "$LAB/no-timer" ] || exit 1; touch "$LAB/timer"; for a; do :; done; printf '%s' "$a" > "$LAB/undo"`,
+  journalctl: `[ -f "$LAB/journal" ] && cat "$LAB/journal"`,
   timeout: `shift; exec "$@"`,
-  sync: `echo "sync $*" >> "$R/log"; [ -f "$R/etc/ssh/sshd_config.d/00-tugra-kex.conf" ] && touch "$R/sync-late"; exit 0`,
+  sync: `echo "sync $*" >> "$LAB/log"; [ -f "$LAB/etc/ssh/sshd_config.d/00-tugra-kex.conf" ] && touch "$LAB/sync-late"; exit 0`,
   // a job that waits for sshd's configuration: it is right again after the first wait
-  sleep: `echo "sleep $*" >> "$R/log"; rm -f "$R/bad-config" "$R/no-reload"`,
+  sleep: `echo "sleep $*" >> "$LAB/log"; rm -f "$LAB/bad-config" "$LAB/no-reload"`,
 };
 
 describe("post-quantum SSH only: the host scripts", () => {
@@ -59,7 +60,7 @@ describe("post-quantum SSH only: the host scripts", () => {
   const log = () => (existsSync(at("log")) ? readFileSync(at("log"), "utf8").trim().split("\n") : []);
   const local = (s: string) => s.split("/etc/ssh/").join(`${R}/etc/ssh/`).split("/run/").join(`${R}/run/`).split("/etc/systemd/").join(`${R}/etc/systemd/`);
   const run = (script: string): string => {
-    const r = spawnSync("bash", ["-c", local(script)], { encoding: "utf8", env: { PATH: `${at("bin")}:/usr/sbin:/usr/bin:/bin`, R } });
+    const r = spawnSync("bash", ["-c", local(script)], { encoding: "utf8", env: { PATH: `${at("bin")}:/usr/sbin:/usr/bin:/bin`, LAB: R } });
     return r.stdout;
   };
 

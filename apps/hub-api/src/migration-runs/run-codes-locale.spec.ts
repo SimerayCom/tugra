@@ -119,6 +119,15 @@ function scan(): Found {
 const found = scan();
 const locale = JSON.parse(readFileSync(LOCALE, "utf8")) as { codes: Record<string, unknown> };
 const keyOf = (code: string): string => code.replace(/\./g, "_");
+const PLURAL_FORMS = new Set(["zero", "one", "two", "few", "many", "other"]);
+const filled = (s: unknown): boolean => typeof s === "string" && s.trim() !== "";
+/** A sentence, or one per plural form (web/src/i18n/translate.ts): English needs at least `one` and `other`. */
+const hasSentence = (v: unknown): boolean => {
+  if (filled(v)) return true;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const forms = v as Record<string, unknown>;
+  return filled(forms.one) && filled(forms.other) && Object.entries(forms).every(([k, s]) => PLURAL_FORMS.has(k) && filled(s));
+};
 
 /** Every code the sources emit: the literals plus the resolved templates. */
 const emitted = new Map<string, string>(found.literals);
@@ -147,7 +156,7 @@ describe("every code the guided-migration hub can emit has an English sentence i
   });
 
   it("every emitted code has an entry under `codes` in en/migrationRun.json (key = the code with dots as underscores)", () => {
-    const missing = [...emitted.entries()].filter(([c]) => typeof locale.codes[keyOf(c)] !== "string" || (locale.codes[keyOf(c)] as string).trim() === "").map(([c, f]) => `${c}  (${f})`);
+    const missing = [...emitted.entries()].filter(([c]) => !hasSentence(locale.codes[keyOf(c)])).map(([c, f]) => `${c}  (${f})`);
     expect(missing).toEqual([]);
   });
 
