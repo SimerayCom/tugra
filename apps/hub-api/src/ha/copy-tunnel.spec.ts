@@ -52,6 +52,7 @@ describe("a connection that arrives at a waiting copy", () => {
       let got = "";
       s.on("data", (c: Buffer) => (got += c.toString("latin1")));
       s.on("error", () => undefined);
+      s.once("end", () => s.end()); // a tunnel is half-open: it closes when this side is done as well
       s.once("close", () => resolve(got));
       if (first) s.write(first);
     });

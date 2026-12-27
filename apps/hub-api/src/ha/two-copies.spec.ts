@@ -108,6 +108,8 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+jest.setTimeout(60_000); // every copy loads its own modules inside the test, and the clock of the hub is a fake one: only that loading takes real time
+
 describe("two hub copies on one database", () => {
   it("only one starts its schedulers and boot cleanup; every backup, deploy and delete is sent once", async () => {
     const w = world();

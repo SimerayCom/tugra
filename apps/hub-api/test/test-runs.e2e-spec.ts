@@ -420,7 +420,7 @@ describe("test runs (e2e)", () => {
   it("one team's long queue does not hide another team's run", async () => {
     await prisma.testProfile.update({ where: { id: ann.profile }, data: { cpuMilli: 200_000, priority: 0 } });
     try {
-      const { id: _id, waitedMs: _w, ...like } = await prisma.testRun.findUniqueOrThrow({ where: { id: (await submit(ann)).id } });
+      const { id: _id, waitedMs: _w, shardReport: _s, ...like } = await prisma.testRun.findUniqueOrThrow({ where: { id: (await submit(ann)).id } });
       await prisma.testRun.createMany({ data: Array.from({ length: 300 }, (_, i) => ({ ...like, idempotencyKey: `${tag}-many-${i}` })) });
       const r = await submit(bob);
       await engine.tick();
