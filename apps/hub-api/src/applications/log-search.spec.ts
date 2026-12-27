@@ -8,7 +8,7 @@ const SECRET = "env-secret-value-1";
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const ago = (ms: number) => new Date(Date.now() - ms);
-const deployment = (id: string, over: Record<string, unknown>) => ({ id, status: "SUCCESS", kind: "DEPLOY", createdAt: ago(0), startedAt: null, buildFinishedAt: null, liveAt: null, durationMs: null, failureReason: null, commitSha: null, commitMessage: null, ...over });
+const deployment = (id: string, over: Record<string, unknown>) => ({ id, status: "SUCCESS", kind: "DEPLOY", createdAt: ago(0), startedAt: null as Date | null, buildFinishedAt: null as Date | null, liveAt: null as Date | null, durationMs: null, failureReason: null, commitSha: null, commitMessage: null, ...over });
 const line = (ms: number, text: string) => `${ago(ms).toISOString()} stdout ${text}\n`;
 
 /** An app whose first version went live 5 hours ago, whose second one failed in its build 2 hours ago and whose third one is live for an hour. */
@@ -94,7 +94,7 @@ describe("a log search across deployments", () => {
 
   it("says that the answer was cut: by the server, by the agent and by the build limit", async () => {
     const stored = { stored: true, containers: [], oldestDay: null, at: null };
-    const by = async (over: object, limit?: number) => (await make(over).service.search("u1", "app1", { sources: BOTH, limit }, { mask: false })).more;
+    const by = async (over: Record<string, unknown>, limit?: number) => (await make(over).service.search("u1", "app1", { sources: BOTH, limit }, { mask: false })).more;
     expect(await by({})).toBe(false);
     expect(await by({ storedLogs: jest.fn().mockResolvedValue({ ...stored, output: RUN, more: true }) })).toBe(true);
     expect(await by({}, 2)).toBe(true);

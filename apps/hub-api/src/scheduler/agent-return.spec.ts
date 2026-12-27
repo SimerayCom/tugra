@@ -91,7 +91,7 @@ const kinds = {
   "restore check of a database": (ws: AgentWsServer) => {
     const db = { serverId: "s1", verifyEnabled: true };
     const ran = jest.fn().mockResolvedValue(undefined);
-    const svc = new BackupSchedulerService(hub(), new FakeTicks().asService(), { database: { findUnique: async () => db } } as never, {} as never, {} as never, {} as never, ws, { verifyScheduled: async (id: string) => (db.verifyEnabled ? ran(id) : undefined) } as never);
+    const svc = new BackupSchedulerService(hub(), new FakeTicks().asService(), { database: { findUnique: async () => db } } as never, {} as never, {} as never, {} as never, ws, { verifyScheduled: async (id: string) => (db.verifyEnabled ? ran(id) : undefined) } as never, {} as never);
     return { svc, ran, off: () => void (db.verifyEnabled = false), job: { name: "verify:d1", data: { databaseId: "d1" } }, run: (j: Job) => svc.handleDrillJob(j as never) };
   },
 };

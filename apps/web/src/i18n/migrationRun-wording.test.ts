@@ -5,7 +5,7 @@ import locale from "./locales/en/migrationRun.json";
 
 const runbook = readFileSync(path.resolve(__dirname, "../../../../docs/runbooks/guided-migration.md"), "utf8").replace(/\s+/g, " ");
 const safety = locale.safety as Record<string, string>;
-const codes = locale.codes as Record<string, string>;
+const codes = locale.codes as Record<string, string | { one: string; other: string }>;
 
 /** What the hub does (baseline/workers.ts): a job-runner mark holds only an app WITHOUT a domain; on an app that serves a
  *  domain it is a conflict that fails PREFLIGHT and DEPLOY_DARK; a mark that names no app of the plan fails them too. */

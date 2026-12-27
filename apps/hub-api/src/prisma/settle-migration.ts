@@ -33,7 +33,7 @@ export interface OpenMigration {
   changed: boolean;
 }
 export type Verdict = "applied" | "not-applied" | "unknown";
-export type Settled = { state: "nothing" | "busy" } | { state: "unknown" | "applied" | "not-applied"; names: string[] };
+export type Settled = { state: "nothing" } | { state: "busy" } | { state: "unknown" | "applied" | "not-applied"; names: string[] };
 
 export function judge(m: OpenMigration): Verdict {
   if (m.steps > 0) return "applied";

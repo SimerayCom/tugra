@@ -100,7 +100,7 @@ describe("reading an app's stored logs", () => {
   describe("around one line", () => {
     const stamp = (h: number, m: number) => `2026-12-02T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.123456789Z`;
     const many = Array.from({ length: 60 }, (_, i) => `${stamp(10, i)} stdout line ${i}`);
-    const store = { [`tugra_${APP}/2026-12-02.log`]: `${many.join("\n")}\n`, [`tugra_${APP}-worker-1/2026-12-02.log`]: `${stamp(10, 30).replace("00.123", "01.123")} stdout worker\n` };
+    const store: Record<string, string> = { [`tugra_${APP}/2026-12-02.log`]: `${many.join("\n")}\n`, [`tugra_${APP}-worker-1/2026-12-02.log`]: `${stamp(10, 30).replace("00.123", "01.123")} stdout worker\n` };
     const around = (at: string, container?: string, from = store) => {
       const r = exec(from, buildLogContextScript(APP, at, container));
       return { lines: r.output.trimEnd().split("\n"), at: r.at! };

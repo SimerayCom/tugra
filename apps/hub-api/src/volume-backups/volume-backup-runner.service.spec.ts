@@ -130,19 +130,6 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     }
   });
 
-  it("a run with no room for the local copy says how much it needs, and that the app was not stopped", async () => {
-    Object.assign(app, { volumeBackupQuiesce: "snapshot" });
-    try {
-      const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 74, output: "TUGRA_VOLUME_NO_SPACE need_kb=3145728 free_kb=2097152" }));
-      await svc.runBackup("app1", "u1");
-      const tail = JSON.stringify(update.mock.calls);
-      expect(tail).toContain("needs 4.0 GB and 2.0 GB is free");
-      expect(tail).toContain("the app was not stopped");
-    } finally {
-      delete (app as Record<string, unknown>).volumeBackupQuiesce;
-    }
-  });
-
   it("a failed stop-copy-start run is recovered on the hub with that run's own marker (the same run id), never another run's", async () => {
     Object.assign(app, { volumeBackupQuiesce: "stop" });
     try {
@@ -210,6 +197,19 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
     );
     return { svc, update, fireForEvent, alerts };
   }
+
+  it("a run with no room for the local copy says how much it needs, and that the app was not stopped", async () => {
+    Object.assign(app, { volumeBackupQuiesce: "snapshot" });
+    try {
+      const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 74, output: "TUGRA_VOLUME_NO_SPACE need_kb=3145728 free_kb=2097152" }));
+      await svc.runBackup("app1", "u1");
+      const tail = JSON.stringify(update.mock.calls);
+      expect(tail).toContain("needs 4.0 GB and 2.0 GB is free");
+      expect(tail).toContain("the app was not stopped");
+    } finally {
+      delete (app as Record<string, unknown>).volumeBackupQuiesce;
+    }
+  });
 
   it("a backup the host refused because the volume is being restored is FAILED and says why", async () => {
     const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 76, output: "TUGRA_VOLUME_BUSY: a restore or import is running on it" }));
