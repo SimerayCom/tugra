@@ -133,14 +133,16 @@ describe("backup health", () => {
     await act(async () => { void client.refetchQueries({ queryKey: ["backupHealth"] }); await tick(); });
     expect(client.isFetching()).toBe(1);
     expect(screen.getByText("502 from the hub").closest("details")).toBe(details);
-    await act(async () => { answer.fail(new Error("502 from the hub")); await tick(); });
-    expect(screen.getByText("502 from the hub").closest("details")).toBe(details);
+    // a new reason shows in that same open message: once it is there, the page knows about the second failure
+    await act(async () => { answer.fail(new Error("504 from the hub")); await tick(); });
+    expect((await screen.findByText("504 from the hub")).closest("details")).toBe(details);
+    expect(details.open).toBe(true);
     // the person asks again: that shows as work, and a second failure is said again
     ask();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick(); });
-    expect(screen.queryByText("The backups could not be read.")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("The backups could not be read.")).toBeNull());
     await act(async () => { answer.fail(new Error("503 from the hub")); await tick(); });
-    expect(screen.getByText("503 from the hub")).toBeInTheDocument();
+    expect(await screen.findByText("503 from the hub")).toBeInTheDocument();
     ask();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick(); });
     await act(async () => { answer.ok(SAMPLE); await tick(); });

@@ -176,7 +176,7 @@ export default function ProjectsPage() {
                       {[t("projects.envCount", { n: p.environments.length }), t("projects.appCount", { n: total(p, "appCount") }), t("projects.dbCount", { n: total(p, "dbCount") })].join(" · ")}
                     </div>
                     <div style={{ marginTop: "auto" }}>
-                      <Link href={`/resources/new?project=${p.id}&env=${p.environments[0]?.id ?? ""}`} style={rowChip}><Plus size={13} /> {t("dashboard.addResource")}</Link>
+                      <Link href={`/resources/new?project=${p.id}&env=${p.environments[0]?.id ?? ""}`} data-slot="button" style={rowChip}><Plus size={13} /> {t("dashboard.addResource")}</Link>
                     </div>
                   </div>
                 ))}
@@ -199,8 +199,8 @@ export default function ProjectsPage() {
                           {showTeam && <TeamBadge teamId={p.teamId} teams={teams} />}
                         </div>
                       </div>
-                      <Link href={`/resources/new?project=${p.id}&env=${p.environments[0]?.id ?? ""}`} style={rowChip}><Plus size={13} /> {t("dashboard.addResource")}</Link>
-                      <Link href={`/projects/${p.id}`} style={rowChip}><Settings size={13} /> {t("dashboard.settings")}</Link>
+                      <Link href={`/resources/new?project=${p.id}&env=${p.environments[0]?.id ?? ""}`} data-slot="button" style={rowChip}><Plus size={13} /> {t("dashboard.addResource")}</Link>
+                      <Link href={`/projects/${p.id}`} data-slot="button" style={rowChip}><Settings size={13} /> {t("dashboard.settings")}</Link>
                     </ListRow>
                   );
                 })}

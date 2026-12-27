@@ -497,7 +497,7 @@ function ActionLink({ href, icon: Icon, label, disabled, disabledLabel }: { href
     );
   }
   return (
-    <Link href={href} aria-label={label} data-tip={label} className="tg-row" style={actionStyle(false)}>
+    <Link href={href} aria-label={label} data-tip={label} data-slot="button" className="tg-row" style={actionStyle(false)}>
       <Icon size={15} aria-hidden="true" />
     </Link>
   );

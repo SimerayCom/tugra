@@ -28,6 +28,7 @@ export function ResourceGroup({ title, items, icon: Icon }: { title: string; ite
             <Link
               key={`${r.kind}:${r.id}`}
               href={r.kind === "app" ? `/apps/${r.id}` : `/databases/${r.id}`}
+              data-slot="button"
               style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--c-tx)", textDecoration: "none", padding: "10px 12px", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", background: "var(--c-el)" }}
             >
               <span style={{ width: 36, height: 36, borderRadius: 8, background: "var(--c-tile)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>

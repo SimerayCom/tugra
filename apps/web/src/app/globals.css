@@ -233,6 +233,7 @@ body {
 /* A finger needs 44px whatever the density of the screen is (!important: some controls carry a smaller height inline). */
 @media (pointer: coarse) {
   .tg-btn,
+  .dep-row,
   [data-slot="button"] {
     min-width: 44px;
     min-height: 44px !important;
