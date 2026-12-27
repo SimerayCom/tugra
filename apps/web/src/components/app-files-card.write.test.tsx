@@ -431,10 +431,11 @@ describe("AppFilesCard uploads", () => {
     const calls = fakeUploads();
     await pick([file("a.txt")]);
     await waitFor(() => expect(calls).toHaveLength(1));
-    await act(async () => calls[0].reject(new ApiError(429, "slow down", "rate_limited", { retryAfterSec: 0.1 })));
+    await act(async () => calls[0].reject(new ApiError(429, "slow down", "rate_limited", { retryAfterSec: 1 }))); // long enough to still be on screen on a busy machine
     expect(await screen.findByText(/Retrying in \d+s/)).toBeTruthy();
     expect(screen.queryByText("Failed")).toBeNull();
-    await waitFor(() => expect(calls).toHaveLength(2), { timeout: 2000 });
+    expect(calls).toHaveLength(1); // not before the backoff elapses
+    await waitFor(() => expect(calls).toHaveLength(2), { timeout: 3000 });
     await act(async () => calls[1].reject(new ApiError(429, "busy", "busy"))); // busy => 3 s default backoff
     expect(await screen.findByText(/Retrying in \d+s/)).toBeTruthy();
     expect(calls).toHaveLength(2); // not before the backoff elapses

@@ -1,4 +1,5 @@
 import { gzipSync } from "node:zlib";
+import { appVersion } from "@tugra/shared";
 import * as nextDeploy from "./next-deploy";
 import { NEXT_DEPLOY_MARKER } from "./release-check-script";
 import { UpdatePreflightService } from "./update-preflight.service";
@@ -101,6 +102,6 @@ describe("the update preflight", () => {
   });
   it("the release list could not be read, and nothing newer: both said as they are", async () => {
     expect(await rig({ entry: null }).svc.view()).toMatchObject({ status: "error", target: null });
-    expect(await rig({ entry: { version: "0.0.0-dev" } }).svc.view()).toMatchObject({ status: "up-to-date", target: null, check: { state: "none" } });
+    expect(await rig({ entry: { version: appVersion() } }).svc.view()).toMatchObject({ status: "up-to-date", target: null, check: { state: "none" } });
   });
 });

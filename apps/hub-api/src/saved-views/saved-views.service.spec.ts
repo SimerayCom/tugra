@@ -2,7 +2,7 @@ import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { SavedViewsService } from "./saved-views.service";
 import { PrismaService } from "../prisma/prisma.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, type MembershipAccess } from "../common/team-access.service";
 
 const ALL_PERMS = new Set([
   "apps:deploy",
@@ -23,11 +23,14 @@ function permsFor(role: Role): Set<string> {
   return role === Role.VIEWER ? new Set() : new Set(ALL_PERMS);
 }
 
-function make(prisma: Partial<PrismaService>, roleByTeam: Map<string, Role> = new Map()) {
+function make(prisma: Partial<PrismaService>, roleByTeam: Map<string, Role> = new Map(), limits: Partial<MembershipAccess> = {}) {
   const permissionsByTeam = new Map([...roleByTeam].map(([t, role]) => [t, permsFor(role)]));
   const access = {
     permissionsByTeam: jest.fn().mockResolvedValue(permissionsByTeam),
-    teamIds: jest.fn().mockResolvedValue([...roleByTeam.keys()]),
+    membershipAccess: jest.fn(async (_u: string, team: string) => {
+      const role = roleByTeam.get(team);
+      return role ? { role, teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [], ...limits } : null;
+    }),
   } as unknown as TeamAccessService;
   return new SavedViewsService(prisma as PrismaService, access);
 }
@@ -53,6 +56,24 @@ describe("SavedViewsService", () => {
     const svc = make({ savedView: { create } } as unknown as PrismaService, new Map([["t1", Role.OWNER]]));
     await expect(svc.create("u1", { name: "x", teamId: "t2" })).rejects.toThrow(ForbiddenException);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("a member with chosen projects saves a view for themselves, not for the team", async () => {
+    const create = jest.fn().mockResolvedValue({ id: "v3", userId: "u1", teamId: null, name: "mine", status: null, tags: [], createdAt: new Date() });
+    const limits: Partial<MembershipAccess>[] = [
+      { restrictedAccess: true, accessedProjects: ["p1"] },
+      { teamRoleId: "r1", teamRole: { portal: false, projectScoped: true, projectPermissions: ["apps:deploy"] }, restrictedAccess: true, accessedProjects: ["p1"] },
+    ];
+    for (const l of limits) {
+      const svc = make({ savedView: { create } } as unknown as PrismaService, new Map([["t1", Role.VIEWER]]), l);
+      await expect(svc.create("u1", { name: "x", teamId: "t1" })).rejects.toThrow(ForbiddenException);
+      expect(create).not.toHaveBeenCalled();
+      await expect(svc.create("u1", { name: "mine" })).resolves.toMatchObject({ teamId: null });
+      create.mockClear();
+    }
+    // a viewer of the whole team still shares
+    await make({ savedView: { create } } as unknown as PrismaService, new Map([["t1", Role.VIEWER]])).create("u1", { name: "x", teamId: "t1" });
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("lists the user's own + team-shared views with canDelete flags", async () => {

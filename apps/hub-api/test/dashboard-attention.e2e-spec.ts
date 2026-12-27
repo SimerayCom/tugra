@@ -69,7 +69,7 @@ describe("Needs attention (e2e)", () => {
     await prisma.membership.create({ data: { userId: users.viewer.id, teamId, role: "VIEWER" } });
     await prisma.membership.create({ data: { userId: users.scoped.id, teamId, role: "VIEWER", restrictedAccess: true, accessedProjects: [secondProject] } });
 
-    const mkApp = (name: string, environmentId: string, o: object = {}) => prisma.application.create({ data: { name, teamId, serverId: server.id, environmentId, image: "nginx:1", status: "RUNNING", env: [], ...o } });
+    const mkApp = (name: string, environmentId: string, o: object = {}) => prisma.application.create({ data: { name, teamId, serverId: server.id, environmentId, image: "nginx:1", status: "RUNNING", env: {}, ...o } });
     appId = (await mkApp("api-gateway", envs[0], { domain: "expired.example.com", https: true })).id;
     const fixed = (await mkApp("web-store", envs[1], { domain: "soon.example.com", https: true })).id;
     // served without https on purpose: no certificate to miss

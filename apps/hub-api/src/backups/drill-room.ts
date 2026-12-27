@@ -51,7 +51,7 @@ export function buildDrillRoomScript(db: { id: string }): string {
     `[ -n "$a" ] || a=$(df -Pk "$DR" 2>/dev/null | awk 'NR==2{print $4}')`,
     'echo "TUGRA_ROOM_DISK ${a:--}"',
     // every writable mount of the container (its data can sit in an anonymous volume or, after a takeover, in a host folder), else the managed volume
-    `M=$(docker inspect -f '{{range .Mounts}}{{if .RW}}{{if eq (index . "Type") "volume"}}{{index . "Name"}}{{else}}{{.Source}}{{end}}{{"\\n"}}{{end}}{{end}}' ${c} 2>/dev/null | sed '/^$/d'); [ -n "$M" ] || M=${vol}`,
+    `M=$(docker inspect -f '{{range .Mounts}}{{if .RW}}{{if eq (index . "Type") "volume"}}{{with index . "Name"}}{{.}}{{end}}{{else}}{{.Source}}{{end}}{{"\\n"}}{{end}}{{end}}' ${c} 2>/dev/null | sed '/^$/d'); [ -n "$M" ] || M=${vol}`,
     `s=0; ok=1; while IFS= read -r m; do`,
     // a name that is not there is not mounted: docker would create it
     `  k=; case "$m" in /*) ;; *) docker volume inspect "$m" >/dev/null 2>&1 || { ok=0; continue; } ;; esac`,

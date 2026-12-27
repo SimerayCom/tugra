@@ -50,7 +50,7 @@ describe("databases list", () => {
   it("offers a new database only to who may add one", async () => {
     vi.spyOn(api, "listDatabases").mockResolvedValue([]);
     open();
-    // the one in the empty list comes after the list is read
+    // the header has one at once, the empty list its own once it was read
     await waitFor(() => expect(screen.getAllByRole("link", { name: "+ New Database" })).toHaveLength(2));
     cleanup();
     vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Core", role: "VIEWER", permissions: [] }]);

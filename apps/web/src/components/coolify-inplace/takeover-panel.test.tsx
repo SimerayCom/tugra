@@ -464,6 +464,7 @@ describe("TakeoverPanel", () => {
     const first = mount();
     expect(await screen.findByRole("progressbar", { name: "Now: starting web beside Coolify" })).toBeTruthy();
     first.unmount();
+    qc.clear(); // or the second mount first shows the answer the first one had
     spy.mockResolvedValue([view("TESTING", [item()], { phase: null })]);
     mount();
     // the answer of the first mount is on the screen until the new one is read

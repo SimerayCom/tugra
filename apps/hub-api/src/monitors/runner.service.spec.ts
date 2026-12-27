@@ -48,8 +48,13 @@ describe("MonitorRunnerService: the warning level of a disk monitor", () => {
   /** One stored row that the runner reads and writes, and what was sent. */
   function world(over: Record<string, unknown> = {}) {
     const row: Record<string, unknown> = { ...metricMonitor({ thresholdPct: 90, warnPct: 80, warnedAt: null, enabled: true }), channels: [{ channelId: "c1" }], ...over };
-    const fire = jest.fn().mockImplementation(async (_id: string, _ctx: object, opts?: { only?: string[] }, track?: { onHanded?: (c: string) => Promise<void> }) => {
-      for (const c of opts?.only ?? (row.channels as { channelId: string }[]).map((x) => x.channelId)) await track?.onHanded?.(c);
+    // what a recovery reads to know where the outage alert went
+    const deliveries: { alertKey: string; channelId: string; status: string; attempts: number }[] = [];
+    const fire = jest.fn().mockImplementation(async (_id: string, _ctx: object, opts?: { only?: string[] }, track?: { alertKey?: string; onHanded?: (c: string) => Promise<void> }) => {
+      for (const c of opts?.only ?? (row.channels as { channelId: string }[]).map((x) => x.channelId)) {
+        await track?.onHanded?.(c);
+        if (track?.alertKey) deliveries.push({ alertKey: track.alertKey, channelId: c, status: "SENT", attempts: 1 });
+      }
       return [];
     });
     const sent = () => fire.mock.calls.map((c) => (c[1] as { status: string }).status);
@@ -64,7 +69,7 @@ describe("MonitorRunnerService: the warning level of a disk monitor", () => {
       metric,
       heartbeat: { create: jest.fn().mockResolvedValue({}) },
       monitorChannel: { findMany: jest.fn(async () => row.channels) },
-      notificationDelivery: { findMany: jest.fn(async () => []) }, // nothing waits, nothing failed
+      notificationDelivery: { findMany: jest.fn(async ({ where }: { where: { alertKey: string } }) => deliveries.filter((d) => d.alertKey === where.alertKey)) },
     }) as unknown as PrismaService;
     const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fire } as never, { decrypt: (v: string) => v } as never);
     const at = async (diskUsed: number, ageMs = 0) => {

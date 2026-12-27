@@ -261,7 +261,7 @@ describe("Teams (e2e)", () => {
     expect(limited.body).toMatchObject({ permissions: ["apps:deploy"], projectScoped: true });
     const mk = async (name: string) => {
       const project = await prisma.project.create({ data: { teamId: tid, name, environments: { create: { name: "production", isDefault: true } } }, include: { environments: true } });
-      const row = await prisma.application.create({ data: { teamId: tid, serverId: server.id, name: `${name}-app`, image: "nginx:1.27", env: [], environmentId: project.environments[0].id } });
+      const row = await prisma.application.create({ data: { teamId: tid, serverId: server.id, name: `${name}-app`, image: "nginx:1.27", env: {}, environmentId: project.environments[0].id } });
       return { project, row };
     };
     const [mine, other] = [await mk("mine"), await mk("other")];
@@ -273,7 +273,7 @@ describe("Teams (e2e)", () => {
     await auth(http().patch(`/teams/${tid}/members/${userBId}/access`), bearerA).send({ restrictedAccess: true, accessedProjects: [mine.project.id] }).expect(200);
     expect(await seen()).toEqual([expect.objectContaining({ id: mine.row.id, canDeploy: true, canWrite: false })]);
     await auth(http().post(`/apps/${other.row.id}/deploy`), bearerB).expect(403);
-    await auth(http().patch(`/apps/${mine.row.id}`), bearerB).send({ name: "renamed" }).expect(403);
+    await auth(http().put(`/apps/${mine.row.id}/name`), bearerB).send({ name: "renamed" }).expect(403);
     expect((await auth(http().post(`/apps/${mine.row.id}/deploy`), bearerB)).status).not.toBe(403);
     await auth(http().put(`/teams/${tid}/members/${userBId}`), bearerA).send({ teamRoleId: role.body.id }).expect(200);
 

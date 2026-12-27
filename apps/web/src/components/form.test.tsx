@@ -37,6 +37,14 @@ describe("Select", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("shows the options' own empty choice instead of a prompt", () => {
+    wrapT(<Select value="" onChange={vi.fn()} options={[{ value: "", label: "No folder" }, { value: "a", label: "Alpha" }]} />);
+    const select = screen.getByRole<HTMLSelectElement>("combobox");
+    expect([...select.options].map((o) => o.text)).toEqual(["No folder", "Alpha"]);
+    expect(select.selectedOptions[0].text).toBe("No folder");
+    expect(select.selectedOptions[0].disabled).toBe(false);
+  });
+
   it("emits the chosen value on change", () => {
     const onChange = vi.fn();
     render(

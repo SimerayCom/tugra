@@ -112,7 +112,8 @@ func TestRunStatusFirstAlreadyRestored(t *testing.T) {
 	hs := &hubState{restored: map[string]bool{}, status0: "restored"} // already restored before we start
 	srv := httptest.NewServer(hs.handler(t))
 	defer srv.Close()
-	// no dump stub needed: status-first must SKIP the dump entirely.
+	// no dump stub: status-first must SKIP the dump entirely.
+	stubDockerOnPath(t)
 	withFakeDocker(t, []fakeContainer{}) // if discovery ran, it would ErrNotFound -> different result
 	t.Setenv("TUGRA_MIGRATION_TOKEN", "tugra_mig_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 

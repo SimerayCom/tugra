@@ -191,7 +191,7 @@ describe("DiskMemoryCard", () => {
     stubs.fns.getServerEvents = async () => [];
     mount({ cleanupEnabled: false, lastCleanupAt: null });
     expect(await screen.findByText("Automatic cleanup is off")).toBeInTheDocument();
-    expect(await screen.findByText("No cleanup has run yet")).toBeInTheDocument(); // said once the events are read
+    expect(await screen.findByText("No cleanup has run yet")).toBeInTheDocument(); // only once the events were read
     cleanup();
     mount({ bulkProtected: true });
     expect(await screen.findByText("Automatic cleanup leaves this server alone, because it is protected.")).toBeInTheDocument();

@@ -10,7 +10,10 @@ function strings(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/** The product calls it "usage stats" everywhere a person reads it; the word appears in no user-facing string. OpenTelemetry is the name of a standard. */
+/**
+ * The product calls it "usage stats" everywhere a person reads it; the word appears in no user-facing string.
+ * The one exception is the name of the open standard apps send their traces with, which is not about this product's own stats.
+ */
 describe("usage stats wording", () => {
   it("no English UI string says telemetry", () => {
     const bad: string[] = [];

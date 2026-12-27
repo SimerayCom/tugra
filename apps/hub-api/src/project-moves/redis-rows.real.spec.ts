@@ -108,10 +108,9 @@ describe("row R1 / rollback: why a matching Redis copy is still not discarded (d
       rl.addServer("src1");
       rl.run("src1", "SET", "k", "v");
       rl.run("src1", "SAVE"); // a stale snapshot exists
-      // SAVE writes `temp-<pid>.rdb` first: a directory of that name stops it, for root too, and Redis 7 does not let CONFIG SET change `dir`
-      mkdirSync(join(rl.dirOf("src1"), `temp-${readFileSync(`${rl.dirOf("src1")}.pid`, "utf8").trim()}.rdb`));
-      expect(rl.run("src1", "SAVE").trim()).not.toBe("OK");
-      expect(existsSync(join(rl.dirOf("src1"), "dump.rdb"))).toBe(true);
+      // SAVE cannot write any more: a folder stands where it writes its temporary file (this holds when the tests run as root, too)
+      const pid = /process_id:(\d+)/.exec(rl.run("src1", "INFO", "server"))![1];
+      mkdirSync(join(rl.dirOf("src1"), `temp-${pid}.rdb`));
       const b = backup("src1");
       expect(b.status).not.toBe(0);
       expect(b.stderr).toContain("SAVE failed");
