@@ -38,6 +38,11 @@ describe("TugraClient", () => {
     });
   });
 
+  it("says which scope the token lacks, when the hub names it", async () => {
+    const stub = jest.fn(async () => res(403, { message: "insufficient token scope", requiredScopes: ["read", "deploy"], missingScopes: ["deploy"] }));
+    await expect(new TugraClient({ hub: "https://h", token: "t" }, stub).listServers()).rejects.toThrow("insufficient token scope: this needs deploy, which your token does not have");
+  });
+
   it("joins an array message (zod validation errors)", async () => {
     const stub = jest.fn(async () => res(400, { message: ["name: Required", "url: Invalid"] }));
     await expect(new TugraClient({ hub: "https://h", token: "t" }, stub).listServers()).rejects.toMatchObject({

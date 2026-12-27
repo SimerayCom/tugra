@@ -147,6 +147,103 @@ export interface TestPlanShape {
   previous: { id: string; result: string; endedAt: string } | null;
 }
 
+export interface TestWorkerShape {
+  serverId: string;
+  serverName: string;
+  enabled: boolean;
+  cpuMilli: number;
+  memMb: number;
+  maxRuns: number;
+  usedCpuMilli: number;
+  usedMemMb: number;
+  runs: number;
+  /** Null: it takes runs. */
+  wait: string | null;
+}
+
+/** The subset of a server row the fleet commands read (the full object flows through `--json` of `servers ls`). */
+export interface FleetServerRow {
+  id: string;
+  name: string;
+  status: string;
+  teamId: string;
+  clusterId?: string | null;
+  agentVersion?: string | null;
+  os?: string | null;
+  osVersion?: string | null;
+  isLocal?: boolean;
+  canOps?: boolean;
+  bulkProtected?: boolean;
+  uptimeSeconds?: number | null;
+  patchCheck?: { checkedAt: string; count: number | null; security: number | null; reboot: boolean | null; error: string | null } | null;
+}
+export interface FleetAppRow {
+  id: string;
+  name: string;
+  status: string;
+  teamId: string;
+  serverId: string;
+  clusterId?: string | null;
+  domain?: string | null;
+  tags?: string[];
+  imageUpdate?: { updateAvailable: boolean } | null;
+}
+export interface AgentFleetShape {
+  current: string;
+  total: number;
+  outdated: number;
+  outdatedServerIds: string[];
+  autoUpdate: boolean;
+  held: { serverId: string }[];
+  hubBehind: boolean;
+  failed?: { serverId: string; to: string; phase: string; error: string }[];
+}
+/** A background job of the hub over one or more servers; `result` depends on `kind`. */
+export interface FleetJobShape {
+  id: string;
+  kind: string;
+  createdAt: string;
+  finishedAt?: string;
+  total: number;
+  done: number;
+  failed: number;
+  skipped: string[];
+  items: { serverId: string; state: "pending" | "running" | "done" | "failed" | "halted"; stage?: number; result?: unknown; log?: string }[];
+  stages?: string[][];
+  haltedReason?: string;
+}
+export type FleetJobRow = Pick<FleetJobShape, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
+export interface CleanupPreviewShape {
+  items: { kind: string; count: number | null; bytes: number | null }[];
+  totalBytes: number;
+  cacheKeepGb: number;
+  journalKeepMb: number;
+}
+export interface RolloutInput {
+  name?: string;
+  appIds: string[];
+  config: { canary?: number; steps?: number[]; concurrency?: number; maxFailuresPerWave?: number; bakeSec?: number; allowUngated?: boolean };
+}
+export interface RolloutPlanShape {
+  waveSizes: number[];
+  targets: { appId: string; name: string; serverId: string; wave: number | null; blocked: string | null; warnings: string[] }[];
+  blocked: number;
+}
+export interface RolloutShape {
+  id: string;
+  name: string | null;
+  status: "RUNNING" | "HALTED" | "ROLLING_BACK" | "COMPLETED" | "ROLLED_BACK" | "ROLLBACK_FAILED" | "CANCELLED";
+  haltReason: string | null;
+  currentWave: number;
+  waveCount: number;
+  waveSizes: number[];
+  bakeUntil: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  summary: { total: number; pending: number; deploying: number; succeeded: number; failed: number; skipped: number; cancelled: number };
+  targets: { appId: string; label: string; wave: number; status: string; outcome: string | null; detail: string | null }[];
+}
+
 export interface PolicyViolationShape {
   rule: string;
   severity: "critical" | "warning";
@@ -250,6 +347,14 @@ function joinMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/** What the hub said, and for a token that lacks a scope which one: "insufficient token scope" alone leaves the person guessing. */
+function refusal(body: unknown, fallback: string): string {
+  const said = joinMessage(body, fallback);
+  const { missingScopes: missing } = (body ?? {}) as { missingScopes?: unknown };
+  if (!Array.isArray(missing) || !missing.length) return said;
+  return `${said}: this needs ${missing.join(" and ")}, which your token does not have. Create a token with it in the panel (Settings → API tokens) and run \`tugra login\` again`;
+}
+
 function safeJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -287,7 +392,7 @@ export class TugraClient {
     }
     const text = await res.text();
     const parsed = text ? safeJson(text) : undefined;
-    if (!res.ok) throw new ApiError(res.status, joinMessage(parsed, res.statusText || `HTTP ${res.status}`), errorCode(parsed));
+    if (!res.ok) throw new ApiError(res.status, refusal(parsed, res.statusText || `HTTP ${res.status}`), errorCode(parsed));
     return parsed as T;
   }
 
@@ -334,7 +439,7 @@ export class TugraClient {
   submitTestRun(body: TestInputs & { idempotencyKey: string }): Promise<TestRunShape> {
     return this.request("POST", "/test-runs", body);
   }
-  listTestRuns(q: { teamId?: string; state?: string; limit?: string }): Promise<{ enabled: boolean; runs: TestRunShape[]; nextCursor: string | null }> {
+  listTestRuns(q: { teamId?: string; profileId?: string; state?: string; cursor?: string; limit?: string }): Promise<{ enabled: boolean; runs: TestRunShape[]; nextCursor: string | null }> {
     const s = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1])).toString();
     return this.request("GET", `/test-runs${s ? `?${s}` : ""}`);
   }
@@ -346,6 +451,53 @@ export class TugraClient {
   }
   cancelTestRun(id: string, reason?: string): Promise<TestRunShape> {
     return this.request("POST", `/test-runs/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {});
+  }
+  listTestWorkers(teamId?: string): Promise<TestWorkerShape[]> {
+    return this.request("GET", `/test-workers${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  }
+  /** GET /fleet/agent-update/status: the agents of the teams the caller manages, against the hub's own version. */
+  getAgentFleet(): Promise<AgentFleetShape> {
+    return this.request("GET", "/fleet/agent-update/status");
+  }
+  listFleetJobs(): Promise<FleetJobRow[]> {
+    return this.request("GET", "/fleet/jobs");
+  }
+  getFleetJob(id: string): Promise<FleetJobShape> {
+    return this.request("GET", `/fleet/jobs/${encodeURIComponent(id)}`);
+  }
+  startFleetScan(serverIds: string[]): Promise<FleetJobShape> {
+    return this.request("POST", "/fleet/scan/start", { serverIds });
+  }
+  startFleetCheck(serverIds: string[]): Promise<FleetJobShape> {
+    return this.request("POST", "/fleet/updates/check/start", { serverIds });
+  }
+  /** `scope` is always sent: a hub that gets none takes "all", which restarts Docker. */
+  startFleetPatch(serverIds: string[], scope: "all" | "except-engine"): Promise<FleetJobShape> {
+    return this.request("POST", "/fleet/updates/apply/start", { serverIds, scope });
+  }
+  /** POST /servers/:id/cleanup/preview: what a cleanup would remove. Removes nothing. */
+  previewCleanup(serverId: string): Promise<CleanupPreviewShape> {
+    return this.request("POST", `/servers/${encodeURIComponent(serverId)}/cleanup/preview`);
+  }
+  startCleanup(serverId: string): Promise<FleetJobShape> {
+    return this.request("POST", "/fleet/cleanup/start", { serverId });
+  }
+  listRollouts(q: { teamId?: string; status?: string } = {}): Promise<RolloutShape[]> {
+    const s = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1])).toString();
+    return this.request("GET", `/rollouts${s ? `?${s}` : ""}`);
+  }
+  getRollout(id: string): Promise<RolloutShape> {
+    return this.request("GET", `/rollouts/${encodeURIComponent(id)}`);
+  }
+  /** POST /rollouts/plan: the waves and what cannot join. Starts nothing. */
+  planRollout(body: RolloutInput): Promise<RolloutPlanShape> {
+    return this.request("POST", "/rollouts/plan", body);
+  }
+  createRollout(body: RolloutInput): Promise<RolloutShape> {
+    return this.request("POST", "/rollouts", body);
+  }
+  rolloutAction(id: string, action: "halt" | "resume" | "cancel" | "rollback"): Promise<RolloutShape> {
+    return this.request("POST", `/rollouts/${encodeURIComponent(id)}/${action}`);
   }
   /** GET /admin/policy/impact — READ-ONLY: every existing app against the compose / tenant-isolation policy (instance owner, session). */
   getPolicyImpact(appId?: string): Promise<PolicyImpactShape> {
@@ -393,6 +545,13 @@ export class TugraClient {
     return this.request("DELETE", `/servers/${encodeURIComponent(id)}/oob/link`);
   }
   listApps(): Promise<Row[]> {
+    return this.request("GET", "/apps");
+  }
+  /** The same two lists, typed for the fleet commands. */
+  listFleetServers(): Promise<FleetServerRow[]> {
+    return this.request("GET", "/servers");
+  }
+  listFleetApps(): Promise<FleetAppRow[]> {
     return this.request("GET", "/apps");
   }
   /** `detach`: the hub answers once the deploy has started or is queued; without it an idle app answers when the build is over. */

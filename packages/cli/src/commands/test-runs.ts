@@ -1,9 +1,9 @@
 import type { Command } from "commander";
-import type { Row, TestPlanShape, TestRunShape } from "../client";
-import { formatTable, printJson, printLine } from "../output";
+import type { Row, TestPlanShape, TestRunShape, TestWorkerShape } from "../client";
+import { formatTable, printError, printJson, printLine } from "../output";
 import { activeClient } from "../session";
+import { follow, parseMinutes, type Clock } from "./deploy-wait";
 
-const POLL_MS = 5_000;
 /** The exit code says how the test ended, so a script needs no parsing: 0 passed, 1 failed, 2 no verdict (error, timeout, cancelled). */
 export const exitCodeOf = (r: Pick<TestRunShape, "result">): number => (r.result === "PASSED" ? 0 : r.result === "FAILED" ? 1 : 2);
 
@@ -26,6 +26,11 @@ export function formatPlan(p: TestPlanShape): string[] {
   ];
 }
 
+/** The hub names no reason for a worker that is turned off, though it gives it no run. */
+export const workerRow = (w: TestWorkerShape): Row => ({
+  server: w.serverName, runs: `${w.runs}/${w.maxRuns}`, cpu: `${w.usedCpuMilli / 1000}/${w.cpuMilli / 1000}`, mem: `${w.usedMemMb}/${w.memMb}`, state: w.enabled ? (w.wait ?? "ready") : "turned off",
+});
+
 /** What there is to know about a run beyond its line: how long it waited and for what, and what it used of its limits. */
 export function formatUsage(r: TestRunShape): string[] {
   return [
@@ -35,16 +40,27 @@ export function formatUsage(r: TestRunShape): string[] {
   ];
 }
 
-/** Ask again until there is a verdict. */
-export async function waitForResult(get: () => Promise<TestRunShape>, onChange: (r: TestRunShape) => void, sleep: () => Promise<void> = () => new Promise((r) => setTimeout(r, POLL_MS))): Promise<TestRunShape> {
+/** Ask again until there is a verdict or the time is up. A hub that restarts meanwhile is sat out: the run goes on without it. */
+export function followRun(get: () => Promise<TestRunShape>, first: TestRunShape, timeoutMs: number, onChange: (r: TestRunShape) => void, clock?: Clock): Promise<TestRunShape> {
   let seen = "";
-  for (;;) {
-    const r = await get();
+  return follow(get, first, (r) => !!r.result, timeoutMs, (r) => {
     const now = `${r.state} ${r.reason ?? ""} ${r.result ?? ""}`;
     if (now !== seen) onChange(r);
     seen = now;
-    if (r.result) return r;
-    await sleep();
+  }, clock);
+}
+
+/** Follow a run and answer with its exit code. Whatever keeps the verdict from being known is 2, never the 1 of a failed test. */
+export async function verdictOf(start: () => Promise<TestRunShape>, get: (id: string) => Promise<TestRunShape>, opts: { timeout?: number; json?: boolean }, clock?: Clock): Promise<number> {
+  try {
+    const first = await start();
+    const r = await followRun(() => get(first.id), first, opts.timeout === undefined ? Infinity : opts.timeout * 60_000, (x) => (opts.json ? undefined : printLine(formatRun(x))), clock);
+    if (opts.json) printJson(r);
+    if (!r.result) process.stderr.write(`run ${r.id} has no verdict yet; it goes on, only the wait ended\n`);
+    return exitCodeOf(r);
+  } catch (e) {
+    printError(e);
+    return 2;
   }
 }
 
@@ -59,11 +75,28 @@ export function register(program: Command): void {
   test
     .command("profiles")
     .description("The test profiles you may run")
+    .option("--team <id>", "only this team")
     .option("--json", "output as JSON")
-    .action(async (opts: { json?: boolean }) => {
-      const rows = await activeClient().client.listTestProfiles();
+    .action(async (opts: { team?: string; json?: boolean }) => {
+      const rows = await activeClient().client.listTestProfiles(opts.team);
       if (opts.json) return printJson(rows);
       printLine(formatTable(rows as Row[], [{ key: "id", header: "ID" }, { key: "name", header: "NAME" }, { key: "image", header: "IMAGE" }, { key: "priority", header: "PRIORITY" }]));
+    });
+
+  test
+    .command("workers")
+    .description("The servers that take test runs: their room, what is in use, and why one takes none now")
+    .option("--team <id>", "only this team")
+    .option("--json", "output as JSON")
+    .action(async (opts: { team?: string; json?: boolean }) => {
+      const rows = await activeClient().client.listTestWorkers(opts.team);
+      if (opts.json) return printJson(rows);
+      printLine(
+        formatTable(
+          rows.map(workerRow),
+          [{ key: "server", header: "SERVER" }, { key: "runs", header: "RUNS" }, { key: "cpu", header: "CPU" }, { key: "mem", header: "MEMORY MB" }, { key: "state", header: "STATE" }],
+        ),
+      );
     });
 
   test
@@ -85,14 +118,28 @@ export function register(program: Command): void {
     .requiredOption("--digest <sha256:...>", "the digest of the image to run")
     .requiredOption("--key <key>", "idempotency key: the same key is the same run, however often it is sent")
     .option("--wait", "wait for the result")
+    .option("--timeout <minutes>", "with --wait: stop waiting after this long; the run goes on (default: no limit)", parseMinutes)
     .option("--json", "output as JSON")
-    .action(async (profileId: string, opts: Inputs & { key: string; wait?: boolean; json?: boolean }) => {
+    .action(async (profileId: string, opts: Inputs & { key: string; wait?: boolean; timeout?: number; json?: boolean }) => {
       const { client } = activeClient();
-      const sent = await client.submitTestRun({ profileId, commit: opts.commit, digest: opts.digest, idempotencyKey: opts.key });
-      if (!opts.wait) return opts.json ? printJson(sent) : printLine(formatRun(sent) + (sent.duplicate ? "  (already submitted)" : ""));
-      const r = await waitForResult(() => client.getTestRun(sent.id), (x) => (opts.json ? undefined : printLine(formatRun(x))));
-      if (opts.json) printJson(r);
-      process.exitCode = exitCodeOf(r);
+      const submit = () => client.submitTestRun({ profileId, commit: opts.commit, digest: opts.digest, idempotencyKey: opts.key });
+      if (opts.wait) {
+        process.exitCode = await verdictOf(submit, (id) => client.getTestRun(id), opts);
+        return;
+      }
+      const sent = await submit();
+      if (opts.json) printJson(sent);
+      else printLine(formatRun(sent) + (sent.duplicate ? "  (already submitted)" : ""));
+    });
+
+  test
+    .command("watch <id>")
+    .description("Follow a run that was already submitted; the exit code is 0 passed, 1 failed, 2 anything else")
+    .option("--timeout <minutes>", "stop waiting after this long; the run goes on (default: no limit)", parseMinutes)
+    .option("--json", "output as JSON")
+    .action(async (id: string, opts: { timeout?: number; json?: boolean }) => {
+      const { client } = activeClient();
+      process.exitCode = await verdictOf(() => client.getTestRun(id), (x) => client.getTestRun(x), opts);
     });
 
   test
@@ -121,12 +168,17 @@ export function register(program: Command): void {
     .command("list")
     .description("Runs, newest first")
     .option("--state <active|finished>", "only these")
+    .option("--profile <id>", "only runs of this profile")
+    .option("--team <id>", "only this team")
     .option("--limit <n>", "1 to 100")
+    .option("--cursor <cursor>", "the runs after an earlier page; that page names it")
     .option("--json", "output as JSON")
-    .action(async (opts: { state?: string; limit?: string; json?: boolean }) => {
-      const page = await activeClient().client.listTestRuns({ state: opts.state, limit: opts.limit });
+    .action(async (opts: { state?: string; profile?: string; team?: string; limit?: string; cursor?: string; json?: boolean }) => {
+      const page = await activeClient().client.listTestRuns({ state: opts.state, profileId: opts.profile, teamId: opts.team, limit: opts.limit, cursor: opts.cursor });
       if (opts.json) return printJson(page);
+      if (!page.enabled) printLine("test runs are turned off on this hub, so no new one starts");
       for (const r of page.runs) printLine(formatRun(r));
+      if (page.nextCursor) printLine(`more: --cursor ${page.nextCursor}`);
     });
 
   test

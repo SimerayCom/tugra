@@ -32,24 +32,35 @@ export interface Clock {
 }
 const REAL: Clock = { now: () => Date.now(), sleep: () => new Promise((r) => setTimeout(r, POLL_MS)) };
 
-/** Ask until the deploy is over or the time is up; the last known state comes back either way. */
-export async function followDeployment(get: () => Promise<DeploymentShape>, first: DeploymentShape, timeoutMs: number, onChange: (d: DeploymentShape) => void, clock: Clock = REAL): Promise<DeploymentShape> {
+/** Ask until it is over or the time is up; the last answer comes back either way. `onAnswer` hears every answer, the first one included. */
+export async function follow<T>(get: () => Promise<T>, first: T, over: (t: T) => boolean, timeoutMs: number, onAnswer: (t: T) => void, clock: Clock = REAL): Promise<T> {
   const end = clock.now() + timeoutMs;
   let last = first;
   let answered = clock.now();
-  onChange(last);
-  while (!isOver(last) && clock.now() < end) {
+  onAnswer(last);
+  while (!over(last) && clock.now() < end) {
     await clock.sleep();
+    let next: T;
     try {
-      const d = await get();
-      answered = clock.now();
-      if (d.status !== last.status) onChange(d);
-      last = d;
+      next = await get();
     } catch (e) {
       if (!isPassing(e) || clock.now() - answered > LOST_MS) throw e;
+      continue;
     }
+    answered = clock.now();
+    last = next;
+    onAnswer(last);
   }
   return last;
+}
+
+/** Follow a deploy; `onChange` hears each status once. */
+export function followDeployment(get: () => Promise<DeploymentShape>, first: DeploymentShape, timeoutMs: number, onChange: (d: DeploymentShape) => void, clock?: Clock): Promise<DeploymentShape> {
+  let seen: string | null = null;
+  return follow(get, first, isOver, timeoutMs, (d) => {
+    if (d.status !== seen) onChange(d);
+    seen = d.status;
+  }, clock);
 }
 
 /** The app's recent deployments come without their logs; one that newer deploys pushed off that list is read on its own (its log is dropped: a CI log is no place for it). */

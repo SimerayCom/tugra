@@ -55,6 +55,65 @@ deploy:
     - tugra apps deploy <appId> --wait
 ```
 
+## Many servers and apps at once
+
+`tugra fleet` works on several servers or apps with one command. Servers and apps are named by id or by name.
+
+```bash
+tugra fleet status                                  # servers, apps, agents, OS updates and what runs now
+tugra fleet apps --server web-1 --status failed     # also: --cluster, --tag, --team, --search
+tugra fleet versions --outdated                     # old agents, pending OS updates, servers that need a reboot
+tugra fleet scan --all --wait                       # look what runs on every server
+tugra fleet check --all --wait                      # ask every server for its pending OS updates
+tugra fleet cleanup web-1 web-2                     # shows what goes from each server, then asks
+tugra fleet patch --all --wait                      # OS updates; apps keep running
+tugra fleet reboot --needed                         # those not rebooted since their last check, one after another
+tugra fleet restart --tag shop                      # running apps, one after another
+tugra fleet rollout start --tag shop --wait         # deploy them again in waves
+```
+
+**Which ones.** A command that acts never takes everything by itself: name the servers or apps, use a filter (apps), or pass `--all`.
+An option with an empty value is refused, so a variable that was never set does not widen the choice. `--all` leaves out servers that are
+offline or not yours to operate, and names them.
+
+A server that is protected from fleet-wide operations is left out too, except by `scan`, which changes nothing. `cleanup` and `reboot` take
+it when it is the only one you name; `check` and `patch` always leave it to its own page. `restart` and `rollout` leave out the apps on it
+unless you name the app or give the server with `--server`.
+
+**What happens first.** `cleanup`, `patch`, `reboot`, `restart` and `rollout start`, `resume`, `cancel` and `rollback` print what they are
+about to do and wait for a typed `yes`. `--yes` goes on without asking. Without a terminal and without `--yes` they refuse and change nothing.
+
+| Command | What it does | Scope |
+|---|---|---|
+| `fleet status`, `apps`, `versions`, `jobs`, `job <id>` | Read only | `read` |
+| `fleet scan` | Lists containers, sites and services of a server in the panel; changes nothing on it | `deploy` |
+| `fleet check` | Asks for pending OS updates; installs nothing | `deploy` |
+| `fleet cleanup` | Removes unused image layers (never the images an app keeps to go back to), old build cache, old system journal and, where the server is set to it, unused volumes. `--dry-run` only shows it | `deploy` |
+| `fleet patch` | Installs OS updates, without the container engine. `--engine` includes it: Docker and every app on the server restart, one server first, then small groups, and the first problem stops it. Never reboots | `deploy` |
+| `fleet reboot` | Reboots one server at a time and checks that its containers and domains are back before the next. The server of the panel goes last | `deploy` |
+| `fleet restart` | Restarts one running app at a time; the first failure ends the round | `deploy` |
+| `fleet rollout plan` | Shows the waves and which apps cannot join; starts nothing | `write` |
+| `fleet rollout start` | Deploys the apps in waves, each after the one before is healthy | `deploy` and `write` |
+| `fleet rollout list`, `status <id>` | Read only | `read` |
+| `fleet rollout halt`, `resume`, `cancel`, `rollback <id>` | Stops at once, goes on, ends it, or takes the apps back to the version before | `deploy` |
+
+Your role in the team counts too: `scan`, `check`, `cleanup`, `patch` and `reboot` need the permission to operate servers, `restart` and `rollout` the
+permission to deploy apps. A token that lacks a scope gets an error that names it.
+
+**Following and stopping.** Scans, checks, cleanups, OS updates and rollouts run in the hub and go on when the terminal is closed. `--wait`
+follows them. `tugra fleet rollout list` and `status <id> --wait` find a rollout again. For the others, `tugra fleet jobs` lists your latest 20
+and `tugra fleet job <id> --wait` follows one, for a week and only for the person who started it. A cleanup is one job per server.
+
+- A rollout stops with `tugra fleet rollout halt <id>`: deploys that run end by themselves and no other starts.
+- `reboot` and `restart` are driven by your terminal. Ctrl+C sees the current one through and starts no other; a second Ctrl+C leaves at once.
+- A scan, check, cleanup or OS update cannot be stopped once it started.
+
+**Exit codes.** `0`: everything asked for is done. `1`: something failed, could not be read, was skipped by
+the hub or stopped early; a rollout that is halted, also by a person, is a `1`. `2`: the end is not known (the wait ran out, the hub stayed
+away), Ctrl+C ended a `reboot` or `restart` round, or the rollout was cancelled. Without `--wait`, `0` means that it was started. The wait ends
+after 60 minutes, for a rollout after 180 (`--timeout <minutes>` changes it). With `--json` only the result is printed to the standard
+output; the plan and notes go to the error output.
+
 ## Domains and certificates
 
 ```bash
@@ -125,18 +184,28 @@ Sub-commands: `list`, `create`, `status`, `events`, `watch`, `start`, `approve`,
 
 ```bash
 tugra test profiles
+tugra test workers                                                                        # which servers take runs, and why one takes none
 tugra test plan <profileId> --commit <sha> --digest sha256:<64 hex>                       # starts nothing
 tugra test submit <profileId> --commit <sha> --digest sha256:<64 hex> --key web-<sha>-1 --wait
+tugra test watch <runId>                                                                  # follow one that was already submitted
 tugra test results <runId>
+tugra test list --state active                                                            # also: --profile, --team, --limit, --cursor
+tugra test cancel <runId>
 ```
 
-With `--wait` the exit code is `0` for a pass, `1` for a failed test and `2` when there is no verdict (stopped, timed out, or the
-server was lost). Starting and cancelling need the `tests` scope.
+With `--wait`, and for `watch`, the exit code is `0` for a pass, `1` for a failed test and `2` when there is no verdict: the run was
+stopped, timed out or was refused, the server was lost, or the wait ended first. A hub that restarts meanwhile does not end the wait.
+There is no time limit unless you set one with `--timeout <minutes>`.
+
+A run always runs the whole command of its profile; it cannot be told to run only some of the tests.
+
+`submit` and `cancel` need the `tests` scope, `results` needs `read:logs`, and the others need `read`.
 
 ## API & scopes
 
 The CLI is a thin client over the [REST API](api.md); commands like `tugra apps deploy` need the matching
-[scope](api.md#scopes) on your token.
+[scope](api.md#scopes) on your token. When it is missing, the error names it: create a token that has it in the panel
+(Settings → API tokens) and run `tugra login` again.
 
 ## Typed API types
 

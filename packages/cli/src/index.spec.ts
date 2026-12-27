@@ -11,7 +11,7 @@ describe("the tugra program", () => {
       require("./index");
     });
     const program = parse.mock.contexts[0] as Command;
-    expect(program.commands.map((c) => c.name())).toEqual(expect.arrayContaining(["login", "servers", "apps", "test"]));
+    expect(program.commands.map((c) => c.name())).toEqual(expect.arrayContaining(["login", "servers", "apps", "test", "fleet"]));
     const servers = program.commands.find((c) => c.name() === "servers")!;
     expect(servers.aliases()).toEqual(["server"]);
     expect(servers.commands.map((c) => c.name())).toEqual(expect.arrayContaining(["reboot", "oob-status"]));
