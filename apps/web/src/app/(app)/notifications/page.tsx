@@ -10,6 +10,8 @@ import { IconBtn } from "../../../components/icon-btn";
 import { useConfirm } from "../../../components/confirm";
 import { useToast } from "../../../components/toast";
 import { useT } from "../../../i18n/provider";
+import { Button } from "@/components/shadcn/button";
+import { cn } from "@/lib/cn";
 import { Badge, Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { Field, Select, TextInput } from "../../../components/form";
@@ -21,6 +23,7 @@ import { DigestCard } from "./digest-card";
 import { UrlSetup } from "./url-setup";
 import { policyBadges } from "../../../lib/notification-policy";
 import { parseTopics, toggleIn, type RoutingDraft } from "../../../lib/notification-routing";
+import { PageTitle } from "../../../components/page-header";
 
 const TYPES = [
   "smtp", "webhook", "discord", "slack", "telegram", "ntfy", "gotify", "pushover", "teams", "mattermost", "lark", "resend",
@@ -256,10 +259,7 @@ export default function NotificationsPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 880 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <Bell size={20} color="var(--c-a)" /> {t("notifications.title")}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("notifications.subtitle")}</p>
+      <PageTitle icon={Bell} title={t("notifications.title")} subtitle={t("notifications.subtitle")} />
 
       {isError && channels.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />
@@ -284,14 +284,16 @@ export default function NotificationsPage() {
                   )}
                   <Badge tone="gold">{c.type}</Badge>
                   {c.canWrite ? (
-                    <button
+                    <Button
+                      variant="outline"
+                      size="xs"
                       onClick={() => toggle.mutate({ id: c.id, enabled: !c.enabled })}
                       disabled={toggle.isPending}
                       title={c.enabled ? t("notifications.disable") : t("notifications.enable")}
-                      style={{ fontFamily: "inherit", fontSize: 12, fontWeight: 700, padding: "2px 8px", borderRadius: 999, cursor: "pointer", border: "1px solid var(--c-bd)", background: c.enabled ? "var(--c-ad)" : "transparent", color: c.enabled ? "var(--c-g)" : "var(--c-tx3)" }}
+                      className={cn("cursor-pointer rounded-full font-bold", c.enabled ? "bg-(--c-ad) text-(--c-g) dark:bg-(--c-ad)" : "text-(--c-tx3)")}
                     >
                       {c.enabled ? t("notifications.on") : t("notifications.off")}
-                    </button>
+                    </Button>
                   ) : (
                     !c.enabled && <Badge>{t("notifications.off")}</Badge>
                   )}

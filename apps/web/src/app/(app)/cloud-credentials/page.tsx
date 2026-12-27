@@ -14,6 +14,7 @@ import { IconBtn } from "../../../components/icon-btn";
 import { useConfirm } from "../../../components/confirm";
 import { Field, fieldStyle, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
+import { PageTitle } from "../../../components/page-header";
 
 export default function CloudCredentialsPage() {
   const t = useT();
@@ -44,10 +45,7 @@ export default function CloudCredentialsPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 880 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <Cloud size={20} color="var(--c-a)" /> {t("cloudCredentials.title")}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("cloudCredentials.subtitle")}</p>
+      <PageTitle icon={Cloud} title={t("cloudCredentials.title")} subtitle={t("cloudCredentials.subtitle")} />
 
       {isError && creds.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />

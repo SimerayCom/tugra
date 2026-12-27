@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useT } from "../i18n/provider";
-import { Btn } from "../components/ui";
+import { LinkBtn } from "../components/ui";
 
 export default function NotFound() {
   const t = useT();
@@ -11,7 +10,7 @@ export default function NotFound() {
       <div style={{ fontSize: 48, fontWeight: 700, color: "var(--c-a)" }}>404</div>
       <div style={{ fontSize: 20, fontWeight: 600 }}>{t("errors.notFoundTitle")}</div>
       <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: 0, maxWidth: 420 }}>{t("errors.notFoundDesc")}</p>
-      <Link href="/dashboard"><Btn>{t("errors.backHome")}</Btn></Link>
+      <LinkBtn href="/dashboard">{t("errors.backHome")}</LinkBtn>
     </div>
   );
 }

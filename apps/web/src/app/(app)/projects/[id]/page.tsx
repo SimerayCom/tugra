@@ -12,6 +12,7 @@ import { RenameModal } from "../../../../components/rename-modal";
 import { ResourceGroup } from "./resource-group";
 import type { Environment, Project, ProjectResource } from "../../../../lib/types";
 import { useT } from "../../../../i18n/provider";
+import { Button } from "@/components/shadcn/button";
 import { ActivitySpinner, Badge, Btn, Card } from "../../../../components/ui";
 import { Skeleton, SkeletonCard } from "../../../../components/skeleton";
 import { PageHeader } from "../../../../components/page-header";
@@ -299,8 +300,8 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
       {cloning && <RenameModal current={`${env.name.slice(0, 73)} (copy)`} title={t("projects.cloneEnvironment")} hint={t("projects.cloneEnvironmentHint")} saveLabel={t("projects.cloneEnvironment")} maxLength={80} onClose={() => setCloning(false)} onSave={(n) => cloneEnv.mutate(n)} pending={cloneEnv.isPending} />}
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
         <span style={{ fontWeight: 600, fontSize: 14 }}>{env.name}</span>
-        {canWrite && <button onClick={() => setRenaming(true)} title={t("projects.renameEnvironment")} aria-label={t("projects.renameEnvironment")} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", display: "inline-flex", padding: 2 }}><Pencil size={13} /></button>}
-        {canWrite && !empty && <button onClick={() => setCloning(true)} title={t("projects.cloneEnvironment")} aria-label={t("projects.cloneEnvironment")} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", display: "inline-flex", padding: 2 }}><Copy size={13} /></button>}
+        {canWrite && <Button variant="ghost" size="icon-xs" onClick={() => setRenaming(true)} title={t("projects.renameEnvironment")} aria-label={t("projects.renameEnvironment")} className="cursor-pointer text-(--c-tx3)"><Pencil size={13} /></Button>}
+        {canWrite && !empty && <Button variant="ghost" size="icon-xs" onClick={() => setCloning(true)} title={t("projects.cloneEnvironment")} aria-label={t("projects.cloneEnvironment")} className="cursor-pointer text-(--c-tx3)"><Copy size={13} /></Button>}
         <Badge>{t("projects.appCount", { n: env.appCount })}</Badge>
         <Badge>{t("projects.dbCount", { n: env.dbCount })}</Badge>
         <div style={{ flex: 1 }} />
@@ -312,16 +313,18 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
           </>
         )}
         {canWrite && empty && (
-          <button
+          <Button
+            variant="outline"
+            size="xs"
             onClick={() => count.mutate()}
             disabled={busy}
             aria-busy={busy || undefined}
             title={t("projects.deleteEnvironment")}
             aria-label={t("projects.deleteEnvironment")}
-            style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 12, cursor: busy ? "default" : "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
+            className="cursor-pointer text-(--c-tx3) disabled:cursor-default"
           >
             {busy ? <ActivitySpinner /> : "×"}
-          </button>
+          </Button>
         )}
       </div>
       {!empty && (

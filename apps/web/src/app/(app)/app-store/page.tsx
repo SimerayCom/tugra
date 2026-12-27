@@ -15,6 +15,7 @@ import { AppDetailSheet } from "../../../components/app-detail-sheet";
 import { Skeleton, SkeletonText } from "../../../components/skeleton";
 import { installedBySlug } from "../../../lib/installed";
 import type { Template } from "../../../lib/types";
+import { PageTitle } from "../../../components/page-header";
 
 export default function AppStorePage() {
   const t = useT();
@@ -36,11 +37,7 @@ export default function AppStorePage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 1040 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <Store size={20} color="var(--c-a)" /> {t("resources.storeTitle")}
-        {templates.length > 0 && <span style={{ fontSize: 13, fontWeight: 500, color: "var(--c-tx3)" }}>· {templates.length}</span>}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("resources.storeSubtitle")}</p>
+      <PageTitle icon={Store} title={<>{t("resources.storeTitle")}{templates.length > 0 && <span style={{ fontSize: 13, fontWeight: 500, color: "var(--c-tx3)" }}>· {templates.length}</span>}</>} subtitle={t("resources.storeSubtitle")} />
 
       {isError && templates.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />

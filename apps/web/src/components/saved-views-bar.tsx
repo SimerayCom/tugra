@@ -9,6 +9,8 @@ import { useT } from "../i18n/provider";
 import { useToast } from "../components/toast";
 import type { SavedView, ServerStatus } from "../lib/types";
 import { ActivitySpinner, Btn } from "./ui";
+import { Button } from "@/components/shadcn/button";
+import { TextBtn } from "./choice";
 
 /** Named fleet filters: save current status+tags (personal or shared with a team), re-apply, delete. */
 export function SavedViewsBar({
@@ -46,9 +48,9 @@ export function SavedViewsBar({
       {views.map((v) => (
         <span key={v.id} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, border: "1px solid var(--c-bd)", borderRadius: 999, padding: "2px 4px 2px 11px" }}>
           {v.teamId && <Users size={11} color="var(--c-tx3)" aria-label={teamLabel(teams, v.teamId)} />}
-          <button type="button" onClick={() => onApply(v)} title={v.teamId ? teamLabel(teams, v.teamId) : undefined} style={{ background: "transparent", border: "none", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>{v.name}</button>
+          <TextBtn onClick={() => onApply(v)} title={v.teamId ? teamLabel(teams, v.teamId) : undefined} className="text-xs text-muted-foreground">{v.name}</TextBtn>
           {v.canDelete && (
-            <button type="button" aria-label={t("common.delete")} disabled={del.isPending && del.variables === v.id} aria-busy={(del.isPending && del.variables === v.id) || undefined} onClick={() => del.mutate(v.id)} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", lineHeight: 1, padding: "0 4px", fontSize: 14, display: "inline-flex", alignItems: "center" }}>{del.isPending && del.variables === v.id ? <ActivitySpinner size={10} /> : "×"}</button>
+            <Button variant="ghost" size="icon-xs" aria-label={t("common.delete")} disabled={del.isPending && del.variables === v.id} aria-busy={(del.isPending && del.variables === v.id) || undefined} onClick={() => del.mutate(v.id)} className="cursor-pointer text-sm leading-none text-(--c-tx3)">{del.isPending && del.variables === v.id ? <ActivitySpinner size={10} /> : "×"}</Button>
           )}
         </span>
       ))}
@@ -62,10 +64,10 @@ export function SavedViewsBar({
             </select>
           )}
           <Btn type="submit" variant="ghost" disabled={!name.trim() || create.isPending}>{t("servers.save")}</Btn>
-          <button type="button" onClick={() => { setSaving(false); setName(""); setTarget(""); }} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>{t("bulk.close")}</button>
+          <TextBtn onClick={() => { setSaving(false); setName(""); setTarget(""); }} className="text-xs text-(--c-tx3)">{t("bulk.close")}</TextBtn>
         </form>
       ) : (
-        <button type="button" onClick={() => setSaving(true)} style={{ fontSize: 12, border: "1px dashed var(--c-bd)", borderRadius: 999, padding: "3px 11px", background: "transparent", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit" }}>+ {t("servers.saveView")}</button>
+        <Button variant="outline" size="xs" onClick={() => setSaving(true)} className="cursor-pointer rounded-full border-dashed px-3 text-(--c-tx3)">+ {t("servers.saveView")}</Button>
       )}
     </div>
   );

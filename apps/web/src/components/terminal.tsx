@@ -15,6 +15,7 @@ import {
   type TerminalStatus,
   type TerminalTarget,
 } from "../lib/ws";
+import { Btn } from "./ui";
 
 /** Interactive xterm.js terminal wired to the hub's /terminal WebSocket (auto-reconnecting). */
 export default function TerminalView({
@@ -184,11 +185,11 @@ export default function TerminalView({
       <span style={{ flex: "1 1 220px" }}>{confirming ? t("terminal.enableConfirm") : t("terminal.enableTitle")}</span>
       {confirming ? (
         <>
-          <button type="button" className="tg-btn" disabled={granting} onClick={() => void grantTerminal()} style={barBtn(true)}>{granting ? "…" : t("terminal.enableYes")}</button>
-          <button type="button" className="tg-btn" disabled={granting} onClick={() => setConfirming(false)} style={barBtn(false)}>{t("terminal.enableCancel")}</button>
+          <Btn disabled={granting} onClick={() => void grantTerminal()}>{granting ? "…" : t("terminal.enableYes")}</Btn>
+          <Btn variant="ghost" disabled={granting} onClick={() => setConfirming(false)}>{t("terminal.enableCancel")}</Btn>
         </>
       ) : (
-        <button type="button" className="tg-btn" onClick={() => setConfirming(true)} style={barBtn(true)}>{t("terminal.enableAction")}</button>
+        <Btn onClick={() => setConfirming(true)}>{t("terminal.enableAction")}</Btn>
       )}
       {grantError && <span style={{ flexBasis: "100%", color: "var(--c-r)" }}>{grantError}</span>}
     </div>
@@ -199,19 +200,4 @@ export default function TerminalView({
       <div ref={ref} onMouseDown={() => termRef.current?.focus()} style={{ flex: 1, minHeight: 0, width: "100%" }} />
     </div>
   );
-}
-
-function barBtn(primary: boolean): React.CSSProperties {
-  return {
-    minHeight: 36,
-    padding: "6px 14px",
-    borderRadius: 8,
-    border: primary ? "none" : "1px solid var(--c-bd)",
-    background: primary ? "var(--c-a)" : "transparent",
-    color: primary ? "#0d0d11" : "var(--c-tx)",
-    fontWeight: 600,
-    fontSize: 13,
-    cursor: "pointer",
-    fontFamily: "inherit",
-  };
 }

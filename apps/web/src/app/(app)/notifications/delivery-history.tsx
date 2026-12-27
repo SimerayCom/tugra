@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../lib/api";
 import { useT } from "../../../i18n/provider";
 import { Spinner } from "../../../components/ui";
+import { Button } from "@/components/shadcn/button";
 import { deliveryColor } from "../../../lib/notifications";
 import { relativeTime } from "../../../lib/fleet";
 import { statusLabel } from "../../../lib/status";
@@ -23,13 +24,14 @@ export function DeliveryHistory({ channelId }: { channelId: string }) {
 
   return (
     <div style={{ width: "100%" }}>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="xs"
         onClick={() => setOpen((o) => !o)}
-        style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--c-tx3)", fontSize: 12, padding: 0 }}
+        className="cursor-pointer px-0 font-normal text-(--c-tx3)"
       >
         {open ? "▾" : "▸"} {t("notifications.history")}
-      </button>
+      </Button>
 
       {open &&
         (isLoading ? (

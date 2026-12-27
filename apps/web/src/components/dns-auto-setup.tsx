@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
@@ -10,7 +10,8 @@ import { Btn, Spinner } from "./ui";
 import { Field, TextInput, Select } from "./form";
 import { CopyBtn } from "./copy-row";
 import { useToast } from "./toast";
-import type { DnsAutoSetupResult } from "../lib/types";
+import type { DnsAutoSetupResult, DnsManualRecords } from "../lib/types";
+import { DataTable, type DataTableColumn } from "./data-table";
 
 const NEW = "__new__";
 /** The providers the hub writes DNS records at. */
@@ -18,8 +19,6 @@ const PROVIDERS: Record<string, { label: string; tokenHint: string }> = {
   cloudflare: { label: "apps.dnsAutoProviderCloudflare", tokenHint: "apps.dnsAutoApiTokenHint" },
   digitalocean: { label: "apps.dnsAutoProviderDigitalocean", tokenHint: "apps.dnsAutoApiTokenHintDigitalocean" },
 };
-const cell: React.CSSProperties = { padding: "6px 10px", fontSize: 12, textAlign: "left" };
-const mono: React.CSSProperties = { ...cell, fontFamily: "var(--font-mono, monospace)" };
 const errText: React.CSSProperties = { color: "var(--c-r)", fontSize: 12, marginTop: 6 };
 
 /**
@@ -61,6 +60,16 @@ export function DnsAutoSetup({
   const [plan, setPlan] = useState<DnsAutoSetupResult | null>(null);
   const [showManual, setShowManual] = useState(false);
   const [manualHost, setManualHost] = useState("");
+  // Kept between renders: new columns would mount the cells again and drop the focus from the copy buttons.
+  const manualColumns = useMemo<DataTableColumn<DnsManualRecords["records"][number] & { index: number }>[]>(
+    () => [
+      { id: "type", label: t("apps.dnsAutoColType"), className: "text-xs", cell: (r) => r.type },
+      { id: "name", label: t("apps.dnsAutoColName"), className: "text-xs whitespace-normal overflow-visible break-all", cell: (r) => <span className="mono">{r.name}</span> },
+      { id: "value", label: t("apps.dnsAutoColValue"), className: "text-xs whitespace-normal overflow-visible break-all", cell: (r) => <span className="mono">{r.content}</span> },
+      { id: "copy", label: "", wide: true, className: "overflow-visible", cell: (r) => <CopyBtn text={r.content} /> },
+    ],
+    [t],
+  );
 
   const showConnect = credsReady && (creds.length === 0 || credentialId === NEW);
   const picked = credentialId && credentialId !== NEW ? credentialId : creds[0]?.id ?? "";
@@ -207,26 +216,19 @@ export function DnsAutoSetup({
       {apply.isError && <div style={errText}>{(apply.error as Error).message}</div>}
 
       {plan && plan.records.length > 0 && (
-        <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 10 }}>
-          <thead>
-            <tr style={{ color: "var(--c-tx3)" }}>
-              <th style={cell}>{t("apps.dnsAutoColType")}</th>
-              <th style={cell}>{t("apps.dnsAutoColName")}</th>
-              <th style={cell}>{t("apps.dnsAutoColValue")}</th>
-              <th style={cell}>{t("apps.dnsAutoColAction")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {plan.records.map((r, i) => (
-              <tr key={i} style={{ borderTop: "1px solid var(--c-bd)", color: r.action === "conflict" ? "var(--c-r)" : "var(--c-tx2)" }}>
-                <td style={cell}>{r.type}</td>
-                <td style={mono}>{r.name}</td>
-                <td style={mono}>{r.content ?? ""}</td>
-                <td style={cell}>{t(`apps.dnsAutoAction_${r.action}`)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <DataTable
+          label={t("apps.dnsAutoTitle")}
+          className="mt-2.5"
+          rows={plan.records.map((r, i) => ({ ...r, index: i }))}
+          rowKey={(r) => String(r.index)}
+          rowStyle={(r) => ({ color: r.action === "conflict" ? "var(--c-r)" : "var(--c-tx2)" })}
+          columns={[
+            { id: "type", label: t("apps.dnsAutoColType"), className: "text-xs", cell: (r) => r.type },
+            { id: "name", label: t("apps.dnsAutoColName"), className: "text-xs whitespace-normal overflow-visible break-all", cell: (r) => <span className="mono">{r.name}</span> },
+            { id: "value", label: t("apps.dnsAutoColValue"), className: "text-xs whitespace-normal overflow-visible break-all", cell: (r) => <span className="mono">{r.content ?? ""}</span> },
+            { id: "action", label: t("apps.dnsAutoColAction"), className: "text-xs", cell: (r) => t(`apps.dnsAutoAction_${r.action}`) },
+          ]}
+        />
       )}
 
       <div style={{ marginTop: 12, borderTop: "1px solid var(--c-bd)", paddingTop: 10 }}>
@@ -238,28 +240,13 @@ export function DnsAutoSetup({
             <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 8px" }}>{t("apps.dnsAutoManualDesc")}</p>
             {manualQ.isError && <div style={errText}>{(manualQ.error as Error).message}</div>}
             {manualQ.data && (
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead>
-                  <tr style={{ color: "var(--c-tx3)" }}>
-                    <th style={cell}>{t("apps.dnsAutoColType")}</th>
-                    <th style={cell}>{t("apps.dnsAutoColName")}</th>
-                    <th style={cell}>{t("apps.dnsAutoColValue")}</th>
-                    <th style={cell} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {manualQ.data.records.map((r, i) => (
-                    <tr key={i} style={{ borderTop: "1px solid var(--c-bd)", color: "var(--c-tx2)" }}>
-                      <td style={cell}>{r.type}</td>
-                      <td style={mono}>{r.name}</td>
-                      <td style={mono}>{r.content}</td>
-                      <td style={cell}>
-                        <CopyBtn text={r.content} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <DataTable
+                label={t("apps.dnsAutoManualToggle")}
+                rows={manualQ.data.records.map((r, i) => ({ ...r, index: i }))}
+                rowKey={(r) => String(r.index)}
+                rowStyle={() => ({ color: "var(--c-tx2)" })}
+                columns={manualColumns}
+              />
             )}
           </div>
         )}

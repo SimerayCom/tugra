@@ -8,6 +8,7 @@ import { BULK_CAPABILITIES, planBulkCapabilities, togglePick, type BulkMode } fr
 import type { BulkCapabilityResult, ServerView } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
+import { Chip } from "./choice";
 
 /**
  * Grant or revoke the opt-in capabilities (terminal, files, file changes, swarm) on many selected servers. The
@@ -40,14 +41,9 @@ export function CapabilitiesBulkModal({ servers, selectedIds, onClose }: { serve
 
   const rowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12, padding: "5px 0", borderTop: "1px solid var(--c-bd)" };
   const modeBtn = (m: BulkMode, label: string) => (
-    <button
-      type="button"
-      aria-pressed={mode === m}
-      onClick={() => { setMode(m); setPicked([]); }}
-      style={{ fontFamily: "inherit", fontSize: 13, cursor: "pointer", padding: "5px 14px", border: "1px solid var(--c-bd)", background: mode === m ? "var(--c-ad)" : "transparent", color: mode === m ? "var(--c-a)" : "var(--c-tx2)", fontWeight: mode === m ? 600 : 400 }}
-    >
+    <Chip on={mode === m} onClick={() => { setMode(m); setPicked([]); }} className="px-3.5 text-[13px]">
       {label}
-    </button>
+    </Chip>
   );
 
   return (

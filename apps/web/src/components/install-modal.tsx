@@ -16,6 +16,7 @@ import { Modal } from "./modal";
 import { TemplateLogo } from "../lib/template-icons";
 import { TemplateFields, validateFields } from "./template-fields";
 import type { Application, Template } from "../lib/types";
+import { TextBtn } from "./choice";
 
 /** Parse a KEY=VALUE-per-line textarea into an env record (blank lines / `#` comments skipped). */
 function parseEnvLines(text: string): Record<string, string> {
@@ -185,13 +186,9 @@ export function InstallModal({ template, onClose }: { template: Template; onClos
           {/* Fork-free advanced override — only when the server context returns the compose. */}
           {manifest?.composeFile && (
             <div>
-              <button
-                type="button"
-                onClick={() => setAdvanced((v) => !v)}
-                style={{ background: "none", border: "none", color: "var(--c-lapis)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}
-              >
+              <TextBtn onClick={() => setAdvanced((v) => !v)} className="text-xs font-semibold">
                 {advanced ? "▾ " : "▸ "}{t("templates.advanced")}
-              </button>
+              </TextBtn>
               {advanced && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
                   <Field label={t("templates.composeLabel")}>

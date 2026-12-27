@@ -7,6 +7,7 @@ import { PRESET_COLORS, normalizeHex } from "../lib/color";
 import { Btn } from "./ui";
 import { EntityBadge } from "./entity-identity";
 import { fieldStyle } from "./form";
+import { Button } from "@/components/shadcn/button";
 
 const PRESET_KEYS: Record<(typeof PRESET_COLORS)[number], string> = {
   "#e5484d": "red", "#f76b15": "orange", "#f5a623": "amber", "#46a758": "green", "#12a594": "teal",
@@ -79,31 +80,37 @@ export function EntityColorPicker({
       )}
 
       <div role="radiogroup" aria-label={t("identity.color")} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 cursor-pointer rounded-lg border-border p-0 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring"
           ref={(el) => { refs.current[0] = el; }}
-          type="button" role="radio" aria-checked={value === null} disabled={disabled}
+          role="radio" aria-checked={value === null} disabled={disabled}
           tabIndex={tabIdx === 0 ? 0 : -1}
           onKeyDown={(e) => onSwatchKey(e, 0)}
           onClick={() => onChange(null)}
-          style={{ ...swatchBase, background: "var(--c-tile)", color: "var(--c-tx2)", boxShadow: value === null ? ringShadow : undefined }}
+          style={{ background: "var(--c-tile)", color: "var(--c-tx2)", boxShadow: value === null ? ringShadow : undefined }}
         >
           {value === null ? <Check size={14} aria-hidden /> : null}
           <span style={srOnly}>{t("identity.colorDefault")}</span>
           {value !== null && <Ban size={14} aria-hidden />}
-        </button>
+        </Button>
         {PRESET_COLORS.map((hex, pi) => {
           const name = t(`identity.presets.${PRESET_KEYS[hex]}`);
           const selected = value === hex;
           return (
-            <button
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7 cursor-pointer rounded-lg border-border p-0 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring"
               key={hex} ref={(el) => { refs.current[pi + 1] = el; }}
-              type="button" role="radio" aria-checked={selected} aria-label={t("identity.colorUse", { name })} title={name}
+              role="radio" aria-checked={selected} aria-label={t("identity.colorUse", { name })} title={name}
               tabIndex={tabIdx === pi + 1 ? 0 : -1} onKeyDown={(e) => onSwatchKey(e, pi + 1)}
               disabled={disabled} onClick={() => onChange(hex)}
-              style={{ ...swatchBase, background: hex, boxShadow: selected ? ringShadow : undefined }}
+              style={{ background: hex, boxShadow: selected ? ringShadow : undefined }}
             >
               {selected && <Check size={14} color="#fff" aria-hidden style={{ filter: "drop-shadow(0 0 1px rgba(0,0,0,.7))" }} />}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -135,11 +142,6 @@ export function EntityColorPicker({
     </div>
   );
 }
-
-const swatchBase: React.CSSProperties = {
-  width: 28, height: 28, borderRadius: 8, border: "1px solid var(--c-bd)", padding: 0, cursor: "pointer",
-  display: "inline-flex", alignItems: "center", justifyContent: "center", outlineOffset: 3, position: "relative",
-};
 
 // Selected ring (a gap then a contrasting ring) so selection never relies on the swatch colour alone.
 const ringShadow = "0 0 0 2px var(--c-bg), 0 0 0 4px var(--c-tx)";

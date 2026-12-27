@@ -25,6 +25,8 @@ import {
 } from "../../../lib/appearance";
 import { CUSTOM_PRESETS } from "../../../lib/theme-custom";
 import { formatPercent } from "../../../lib/format";
+import { Button } from "@/components/shadcn/button";
+import { cn } from "@/lib/cn";
 
 /** One preference: a label, a hint and a wrapping row of mutually-exclusive options (a radio group). */
 function OptionGroup<T extends string>({
@@ -50,28 +52,21 @@ function OptionGroup<T extends string>({
         {options.map((o) => {
           const active = o.value === value;
           return (
-            <button
+            <Button
               key={o.value}
-              type="button"
+              variant="ghost"
               role="radio"
               aria-checked={active}
               onClick={() => { if (!active) onChange(o.value); }}
-              style={{
-                flex: "1 1 96px",
-                minHeight: 38,
-                padding: "8px 12px",
-                fontFamily: "inherit",
-                fontSize: 13,
-                fontWeight: active ? 600 : 500,
-                cursor: active ? "default" : "pointer",
-                color: active ? "var(--c-tx)" : "var(--c-tx2)",
-                background: active ? "var(--c-ad)" : "var(--c-el)",
-                border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`,
-                borderRadius: "var(--r1)",
-              }}
+              className={cn(
+                "h-auto min-h-[38px] flex-[1_1_96px] shrink border-border bg-(--c-el) px-3 py-2 text-[13px] whitespace-normal dark:border-border",
+                active
+                  ? "cursor-default border-(--c-a) bg-(--c-ad) font-semibold text-foreground not-disabled:hover:bg-(--c-ad) dark:border-(--c-a) dark:not-disabled:hover:bg-(--c-ad)"
+                  : "cursor-pointer font-medium text-(--c-tx2)",
+              )}
             >
               {o.label}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -166,25 +161,23 @@ export function AppearanceCard() {
             {CUSTOM_PRESETS.map((p) => {
               const active = ap.custom.preset === p.id;
               return (
-                <button
+                <Button
                   key={p.id}
-                  type="button"
+                  variant="ghost"
                   role="radio"
                   aria-checked={active}
                   onClick={() => ap.applyPreset(p.id)}
-                  style={{
-                    display: "inline-flex", alignItems: "center", gap: 8, minHeight: 36, padding: "6px 12px",
-                    fontFamily: "inherit", fontSize: 13, cursor: "pointer", color: "var(--c-tx)",
-                    background: active ? "var(--c-ad)" : "var(--c-el)",
-                    border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`, borderRadius: "var(--r1)",
-                  }}
+                  className={cn(
+                    "h-auto min-h-9 cursor-pointer gap-2 border-border bg-(--c-el) px-3 py-1.5 text-[13px] font-normal text-foreground dark:border-border",
+                    active && "border-(--c-a) bg-(--c-ad) not-disabled:hover:bg-(--c-ad) dark:border-(--c-a) dark:not-disabled:hover:bg-(--c-ad)",
+                  )}
                 >
                   <span aria-hidden style={{ display: "inline-flex", borderRadius: 999, overflow: "hidden", border: "1px solid var(--c-bd)" }}>
                     <span style={{ width: 14, height: 14, background: p.tint }} />
                     <span style={{ width: 14, height: 14, background: p.accent }} />
                   </span>
                   {presetLabel[p.id]}
-                </button>
+                </Button>
               );
             })}
           </div>

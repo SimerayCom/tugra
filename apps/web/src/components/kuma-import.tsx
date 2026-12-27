@@ -9,7 +9,7 @@ import { useT } from "../i18n/provider";
 import { scheduleSentence } from "../lib/job-ping";
 import { defaultChannelSelection, defaultMonitorSelection } from "../lib/monitors";
 import type { KumaApplyResult, KumaContainer, KumaPlan, KumaSource, KumaWarning } from "../lib/types";
-import { Btn, Card, Working } from "./ui";
+import { Btn, Card, Working, LinkBtn } from "./ui";
 import { Checkbox, Field, Select } from "./form";
 
 const MAX_FILE_CHARS = 3_500_000; // the hub accepts a little under 4 MB of JSON per request
@@ -207,9 +207,7 @@ export function KumaImport() {
             </details>
           )}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Link href="/monitors" style={{ textDecoration: "none" }}>
-              <Btn>{t("monitors.kuma.viewMonitors")}</Btn>
-            </Link>
+            <LinkBtn href="/monitors">{t("monitors.kuma.viewMonitors")}</LinkBtn>
             <Btn variant="ghost" onClick={startOver}>{t("monitors.kuma.startOver")}</Btn>
           </div>
         </Card>

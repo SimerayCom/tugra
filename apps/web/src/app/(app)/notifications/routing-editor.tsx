@@ -6,6 +6,7 @@ import { api } from "../../../lib/api";
 import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
 import { Btn } from "../../../components/ui";
+import { Button } from "@/components/shadcn/button";
 import { Field, Select, TextInput } from "../../../components/form";
 import { draftFromChannel, parseTopics, toggleIn, type RoutingDraft } from "../../../lib/notification-routing";
 import type { Channel } from "../../../lib/types";
@@ -75,15 +76,15 @@ export function RoutingEditor({
 
       {showMore && (
         <div>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
             aria-expanded={more}
             aria-controls={`${idPrefix}-more`}
             onClick={() => setMore((m) => !m)}
-            style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--c-tx3)", fontSize: 13, padding: 0, minHeight: 44, fontFamily: "inherit" }}
+            className="h-auto min-h-11 cursor-pointer px-0 text-[13px] font-normal text-(--c-tx3) aria-expanded:bg-transparent aria-expanded:text-(--c-tx3)"
           >
             {more ? "▾" : "▸"} {more ? t("notifications.less") : t("notifications.more")}
-          </button>
+          </Button>
           {/* Always in the DOM (hidden attr, not conditional) so field state and tests survive a collapse. */}
           <div id={`${idPrefix}-more`} hidden={!more}>
             {(telegram || onTestCategory) && (

@@ -10,8 +10,10 @@ import { useToast } from "../../../components/toast";
 import { ActivitySpinner, Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { useConfirm } from "../../../components/confirm";
+import { TextBtn } from "@/components/choice";
 import { VariableScopeSelect } from "../../../components/variable-scope-select";
 import type { VariableScope } from "../../../lib/types";
+import { PageTitle } from "../../../components/page-header";
 
 const field: React.CSSProperties = {
   padding: "8px 10px",
@@ -68,8 +70,7 @@ export default function SharedVariablesPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 720 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("shared.title")}</h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("shared.subtitle")}</p>
+      <PageTitle title={t("shared.title")} subtitle={t("shared.subtitle")} />
 
       <Card style={{ padding: 16, marginBottom: 20 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
@@ -78,9 +79,9 @@ export default function SharedVariablesPage() {
           <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("shared.scope")}</span>
           <VariableScopeSelect teamId={activeTeam} value={scope} onChange={(next) => switchTo(next)} style={{ width: "auto", minWidth: 160, maxWidth: "100%" }} />
           <div style={{ flex: 1 }} />
-          <button onClick={() => setReveal((v) => !v)} style={{ ...field, cursor: "pointer", border: "none", background: "transparent", color: "var(--c-tx3)" }}>
+          <TextBtn onClick={() => setReveal((v) => !v)} className="px-2.5 text-[13px] text-(--c-tx3)">
             {reveal ? t("shared.hide") : t("shared.reveal")}
-          </button>
+          </TextBtn>
         </div>
         {canWrite && (
           <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -105,7 +106,7 @@ export default function SharedVariablesPage() {
                 {reveal ? (v.value ?? "—") : "••••••••"}
               </code>
               {v.canWrite && (
-                <button disabled={del.isPending && del.variables === v.id} aria-busy={(del.isPending && del.variables === v.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) del.mutate(v.id); }} style={{ background: "transparent", border: "none", color: "var(--c-r)", fontSize: 12, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, opacity: del.isPending && del.variables === v.id ? 0.6 : 1 }}>{del.isPending && del.variables === v.id && <ActivitySpinner />}{t("shared.delete")}</button>
+                <TextBtn className="gap-1.5 text-xs text-(--c-r)" disabled={del.isPending && del.variables === v.id} aria-busy={(del.isPending && del.variables === v.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) del.mutate(v.id); }}>{del.isPending && del.variables === v.id && <ActivitySpinner />}{t("shared.delete")}</TextBtn>
               )}
             </div>
           ))}

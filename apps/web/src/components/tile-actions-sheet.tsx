@@ -14,6 +14,8 @@ import { appLogoProps } from "../lib/app-icon";
 import { useToast } from "./toast";
 import { useConfirm } from "./confirm";
 import { LevelLog } from "./level-log";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
 
 /** Manage an installed app from the Home launcher (open/start/stop/restart/domain/uninstall). */
 export function TileActionsSheet({
@@ -149,34 +151,29 @@ export function TileActionsSheet({
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {onTogglePin && (
-            <button
+            <Button
+              variant="outline"
+              size="lg"
               onClick={() => { onTogglePin(); onClose(); }}
-              style={{
-                display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
-                padding: "11px 12px", borderRadius: "var(--r1)", cursor: "pointer", fontSize: 14, fontFamily: "inherit",
-                background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx)",
-              }}
+              className="h-auto w-full shrink cursor-pointer justify-start gap-2.5 bg-(--c-el) px-3 py-2.5 text-left font-normal whitespace-normal dark:bg-(--c-el)"
             >
               {pinned ? <PinOff size={16} /> : <Pin size={16} />} {t(pinned ? "home.unpin" : "home.pin")}
-            </button>
+            </Button>
           )}
           {tileActions(tile.status, !!tile.url, tile.canWrite).map((action) => {
             const Icon = ICON[action];
             const danger = action === "uninstall";
             return (
-              <button
+              <Button
                 key={action}
+                variant="outline"
+                size="lg"
                 onClick={() => handle(action)}
                 disabled={run.isPending}
-                style={{
-                  display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
-                  padding: "11px 12px", borderRadius: "var(--r1)", cursor: "pointer", fontSize: 14, fontFamily: "inherit",
-                  background: "var(--c-el)", border: "1px solid var(--c-bd)",
-                  color: danger ? "var(--c-r)" : "var(--c-tx)",
-                }}
+                className={cn("h-auto w-full shrink cursor-pointer justify-start gap-2.5 bg-(--c-el) px-3 py-2.5 text-left font-normal whitespace-normal dark:bg-(--c-el)", danger && "text-(--c-r) not-disabled:hover:text-(--c-r)")}
               >
                 <Icon size={16} /> {t(`home.action_${action}`)}
-              </button>
+              </Button>
             );
           })}
         </div>

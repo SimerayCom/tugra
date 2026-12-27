@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useT } from "../../../../i18n/provider";
 import { CoolifyMoveChecklist } from "../../../../components/coolify-move-checklist";
 import { HelpLink } from "../../../../components/help-link";
+import { PageTitle } from "../../../../components/page-header";
 
 export default function MoveOffCoolifyPage() {
   const t = useT();
@@ -13,11 +14,7 @@ export default function MoveOffCoolifyPage() {
       <p style={{ fontSize: 12, margin: "0 0 8px" }}>
         <Link href="/import" className="tg-link">{t("coolifyTakeover.back")}</Link>
       </p>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 2px" }}>{t("coolifyMove.title")}</h1>
-        <HelpLink guide="move-off-coolify" />
-      </div>
-      <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "0 0 20px" }}>{t("coolifyMove.subtitle")}</p>
+      <PageTitle title={t("coolifyMove.title")} subtitle={t("coolifyMove.subtitle")} actions={<HelpLink guide="move-off-coolify" />} />
       {/* the checklist reads the query (which server to show) */}
       <Suspense fallback={null}>
         <CoolifyMoveChecklist />

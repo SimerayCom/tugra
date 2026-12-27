@@ -8,13 +8,14 @@ import type { MoveOffServerRow, MoveOffStatusView, MoveOffStep, MoveOffStepProgr
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { useTeamContext, useTeamScope } from "./team-scope";
-import { GRANT_TONE, STAGE_TONE, STEP_LETTER, connectHref, coolifyRows, hasCoolifyMove, currentStep, hostOnly, readyToShutDown, rowAction, shutdownBlockers, sortRows, startsTakeoverFlow, stepOf, teamProgress } from "../lib/coolify-move";
+import { GRANT_TONE, connectHref, coolifyRows, hasCoolifyMove, currentStep, hostOnly, readyToShutDown, rowAction, shutdownBlockers, sortRows, startsTakeoverFlow, stepOf, teamProgress } from "../lib/coolify-move";
 import { formatDateTime } from "../lib/format-time";
 import { relativeTime } from "../lib/fleet";
 import { Select } from "./form";
 import { Badge, LinkBtn, SectionCard, Spinner } from "./ui";
 import { CampaignReportList } from "./campaign-report-list";
 import { CoolifyTakeOverButton } from "./coolify-take-over-button";
+import { TextBtn } from "./choice";
 
 type T = ReturnType<typeof useT>;
 
@@ -264,9 +265,9 @@ export function TeamsOverview({ teams, statuses, current, onPick }: { teams: Arr
             {team.id === current ? (
               <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyMove.overview.shown")}</span>
             ) : (
-              <button type="button" className="tg-link" onClick={() => onPick(team.id)} style={{ background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12.5, minHeight: 44, cursor: "pointer" }}>
+              <TextBtn className="min-h-11" onClick={() => onPick(team.id)}>
                 {t("coolifyMove.overview.show")}
-              </button>
+              </TextBtn>
             )}
           </li>
         ))}

@@ -10,6 +10,7 @@ import { failureFix, failureTextKey, type FailureAppFacts } from "../lib/deploy-
 import type { DeploymentFailure } from "../lib/types";
 import { Skeleton } from "./skeleton";
 import { Btn } from "./ui";
+import { TextBtn } from "./choice";
 
 const sub: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", margin: "0 0 4px" };
 const body: React.CSSProperties = { fontSize: 13, lineHeight: 1.5, color: "var(--c-tx)", margin: 0 };
@@ -106,9 +107,9 @@ export function DeployFailureBox({
               <li key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "5px 8px" }}>
                 <code className="mono" style={{ flex: "1 1 220px", minWidth: 0, fontSize: 12, color: "var(--c-tx2)", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{e.text}</code>
                 {e.line != null && onJump && (
-                  <button type="button" onClick={() => onJump(e.line!)} className="tg-link" style={{ background: "none", border: "none", padding: 0, font: "inherit", fontSize: 12, color: "var(--c-lapis)", cursor: "pointer", whiteSpace: "nowrap" }}>
+                  <TextBtn onClick={() => onJump(e.line!)} className="text-xs whitespace-nowrap">
                     {t("apps.depFailJump", { n: e.line })}
-                  </button>
+                  </TextBtn>
                 )}
                 {e.line != null && !onJump && logHref && (
                   <Link href={`${logHref}#L${e.line}`} className="tg-link" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{t("apps.depFailJump", { n: e.line })}</Link>

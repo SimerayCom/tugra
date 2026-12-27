@@ -6,6 +6,7 @@ import { useT } from "../i18n/provider";
 import { useIsPro } from "../hooks/useIsPro";
 import { SPONSOR_URL } from "../lib/help-links";
 import { claimSponsorThanks, dismissSponsorThanks } from "../lib/sponsor";
+import { Button } from "@/components/shadcn/button";
 
 /**
  * One thank-you line under a move or takeover that finished well: once per browser, dismissible, never on a licensed instance.
@@ -27,18 +28,19 @@ export function SponsorThanks({ subject }: { subject: string }) {
       <a href={SPONSOR_URL} target="_blank" rel="noopener noreferrer" className="tg-link" style={{ minHeight: 44, display: "inline-flex", alignItems: "center", fontSize: 13, fontWeight: 600 }}>
         {t("nav.sponsor")}
       </a>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="icon"
         aria-label={t("nav.sponsorThanksDismiss")}
         title={t("nav.sponsorThanksDismiss")}
         onClick={() => {
           dismissSponsorThanks();
           setShownFor(null);
         }}
-        style={{ width: 44, height: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer" }}
+        className="size-11 cursor-pointer text-(--c-tx3)"
       >
         <X size={15} aria-hidden />
-      </button>
+      </Button>
     </div>
   );
 }

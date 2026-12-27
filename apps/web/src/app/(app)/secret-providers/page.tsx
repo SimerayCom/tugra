@@ -14,6 +14,7 @@ import { Field, Select, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
 import type { SecretProvider, SecretStoreKind } from "../../../lib/types";
 import { formatDate } from "../../../lib/format-time";
+import { PageTitle } from "../../../components/page-header";
 
 const KINDS: { value: SecretStoreKind; label: string }[] = [
   { value: "vault", label: "secretProviders.kindVault" },
@@ -50,11 +51,7 @@ export default function SecretProvidersPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 880 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <KeyRound size={20} color="var(--c-a)" /> {t("secretProviders.title")}
-        {ready && !isPro && <Badge tone="gold">{t("common.pro")}</Badge>}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px", lineHeight: 1.5 }}>{t("secretProviders.subtitle")}</p>
+      <PageTitle icon={KeyRound} title={<>{t("secretProviders.title")}{ready && !isPro && <Badge tone="gold">{t("common.pro")}</Badge>}</>} subtitle={t("secretProviders.subtitle")} />
 
       {ready && !isPro && (
         <Card style={{ padding: 14, marginBottom: 20, borderColor: "var(--c-a)" }}>

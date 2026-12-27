@@ -29,7 +29,7 @@ describe("MetricChart", () => {
 // ── P3: time axis, crosshair + tooltip, min/avg/max, auto-scale, peak band ────────────────────────────────
 import { fireEvent, within, act } from "@testing-library/react";
 import { niceMax, fmtAxis, pickTimeTicks, pointXs, nearestIndex, seriesStats, formatTick, formatStamp, formatStampUtc, Sparkline } from "./charts";
-import { ChartCard, detectGaps, buildRuns, linePath, seriesHasData, seriesColor, seriesDash, type ChartSeries } from "./charts";
+import { ChartCard, detectGaps, buildRuns, seriesHasData, seriesColor, seriesDash, type ChartSeries } from "./charts";
 import { vi } from "vitest";
 
 const T0 = Date.UTC(2026, 10, 7, 10, 0, 0);
@@ -221,7 +221,8 @@ describe("MetricChart (P3)", () => {
 
   it("is responsive: the plot is fluid (100% wide SVG, min-width 0) — no fixed pixel width that overflows a phone", () => {
     const { container } = wrapI18n(<MetricChart data={[1, 2, 3]} times={times(3)} label="CPU" unit="%" />);
-    expect(container.querySelector("svg")!.getAttribute("width")).toBe("100%");
+    expect(screen.getByTestId("chart-overlay").getAttribute("width")).toBe("100%");
+    expect(container.querySelector<SVGElement>(".recharts-surface")!.style.width).toBe("100%");
     expect((container.firstChild as HTMLElement).style.minWidth).toBe("0px");
   });
 
@@ -270,12 +271,9 @@ describe("chart v2 helpers", () => {
     expect(detectGaps([0, 60_000, 250_000], 60_000)).toEqual([false, false, true]);
     expect(detectGaps(undefined)).toEqual([]);
   });
-  it("buildRuns splits on gaps and on invalid points; linePath emits one subpath per run", () => {
+  it("buildRuns splits on gaps and on invalid points", () => {
     expect(buildRuns(5, [false, false, true, false, false])).toEqual([[0, 1], [2, 4]]);
     expect(buildRuns(4, [], (i) => i !== 1)).toEqual([[0, 0], [2, 3]]);
-    const d = linePath([0, 10, 20, 30], [1, 2, 3, 4], [[0, 1], [2, 3]]);
-    expect(d.match(/M/g)).toHaveLength(2);
-    expect(linePath([0], [1], [[0, 0]])).toBe(""); // a lone point is a dot, not a line
   });
   it("seriesHasData / seriesColor", () => {
     expect(seriesHasData([NaN, undefined as unknown as number])).toBe(false);
@@ -341,6 +339,7 @@ describe("MetricChart v2", () => {
     ];
     const { container } = wrapI18n(<MetricChart series={stack} times={times(3)} label="RAM" unit="%" />);
     expect(container.querySelectorAll('[data-testid^="chart-stack-"]')).toHaveLength(3);
+    expect(container.querySelector(".recharts-wrapper [tabindex] *")).toBeNull(); // nothing is drawn inside a layer that takes the focus
     expect(container.querySelectorAll('[data-testid^="chart-line-"]')).toHaveLength(0);
     expect(screen.getByTestId("chart-total").textContent).toBe("100%"); // header = total of the newest point
     fireEvent.focus(screen.getByRole("slider", { name: "RAM" }));
@@ -400,6 +399,18 @@ describe("MetricChart v2", () => {
   it("NaN inside a v2 series breaks the line (no false bridge)", () => {
     const { container } = wrapI18n(<MetricChart series={[{ key: "a", label: "A", values: [1, 2, NaN, 4, 5] }]} label="X" unit=" u" />);
     expect(container.querySelector('[data-testid="chart-line-a"]')!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+  });
+
+  it("the drawn line runs through the points in true pixels; a lone point is a dot, not a line", () => {
+    const { container, unmount } = wrapI18n(<MetricChart series={[{ key: "a", label: "A", values: [0, 100, NaN, 50] }]} label="X" unit="%" />);
+    // 600 px wide, 140 high with 8 px above and below: 0% sits at 132, 100% at 8.
+    expect(container.querySelector('[data-testid="chart-line-a"]')!.getAttribute("d")).toMatch(/^M0,132L200,8M600,70Z?$/);
+    const dot = container.querySelector(".recharts-reference-dot circle")!;
+    expect([dot.getAttribute("cx"), dot.getAttribute("cy")]).toEqual(["600", "70"]);
+    unmount();
+    const one = wrapI18n(<MetricChart series={[{ key: "a", label: "A", values: [NaN, 50, NaN] }]} label="X" unit="%" />);
+    expect(one.container.querySelector('[data-testid="chart-line-a"]')).toBeNull();
+    expect(one.container.querySelectorAll(".recharts-reference-dot circle")).toHaveLength(1);
   });
 
   it("gap-as-break: a collection gap splits the path and shades the gap (aria-hidden)", () => {
@@ -535,9 +546,10 @@ describe("MetricChart v2", () => {
     expect(new Set([0, 1, 2, 3, 4, 5].map((i) => seriesDash(i) ?? "solid")).size).toBe(6);
   });
 
-  it("the plotting svg is overflow:visible so edge hover dots are not clipped", () => {
-    const { container } = wrapI18n(<MetricChart data={[1, 2, 3]} label="CPU" unit="%" />);
-    expect((container.querySelector("svg") as SVGElement).style.overflow).toBe("visible");
+  it("the hover layer is overflow:visible so edge hover dots are not clipped", () => {
+    wrapI18n(<MetricChart data={[1, 2, 3]} label="CPU" unit="%" />);
+    expect(screen.getByTestId("chart-overlay").style.overflow).toBe("visible");
+    expect(document.querySelector(".recharts-wrapper")!.className).toContain("[&_.recharts-surface]:overflow-visible");
   });
 
   it("lone series without controls keeps the original non-wrapping header; multi-series/controls may wrap", () => {
@@ -579,8 +591,8 @@ describe("MetricChart v2", () => {
     it("does not crash in jsdom without ResizeObserver and falls back to a sane viewBox", () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined;
       const { container } = wrapI18n(<MetricChart data={[1, 2, 3]} label="CPU" unit="%" />);
-      expect(container.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 600 140");
-      expect(container.querySelector("svg")!.getAttribute("preserveAspectRatio")).toBeNull(); // no distortion
+      for (const svg of [screen.getByTestId("chart-overlay"), container.querySelector(".recharts-surface")!]) expect(svg.getAttribute("viewBox")).toBe("0 0 600 140"); // the drawing and the hover layer share their pixels
+      expect(screen.getByTestId("chart-overlay").getAttribute("preserveAspectRatio")).toBeNull(); // no distortion
     });
 
     it("draws at the measured pixel width: viewBox follows the observer; observer disconnects on unmount", () => {
@@ -596,7 +608,7 @@ describe("MetricChart v2", () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = RO;
       const { container, unmount } = wrapI18n(<MetricChart data={[1, 2, 3]} label="CPU" unit="%" />);
       act(() => cb!([{ contentRect: { width: 320 } }]));
-      expect(container.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 320 140");
+      for (const svg of [screen.getByTestId("chart-overlay"), container.querySelector(".recharts-surface")!]) expect(svg.getAttribute("viewBox")).toBe("0 0 320 140"); // the drawing and the hover layer share their pixels
       const slider = screen.getByRole("slider", { name: "CPU" });
       fireEvent.focus(slider);
       // the newest point now sits at x = 320 (true px), not 600

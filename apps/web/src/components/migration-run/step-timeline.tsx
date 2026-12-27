@@ -28,6 +28,7 @@ import { isSimpleInPlace, stepNoteKey } from "../../lib/inplace-run";
 import type { TakeoverStatus } from "@tugra/shared";
 import { formatDateTime } from "../../lib/format-time";
 import { formatPercent } from "../../lib/format";
+import { Button } from "@/components/shadcn/button";
 
 const DRY_COLOR = { block: "var(--c-r)", unknown: "var(--c-am)", warn: "var(--c-am)", info: "var(--c-tx3)" } as const;
 
@@ -120,12 +121,12 @@ function StepRow({ step, index, current, note }: { step: MigrationRunStepView; i
   const panelId = `mr-step-${step.key}`;
   return (
     <li id={`step-${step.key}`} style={{ borderTop: index === 0 ? "none" : "1px solid var(--c-bd)", listStyle: "none" }}>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setOpen(!expanded)}
-        style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 48, padding: "10px 4px", background: "transparent", border: "none", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer", flexWrap: "wrap" }}
+        className="h-auto min-h-12 w-full shrink cursor-pointer flex-wrap justify-start gap-2.5 px-1 py-2.5 text-left font-normal whitespace-normal"
       >
         <StepStatusMark status={step.status} size={18} />
         <span style={{ fontSize: 14, fontWeight: current ? 700 : 600, flex: "1 1 160px", minWidth: 0, wordBreak: "break-word", color: step.status === "PENDING" || step.status === "SKIPPED" ? "var(--c-tx2)" : "var(--c-tx)" }}>
@@ -138,7 +139,7 @@ function StepRow({ step, index, current, note }: { step: MigrationRunStepView; i
           </span>
           {expanded ? <ChevronDown size={15} aria-hidden color="var(--c-tx3)" /> : <ChevronRight size={15} aria-hidden color="var(--c-tx3)" />}
         </span>
-      </button>
+      </Button>
       {expanded && (
         <div id={panelId} style={{ padding: "0 4px 14px 32px" }}>
           <StepBody step={step} note={note} />

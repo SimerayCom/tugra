@@ -18,6 +18,7 @@ import {
 import { Modal } from "./modal";
 import { Btn } from "./ui";
 import { Field, Select, Textarea } from "./form";
+import { TextBtn } from "./choice";
 
 // The public repository that receives issues. A prefilled issue opens here in the user's own browser.
 const REPO = "SimerayCom/tugra";
@@ -110,15 +111,14 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
         </label>
 
         <div>
-          <button
-            type="button"
+          <TextBtn
             onClick={() => setShowPreview((s) => !s)}
             aria-expanded={showPreview}
             aria-controls={previewId}
-            style={{ background: "transparent", border: "none", color: "var(--c-a)", fontSize: 12, cursor: "pointer", padding: "4px 0", minHeight: 24, fontFamily: "inherit" }}
+            className="min-h-6 py-1 text-xs text-(--c-a)"
           >
             {showPreview ? t("feedback.hidePreview") : t("feedback.showPreview")}
-          </button>
+          </TextBtn>
           {showPreview && (
             <pre
               id={previewId}

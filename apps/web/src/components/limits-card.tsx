@@ -7,6 +7,7 @@ import { gpusAdvice } from "../lib/gpu-advice";
 import { useT } from "../i18n/provider";
 import { gpusQueryKey, gpuErrorKey, gpuMemoryGb } from "./gpu-card";
 import { ConfigCard, Field, NumberInput, TextInput, useSaveFeedback } from "./form";
+import { Button } from "@/components/shadcn/button";
 
 /**
  * Optional CPU/memory limits (+ Swarm reservation hints) and the deploy timeout. Every field now
@@ -135,7 +136,7 @@ export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, m
           {gpu && (
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
               <span>{t("apps.gpusUnused", { value: gpu })}</span>
-              <button type="button" style={chipStyle} onClick={() => setGpu("")}>{t("apps.gpusRemove")}</button>
+              <Button variant="outline" size="xs" className="h-auto cursor-pointer rounded-full bg-(--c-el) px-2.5 py-0.5 whitespace-normal dark:bg-(--c-el)" onClick={() => setGpu("")}>{t("apps.gpusRemove")}</Button>
             </div>
           )}
         </div>
@@ -168,8 +169,6 @@ export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, m
     </ConfigCard>
   );
 }
-
-const chipStyle = { fontFamily: "inherit", fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid var(--c-bd)", background: "var(--c-el)", color: "var(--c-tx)", cursor: "pointer" } as const;
 
 /**
  * Advisory-only GPU awareness under the GPUs field: what was detected on this app's server, one-click suggestions and a
@@ -211,14 +210,14 @@ function GpuHints({ serverId, value, onPick }: { serverId: string; value: string
         <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
           {report.readiness === "unknown" ? t("apps.gpusNotChecked") : real.length === 0 ? t("apps.gpusNone") : t("apps.gpusDetected", { list: real.map(label).join(", ") })}
         </span>
-        <button type="button" style={chipStyle} disabled={redetect.isPending} onClick={() => redetect.mutate()}>
+        <Button variant="outline" size="xs" className="h-auto cursor-pointer rounded-full bg-(--c-el) px-2.5 py-0.5 whitespace-normal dark:bg-(--c-el)" disabled={redetect.isPending} onClick={() => redetect.mutate()}>
           {redetect.isPending ? t("apps.gpusRedetecting") : t("apps.gpusRedetect")}
-        </button>
+        </Button>
       </div>
       {chips.length > 0 && (
         <div role="group" aria-label={t("apps.gpusSuggest")} style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
           {chips.map((c) => (
-            <button key={c.value} type="button" style={chipStyle} title={c.value} onClick={() => onPick(c.value)}>{c.text}</button>
+            <Button key={c.value} variant="outline" size="xs" className="h-auto cursor-pointer rounded-full bg-(--c-el) px-2.5 py-0.5 whitespace-normal dark:bg-(--c-el)" title={c.value} onClick={() => onPick(c.value)}>{c.text}</Button>
           ))}
         </div>
       )}

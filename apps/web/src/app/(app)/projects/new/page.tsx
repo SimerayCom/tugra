@@ -10,6 +10,7 @@ import { defaultTeamId } from "../../../../lib/team-scope";
 import { BackLink, Btn, Card } from "../../../../components/ui";
 import { Field, TextInput } from "../../../../components/form";
 import { TeamPicker } from "../../../../components/team-picker";
+import { PageTitle } from "../../../../components/page-header";
 
 export default function NewProjectPage() {
   const t = useT();
@@ -29,8 +30,7 @@ export default function NewProjectPage() {
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 520 }}>
       <BackLink href="/projects" label={t("common.backTo", { target: t("nav.projects") })} />
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("projects.newTitle")}</h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("projects.newSubtitle")}</p>
+      <PageTitle title={t("projects.newTitle")} subtitle={t("projects.newSubtitle")} />
 
       <Card style={{ padding: 16 }}>
         <form onSubmit={(e) => { e.preventDefault(); if (name && target) create.mutate(); }}>

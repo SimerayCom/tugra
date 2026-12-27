@@ -7,6 +7,7 @@ import { Card } from "../ui";
 import { ImportVolumeTransfers } from "../import-volume-transfers";
 import { CutoverPanel } from "../cutover-panel";
 import type { MigrationRunStepKey, MigrationRunView } from "../../lib/types";
+import { Button } from "@/components/shadcn/button";
 
 const started = (run: MigrationRunView, keys: MigrationRunStepKey[]) => run.steps.some((s) => keys.includes(s.key) && s.status !== "PENDING" && s.status !== "SKIPPED");
 
@@ -15,16 +16,16 @@ function Drawer({ title, note, children }: { title: string; note: string; childr
   const id = `drawer-${title.replace(/\W+/g, "-")}`;
   return (
     <Card style={{ padding: 14 }}>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
-        style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", minHeight: 44, background: "transparent", border: "none", color: "inherit", font: "inherit", fontSize: 13, fontWeight: 600, textAlign: "left", cursor: "pointer", padding: 0 }}
+        className="h-auto min-h-11 w-full shrink cursor-pointer justify-start gap-2 p-0 text-left text-[13px] font-semibold whitespace-normal"
       >
         {open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
         {title}
-      </button>
+      </Button>
       {open && (
         <div id={id} style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 12 }}>
           <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{note}</p>

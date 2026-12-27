@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useT } from "../i18n/provider";
 import { Modal } from "./modal";
-import { Spinner } from "./ui";
+import { Btn, Spinner } from "./ui";
 import { terminalQuery, type TerminalTarget } from "../lib/ws";
 
 const TerminalView = dynamic(() => import("./terminal"), {
@@ -38,19 +38,17 @@ export function TerminalModal({
         <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{title}</span>
         <span style={{ flex: 1 }} />
         {!unavailableReason && (
-          <button
+          <Btn
+            variant="ghost"
             onClick={() => { window.open(`/shell?${terminalQuery(target)}`, "_blank", "noopener"); onClose(); }}
-            style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", padding: "2px 10px", fontFamily: "inherit", marginRight: 8 }}
+            className="mr-2 text-xs"
           >
             {t("terminal.expand")}
-          </button>
+          </Btn>
         )}
-        <button
-          onClick={onClose}
-          style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", padding: "2px 10px", fontFamily: "inherit" }}
-        >
+        <Btn variant="ghost" onClick={onClose} className="text-xs">
           {t("terminal.close")}
-        </button>
+        </Btn>
       </div>
       <div style={{ flex: 1, padding: "10px 8px 10px 12px", minHeight: 0 }}>
         <TerminalView target={target} onClose={onClose} unavailableReason={unavailableReason} />

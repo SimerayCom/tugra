@@ -9,6 +9,7 @@ import { useT } from "../i18n/provider";
 import { useIsPro } from "../hooks/useIsPro";
 import { Badge, Btn, EmptyState, SectionCard } from "./ui";
 import { Select, fieldStyle } from "./form";
+import { IconBtn } from "./icon-btn";
 
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Light client check for a locator, Vault "<mount>/<path>#<field>" or Infisical "<project id>/<environment>/<folder>#<name>" — the hub is
@@ -97,9 +98,9 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
               {r.overridesAppEnv && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.secretRefsOverrides")}</span>}
               <span style={{ flex: 1 }} />
               {canWrite && (
-                <button onClick={() => unbind.mutate(r.refId)} disabled={unbind.isPending} style={{ background: "transparent", border: "none", color: "var(--c-r)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }} aria-label={t("apps.secretRefsUnbind")}>
+                <IconBtn label={t("apps.secretRefsUnbind")} onClick={() => unbind.mutate(r.refId)} disabled={unbind.isPending} danger>
                   <Unlink size={14} />
-                </button>
+                </IconBtn>
               )}
             </div>
           ))}

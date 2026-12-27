@@ -6,6 +6,7 @@ import { useT } from "../i18n/provider";
 import { TemplateLogo } from "../lib/template-icons";
 import { TextInput } from "./form";
 import { Badge, Btn } from "./ui";
+import { Chip } from "./choice";
 
 const FIRST = 24;
 const dim: CSSProperties = { color: "var(--c-tx3)", fontSize: 12 };
@@ -48,16 +49,14 @@ export function ScanSites({ sites }: { sites: ScanSite[] }) {
       {(groups.length > 1 || searchable) && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, margin: "4px 0 8px" }}>
           {groups.length > 1 && groups.map((g) => (
-            <button
+            <Chip
               key={g.id}
-              type="button"
-              className="tg-btn"
-              aria-pressed={group === g.id}
+              on={group === g.id}
+              className="tg-btn min-h-8 text-[13px] font-semibold"
               onClick={() => setPicked(group === g.id ? null : g.id)}
-              style={{ minHeight: 32, padding: "2px 10px", borderRadius: 999, border: `1px solid ${group === g.id ? "var(--c-a)" : "var(--c-bd)"}`, background: group === g.id ? "var(--c-ad)" : "var(--c-el)", color: "var(--c-tx)", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
             >
-              {label(g.id)} <span style={{ color: "var(--c-tx3)", fontWeight: 500 }}>{g.count}</span>
-            </button>
+              {label(g.id)} <span className="font-medium opacity-70">{g.count}</span>
+            </Chip>
           ))}
           {searchable && (
             <span style={{ flex: "1 1 180px", maxWidth: 280 }}>

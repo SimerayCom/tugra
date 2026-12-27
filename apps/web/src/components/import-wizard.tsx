@@ -45,6 +45,9 @@ import { GuidedStartAction, GuidedStartBar, type GuidedStartProps } from "./migr
 import { START_ANCHOR } from "../lib/launch-start";
 import type { Team, ImportApplyExtras, ImportPlan, ImportPlanItem, ImportRiskLevel, ImportOperation, ImportOpTask, ImportRemoteKind, ImportServiceChoice, ImportTaskStatus, MintedMigrationToken, ImportRemapPlan, ImportRemapResult, VxCommands } from "../lib/types";
 import { formatDateTime } from "../lib/format-time";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
+import { Chip } from "./choice";
 
 const toneColor: Record<"danger" | "warning" | "info", string> = {
   danger: "var(--c-r)",
@@ -610,30 +613,17 @@ export function ImportWizard() {
         {SOURCE_KINDS.map((k) => {
           const checked = k === kind;
           return (
-            <button
+            <Button
               key={k}
-              type="button"
+              variant={checked ? "default" : "outline"}
               role="radio"
               aria-checked={checked}
               disabled={busy}
               onClick={() => pickKind(k)}
-              style={{
-                flex: "1 1 200px",
-                minHeight: 44,
-                fontFamily: "inherit",
-                fontSize: 13,
-                fontWeight: 600,
-                padding: "8px 14px",
-                borderRadius: "var(--r1)",
-                cursor: busy ? "not-allowed" : "pointer",
-                opacity: busy ? 0.6 : 1,
-                border: "1px solid var(--c-bd)",
-                background: checked ? "var(--c-a)" : "var(--c-el)",
-                color: checked ? "var(--c-on-a)" : "var(--c-tx)",
-              }}
+              className={cn("h-auto min-h-11 shrink flex-[1_1_200px] cursor-pointer px-3.5 py-2 text-[13px] font-semibold whitespace-normal", !checked && "bg-(--c-el) dark:bg-(--c-el)")}
             >
               {t(SRC[k].option)}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -645,29 +635,15 @@ export function ImportWizard() {
             {(["agent", "token"] as const).map((m) => {
               const checked = m === connectMode;
               return (
-                <button
+                <Chip
                   key={m}
-                  type="button"
-                  aria-pressed={checked}
+                  on={checked}
                   disabled={busy}
                   onClick={() => setConnectMode(m)}
-                  style={{
-                    flex: "1 1 200px",
-                    minHeight: 44,
-                    fontFamily: "inherit",
-                    fontSize: 13,
-                    fontWeight: 600,
-                    padding: "8px 14px",
-                    borderRadius: "var(--r1)",
-                    cursor: busy ? "not-allowed" : "pointer",
-                    opacity: busy ? 0.6 : 1,
-                    border: "1px solid var(--c-bd)",
-                    background: checked ? "var(--c-a)" : "var(--c-el)",
-                    color: checked ? "var(--c-on-a)" : "var(--c-tx)",
-                  }}
+                  className="min-h-11 flex-[1_1_200px] shrink rounded-lg px-3.5 py-2 text-[13px] font-semibold"
                 >
                   {t(m === "agent" ? "coolifyAgent.choice.agent" : "coolifyAgent.choice.api")}
-                </button>
+                </Chip>
               );
             })}
           </div>
@@ -1377,17 +1353,18 @@ function DbDataModes({ plan, modes, busy, onChange }: { plan: ImportPlan; modes:
                 <span className="mono" style={{ minWidth: 100 }}>{it.name}</span>
                 <div role="radiogroup" aria-label={`${t("import.vx.mode.label")}: ${it.name}`} style={{ display: "flex", gap: 6 }}>
                   {([false, true] as const).map((isVol) => (
-                    <button
+                    <Button
                       key={String(isVol)}
-                      type="button"
+                      variant={volume === isVol ? "default" : "outline"}
+                      size="xs"
                       role="radio"
                       aria-checked={volume === isVol}
                       disabled={busy}
                       onClick={() => volume !== isVol && set(it.itemRef, isVol)}
-                      style={{ fontFamily: "inherit", fontSize: 12, padding: "4px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", cursor: busy ? "not-allowed" : "pointer", background: volume === isVol ? "var(--c-a)" : "var(--c-el)", color: volume === isVol ? "var(--c-on-a)" : "var(--c-tx)" }}
+                      className={cn("h-auto cursor-pointer px-2.5 py-1", volume !== isVol && "bg-(--c-el) dark:bg-(--c-el)")}
                     >
                       {isVol ? t("import.vx.mode.volume") : t("import.vx.mode.dump")}
-                    </button>
+                    </Button>
                   ))}
                 </div>
                 {busy && <span style={{ color: "var(--c-tx3)" }}>{t("import.vx.mode.replanning")}</span>}

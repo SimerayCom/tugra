@@ -233,13 +233,13 @@ export function CutoverPanel({ opId }: { opId: string }) {
           )}
 
           <div className="tg-tablewrap">
-            <table className="tg-cutover-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <table className="tg-cutover-table w-full border-collapse text-xs">
               <thead>
-                <tr style={{ textAlign: "left", color: "var(--c-tx3)" }}>
-                  <th style={th}>
+                <tr className="text-left text-muted-foreground">
+                  <th className={TH}>
                     <input type="checkbox" aria-label={t("cutover.action.selectAll")} checked={selected.size === entries.length && entries.length > 0} onChange={(e) => setSelected(e.target.checked ? new Set(entries.map((x) => x.hostname)) : new Set())} />
                   </th>
-                  {COLS.map((c) => <th key={c} style={th}>{t(c)}</th>)}
+                  {COLS.map((c) => <th key={c} className={TH}>{t(c)}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -313,9 +313,9 @@ function Row({ e, checked, onToggle, busy, fixing, excluding, onFix, onExclude, 
   const dnsLabel = tCode(t, DNS_KEY, e.dnsObserved);
   const ttlText = e.currentTtl === null && e.targetTtl === null ? "—" : t("cutover.ttl.change", { current: e.currentTtl ?? "—", target: e.targetTtl ?? "—" });
   return (
-    <tr style={{ borderTop: "1px solid var(--c-bd)", verticalAlign: "top", opacity: isExcluded(e) ? 0.65 : 1 }}>
-      <td style={td}><input type="checkbox" checked={checked} onChange={onToggle} aria-label={t("cutover.selectRow", { host: e.hostname })} /></td>
-      <td style={td} data-label={t("cutover.col.host")}>
+    <tr className="border-t align-top" style={{ opacity: isExcluded(e) ? 0.65 : 1 }}>
+      <td className={TD}><input type="checkbox" checked={checked} onChange={onToggle} aria-label={t("cutover.selectRow", { host: e.hostname })} /></td>
+      <td className={TD} data-label={t("cutover.col.host")}>
         <div className="mono" style={{ fontWeight: 600, wordBreak: "break-all" }}>{e.hostname}</div>
         {e.blockReason && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{tCode(t, BLOCK_KEY, e.blockReason)}</div>}
         {e.certError && <div style={{ color: "var(--c-r)", fontSize: 12, wordBreak: "break-word" }}>{e.certError}</div>}
@@ -326,25 +326,25 @@ function Row({ e, checked, onToggle, busy, fixing, excluding, onFix, onExclude, 
           </ul>
         )}
       </td>
-      <td style={td} data-label={t("cutover.col.app")}>{e.appName}</td>
-      <td style={td} data-label={t("cutover.col.role")}>{tCode(t, ROLE_KEY, e.role)}</td>
-      <td style={td} data-label={t("cutover.col.dns")}>
+      <td className={TD} data-label={t("cutover.col.app")}>{e.appName}</td>
+      <td className={TD} data-label={t("cutover.col.role")}>{tCode(t, ROLE_KEY, e.role)}</td>
+      <td className={TD} data-label={t("cutover.col.dns")}>
         <span>{dnsLabel}</span>
         {e.proxied && e.dnsObserved !== "proxied" && <span style={{ color: "var(--c-tx3)" }}> · {t("cutover.dns.proxied")}</span>}
         {e.viaWildcard && <span style={{ color: "var(--c-tx3)" }}> · {t("cutover.dns.viaWildcard")}</span>}
       </td>
-      <td style={td} data-label={t("cutover.col.cert")}>
+      <td className={TD} data-label={t("cutover.col.cert")}>
         <div>{tCode(t, CERT_KEY, e.certState)}</div>
         {e.certIssuer && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{e.certIssuer}</div>}
         {e.certNotAfter && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("cutover.cert.expires", { date: fmtWhen(e.certNotAfter) })}</div>}
       </td>
-      <td style={td} data-label={t("cutover.col.ttl")}>
+      <td className={TD} data-label={t("cutover.col.ttl")}>
         <div className="mono">{ttlText}</div>
         {e.ttlWaitUntil && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("cutover.ttl.waitUntil", { when: fmtWhen(e.ttlWaitUntil) })}</div>}
       </td>
-      <td style={td} data-label={t("cutover.col.precheck")}>{fmtWhen(e.precheckAt)}</td>
-      <td style={td} data-label={t("cutover.col.state")}><CutoverStateBadge state={e.state} /></td>
-      <td style={td} data-label={t("cutover.col.actions")}>
+      <td className={TD} data-label={t("cutover.col.precheck")}>{fmtWhen(e.precheckAt)}</td>
+      <td className={TD} data-label={t("cutover.col.state")}><CutoverStateBadge state={e.state} /></td>
+      <td className={TD} data-label={t("cutover.col.actions")}>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {needsCounterpartFix(e) && (
             <>
@@ -376,5 +376,5 @@ const field: React.CSSProperties = {
   fontFamily: "inherit",
 };
 const bar: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" };
-const th: React.CSSProperties = { padding: "6px 8px", fontWeight: 600, fontSize: 12, textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "8px", color: "var(--c-tx2)" };
+const TH = "px-2 py-1.5 text-xs font-semibold tracking-[0.04em] whitespace-nowrap uppercase";
+const TD = "p-2 text-(--c-tx2)";

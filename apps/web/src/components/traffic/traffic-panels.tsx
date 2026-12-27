@@ -12,6 +12,7 @@ import { ErrorState } from "../error-state";
 import { WorldMap } from "../world-map";
 import { ChartCard, MetricChart, Sparkline, ToggleButton, METRIC_GRID_STYLE, METRIC_CHART_HEIGHT, type ChartSeries } from "../charts";
 import { formatFixed, formatNumber, formatPercent } from "../../lib/format";
+import { DataTable } from "../data-table";
 
 // Shared by the global Traffic page and the per-app Analytics tab.
 export const POLL_MS = 60_000; // access-log aggregates move slowly; no need to hammer the hub
@@ -42,7 +43,6 @@ const DEVICE_KEY_LABELS: Record<string, string> = {
   other: "traffic.deviceOther",
 };
 const AGENT_OTHER_DIMS: TrafficBreakdownDim[] = ["browser", "os"];
-
 
 export function StatTiles({ summary }: { summary: TrafficSummary }) {
   const { t } = useI18n();
@@ -211,8 +211,6 @@ function TableChartCard({ title, description, children }: { title: string; descr
   );
 }
 
-const cellBase = { padding: "7px 10px", borderBottom: "1px solid var(--c-bd)", fontSize: 13 } as const;
-
 export function PathsTable({ data }: { data: TrafficPaths | undefined }) {
   const { t } = useI18n();
   const rows = data?.paths ?? [];
@@ -222,33 +220,26 @@ export function PathsTable({ data }: { data: TrafficPaths | undefined }) {
       {rows.length === 0 && !(other && other.requests > 0) ? (
         <div style={{ fontSize: 13, color: "var(--c-tx3)" }}>{t("traffic.noPaths")}</div>
       ) : (
-        <div className="tg-tablewrap">
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ color: "var(--c-tx3)", fontSize: 12, textAlign: "left" }}>
-                <th scope="col" style={{ ...cellBase, fontWeight: 600 }}>{t("traffic.colPath")}</th>
-                <th scope="col" style={{ ...cellBase, fontWeight: 600, textAlign: "right" }}>{t("traffic.colRequests")}</th>
-                <th scope="col" style={{ ...cellBase, fontWeight: 600, textAlign: "right" }}>{t("traffic.colBytes")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((p) => (
-                <tr key={p.path}>
-                  <td className="mono" style={{ ...cellBase, wordBreak: "break-all", color: "var(--c-tx)" }}>{p.path}</td>
-                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatNumber(p.requests)}</td>
-                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtBytes(p.bytes)}</td>
-                </tr>
-              ))}
-              {other && other.requests > 0 && (
-                <tr style={{ color: "var(--c-tx3)" }}>
-                  <td style={{ ...cellBase, fontStyle: "italic" }}>{t("traffic.otherPaths")}</td>
-                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatNumber(other.requests)}</td>
-                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtBytes(other.bytes)}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label={t("traffic.topPaths")}
+          rows={[
+            ...rows.map((p) => ({ key: `path:${p.path}`, path: p.path as string | null, requests: p.requests, bytes: p.bytes })),
+            ...(other && other.requests > 0 ? [{ key: "other", path: null, requests: other.requests, bytes: other.bytes }] : []),
+          ]}
+          rowKey={(p) => p.key}
+          rowStyle={(p) => (p.path === null ? { color: "var(--c-tx3)" } : undefined)}
+          columns={[
+            {
+              id: "path",
+              label: t("traffic.colPath"),
+              wide: true,
+              className: "text-[13px] whitespace-normal overflow-visible",
+              cell: (p) => (p.path === null ? <span className="italic">{t("traffic.otherPaths")}</span> : <span className="mono break-all">{p.path}</span>),
+            },
+            { id: "requests", label: t("traffic.colRequests"), num: true, className: "text-[13px]", cell: (p) => formatNumber(p.requests) },
+            { id: "bytes", label: t("traffic.colBytes"), num: true, className: "text-[13px] whitespace-nowrap", cell: (p) => fmtBytes(p.bytes) },
+          ]}
+        />
       )}
     </ChartCard>
   );

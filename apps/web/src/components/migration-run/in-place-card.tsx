@@ -14,6 +14,7 @@ import type { MigrationRunView } from "../../lib/types";
 import { CoolifySide } from "../coolify-inplace/coolify-side";
 import { exactImageText } from "../coolify-inplace/exact-image-text";
 import { EnvIntegrityPanel } from "../coolify-inplace/env-integrity";
+import { TextBtn } from "../choice";
 
 const POLL_MS = 5000;
 /** More apps than this fold behind "Show all N" so a big server does not make a long page. */
@@ -163,9 +164,9 @@ export function InPlaceCard({ run, state }: { run: MigrationRunView; state: Retu
             ))}
           </ul>
           {rows.length > FOLDED_ROWS && (
-            <button type="button" onClick={() => setAll((v) => !v)} className="tg-link" style={{ alignSelf: "flex-start", minHeight: 44, padding: 0, background: "transparent", border: "none", font: "inherit", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+            <TextBtn onClick={() => setAll((v) => !v)} className="min-h-11 self-start text-[13px] font-semibold text-muted-foreground">
               {all ? t("inPlaceRun.less") : t("inPlaceRun.more", { count: rows.length })}
-            </button>
+            </TextBtn>
           )}
         </div>
       )}

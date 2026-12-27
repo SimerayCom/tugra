@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useT } from "../../../i18n/provider";
 import { Btn } from "../../../components/ui";
 import { Modal } from "../../../components/modal";
+import { TextBtn } from "@/components/choice";
 
 /** File-name-safe slug of a destination name. */
 export function slugify(name: string): string {
@@ -61,9 +62,9 @@ export function RecoveryKeyDialog({ name, recoveryKey, sftp, onClose }: { name: 
           {t("destinations.recoveryKey_saved")}
         </label>
         <div style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" }}>
-          <button type="button" onClick={onClose} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", textDecoration: "underline" }}>
+          <TextBtn onClick={onClose} className="text-xs text-(--c-tx3) underline">
             {t("destinations.recoveryKey_skip")}
-          </button>
+          </TextBtn>
           <Btn onClick={onClose} disabled={!saved}>{t("destinations.recoveryKey_done")}</Btn>
         </div>
       </div>

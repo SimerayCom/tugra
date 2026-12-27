@@ -12,6 +12,7 @@ import { ActivitySpinner, Badge, Btn, Card, EmptyState } from "../../../componen
 import { tokenExpiry } from "../../../lib/api-token-expiry";
 import type { ApiToken, ApiTokenScope } from "../../../lib/types";
 import { useConfirm } from "../../../components/confirm";
+import { TextBtn } from "@/components/choice";
 import { ApiTokenForm, SCOPE_OPTIONS, field, type TokenKind } from "./api-token-form";
 import { ApiTokenNarrow, ApiTokenRenew } from "./api-token-edit";
 import { ApiTokenReveal } from "./api-token-reveal";
@@ -103,7 +104,6 @@ export function ApiTokensCard() {
     return o ? t(`settings.scope${o.stem}`) : sc;
   };
 
-  const linkBtn: React.CSSProperties = { background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" };
 
   const expiryNode = (tk: ApiToken) => {
     const ex = tokenExpiry(tk.expiresAt);
@@ -175,8 +175,8 @@ export function ApiTokensCard() {
                               onChange={(e) => setRenaming({ id: tk.id, name: e.target.value })}
                               onKeyDown={(e) => { if (e.key === "Escape") setRenaming(null); }}
                             />
-                            <button type="submit" className="tok-act" disabled={rename.isPending || !renaming.name.trim()} style={linkBtn}>{t("common.save")}</button>
-                            <button type="button" className="tok-act" onClick={() => setRenaming(null)} style={{ ...linkBtn, color: "var(--c-tx3)" }}>{t("common.cancel")}</button>
+                            <TextBtn type="submit" className="tok-act text-xs" disabled={rename.isPending || !renaming.name.trim()}>{t("common.save")}</TextBtn>
+                            <TextBtn className="tok-act text-xs text-(--c-tx3)" onClick={() => setRenaming(null)}>{t("common.cancel")}</TextBtn>
                           </form>
                         ) : (
                           <span>
@@ -203,40 +203,38 @@ export function ApiTokensCard() {
                       </td>
                       <td data-label={t("settings.tokenColActions")}>
                         <span style={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center" }}>
-                          <button type="button" className="tok-act" aria-expanded={showUsage} onClick={() => setUsageOpen(showUsage ? null : tk.id)} aria-label={t("settings.tokenUsageNamed", { name: tk.name })} style={linkBtn}>
+                          <TextBtn className="tok-act text-xs" aria-expanded={showUsage} onClick={() => setUsageOpen(showUsage ? null : tk.id)} aria-label={t("settings.tokenUsageNamed", { name: tk.name })}>
                             {t("settings.tokenUsage")}
-                          </button>
+                          </TextBtn>
                           {!editing && (
-                            <button type="button" className="tok-act" onClick={() => setRenaming({ id: tk.id, name: tk.name })} aria-label={t("settings.tokenRenameNamed", { name: tk.name })} style={linkBtn}>
+                            <TextBtn className="tok-act text-xs" onClick={() => setRenaming({ id: tk.id, name: tk.name })} aria-label={t("settings.tokenRenameNamed", { name: tk.name })}>
                               {t("settings.tokenRename")}
-                            </button>
+                            </TextBtn>
                           )}
                           {!orphan && (expired || life === "soon") && (
-                            <button type="button" className="tok-act" aria-expanded={editOpen === "renew"} onClick={() => openEdit(tk.id, "renew")} aria-label={t("settings.tokenRenewNamed", { name: tk.name })} style={linkBtn}>
+                            <TextBtn className="tok-act text-xs" aria-expanded={editOpen === "renew"} onClick={() => openEdit(tk.id, "renew")} aria-label={t("settings.tokenRenewNamed", { name: tk.name })}>
                               {t("settings.tokenRenew")}
-                            </button>
+                            </TextBtn>
                           )}
                           {!orphan && !expired && tk.scopes.some((sc) => sc !== "read") && (
-                            <button type="button" className="tok-act" aria-expanded={editOpen === "narrow"} onClick={() => openEdit(tk.id, "narrow")} aria-label={t("settings.tokenNarrowNamed", { name: tk.name })} style={linkBtn}>
+                            <TextBtn className="tok-act text-xs" aria-expanded={editOpen === "narrow"} onClick={() => openEdit(tk.id, "narrow")} aria-label={t("settings.tokenNarrowNamed", { name: tk.name })}>
                               {t("settings.tokenNarrow")}
-                            </button>
+                            </TextBtn>
                           )}
                           {!expired && !orphan && (
-                            <button
-                              type="button"
-                              className="tok-act"
+                            <TextBtn
+                              className="tok-act text-xs"
                               disabled={rotate.isPending}
                               onClick={async () => { if (await confirm({ title: t("settings.tokenRotateTitle"), body: t("settings.tokenRotateBody", { name: tk.name }), danger: true })) rotate.mutate({ id: tk.id }); }}
                               aria-label={t("settings.tokenRotateNamed", { name: tk.name })}
-                              style={linkBtn}
                             >
                               {t("settings.tokenRotate")}
-                            </button>
+                            </TextBtn>
                           )}
-                          <button type="button" className="tok-act" disabled={revoke.isPending && revoke.variables === tk.id} aria-busy={(revoke.isPending && revoke.variables === tk.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: tk.name }), danger: true })) revoke.mutate(tk.id); }} style={{ ...linkBtn, color: "var(--c-r)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <TextBtn className="tok-act gap-1.5 text-xs text-(--c-r)" disabled={revoke.isPending && revoke.variables === tk.id} aria-busy={(revoke.isPending && revoke.variables === tk.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: tk.name }), danger: true })) revoke.mutate(tk.id); }}>
                             {revoke.isPending && revoke.variables === tk.id && <ActivitySpinner />}
                             {orphan ? t("common.remove") : t("settings.revoke")}
-                          </button>
+                          </TextBtn>
                         </span>
                       </td>
                     </tr>

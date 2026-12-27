@@ -18,6 +18,7 @@ import { ScanSites } from "./scan-sites";
 import { ScanServices, scanCard, scanGrid } from "./scan-services";
 import { Badge, Btn, LinkBtn, SectionCard } from "./ui";
 import { OpProgress } from "./progress-view";
+import { Chip } from "./choice";
 
 export const scanQueryKey = (serverId: string) => ["server-scan", serverId] as const;
 
@@ -323,31 +324,16 @@ function ScanResult({
           )}
           {report.software.map((s) => (
             <li key={s.id}>
-              <button
-                type="button"
-                className="tg-btn"
-                aria-pressed={filter === s.id}
+              <Chip
+                on={filter === s.id}
+                className="tg-btn min-h-9 gap-2 pr-3 pl-2 text-[13px] font-semibold"
                 data-tip={t(`servers.serverScan.kind.${s.kind}`)}
                 onClick={() => setFilter(filter === s.id ? null : s.id)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  minHeight: 36,
-                  padding: "4px 12px 4px 8px",
-                  borderRadius: 999,
-                  border: `1px solid ${filter === s.id ? "var(--c-a)" : "var(--c-bd)"}`,
-                  background: filter === s.id ? "var(--c-ad)" : "var(--c-el)",
-                  color: "var(--c-tx)",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
               >
                 <SoftwareIcon s={s} />
                 <span>{s.label}</span>
-                {s.count > 1 && <span style={{ color: "var(--c-tx3)", fontWeight: 500 }}>{t("servers.serverScan.countTimes", { n: s.count })}</span>}
-              </button>
+                {s.count > 1 && <span className="font-medium opacity-70">{t("servers.serverScan.countTimes", { n: s.count })}</span>}
+              </Chip>
             </li>
           ))}
         </ul>

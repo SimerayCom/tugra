@@ -9,7 +9,6 @@ import { api } from "../../../lib/api";
 import { teamAllows } from "../../../lib/team-scope";
 import type { TestProfileView } from "../../../lib/types";
 
-const cell = { padding: "8px 10px" } as const;
 /** The hub takes no more than this. */
 const MAX_SHARDS = 16;
 
@@ -40,11 +39,11 @@ export function TestProfilesCard({ teamId }: { teamId: string | null }) {
   return (
     <SectionCard title={t("testRuns.profilesTitle")} desc={t("testRuns.profilesDesc")} style={{ marginTop: 22 }}>
       <div className="tg-tablewrap">
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <table className="w-full border-collapse text-[13px]">
           <thead>
-            <tr style={{ textAlign: "left", color: "var(--c-tx3)" }}>
+            <tr className="text-left text-muted-foreground">
               {["profile", "profileImage", "shards"].map((h) => (
-                <th key={h} style={{ ...cell, fontWeight: 600 }}>{t(`testRuns.${h}`)}</th>
+                <th key={h} className="px-2.5 py-2 font-semibold">{t(`testRuns.${h}`)}</th>
               ))}
             </tr>
           </thead>
@@ -54,10 +53,10 @@ export function TestProfilesCard({ teamId }: { teamId: string | null }) {
               const saving = save.isPending && save.variables.profile.id === p.id;
               const shards = saving ? save.variables!.shards : (p.shards ?? 1);
               return (
-                <tr key={p.id} style={{ borderTop: "1px solid var(--c-bd)" }}>
-                  <td style={cell}>{p.name}</td>
-                  <td style={{ ...cell, color: "var(--c-tx2)", overflowWrap: "anywhere" }}><code style={{ fontSize: 12 }}>{p.image}</code></td>
-                  <td style={cell}>
+                <tr key={p.id} className="border-t">
+                  <td className="px-2.5 py-2">{p.name}</td>
+                  <td className="px-2.5 py-2 text-(--c-tx2) [overflow-wrap:anywhere]"><code className="text-xs">{p.image}</code></td>
+                  <td className="px-2.5 py-2">
                     {team && teamAllows(team, "apps:config") ? (
                       <Select value={String(shards)} disabled={save.isPending} ariaLabel={t("testRuns.shardsFor", { name: p.name })} onChange={(v) => save.mutate({ profile: p, shards: Number(v) })} options={options} style={{ width: "auto", minWidth: 120 }} />
                     ) : (

@@ -4,6 +4,7 @@ import { Copy } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { copyText } from "../lib/clipboard";
 import { useToast } from "./toast";
+import { IconBtn } from "./icon-btn";
 
 /** Shortens a long value in the middle, keeping its start and its end: an image reference keeps its registry/name and the last
  *  characters of its digest (`ghcr.io/willnorris/imageproxy:latest@sha256:c56d…f9bc305`). Short values come back unchanged. */
@@ -30,19 +31,15 @@ export function TruncatedValue({ value, max, className }: { value: string; max?:
       <span className={className} title={value} style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         {shown}
       </span>
-      <button
-        type="button"
-        className="tg-hint"
-        aria-label={t("common.copyValue")}
-        data-tip={t("common.copyValue")}
+      <IconBtn
+        label={t("common.copyValue")}
         onClick={async () => {
           const ok = await copyText(value);
           toast(ok ? t("common.copied") : t("common.copyFailed"), ok ? "success" : "error");
         }}
-        style={{ flex: "none", display: "inline-flex", padding: 2, border: 0, background: "transparent", color: "var(--c-tx3)", cursor: "pointer", borderRadius: 4, position: "relative" }}
       >
         <Copy size={13} aria-hidden />
-      </button>
+      </IconBtn>
     </span>
   );
 }

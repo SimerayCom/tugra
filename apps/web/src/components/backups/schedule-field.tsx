@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { formatDateTime } from "../../lib/format-time";
 import { useTimeZone } from "../time-zone";
+import { Chip } from "../choice";
 
 export interface ScheduleValue {
   mode: "interval" | "cron";
@@ -47,17 +48,6 @@ const input: CSSProperties = {
   fontSize: 13,
   fontFamily: "inherit",
 };
-
-const chip = (active: boolean): CSSProperties => ({
-  padding: "4px 10px",
-  borderRadius: 999,
-  border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`,
-  background: active ? "var(--c-a)" : "transparent",
-  color: active ? "var(--c-on-a)" : "var(--c-tx2)",
-  fontSize: 12,
-  cursor: "pointer",
-  fontFamily: "inherit",
-});
 
 /**
  * Schedule editor shared by database, volume and hub backups: an "every N hours" interval OR a 5-field cron
@@ -110,13 +100,13 @@ export function ScheduleField({ value, onChange, minGapHours }: { value: Schedul
         <>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {CRON_PRESETS.map((p) => (
-              <button key={p.key} type="button" style={chip(presetMatch === p.key)} aria-pressed={presetMatch === p.key} onClick={() => onChange({ ...value, cron: p.cron })}>
+              <Chip key={p.key} on={presetMatch === p.key} onClick={() => onChange({ ...value, cron: p.cron })}>
                 {t(`backups.preset.${p.key}`)}
-              </button>
+              </Chip>
             ))}
-            <button type="button" style={chip(presetMatch === null)} aria-pressed={presetMatch === null} onClick={() => onChange({ ...value, cron: presetMatch ? "" : value.cron })}>
+            <Chip on={presetMatch === null} onClick={() => onChange({ ...value, cron: presetMatch ? "" : value.cron })}>
               {t("backups.preset.custom")}
-            </button>
+            </Chip>
           </div>
           <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 4 }}>
             {t("backups.cronExpression")}

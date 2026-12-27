@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
+import { Button } from "@/components/shadcn/button";
 
 const field: React.CSSProperties = {
   padding: "5px 8px",
@@ -33,7 +34,7 @@ export function NodeLabelsEditor({ clusterId, nodeId, labels }: { clusterId: str
       {entries.map(([k, v]) => (
         <span key={k} style={{ ...field, display: "inline-flex", gap: 6, alignItems: "center" }}>
           {k}={v}
-          <button type="button" aria-label={t("clusters.nodeLabelRemove")} onClick={() => mut.mutate({ add: {}, remove: [k] })} style={{ cursor: "pointer", background: "none", border: "none", color: "var(--c-r)", padding: 0 }}>×</button>
+          <Button variant="ghost" size="icon-xs" aria-label={t("clusters.nodeLabelRemove")} onClick={() => mut.mutate({ add: {}, remove: [k] })} className="size-5 cursor-pointer text-(--c-r)">×</Button>
         </span>
       ))}
       <input style={{ ...field, width: 90 }} placeholder={t("clusters.nodeLabelKey")} aria-label={t("clusters.nodeLabelKey")} value={key} onChange={(e) => setKey(e.target.value)} />

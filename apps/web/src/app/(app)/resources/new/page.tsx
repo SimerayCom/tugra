@@ -20,12 +20,16 @@ import { TeamPicker } from "../../../../components/team-picker";
 import { soleOnlineServerId, createdHref, readDeployPref, writeDeployPref } from "../../../../lib/resource-create";
 import { useToast } from "../../../../components/toast";
 import { useT } from "../../../../i18n/provider";
+import { TextBtn, Tile } from "@/components/choice";
+import { Button } from "@/components/shadcn/button";
+import { cn } from "@/lib/cn";
 import { useIsPro } from "../../../../hooks/useIsPro";
 import { BackLink, Btn, Card, Spinner, StatusPill } from "../../../../components/ui";
 import { Field, Select, TextInput } from "../../../../components/form";
 import { NEW_APP_HOST_PORT_LOCAL, newAppHostPortBind } from "./host-port-default";
 import { DockerfileEditor, NO_REPO_PLACEHOLDER } from "../../../../components/dockerfile-editor";
 import { inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
+import { PageTitle } from "../../../../components/page-header";
 
 const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
@@ -289,12 +293,10 @@ function Wizard() {
     overflow: "hidden", padding: 8, boxSizing: "border-box",
   };
   const card = (key: string, iconNode: React.ReactNode, title: string, desc: string, onClick: () => void, docHref?: string) => (
-    <button
+    <Tile
       key={key}
-      type="button"
       onClick={onClick}
       title={desc}
-      style={{ position: "relative", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: 12, borderRadius: "var(--r1)", cursor: "pointer", fontFamily: "inherit", background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx)", width: "100%" }}
     >
       <span style={logoBox}>{iconNode}</span>
       <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
@@ -311,22 +313,20 @@ function Wizard() {
           onClick={(e) => e.stopPropagation()}
           style={{ position: "absolute", top: 8, right: 8, display: "inline-flex", padding: 3, borderRadius: 6, color: "var(--c-tx3)" }}
         >
-          <ExternalLink size={14} />
+          <ExternalLink size={14} className="size-3.5" />
         </a>
       )}
-    </button>
+    </Tile>
   );
-  const lucide = (Icon: typeof Box) => <Icon size={26} color="var(--c-a)" />;
+  const lucide = (Icon: typeof Box) => <Icon size={26} color="var(--c-a)" className="size-[26px]" />;
   const grid3: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12, marginBottom: 20 };
   const groupTitle: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "4px 0 10px" };
   const subTitle: React.CSSProperties = { fontSize: 13, fontWeight: 600, color: "var(--c-tx)", margin: "0 0 8px" };
-  const backLinkBtn: React.CSSProperties = { background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 13, cursor: "pointer", fontFamily: "inherit", padding: 0 };
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: sel === null ? 1040 : 880 }}>
       <BackLink href={bt.href} label={t("common.backTo", { target: backName })} />
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("resources.newTitle")}</h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("resources.subtitle")}</p>
+      <PageTitle title={t("resources.newTitle")} subtitle={t("resources.subtitle")} />
 
       <>
           {/* Creating-in context: the team (only when it is not already decided), then the project and environment. */}
@@ -337,7 +337,7 @@ function Wizard() {
                 <span style={{ fontWeight: 600 }}>{project.name}</span>
                 <span style={{ color: "var(--c-tx3)" }}>/</span>
                 <span style={{ fontWeight: 600 }}>{project.environments.find((e) => e.id === envId)?.name}</span>
-                <button type="button" onClick={() => setEditDest(true)} style={backLinkBtn}>{t("resources.change")}</button>
+                <TextBtn onClick={() => setEditDest(true)}>{t("resources.change")}</TextBtn>
               </>
             ) : (
               <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", alignItems: "center", minWidth: 0 }}>
@@ -378,15 +378,15 @@ function Wizard() {
                   const active = n === cur;
                   return (
                     <span key={n} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
                         disabled={!done}
                         onClick={() => done && goto(n)}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "transparent", border: "none", padding: 0, cursor: done ? "pointer" : "default", fontFamily: "inherit", color: active || done ? "var(--c-a)" : "var(--c-tx3)", fontWeight: active ? 700 : 500, fontSize: 13 }}
+                        className={cn("h-auto gap-1.5 p-0 text-[13px] not-disabled:hover:bg-transparent disabled:cursor-default disabled:opacity-100 dark:not-disabled:hover:bg-transparent", done && "cursor-pointer", active || done ? "text-(--c-a) not-disabled:hover:text-(--c-a)" : "text-(--c-tx3)", active ? "font-bold" : "font-medium")}
                       >
                         <span style={{ width: 20, height: 20, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, background: active || done ? "var(--c-a)" : "var(--c-el)", color: active || done ? "var(--c-on-a)" : "var(--c-tx3)", border: "1px solid var(--c-bd)" }}>{n}</span>
                         {label}
-                      </button>
+                      </Button>
                       {n < 3 && <span style={{ width: 24, height: 1, background: "var(--c-bd)" }} />}
                     </span>
                   );
@@ -413,7 +413,7 @@ function Wizard() {
           ) : sel === null ? (
             <>
               {kindFilter && (
-                <button type="button" onClick={() => setKindFilter(null)} style={{ ...backLinkBtn, marginBottom: 14 }}>← {t("resources.allTypes")}</button>
+                <TextBtn onClick={() => setKindFilter(null)} className="mb-3.5">← {t("resources.allTypes")}</TextBtn>
               )}
               {vg.app && (
               <>
@@ -422,16 +422,16 @@ function Wizard() {
                 <div>
                   <div style={subTitle}>{t("resources.gitBased")}</div>
                   <div style={{ display: "grid", gap: 10 }}>
-                    {card("git", <SiGit color="#F05032" size={26} />, t("resources.publicRepo"), t("resources.publicRepoDesc"), () => pick({ group: "app", source: "GIT", build: "NIXPACKS" }))}
-                    {card("dockerfile", <SiDocker color="#2496ED" size={26} />, t("resources.dockerfile"), t("resources.dockerfileDesc"), () => pick({ group: "app", source: "GIT", build: "DOCKERFILE" }))}
+                    {card("git", <SiGit color="#F05032" size={26} className="size-[26px]" />, t("resources.publicRepo"), t("resources.publicRepoDesc"), () => pick({ group: "app", source: "GIT", build: "NIXPACKS" }))}
+                    {card("dockerfile", <SiDocker color="#2496ED" size={26} className="size-[26px]" />, t("resources.dockerfile"), t("resources.dockerfileDesc"), () => pick({ group: "app", source: "GIT", build: "DOCKERFILE" }))}
                   </div>
                 </div>
                 <div>
                   <div style={subTitle}>{t("resources.dockerBased")}</div>
                   <div style={{ display: "grid", gap: 10 }}>
-                    {card("pasted-dockerfile", <SiDocker color="#2496ED" size={26} />, t("resources.pasteDockerfile"), t("resources.pasteDockerfileDesc"), () => pick({ group: "app", source: "DOCKERFILE" }))}
-                    {card("img", <SiDocker color="#2496ED" size={26} />, t("resources.dockerImage"), t("resources.dockerImageDesc"), () => pick({ group: "app", source: "IMAGE" }))}
-                    {card("compose", <SiDocker color="#2496ED" size={26} />, t("resources.compose"), t("resources.composeDesc"), () => pick({ group: "service" }))}
+                    {card("pasted-dockerfile", <SiDocker color="#2496ED" size={26} className="size-[26px]" />, t("resources.pasteDockerfile"), t("resources.pasteDockerfileDesc"), () => pick({ group: "app", source: "DOCKERFILE" }))}
+                    {card("img", <SiDocker color="#2496ED" size={26} className="size-[26px]" />, t("resources.dockerImage"), t("resources.dockerImageDesc"), () => pick({ group: "app", source: "IMAGE" }))}
+                    {card("compose", <SiDocker color="#2496ED" size={26} className="size-[26px]" />, t("resources.compose"), t("resources.composeDesc"), () => pick({ group: "service" }))}
                   </div>
                 </div>
               </div>
@@ -467,7 +467,7 @@ function Wizard() {
             </>
           ) : !serverId ? (
             <Card style={{ padding: 16 }}>
-              <button type="button" onClick={() => setSel(null)} style={{ ...backLinkBtn, marginBottom: 14 }}>← {t("resources.changeType")}</button>
+              <TextBtn onClick={() => setSel(null)} className="mb-3.5">← {t("resources.changeType")}</TextBtn>
               <div style={groupTitle}>{t("resources.selectServer")}</div>
               {serverPool.length === 0 ? (
                 <div style={{ fontSize: 13, color: "var(--c-tx3)" }}>
@@ -476,21 +476,19 @@ function Wizard() {
               ) : (
                 <div style={grid3}>
                   {serverPool.map((s) => (
-                    <button
+                    <Tile
                       key={s.id}
-                      type="button"
                       onClick={() => setServerId(s.id)}
                       disabled={s.status !== "ONLINE"}
                       title={s.status !== "ONLINE" ? t("resources.serverNotOnline") : undefined}
-                      style={{ display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: 12, borderRadius: "var(--r1)", cursor: s.status === "ONLINE" ? "pointer" : "not-allowed", opacity: s.status === "ONLINE" ? 1 : 0.5, fontFamily: "inherit", background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx)", width: "100%" }}
                     >
-                      <span style={logoBox}><Server size={22} color="var(--c-a)" /></span>
+                      <span style={logoBox}><Server size={22} color="var(--c-a)" className="size-[22px]" /></span>
                       <span style={{ minWidth: 0, flex: 1 }}>
                         <span style={{ display: "block", fontWeight: 600, fontSize: 14 }}>{s.name}</span>
                         {s.hostname && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{s.hostname}</span>}
                       </span>
                       <StatusPill label={s.status} color={serverColor(s.status)} />
-                    </button>
+                    </Tile>
                   ))}
                 </div>
               )}
@@ -498,10 +496,10 @@ function Wizard() {
           ) : (
             <Card style={{ padding: 16 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 14, flexWrap: "wrap" }}>
-                <button type="button" onClick={() => setSel(null)} style={backLinkBtn}>← {t("resources.changeType")}</button>
+                <TextBtn onClick={() => setSel(null)}>← {t("resources.changeType")}</TextBtn>
                 <span style={{ fontSize: 12, color: "var(--c-tx3)", display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <Server size={13} /> {t("resources.serverLabel")}: <strong style={{ color: "var(--c-tx)" }}>{servers.find((s) => s.id === serverId)?.name}</strong>
-                  <button type="button" onClick={() => { setAutoServer(false); setServerId(""); }} style={{ ...backLinkBtn, fontSize: 12 }} aria-label={t("resources.changeServer")}>({t("resources.changeServerShort")})</button>
+                  <TextBtn onClick={() => { setAutoServer(false); setServerId(""); }} className="text-xs" aria-label={t("resources.changeServer")}>({t("resources.changeServerShort")})</TextBtn>
                 </span>
               </div>
               <form onSubmit={(e) => { e.preventDefault(); if (name && serverId && projectId && !dockerfileBlocked) create.mutate(); }}>

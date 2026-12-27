@@ -10,12 +10,13 @@ import { MetricChart } from "../charts";
 import { Checkbox, Select, TextInput } from "../form";
 import { RetryNote } from "../retry-note";
 import { Badge, Btn, Card, Spinner } from "../ui";
+import { Button } from "@/components/shadcn/button";
 
 /** A long window goes through many stored files each time: it is read again when the view is opened, not on its own. */
 const refreshOf = (range: ObserveRange) => (OBSERVE_RANGES[range] <= OBSERVE_RANGES["1h"] ? 30_000 : false);
 const small = { margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 } as const;
 const row = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" } as const;
-const rowButton = { display: "block", width: "100%", textAlign: "left", background: "none", border: 0, borderTop: "1px solid var(--c-bd)", padding: "10px 0", color: "inherit", font: "inherit", cursor: "pointer" } as const;
+const rowButton = "block h-auto w-full shrink cursor-pointer rounded-none border-0 border-t border-t-border px-0 py-2.5 text-left font-normal whitespace-normal";
 const windowOf = (range: ObserveRange) => {
   const to = Date.now();
   return { from: to - OBSERVE_RANGES[range], to };
@@ -78,7 +79,7 @@ export function TracesPanel({ id, range, open, onOpen, onLogs }: { id: string; r
         )}
         <div>
           {d?.traces.map((r) => (
-            <button key={r.id} type="button" style={rowButton} onClick={() => onOpen(r)}>
+            <Button variant="ghost" key={r.id} className={rowButton} onClick={() => onOpen(r)}>
               <span style={{ ...row, justifyContent: "space-between" }}>
                 <span style={{ fontSize: 13, color: "var(--c-tx)", overflowWrap: "anywhere", minWidth: 0 }}>{r.name}</span>
                 <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)" }}>{formatMs(r.ms)}</span>
@@ -89,7 +90,7 @@ export function TracesPanel({ id, range, open, onOpen, onLogs }: { id: string; r
                 <span>{t(r.spans === 1 ? "observe.spanOne" : "observe.spanCount", { n: r.spans })}</span>
                 {r.errors > 0 && <Badge tone="danger">{t(r.errors === 1 ? "observe.errorOne" : "observe.errorCount", { n: r.errors })}</Badge>}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
         {d && d.count > d.traces.length && <p style={small}>{t("observe.newestOf", { shown: d.traces.length, count: d.count })}</p>}
@@ -114,7 +115,7 @@ function TraceView({ id, trace, onBack, onLogs }: { id: string; trace: Pick<Trac
         <div>
           {placed.map(({ span, depth, left, width }, i) => (
             <div key={`${span.id}-${i}`}>
-              <button type="button" aria-expanded={openSpan === span} style={rowButton} onClick={() => setOpenSpan(openSpan === span ? null : span)}>
+              <Button variant="ghost" aria-expanded={openSpan === span} className={rowButton} onClick={() => setOpenSpan(openSpan === span ? null : span)}>
                 {/* deeper levels stop moving right, or nothing of the name is left on a phone */}
                 <span style={{ ...row, justifyContent: "space-between", paddingLeft: Math.min(depth, 8) * 10 }}>
                   <span style={{ fontSize: 13, color: span.error ? "var(--c-r)" : "var(--c-tx)", overflowWrap: "anywhere", minWidth: 0 }}>
@@ -125,7 +126,7 @@ function TraceView({ id, trace, onBack, onLogs }: { id: string; trace: Pick<Trac
                 <span aria-hidden style={{ display: "block", position: "relative", height: 6, marginTop: 6, borderRadius: 3, background: "var(--c-el)" }}>
                   <span style={{ position: "absolute", top: 0, bottom: 0, left: `${left}%`, width: `${width}%`, borderRadius: 3, background: span.error ? "var(--c-r)" : "var(--chart-1)" }} />
                 </span>
-              </button>
+              </Button>
               {openSpan === span && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "4px 0 14px" }}>
                   <p style={small}>{t("observe.spanFacts", { kind: t(`observe.kind${span.kind}`), time: formatDateTime(span.at) })}</p>
@@ -170,14 +171,14 @@ export function LogsPanel({ id, range, trace, onTrace, onClearTrace }: { id: str
             const open = openAt === key;
             return (
               <div key={key}>
-                <button type="button" aria-expanded={open} style={rowButton} onClick={() => setOpenAt(open ? null : key)}>
+                <Button variant="ghost" aria-expanded={open} className={rowButton} onClick={() => setOpenAt(open ? null : key)}>
                   <span style={{ ...row, ...small }}>
                     <span>{formatDateTime(l.at)}</span>
                     <Badge tone={levelTone(l.level)}>{t(`observe.levelName_${l.level}`)}</Badge>
                     <span>{l.service}</span>
                   </span>
                   <span className="mono" style={{ display: open ? "block" : "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 4, fontSize: 12, color: "var(--c-tx)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{l.message}</span>
-                </button>
+                </Button>
                 {open && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "0 0 14px" }}>
                     <AttributeList of={l.attributes} />

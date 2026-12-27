@@ -6,6 +6,7 @@ import { useT } from "../i18n/provider";
 import { TemplateLogo } from "../lib/template-icons";
 import type { ScanService } from "../lib/types";
 import { Badge } from "./ui";
+import { Button } from "@/components/shadcn/button";
 
 /** Cards of a scan: one per row on a phone, never more than three on a wide screen. */
 export const scanGrid: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, max(250px, calc((100% - 16px) / 3))), 1fr))", gap: 8, alignItems: "start" };
@@ -92,12 +93,11 @@ function PhpGroup({ entry }: { entry: ServiceEntry }) {
   const total = entry.members.length;
   return (
     <li style={scanCard(stopped > 0)}>
-      <button
-        type="button"
-        className="tg-btn"
+      <Button
+        variant="ghost"
+        className="tg-btn h-auto min-h-8 w-full shrink cursor-pointer flex-wrap justify-start gap-x-2 gap-y-1.5 p-0 text-left font-normal whitespace-normal"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px 8px", width: "100%", minHeight: 32, padding: 0, border: 0, background: "transparent", color: "var(--c-tx)", font: "inherit", textAlign: "left", cursor: "pointer" }}
       >
         <ServiceIcon unit="php-fpm" kind="php" />
         <span style={nameStyle}>
@@ -107,7 +107,7 @@ function PhpGroup({ entry }: { entry: ServiceEntry }) {
         {running > 0 && <Badge tone="ok">{running === total ? t("servers.serverScan.serviceRunning") : t("servers.serverScan.serviceRunningCount", { n: running })}</Badge>}
         {running === 0 && stopped === 0 && entry.members.some((m) => m.enabled) && <Badge>{t("servers.serverScan.serviceEnabled")}</Badge>}
         <ChevronRight size={14} aria-hidden style={{ flexShrink: 0, color: "var(--c-tx3)", transform: open ? "rotate(90deg)" : "none" }} />
-      </button>
+      </Button>
       {open && (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, width: "100%" }}>
           {entry.members.map((m) => (

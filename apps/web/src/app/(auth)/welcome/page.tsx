@@ -8,6 +8,9 @@ import { copyText } from "../../../lib/clipboard";
 import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card } from "../../../components/ui";
+import { TextBtn, Tile } from "@/components/choice";
+import { Button } from "@/components/shadcn/button";
+import { cn } from "@/lib/cn";
 import { Checkbox, Field, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
 import { TwoFactorEnroll } from "../../../components/two-factor";
@@ -22,7 +25,6 @@ import { resolveStep, isSkippable, nextStep, prevStep, stepNumber, TOTAL_STEPS, 
 
 type Tr = ReturnType<typeof useT>;
 const errStyle: React.CSSProperties = { color: "var(--c-r)", fontSize: 13, marginTop: 8 };
-const linkBtn: React.CSSProperties = { background: "none", border: "none", color: "var(--c-tx3)", fontSize: 13, cursor: "pointer", padding: "8px 12px", minHeight: 36 };
 
 /** Public entry: the Suspense boundary is required because the wizard reads useSearchParams(). */
 export default function WelcomePage() {
@@ -86,9 +88,9 @@ function Wizard() {
     <Card style={{ padding: 24 }}>
       {(fromSummary || back) && step !== "done" && (
         <div style={{ marginBottom: 10 }}>
-          <button type="button" onClick={() => (fromSummary ? go("summary") : back && go(back))} style={{ ...linkBtn, padding: "6px 0" }}>
+          <TextBtn onClick={() => (fromSummary ? go("summary") : back && go(back))} className="min-h-9 py-1.5 text-(--c-tx3)">
             {"← "}{t(fromSummary ? "onboarding.backToSummary" : "onboarding.back")}
-          </button>
+          </TextBtn>
         </div>
       )}
       {n > 0 && (
@@ -143,7 +145,7 @@ function Wizard() {
 
       {isSkippable(step) && (
         <div style={{ marginTop: 16, textAlign: "center" }}>
-          <button type="button" onClick={finishLater} style={linkBtn}>{t("onboarding.finishLater")}</button>
+          <TextBtn onClick={finishLater} className="min-h-9 px-3 py-2 text-(--c-tx3)">{t("onboarding.finishLater")}</TextBtn>
         </div>
       )}
     </Card>
@@ -265,22 +267,17 @@ function ChooseModeStep({ t, onDone }: { t: Tr; onDone: () => void }) {
         {opts.map((o) => {
           const active = current === o.mode;
           return (
-            <button
+            <Tile
               key={o.mode}
-              type="button"
+              on={active}
               onClick={() => pick(o.mode)}
               disabled={busy !== null}
               aria-pressed={active}
-              style={{
-                textAlign: "left", cursor: busy ? "default" : "pointer", padding: 14,
-                background: active ? "var(--c-ad)" : "var(--c-el)",
-                border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`,
-                borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit",
-              }}
+              className={cn("flex-col items-start gap-0 p-3.5", busy && "cursor-default")}
             >
               <span style={{ display: "block", fontWeight: 700, fontSize: 14 }}>{o.label}{busy === o.mode ? " …" : ""}</span>
               <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 3 }}>{o.desc}</span>
-            </button>
+            </Tile>
           );
         })}
       </div>
@@ -441,20 +438,19 @@ function EmailStep({ t, onNext, onSkip }: { t: Tr; onNext: () => void; onSkip: (
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div role="group" aria-label={t("settings.mail_provider")} style={{ display: "flex", gap: 8 }}>
           {choices.map((c) => (
-            <button
+            <Button
               key={c.value}
-              type="button"
+              variant="outline"
+              size="lg"
               aria-pressed={provider === c.value}
               onClick={() => setProvider(c.value)}
-              style={{
-                flex: 1, minHeight: 40, cursor: "pointer", fontFamily: "inherit", fontSize: 14, color: "var(--c-tx)",
-                background: provider === c.value ? "var(--c-ad)" : "var(--c-el)",
-                border: `1px solid ${provider === c.value ? "var(--c-a)" : "var(--c-bd)"}`,
-                borderRadius: "var(--r1)",
-              }}
+              className={cn(
+                "h-auto min-h-10 flex-1 shrink cursor-pointer text-foreground whitespace-normal",
+                provider === c.value && "border-(--c-a) bg-(--c-ad) not-disabled:hover:bg-(--c-ad) dark:border-(--c-a) dark:bg-(--c-ad) dark:not-disabled:hover:bg-(--c-ad)",
+              )}
             >
               {c.label}
-            </button>
+            </Button>
           ))}
         </div>
         {provider === "resend" ? (
@@ -581,9 +577,9 @@ function SummaryStep({ t, onEdit, onFinish }: { t: Tr; onEdit: (step: Step) => v
               <dt style={{ fontSize: 12, color: "var(--c-tx3)" }}>{r.label}</dt>
               <dd style={{ margin: "2px 0 0", fontSize: 14, wordBreak: "break-word" }}>{r.value}</dd>
             </div>
-            <button type="button" onClick={() => onEdit(r.step)} aria-label={t("onboarding.summaryEditAria", { what: r.label })} style={{ ...linkBtn, color: "var(--c-a)" }}>
+            <TextBtn onClick={() => onEdit(r.step)} aria-label={t("onboarding.summaryEditAria", { what: r.label })} className="min-h-9 px-3 py-2 text-(--c-a)">
               {t("onboarding.summaryEdit")}
-            </button>
+            </TextBtn>
           </div>
         ))}
       </dl>
@@ -745,7 +741,7 @@ function WaitForServer({ t, serverId, onNext, onSkip }: { t: Tr; serverId: strin
         </>
       )}
       <div style={{ textAlign: "center" }}>
-        <button type="button" onClick={onSkip} style={linkBtn}>{t("onboarding.skipStep")}</button>
+        <TextBtn onClick={onSkip} className="min-h-9 px-3 py-2 text-(--c-tx3)">{t("onboarding.skipStep")}</TextBtn>
       </div>
     </>
   );
@@ -761,7 +757,7 @@ function FirstWorkloadStep({ t, isHome, onGit, onAppStore, onSkip }: { t: Tr; is
         <Btn variant={isHome ? "primary" : "ghost"} onClick={onAppStore} style={{ width: "100%" }}>{t("onboarding.browseAppStore")}</Btn>
       </div>
       <div style={{ marginTop: 12, textAlign: "center" }}>
-        <button type="button" onClick={onSkip} style={linkBtn}>{t("onboarding.skipStep")}</button>
+        <TextBtn onClick={onSkip} className="min-h-9 px-3 py-2 text-(--c-tx3)">{t("onboarding.skipStep")}</TextBtn>
       </div>
     </>
   );

@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import type { TerminalTarget } from "../lib/ws";
 import { TextInput } from "./form";
 import { Spinner } from "./ui";
+import { Button } from "@/components/shadcn/button";
 
 interface Row {
   key: string;
@@ -87,15 +88,16 @@ export function TerminalTargetPicker({ onPick }: { onPick: (t: TerminalTarget) =
                 {g.rows.map((r) => {
                   const Icon = r.icon;
                   return (
-                    <button
+                    <Button
                       key={r.key}
+                      variant="outline"
                       onClick={() => onPick(r.target)}
-                      style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", padding: "9px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}
+                      className="h-auto w-full shrink cursor-pointer justify-start gap-2.5 bg-(--c-el) px-3 py-2 text-left text-[13px] font-normal dark:bg-(--c-el)"
                     >
                       <Icon size={15} aria-hidden style={{ color: "var(--c-tx3)", flexShrink: 0 }} />
                       <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
                       {r.sub && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.sub}</span>}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

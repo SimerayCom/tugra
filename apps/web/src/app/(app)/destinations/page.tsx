@@ -17,6 +17,7 @@ import { Modal } from "../../../components/modal";
 import { RecoveryKeyDialog } from "./recovery-key-dialog";
 import { useToast } from "../../../components/toast";
 import { useCan } from "../../../hooks/useCan";
+import { PageTitle } from "../../../components/page-header";
 
 const BANNER_KEY = "tugra.destinations.legacyBannerDismissed";
 const readDismissed = (): boolean => {
@@ -98,9 +99,9 @@ function EditDestinationForm({ dest, onDone }: { dest: BackupDestination; onDone
       <input style={{ ...field, width: 110 }} placeholder={t("destinations.region")} aria-label={t("destinations.region")} value={region} onChange={(e) => setRegion(e.target.value)} />
       <input style={{ ...field, width: 150 }} placeholder={t("destinations.accessKeyKeep")} aria-label={t("destinations.accessKey")} value={accessKey} onChange={(e) => setAccessKey(e.target.value)} />
       <input style={{ ...field, width: 160 }} type="password" placeholder={t("destinations.secretKeyKeep")} aria-label={t("destinations.secretKey")} value={secretKey} onChange={(e) => setSecretKey(e.target.value)} />
-      <button type="submit" disabled={save.isPending} style={{ ...field, background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, cursor: "pointer" }}>
+      <Btn type="submit" disabled={save.isPending}>
         {save.isPending ? "…" : t("common.save")}
-      </button>
+      </Btn>
       <span style={{ fontSize: 12, color: "var(--c-tx3)", width: "100%" }}>{t("destinations.editHint")}</span>
       {save.isError && <div style={{ color: "var(--c-r)", fontSize: 12, width: "100%" }}>{(save.error as Error).message}</div>}
     </form>
@@ -219,8 +220,7 @@ export default function DestinationsPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("destinations.title")}</h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("destinations.subtitle")}</p>
+      <PageTitle title={t("destinations.title")} subtitle={t("destinations.subtitle")} />
 
       <Card style={{ padding: 14, marginBottom: 20, display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
         <div style={{ flex: 1, minWidth: 220 }}>

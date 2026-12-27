@@ -151,7 +151,9 @@ describe("FleetPage — Table | Wall switcher", () => {
     await waitFor(() => expect(screen.getAllByTestId("fleet-wall-card")).toHaveLength(3));
     for (const card of screen.getAllByTestId("fleet-wall-card")) {
       expect(card.querySelector('[role="slider"]')).toBeNull();
-      expect(card.querySelectorAll("[tabindex]")).toHaveLength(0);
+      // Recharts adds empty layers with tabindex -1 to every chart: nothing to reach there by key or click. Anything else counts.
+      const focusable = [...card.querySelectorAll("[tabindex]")].filter((e) => !e.matches('g[class^="recharts-zIndex-layer"][tabindex="-1"]:empty'));
+      expect(focusable).toHaveLength(0);
       expect(within(card).getAllByRole("link")).toHaveLength(1);
     }
     const alpha = screen.getAllByTestId("fleet-wall-card").find((c) => within(c).queryByText("alpha"))!;

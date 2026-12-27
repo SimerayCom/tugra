@@ -6,6 +6,7 @@ import { useT } from "../i18n/provider";
 import { planAppIcon, planIconUrl } from "../lib/plan-app-icon";
 import type { ImportPlanItem } from "../lib/types";
 import { ResourceIcon } from "./resource-icon";
+import { TextBtn } from "./choice";
 
 /** How many apps a server card lists before "Show all". */
 export const PLAN_APP_ROWS_SHOWN = 5;
@@ -43,9 +44,9 @@ export function PlanAppRows({ apps }: { apps: ReadonlyArray<Pick<ImportPlanItem,
         })}
       </ul>
       {apps.length > PLAN_APP_ROWS_SHOWN && (
-        <button type="button" onClick={() => setAll(!all)} className="tg-link" style={{ alignSelf: "flex-start", minHeight: 44, padding: 0, background: "none", border: "none", cursor: "pointer", fontSize: 12.5 }}>
+        <TextBtn onClick={() => setAll(!all)} className="min-h-11 self-start text-muted-foreground">
           {all ? t("placement.campaign.apps.fewer") : t("placement.campaign.apps.showAll", { count: apps.length })}
-        </button>
+        </TextBtn>
       )}
     </div>
   );

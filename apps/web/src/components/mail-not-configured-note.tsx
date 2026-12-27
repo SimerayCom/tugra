@@ -7,6 +7,7 @@ import { MailMinus, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useT } from "../i18n/provider";
+import { IconBtn } from "./icon-btn";
 
 /**
  * Calm inline notice for a surface that depends on the hub's outbound mailer when that mailer is NOT
@@ -71,12 +72,9 @@ export function MailNotConfiguredNote({ consequence, dismissible }: { consequenc
         )}
       </div>
       {dismissible && (
-        <button
-          type="button" onClick={dismiss} aria-label={t("common.dismiss")}
-          style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", padding: 2, display: "inline-flex", flexShrink: 0 }}
-        >
+        <IconBtn label={t("common.dismiss")} onClick={dismiss}>
           <X size={15} aria-hidden />
-        </button>
+        </IconBtn>
       )}
     </div>
   );

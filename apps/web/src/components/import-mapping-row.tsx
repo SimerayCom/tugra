@@ -8,6 +8,8 @@ import type { ImportConflict, ImportEffectiveItem, ImportMappingItem, ImportPlan
 import { ResourceIcon } from "./resource-icon";
 import { importItemIcon } from "../lib/import-icon";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
+import { IconBtn } from "./icon-btn";
+import { TextBtn } from "./choice";
 
 const cellInput: React.CSSProperties = { width: "100%", minHeight: 44, padding: "8px 10px", fontSize: 14, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit", boxSizing: "border-box" };
 const STATUS_KEY = { pending: "pending", blocked: "blocked", already_imported: "alreadyImported", excluded: "excluded" } as const;
@@ -46,9 +48,9 @@ function Cell({ id, label, value, placeholder, error: serverError, check, hint, 
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 2 }}>
         <label htmlFor={id} style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
         {changed && onReset && (
-          <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }} className="tg-hint" data-tip={t("import.review.resetField", { field: label })}>
+          <IconBtn label={t("import.review.resetField", { field: label })} onClick={onReset}>
             <RotateCcw size={12} aria-hidden />
-          </button>
+          </IconBtn>
         )}
       </div>
       <input
@@ -105,9 +107,9 @@ function ProjectCell({ id, label, value, noneLabel, projects, error, changed, di
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 2 }}>
         <label htmlFor={id} style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
         {changed && (
-          <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }} className="tg-hint" data-tip={t("import.review.resetField", { field: label })}>
+          <IconBtn label={t("import.review.resetField", { field: label })} onClick={onReset}>
             <RotateCcw size={12} aria-hidden />
-          </button>
+          </IconBtn>
         )}
       </div>
       <ProjectPicker id={id} value={value} projects={projects} noneLabel={noneLabel} disabled={disabled} invalid={!!error} describedBy={error ? `${id}-err` : undefined} onChange={onCommit} />
@@ -199,7 +201,7 @@ export function ImportMappingRow({
           </span>
         )}
         {(entry && Object.keys(entry).length > 0) && (
-          <button type="button" onClick={onReset} style={{ all: "unset", cursor: "pointer", fontSize: 12, textDecoration: "underline", minHeight: 24 }}>{t("import.review.reset")}</button>
+          <TextBtn onClick={onReset} className="min-h-6 text-xs text-foreground underline">{t("import.review.reset")}</TextBtn>
         )}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8 }}>

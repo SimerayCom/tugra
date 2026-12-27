@@ -13,6 +13,7 @@ import { ServerCostList } from "../../../components/costs/server-cost-list";
 import { BeforeAfterCard } from "../../../components/costs/before-after-card";
 import { SizeAdviceList } from "../../../components/costs/size-advice-list";
 import { formatMoney, type TeamCost } from "../../../lib/costs";
+import { PageTitle } from "../../../components/page-header";
 
 export default function CostsPage() {
   const t = useT();
@@ -55,10 +56,7 @@ export default function CostsPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 880 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <Wallet size={20} color="var(--c-a)" aria-hidden /> {t("costs.title")}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 18px" }}>{t("costs.subtitle")}</p>
+      <PageTitle icon={Wallet} title={t("costs.title")} subtitle={t("costs.subtitle")} />
 
       {teams.length > 1 && (
         <div style={{ maxWidth: 280, marginBottom: 16 }}>

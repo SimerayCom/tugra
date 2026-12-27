@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { FormField } from "../lib/types";
 import { useT } from "../i18n/provider";
-import { Field, Select, TextInput, fieldStyle } from "./form";
+import { Field, Select, TextInput } from "./form";
+import { Btn } from "./ui";
 
 type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -49,9 +50,9 @@ function PasswordInput({ id, value, onChange, placeholder }: { id?: string; valu
   return (
     <div style={{ display: "flex", gap: 6 }}>
       <TextInput id={id} type={show ? "text" : "password"} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={{ flex: 1 }} />
-      <button type="button" onClick={() => setShow((v) => !v)} style={{ ...fieldStyle, width: "auto", cursor: "pointer", color: "var(--c-tx3)", background: "var(--c-el)", border: "1px solid var(--c-bd)" }}>
+      <Btn variant="ghost" onClick={() => setShow((v) => !v)}>
         {show ? t("templates.hide") : t("templates.show")}
-      </button>
+      </Btn>
     </div>
   );
 }

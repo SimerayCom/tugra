@@ -174,21 +174,21 @@ export function ChmodDialog({
       }
     >
       {owner && <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 10px", overflowWrap: "anywhere" }}>{t("apps.files.currentOwner", { owner })}</p>}
-      <table style={{ borderCollapse: "collapse", fontSize: 13, marginBottom: 12 }}>
+      <table className="mb-3 border-collapse text-[13px]">
         <thead>
           <tr>
             <th />
             {COLS.map((c) => (
-              <th key={c} style={{ padding: "4px 10px", color: "var(--c-tx2)", fontWeight: 600, fontSize: 12 }}>{t(`apps.files.${c}`)}</th>
+              <th key={c} className="px-2.5 py-1 text-xs font-semibold text-muted-foreground">{t(`apps.files.${c}`)}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {ROWS.map((row, ri) => (
             <tr key={row}>
-              <th scope="row" style={{ textAlign: "left", padding: "4px 10px 4px 0", color: "var(--c-tx2)", fontWeight: 600, fontSize: 12 }}>{t(`apps.files.${row}`)}</th>
+              <th scope="row" className="py-1 pr-2.5 text-left text-xs font-semibold text-muted-foreground">{t(`apps.files.${row}`)}</th>
               {COL_KEY.map((ck, ci) => (
-                <td key={ck} style={{ textAlign: "center", padding: "4px 10px" }}>
+                <td key={ck} className="px-2.5 py-1 text-center">
                   <input
                     type="checkbox"
                     checked={grid[ri][ck]}

@@ -34,6 +34,8 @@ import {
 import { isConsentRequired, isEnvAgentUpdateRequired } from "../lib/coolify-agent";
 import type { ImportApplyExtras, ImportMappingDoc, ImportPlan, ImportRemoteKind, ImportResolved, Team } from "../lib/types";
 import { formatDateTime } from "../lib/format-time";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
 
 const label: React.CSSProperties = { display: "block", fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" };
 const field: React.CSSProperties = { width: "100%", minHeight: 44, padding: "8px 10px", fontSize: 14, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit", boxSizing: "border-box" };
@@ -315,9 +317,9 @@ export function ImportReviewStep({
               </div>
               <div role="radiogroup" aria-label={t("import.review.filter.label")} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {FILTERS.map((f) => (
-                  <button key={f} type="button" role="radio" aria-checked={filter === f} onClick={() => setFilter(f)} style={{ fontFamily: "inherit", fontSize: 12, fontWeight: 600, minHeight: 44, padding: "6px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", cursor: "pointer", background: filter === f ? "var(--c-a)" : "var(--c-el)", color: filter === f ? "var(--c-on-a)" : "var(--c-tx)" }}>
+                  <Button key={f} variant={filter === f ? "default" : "outline"} size="sm" role="radio" aria-checked={filter === f} onClick={() => setFilter(f)} className={cn("h-auto min-h-11 cursor-pointer px-3 py-1.5 text-xs font-semibold", filter !== f && "bg-(--c-el) dark:bg-(--c-el)")}>
                     {t(`import.review.filter.${f}`)}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>

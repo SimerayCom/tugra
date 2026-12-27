@@ -9,6 +9,7 @@ import { Badge, Btn, Card } from "../ui";
 import { Field, TextInput } from "../form";
 import { useToast } from "../toast";
 import { formatMoney, parseMoneyInput, providerName, sizeLine, type CostSource, type ServerCostView, type TeamCost } from "../../lib/costs";
+import { Button } from "@/components/shadcn/button";
 
 const SOURCE_TONE: Record<CostSource, "ok" | "lapis" | "warn" | "muted"> = { provider: "ok", manual: "lapis", estimate: "warn", unknown: "muted" };
 
@@ -172,16 +173,17 @@ function ServerCostRow({ server: s, canManage, snapshotDate }: { server: ServerC
 
       {s.monthlyCents !== null && (
         <div style={{ marginTop: 10 }}>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
             aria-controls={detailsId}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: 0, padding: "4px 0", color: "var(--c-tx2)", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}
+            className="h-auto cursor-pointer gap-1 px-0 py-1 text-xs font-semibold text-muted-foreground"
           >
             {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
             {open ? t("costs.apps.hide") : t("costs.apps.show")}
-          </button>
+          </Button>
           {open && (
             <div id={detailsId} style={{ marginTop: 6 }}>
               {s.apps.length === 0 ? (

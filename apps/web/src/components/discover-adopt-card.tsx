@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { TriangleAlert } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
@@ -13,6 +13,7 @@ import { BlockedNote } from "./cta-parts";
 import { Card, Btn, Badge, EmptyState } from "./ui";
 import { Modal } from "./modal";
 import { useToast } from "./toast";
+import { DataTable, type DataTableColumn } from "./data-table";
 
 function fmtPort(p: DiscoveredPort): string {
   return p.host != null ? `${p.host}→${p.container}/${p.protocol}` : `${p.container}/${p.protocol}`;
@@ -52,6 +53,82 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
     if (autoScan > 0) scanRef.current.mutate();
   }, [autoScan]);
 
+  // Kept while nothing they show changes: new columns would mount the cells again and drop the focus from their buttons.
+  const columns = useMemo<DataTableColumn<DiscoveredContainer>[]>(
+    () => [
+      {
+        id: "name",
+        label: t("servers.containerName"),
+        wide: true,
+        className: "align-top whitespace-normal overflow-visible",
+        cell: (c) => {
+          const stack = c.composeProject ? stacks.find((s) => s.project === c.composeProject) : undefined;
+          const firstOfStack = !!stack && stack.firstContainer === c.name;
+          return (
+            <>
+              <span className="mono" style={{ wordBreak: "break-all" }}>{c.name}</span>
+              {c.state !== "running" && <span style={{ marginLeft: 6 }}><Badge tone="muted">{c.state}</Badge></span>}
+              {firstOfStack && !stack.adoptable && !c.managedBy && (
+                <div data-testid="stack-refusal" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>
+                  {t(`servers.stackRefusal.${stack.reason ?? "no_config"}`)}
+                  {stack.reason === "managed" && stack.managedBy && (
+                    <> <Link href="/import" onClick={() => openImport(stack.managedBy as "coolify" | "dokploy")} style={{ color: "var(--c-lapis)" }}>{t("servers.cta.openImport")}</Link></>
+                  )}
+                </div>
+              )}
+              {firstOfStack && stack.adoptable && (
+                <div data-testid="stack-preview" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>
+                  {t("servers.stackPreview", { project: stack.project, n: stack.services.length, services: stack.services.map((s) => s.service).join(", ") })}
+                </div>
+              )}
+            </>
+          );
+        },
+      },
+      { id: "image", label: t("servers.containerImage"), className: "align-top overflow-visible", cell: (c) => <span className="mono text-(--c-tx3)">{c.image}</span> },
+      {
+        id: "ports",
+        label: t("servers.containerPorts"),
+        className: "align-top overflow-visible",
+        cell: (c) => <span className="mono text-(--c-tx3)">{c.ports.length ? c.ports.map(fmtPort).join(", ") : "—"}</span>,
+      },
+      {
+        id: "actions",
+        label: "",
+        wide: true,
+        className: "align-top text-right whitespace-normal overflow-visible",
+        cell: (c) => {
+          const stack = c.composeProject ? stacks.find((s) => s.project === c.composeProject) : undefined;
+          const firstOfStack = !!stack && stack.firstContainer === c.name;
+          return c.adoptable ? (
+            <Btn variant="ghost" disabled={!!block} title={blockWhy} onClick={() => setTarget(c)}>{t("servers.adopt")}</Btn>
+          ) : firstOfStack && stack.adoptable && canAdoptStack ? (
+            <Btn variant="ghost" disabled={!!block} title={blockWhy} onClick={() => setStackTarget(stack)}>{t("servers.adoptStack")}</Btn>
+          ) : c.managedBy && (c.platformInfra || /^(coolify|dokploy)([-_]|$)/.test(c.name)) ? (
+            <span style={{ fontSize: 12, color: "var(--c-tx3)", whiteSpace: "normal" }}>{t("servers.cta.infraRow", { platform: PLATFORM[c.managedBy] })}</span>
+          ) : c.managedBy ? (
+            <span style={{ display: "grid", gap: 2, justifyItems: "end", whiteSpace: "normal" }}>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.cta.needsImport", { platform: PLATFORM[c.managedBy] })}</span>
+              <Link href="/import" onClick={() => openImport(c.managedBy as "coolify" | "dokploy")} data-tip={t("servers.adoptManagedHint", { platform: PLATFORM[c.managedBy] })} style={{ fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", whiteSpace: "nowrap" }}>
+                {t("servers.cta.openImport")} →
+              </Link>
+            </span>
+          ) : c.swarm ? (
+            <span style={{ display: "grid", gap: 2, justifyItems: "end", whiteSpace: "normal" }}>
+              <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.cta.swarmRefused")}</span>
+              <Link href="/import" onClick={() => openImport("dokploy")} style={{ fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", whiteSpace: "nowrap" }}>
+                {t("servers.cta.openImport")} →
+              </Link>
+            </span>
+          ) : (
+            <span data-tip={stackHint(t, stack, firstOfStack, canAdoptStack)} tabIndex={0}><Badge tone="muted">{t("servers.adoptComposeUnsupported")}</Badge></span>
+          );
+        },
+      },
+    ],
+    [t, stacks, canAdoptStack, !!block, blockWhy, server?.name], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   return (
     <Card style={{ padding: 16, marginTop: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
@@ -70,74 +147,12 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
       {rows && rows.length === 0 && <EmptyState>{t("servers.noForeignContainers")}</EmptyState>}
 
       {rows && rows.length > 0 && (
-        <div className="tg-tablewrap">
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-            <thead>
-              <tr style={{ textAlign: "left", color: "var(--c-tx3)", borderBottom: "1px solid var(--c-bd)" }}>
-                <th style={th}>{t("servers.containerName")}</th>
-                <th style={th}>{t("servers.containerImage")}</th>
-                <th style={th}>{t("servers.containerPorts")}</th>
-                <th style={th} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((c) => {
-                const stack = c.composeProject ? stacks.find((s) => s.project === c.composeProject) : undefined;
-                const firstOfStack = !!stack && stack.firstContainer === c.name;
-                return (
-                <tr key={c.id || c.name} style={{ borderBottom: "1px solid var(--c-bd)" }}>
-                  <td style={td}>
-                    <span className="mono" style={{ wordBreak: "break-all" }}>{c.name}</span>
-                    {c.state !== "running" && <span style={{ marginLeft: 6 }}><Badge tone="muted">{c.state}</Badge></span>}
-                    {firstOfStack && !stack.adoptable && !c.managedBy && (
-                      <div data-testid="stack-refusal" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>
-                        {t(`servers.stackRefusal.${stack.reason ?? "no_config"}`)}
-                        {stack.reason === "managed" && stack.managedBy && (
-                          <> <Link href="/import" onClick={() => openImport(stack.managedBy as "coolify" | "dokploy")} style={{ color: "var(--c-lapis)" }}>{t("servers.cta.openImport")}</Link></>
-                        )}
-                      </div>
-                    )}
-                    {firstOfStack && stack.adoptable && (
-                      <div data-testid="stack-preview" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>
-                        {t("servers.stackPreview", { project: stack.project, n: stack.services.length, services: stack.services.map((s) => s.service).join(", ") })}
-                      </div>
-                    )}
-                  </td>
-                  <td style={{ ...td, color: "var(--c-tx3)" }} className="mono">{c.image}</td>
-                  <td style={{ ...td, color: "var(--c-tx3)" }} className="mono">
-                    {c.ports.length ? c.ports.map(fmtPort).join(", ") : "—"}
-                  </td>
-                  <td style={{ ...td, textAlign: "right" }}>
-                    {c.adoptable ? (
-                      <Btn variant="ghost" disabled={!!block} title={blockWhy} onClick={() => setTarget(c)}>{t("servers.adopt")}</Btn>
-                    ) : firstOfStack && stack.adoptable && canAdoptStack ? (
-                      <Btn variant="ghost" disabled={!!block} title={blockWhy} onClick={() => setStackTarget(stack)}>{t("servers.adoptStack")}</Btn>
-                    ) : c.managedBy && (c.platformInfra || /^(coolify|dokploy)([-_]|$)/.test(c.name)) ? (
-                      <span style={{ fontSize: 12, color: "var(--c-tx3)", whiteSpace: "normal" }}>{t("servers.cta.infraRow", { platform: PLATFORM[c.managedBy] })}</span>
-                    ) : c.managedBy ? (
-                      <span style={{ display: "grid", gap: 2, justifyItems: "end", whiteSpace: "normal" }}>
-                        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.cta.needsImport", { platform: PLATFORM[c.managedBy] })}</span>
-                        <Link href="/import" onClick={() => openImport(c.managedBy as "coolify" | "dokploy")} data-tip={t("servers.adoptManagedHint", { platform: PLATFORM[c.managedBy] })} style={{ fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", whiteSpace: "nowrap" }}>
-                          {t("servers.cta.openImport")} →
-                        </Link>
-                      </span>
-                    ) : c.swarm ? (
-                      <span style={{ display: "grid", gap: 2, justifyItems: "end", whiteSpace: "normal" }}>
-                        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.cta.swarmRefused")}</span>
-                        <Link href="/import" onClick={() => openImport("dokploy")} style={{ fontSize: 12, color: "var(--c-lapis)", textDecoration: "none", whiteSpace: "nowrap" }}>
-                          {t("servers.cta.openImport")} →
-                        </Link>
-                      </span>
-                    ) : (
-                      <span data-tip={stackHint(t, stack, firstOfStack, canAdoptStack)} tabIndex={0}><Badge tone="muted">{t("servers.adoptComposeUnsupported")}</Badge></span>
-                    )}
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label={t("servers.discoverTitle")}
+          rows={rows}
+          rowKey={(c) => c.id || c.name}
+          columns={columns}
+        />
       )}
 
       {target && <AdoptModal id={id} container={target} onClose={() => setTarget(null)} onDone={() => { setTarget(null); scan.mutate(); }} />}
@@ -299,8 +314,6 @@ function AdoptModal({
   );
 }
 
-const th: React.CSSProperties = { padding: "8px 10px", fontWeight: 500, whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "8px 10px", whiteSpace: "nowrap" };
 const label: React.CSSProperties = { display: "block", fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" };
 const field: React.CSSProperties = {
   width: "100%",

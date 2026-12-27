@@ -18,6 +18,7 @@ import { useT } from "../i18n/provider";
 import { Field, Select, TextInput, useFieldId } from "./form";
 import { RetryNote } from "./retry-note";
 import { ActivitySpinner, Btn, SectionCard } from "./ui";
+import { Button } from "@/components/shadcn/button";
 
 // dark in both themes, so the status of a deployment takes the dark theme's colors here
 const RESULTS_STYLE = { ...TERMINAL_PRE_STYLE, maxHeight: 560, "--c-g": TERM_OK, "--c-run": TERM_RUN, "--c-tx3": TERM_MUTE } as CSSProperties;
@@ -217,9 +218,9 @@ function Line({ appId, row, q, container, deployment }: { appId: string; row: Lo
         {markMatches(text, q).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}
       </span>
       {around && (
-        <button type="button" className="log-line-more" aria-expanded={open} aria-label={t(open ? "apps.logFinder.hideAround" : "apps.logFinder.around")} title={t(open ? "apps.logFinder.hideAround" : "apps.logFinder.around")} onClick={() => setOpen(!open)}>
+        <Button variant="ghost" size="icon-xs" className="log-line-more" aria-expanded={open} aria-label={t(open ? "apps.logFinder.hideAround" : "apps.logFinder.around")} title={t(open ? "apps.logFinder.hideAround" : "apps.logFinder.around")} onClick={() => setOpen(!open)}>
           <UnfoldVertical size={14} aria-hidden />
-        </button>
+        </Button>
       )}
       {open && <Around appId={appId} row={row} container={container} deploymentId={deployment?.id} />}
     </div>

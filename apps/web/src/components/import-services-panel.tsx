@@ -11,6 +11,7 @@ import { isInPlaceItem, type ImportScope } from "../lib/import-scope";
 import { importServiceIcon } from "../lib/import-icon";
 import { ResourceIcon } from "./resource-icon";
 import type { ImportPlan, ImportRemoteKind, ImportRiskLevel, ImportServiceChoice, ImportServicePreview, ImportServiceVerdict } from "../lib/types";
+import { TextBtn } from "./choice";
 
 type Choices = Record<string, ImportServiceChoice>;
 const VERDICT_TONE: Record<ImportServiceVerdict, "ok" | "warn" | "danger"> = { importable: "ok", partial: "warn", skipped: "danger" };
@@ -155,7 +156,7 @@ export function ImportServicesPanel({
       {failed && (
         <div role="alert" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", color: "var(--c-r)", fontSize: 12 }}>
           <span>{error instanceof DeadlineError ? t("import.services.previewTimeout") : t("import.services.previewFailed")}</span>
-          <button type="button" onClick={() => void refetch()} style={linkBtn}>{t("import.services.retry")}</button>
+          <TextBtn onClick={() => void refetch()} className="text-xs text-(--c-a)">{t("import.services.retry")}</TextBtn>
         </div>
       )}
       {cards.length > 0 && (
@@ -348,14 +349,14 @@ function ServiceCard({
                 </select>
                 <input aria-label={t("import.services.domain.hostname")} style={{ ...input, flex: "1 1 180px", marginBottom: 0 }} value={r.hostname} onChange={(e) => setDomains(rows.map((x, j) => (j === i ? { ...x, hostname: e.target.value } : x)))} inputMode="url" autoComplete="off" spellCheck={false} />
                 <input aria-label={t("import.services.domain.port")} type="number" min={1} max={65535} style={{ ...input, width: 80, marginBottom: 0 }} value={r.port} onChange={(e) => setDomains(rows.map((x, j) => (j === i ? { ...x, port: Number(e.target.value) } : x)))} />
-                <button type="button" onClick={() => setDomains(rows.filter((_, j) => j !== i))} style={linkBtn}>{t("import.services.domain.remove")}</button>
+                <TextBtn onClick={() => setDomains(rows.filter((_, j) => j !== i))} className="text-xs text-(--c-a)">{t("import.services.domain.remove")}</TextBtn>
               </div>
             ))}
           </div>
           {keptMembers.length > 0 && (
-            <button type="button" onClick={() => setDomains([...rows, { service: keptMembers[0].name, hostname: "", port: card.domainHints.find((h) => h.service === keptMembers[0].name)?.port ?? 80 }])} style={linkBtn}>
+            <TextBtn onClick={() => setDomains([...rows, { service: keptMembers[0].name, hostname: "", port: card.domainHints.find((h) => h.service === keptMembers[0].name)?.port ?? 80 }])} className="text-xs text-(--c-a)">
               {t("import.services.domain.add")}
-            </button>
+            </TextBtn>
           )}
 
           {card.hold && (
@@ -433,4 +434,3 @@ const input: React.CSSProperties = {
   fontFamily: "inherit",
   marginBottom: 0,
 };
-const linkBtn: React.CSSProperties = { background: "none", border: "none", color: "var(--c-a)", cursor: "pointer", fontSize: 12, padding: 0, fontFamily: "inherit" };

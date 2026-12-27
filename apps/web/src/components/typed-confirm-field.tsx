@@ -6,6 +6,7 @@ import { useT } from "../i18n/provider";
 import { copyText } from "../lib/clipboard";
 import { useToast } from "./toast";
 import { fieldStyle } from "./form";
+import { Button } from "@/components/shadcn/button";
 
 /**
  * The one typed-confirmation input: the text the owner must type (a server name, an op id, a file name…) is the
@@ -54,8 +55,9 @@ export function TypedConfirmField({
         <label htmlFor={inputId} style={{ fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5, wordBreak: "break-word", flex: "1 1 auto", minWidth: 0 }}>
           {label}
         </label>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon"
           data-testid={testId ? `${testId}-copy` : undefined}
           aria-label={t("common.copy")}
           title={t("common.copy")}
@@ -63,10 +65,10 @@ export function TypedConfirmField({
             const ok = await copyText(expected);
             toast(ok ? t("common.copied") : t("common.copyFailed"), ok ? "success" : "error");
           }}
-          style={{ minWidth: 44, minHeight: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", borderRadius: "var(--r1)", flexShrink: 0 }}
+          className="size-11 shrink-0 cursor-pointer text-(--c-tx3)"
         >
           <Copy size={14} aria-hidden />
-        </button>
+        </Button>
       </div>
       {hint && <p style={{ margin: "0 0 6px", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{hint}</p>}
       <input

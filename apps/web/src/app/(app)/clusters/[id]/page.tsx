@@ -20,6 +20,7 @@ import { NodeDrainPanel } from "../../../../components/node-drain-panel";
 import { NodeLabelsEditor } from "../../../../components/node-labels-editor";
 import type { ClusterDetail, SwarmStatus, SwarmView } from "../../../../lib/types";
 import { statusLabel } from "../../../../lib/status";
+import { PageTitle } from "../../../../components/page-header";
 
 const SWARM_COLOR: Record<SwarmStatus, string> = {
   NONE: "var(--c-tx3)",
@@ -143,13 +144,11 @@ export default function ClusterDetailPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{cluster.name}</h1>
-          {cluster.description && <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "4px 0 0" }}>{cluster.description}</p>}
-        </div>
-        {cluster.canWrite && (
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <PageTitle
+        title={cluster.name}
+        subtitle={cluster.description}
+        actions={cluster.canWrite && (
+          <>
             <Btn variant="ghost" onClick={() => setRenaming(true)}>{t("clusters.rename")}</Btn>
             <Btn
               variant="danger"
@@ -160,9 +159,9 @@ export default function ClusterDetailPage() {
             >
               {t("clusters.delete")}
             </Btn>
-          </div>
+          </>
         )}
-      </div>
+      />
 
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
         <StatCard

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Server, User, ShieldCheck, SlidersHorizontal, Mail, DatabaseBackup, BadgeCheck, Palette } from "lucide-react";
@@ -29,7 +28,9 @@ import { AppearanceCard } from "./appearance-card";
 import { HubTimeZoneCard } from "./hub-timezone-card";
 import { InstallAppCard, PushDevicesCard } from "./pwa-card";
 import { useT } from "../../../i18n/provider";
-import { Btn, Card } from "../../../components/ui";
+import { Tile } from "@/components/choice";
+import { cn } from "@/lib/cn";
+import { Btn, Card, LinkBtn } from "../../../components/ui";
 import { MailNotConfiguredNote } from "../../../components/mail-not-configured-note";
 import { FeedbackCard } from "../../../components/feedback-card";
 import { Field, TextInput } from "../../../components/form";
@@ -42,6 +43,7 @@ import { useUiModeSwitch } from "../../../hooks/useUiModeSwitch";
 import { ConfigLayout } from "../../../components/config-layout";
 import { useTabState } from "../../../hooks/useTabState";
 import { HelpLink } from "../../../components/help-link";
+import { PageTitle } from "../../../components/page-header";
 
 /** A settings tab panel: an optional hint + a responsive card grid. The tab strip supplies the heading, so
  *  the panel carries no title of its own. The grid is 1 column on phones and flows to 2+ columns on wider
@@ -125,10 +127,7 @@ export default function SettingsPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 1040, margin: "0 auto" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, margin: "0 0 20px" }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>{t("settings.title")}</h1>
-        <HelpLink guide="first-setup" />
-      </div>
+      <PageTitle title={t("settings.title")} actions={<HelpLink guide="first-setup" />} />
 
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
 
@@ -243,7 +242,7 @@ function ChannelsCard() {
         <div style={{ fontWeight: 600 }}>{t("settings.channels")}</div>
         <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.channelsDesc")}</div>
       </div>
-      <Link href="/notifications"><Btn variant="ghost">{t("settings.channelsManage")}</Btn></Link>
+      <LinkBtn href="/notifications" variant="ghost">{t("settings.channelsManage")}</LinkBtn>
     </Card>
   );
 }
@@ -320,25 +319,20 @@ function UiModeCard() {
           const active = mode === o.value;
           const Icon = o.icon;
           return (
-            <button
+            <Tile
               key={o.value}
+              on={active}
               onClick={() => { if (!active) void switchTo(o.value); }}
               disabled={pending}
               aria-pressed={active}
-              style={{
-                flex: "1 1 200px", textAlign: "left", cursor: active ? "default" : "pointer",
-                display: "flex", gap: 10, alignItems: "flex-start", padding: 12,
-                background: active ? "var(--c-ad)" : "var(--c-el)",
-                border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`,
-                borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit",
-              }}
+              className={cn("flex-[1_1_200px] items-start gap-2.5", active && "cursor-default")}
             >
-              <Icon size={18} style={{ flexShrink: 0, marginTop: 1, color: active ? "var(--c-a)" : "var(--c-tx3)" }} />
+              <Icon size={18} className="size-[18px]" style={{ flexShrink: 0, marginTop: 1, color: active ? "var(--c-a)" : "var(--c-tx3)" }} />
               <span>
                 <span style={{ display: "block", fontWeight: 600, fontSize: 13 }}>{o.label}</span>
                 <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{o.desc}</span>
               </span>
-            </button>
+            </Tile>
           );
         })}
       </div>

@@ -116,9 +116,9 @@ export default function ProjectsPage() {
               <TeamPicker value={target} teams={writable} onChange={setCreateTeam} ariaLabel={t("common.team")} />
             </div>
           )}
-          <button type="submit" disabled={create.isPending || !target} style={{ ...field, minHeight: 44, background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, cursor: "pointer" }}>
-            {create.isPending ? "…" : t("projects.create")}
-          </button>
+          <Btn type="submit" disabled={create.isPending || !target} className="min-h-11">
+              {create.isPending ? "…" : t("projects.create")}
+            </Btn>
         </form>
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
       </Card>}

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { Button } from "@/components/shadcn/button";
 
 export interface ConfigLayoutGroup {
   key: string;
@@ -48,20 +49,20 @@ export function ConfigLayout({
             const on = g.key === active;
             return (
               <li key={g.key}>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
                   id={`cfg-nav-${g.key}`}
                   ref={(el) => {
                     btnRefs.current[g.key] = el;
                   }}
-                  className="cfg-nav-item"
+                  className="cfg-nav-item h-auto justify-start whitespace-normal"
                   aria-current={on ? "page" : undefined}
                   aria-controls={`cfg-panel-${g.key}`}
                   onClick={() => onChange(g.key)}
                 >
                   {g.icon && <g.icon size={15} aria-hidden style={{ flexShrink: 0 }} />}
                   {g.label}
-                </button>
+                </Button>
               </li>
             );
           })}

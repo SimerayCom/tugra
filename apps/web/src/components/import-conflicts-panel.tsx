@@ -4,6 +4,7 @@ import { CircleAlert, Info, TriangleAlert } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import type { ImportConflict, ImportResolved } from "../lib/types";
+import { TextBtn } from "./choice";
 
 const LEVEL_ICON = { error: CircleAlert, warn: TriangleAlert, info: Info } as const;
 const LEVEL_COLOR = { error: "var(--c-r)", warn: "var(--c-am)", info: "var(--c-tx3)" } as const;
@@ -73,9 +74,9 @@ export function ImportConflictsPanel({
                 {list.map((c, i) => (
                   <li key={`${c.itemRef ?? c.ref ?? ""}-${i}`} style={{ fontSize: 12 }}>
                     {c.itemRef && (
-                      <button type="button" onClick={() => onFocusItem(c.itemRef!)} aria-label={t("import.conflict.itemLink", { name: nameOf(c.itemRef) })} style={{ all: "unset", cursor: "pointer", textDecoration: "underline", marginRight: 6, minHeight: 24 }}>
+                      <TextBtn onClick={() => onFocusItem(c.itemRef!)} aria-label={t("import.conflict.itemLink", { name: nameOf(c.itemRef) })} className="mr-1.5 min-h-6 text-xs text-foreground underline">
                         {nameOf(c.itemRef)}
-                      </button>
+                      </TextBtn>
                     )}
                     <span>{t(`import.conflict.${c.code}`, c.params)}</span>
                     {c.requiresAck && c.ackKey && (

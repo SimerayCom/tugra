@@ -7,6 +7,7 @@ import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { Badge, Btn, Card } from "../../../components/ui";
 import { useToast } from "../../../components/toast";
+import { TextBtn } from "@/components/choice";
 import { formatDateTime } from "../../../lib/format-time";
 
 const FIELD_KEYS = [
@@ -113,14 +114,13 @@ export function TelemetryCard() {
         </ul>
       </div>
 
-      <button
-        type="button"
+      <TextBtn
         onClick={() => setShowPayload((v) => !v)}
         aria-expanded={showPayload}
-        style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--c-a)", fontSize: 12, fontFamily: "inherit" }}
+        className="text-xs text-(--c-a)"
       >
         {showPayload ? t("settings.telemetryPreviewHide") : t("settings.telemetryPreview")}
-      </button>
+      </TextBtn>
       {showPayload && data && (
         <pre
           className="mono"

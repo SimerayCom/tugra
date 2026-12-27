@@ -7,6 +7,7 @@ import { useT } from "../../../i18n/provider";
 import { Card } from "../../../components/ui";
 import { CenteredSpinner } from "../../../components/shell";
 import { TwoFactorEnroll } from "../../../components/two-factor";
+import { TextBtn } from "@/components/choice";
 
 /**
  * Where an owner/admin lands when the instance requires 2FA and they haven't enrolled. The hub confines such a
@@ -32,16 +33,15 @@ export default function TwoFactorSetupPage() {
       <p style={{ fontSize: 14, color: "var(--c-tx2)", margin: "0 0 16px" }}>{t("auth.twoFaRequiredBody")}</p>
       <TwoFactorEnroll onEnrolled={() => router.replace(home)} />
       <div style={{ marginTop: 16, textAlign: "center" }}>
-        <button
-          type="button"
+        <TextBtn
           onClick={async () => {
             await logout();
             router.replace("/login");
           }}
-          style={{ background: "none", border: "none", color: "var(--c-tx3)", fontSize: 13, cursor: "pointer" }}
+          className="text-(--c-tx3)"
         >
           {t("auth.twoFaRequiredLogout")}
-        </button>
+        </TextBtn>
       </div>
     </Card>
   );

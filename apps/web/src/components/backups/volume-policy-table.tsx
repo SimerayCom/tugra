@@ -12,8 +12,7 @@ import { Badge, Btn } from "../ui";
 import { Modal } from "../modal";
 import { ScheduleField, scheduleComplete, scheduleFromFields, scheduleToFields, type ScheduleValue } from "./schedule-field";
 import { RetentionFields, retentionFromFields, retentionToFields, type RetentionValue } from "./retention-fields";
-
-const linkBtn = { background: "transparent", border: "none", color: "var(--c-a)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", padding: "4px 6px" } as const;
+import { TextBtn } from "../choice";
 
 function PolicyModal({ appId, volume, policy, onClose }: { appId: string; volume: string; policy: VolumeBackupPolicy | undefined; onClose: () => void }) {
   const t = useT();
@@ -111,8 +110,8 @@ export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }:
             {p && !p.enabled && !v.optional && <Badge>{t("common.disabled")}</Badge>}
             {canWrite && chosen && (
               <>
-                <button type="button" style={linkBtn} onClick={() => setEditing(v.name)} aria-label={`${t("backups.volumes.edit")} ${v.name}`}>{t("backups.volumes.edit")}</button>
-                {p && !v.optional && <button type="button" style={{ ...linkBtn, color: "var(--c-tx2)" }} disabled={reset.isPending} onClick={() => reset.mutate(v.name)} aria-label={`${t("backups.volumes.reset")} ${v.name}`}>{t("backups.volumes.reset")}</button>}
+                <TextBtn className="px-1.5 py-1 text-xs" onClick={() => setEditing(v.name)} aria-label={`${t("backups.volumes.edit")} ${v.name}`}>{t("backups.volumes.edit")}</TextBtn>
+                {p && !v.optional && <TextBtn className="px-1.5 py-1 text-xs text-muted-foreground" disabled={reset.isPending} onClick={() => reset.mutate(v.name)} aria-label={`${t("backups.volumes.reset")} ${v.name}`}>{t("backups.volumes.reset")}</TextBtn>}
               </>
             )}
           </div>

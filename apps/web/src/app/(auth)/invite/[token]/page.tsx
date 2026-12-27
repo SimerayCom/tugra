@@ -6,7 +6,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
 import { useAuth } from "../../../../lib/auth";
 import { useT } from "../../../../i18n/provider";
-import { Btn, Card } from "../../../../components/ui";
+import { Btn, Card, LinkBtn } from "../../../../components/ui";
 
 export default function InvitePage() {
   const token = String(useParams().token ?? "");
@@ -76,12 +76,8 @@ export default function InvitePage() {
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <Link href={`/login?invite=${encodeURIComponent(token)}`}>
-            <Btn style={{ width: "100%" }}>{t("teams.inviteSignInCta")}</Btn>
-          </Link>
-          <Link href={`/register?invite=${encodeURIComponent(token)}`}>
-            <Btn variant="ghost" style={{ width: "100%" }}>{t("teams.inviteCreateCta")}</Btn>
-          </Link>
+          <LinkBtn href={`/login?invite=${encodeURIComponent(token)}`} style={{ width: "100%" }}>{t("teams.inviteSignInCta")}</LinkBtn>
+          <LinkBtn href={`/register?invite=${encodeURIComponent(token)}`} variant="ghost" style={{ width: "100%" }}>{t("teams.inviteCreateCta")}</LinkBtn>
         </div>
       )}
     </Card>

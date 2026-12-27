@@ -33,6 +33,7 @@ import { RunSettingsCard } from "./run-settings-card";
 import { RunConsentPanel, runNeedsConsent, useRunConsent } from "./run-consent";
 import { runQueryKey } from "./use-run-actions";
 import { useRunEvents } from "./use-run-events";
+import { Button } from "@/components/shadcn/button";
 
 /** The guided-migration run page: status header, the single "what I am waiting for" card, the step timeline with
  *  gates and evidence, the downtime window, the owner inputs, recovery actions, events and the final report. The page
@@ -188,15 +189,15 @@ function DetailsToggle({ open, onToggle }: { open: boolean; onToggle: () => void
   const t = useT();
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
       aria-expanded={open}
       aria-controls="mr-run-details"
       onClick={onToggle}
-      style={{ display: "inline-flex", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 44, padding: "0 4px", background: "transparent", border: "none", color: "var(--c-tx2)", font: "inherit", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+      className="h-auto min-h-11 cursor-pointer gap-1.5 self-start px-1 text-[13px] font-semibold text-muted-foreground"
     >
       <Chevron size={15} aria-hidden />
       {t(open ? "migrationRun.decision.detailsHide" : "migrationRun.decision.details")}
-    </button>
+    </Button>
   );
 }

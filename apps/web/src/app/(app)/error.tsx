@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect } from "react";
 import { useT } from "../../i18n/provider";
-import { Btn, Card } from "../../components/ui";
+import { Btn, Card, LinkBtn } from "../../components/ui";
 import { isStaleBuildError, reloadForNewBuild } from "../../lib/stale-build";
 
 export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
@@ -21,7 +20,7 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
         <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 16px" }}>{t(stale ? "errors.newVersionDesc" : "errors.errorDesc")}</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Btn onClick={() => (stale ? window.location.reload() : reset())}>{t(stale ? "errors.reload" : "errors.retry")}</Btn>
-          <Link href="/dashboard"><Btn variant="ghost">{t("errors.backHome")}</Btn></Link>
+          <LinkBtn href="/dashboard" variant="ghost">{t("errors.backHome")}</LinkBtn>
         </div>
       </Card>
     </div>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useT } from "../../../../i18n/provider";
 import { CoolifyTakeover } from "../../../../components/coolify-takeover";
+import { PageTitle } from "../../../../components/page-header";
 
 export default function CoolifyHostPage() {
   const t = useT();
@@ -11,8 +12,7 @@ export default function CoolifyHostPage() {
       <p style={{ fontSize: 12, margin: "0 0 8px" }}>
         <Link href="/import">{t("coolifyTakeover.back")}</Link>
       </p>
-      <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 2px" }}>{t("coolifyTakeover.title")}</h1>
-      <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "0 0 20px" }}>{t("coolifyTakeover.subtitle")}</p>
+      <PageTitle title={t("coolifyTakeover.title")} subtitle={t("coolifyTakeover.subtitle")} />
       <CoolifyTakeover />
     </div>
   );

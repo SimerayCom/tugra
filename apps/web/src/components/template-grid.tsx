@@ -9,6 +9,7 @@ import { filterTemplates, presentCategories, groupByCategory } from "../lib/temp
 import { TemplateLogo } from "../lib/template-icons";
 import { useT } from "../i18n/provider";
 import { TextInput } from "./form";
+import { Chip, Tile } from "./choice";
 
 const logoBox: React.CSSProperties = {
   // Theme-aware subtle fill (was a hardcoded white tint → invisible in light mode).
@@ -71,13 +72,11 @@ export function TemplateGrid({
   const renderTile = (tpl: Template) => {
     const inst = installed?.get(tpl.slug);
     return (
-    <button
+    <Tile
       key={tpl.slug}
-      type="button"
       className="tpl-tile"
       onClick={() => open(tpl)}
       title={tpl.description}
-      style={{ position: "relative", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: 12, borderRadius: "var(--r1)", cursor: "pointer", fontFamily: "inherit", background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx)", width: "100%" }}
     >
       <span style={logoBox}><TemplateLogo logo={tpl.logo} slug={tpl.slug} name={tpl.name} size={36} /></span>
       <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
@@ -117,7 +116,7 @@ export function TemplateGrid({
           <ExternalLink size={14} />
         </a>
       )}
-    </button>
+    </Tile>
     );
   };
 
@@ -130,21 +129,15 @@ export function TemplateGrid({
         {chips.map((c) => {
           const active = c === cat;
           return (
-            <button
+            <Chip
               key={c}
-              type="button"
+              on={active}
               onClick={() => setCat(c)}
-              style={{
-                fontFamily: "inherit", fontSize: 12, fontWeight: active ? 600 : 500,
-                padding: "5px 11px", borderRadius: 999, cursor: "pointer",
-                flexShrink: 0, whiteSpace: "nowrap", // stay on one line inside the mobile scroll strip
-                border: "1px solid var(--c-bd)",
-                background: active ? "var(--c-a)" : "transparent",
-                color: active ? "var(--c-on-a)" : "var(--c-tx3)",
-              }}
+              // stay on one line inside the mobile scroll strip
+              className="shrink-0 px-3 whitespace-nowrap"
             >
               {c === "all" ? t("resources.allCategories") : t(`resources.cat_${c}`)}
-            </button>
+            </Chip>
           );
         })}
       </div>

@@ -18,6 +18,9 @@ import { AppFileEditor } from "./app-file-editor";
 import { ChmodDialog, DatastoreAckDialog, DeleteConfirmDialog, NewEntryDialog, OverwriteDialog, RenameDialog } from "./app-file-dialogs";
 import { UploadQueuePanel, useUploadQueue } from "./app-file-uploads";
 import { formatDateTime } from "../lib/format-time";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
+import { Chip } from "./choice";
 
 type Dialog =
   | { kind: "new"; type: "file" | "folder" }
@@ -584,29 +587,9 @@ function Note({ tone, children }: { tone: "info" | "warn" | "muted"; children: R
 
 function ChipButton({ pressed, onClick, title, children }: { pressed: boolean; onClick: () => void; title?: string; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      title={title}
-      onClick={onClick}
-      style={{
-        fontFamily: "inherit",
-        fontSize: 12,
-        fontWeight: 600,
-        padding: "5px 10px",
-        borderRadius: "var(--r1)",
-        cursor: "pointer",
-        border: "1px solid var(--c-bd)",
-        background: pressed ? "var(--c-a)" : "var(--c-el)",
-        color: pressed ? "var(--c-on-a)" : "var(--c-tx)",
-        maxWidth: "100%",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {children}
-    </button>
+    <Chip on={pressed} title={title} onClick={onClick} className="max-w-full font-semibold whitespace-nowrap">
+      <span className="truncate">{children}</span>
+    </Chip>
   );
 }
 
@@ -622,33 +605,20 @@ function Crumb({
   activeRef: React.RefObject<HTMLButtonElement | null>;
 }) {
   return (
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       ref={active ? activeRef : undefined}
-      type="button"
       // The active crumb isn't `disabled` (that would drop it from tab order and steal focus); it's
       // marked aria-current + aria-disabled and its onClick is a no-op.
       aria-current={active ? "page" : undefined}
       aria-disabled={active || undefined}
       title={label}
       onClick={active ? undefined : onClick}
-      style={{
-        fontFamily: "inherit",
-        fontSize: 13,
-        fontWeight: active ? 600 : 500,
-        padding: "2px 6px",
-        borderRadius: 6,
-        border: "none",
-        background: "transparent",
-        color: active ? "var(--c-tx)" : "var(--c-lapis)",
-        cursor: active ? "default" : "pointer",
-        maxWidth: "100%",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-      }}
+      className={cn("h-auto max-w-full min-w-0 shrink px-1.5 py-0.5", active ? "cursor-default font-semibold text-foreground" : "cursor-pointer text-(--c-lapis)")}
     >
-      {label}
-    </button>
+      <span className="truncate">{label}</span>
+    </Button>
   );
 }
 
@@ -712,14 +682,9 @@ function FileRow({
   };
   const body = onOpen ? (
     // accessible name = the entry name only (the size/mtime meta spans are aria-hidden).
-    <button
-      type="button"
-      aria-label={entry.name}
-      onClick={onOpen}
-      style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0, padding: 0, border: "none", background: "transparent", fontFamily: "inherit", fontSize: 13, textAlign: "left", cursor: "pointer" }}
-    >
+    <Button variant="ghost" aria-label={entry.name} onClick={onOpen} className="h-auto min-w-0 flex-1 shrink cursor-pointer justify-start gap-2.5 p-0 text-left text-[13px] font-normal">
       {inner}
-    </button>
+    </Button>
   ) : (
     <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>{inner}</div>
   );

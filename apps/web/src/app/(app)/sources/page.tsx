@@ -12,6 +12,7 @@ import { useAuth } from "../../../lib/auth";
 import { ConnectGithub } from "../../../components/sources/connect-github";
 import { GitSourceCard } from "../../../components/sources/git-source-card";
 import { ManualSources } from "../../../components/sources/manual-sources";
+import { PageTitle } from "../../../components/page-header";
 
 export default function SourcesPage() {
   const t = useT();
@@ -31,10 +32,7 @@ export default function SourcesPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 960 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <GitBranch size={20} color="var(--c-a)" aria-hidden /> {t("sources.title")}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 20px" }}>{t("sources.subtitle")}</p>
+      <PageTitle icon={GitBranch} title={t("sources.title")} subtitle={t("sources.subtitle")} />
 
       <ConnectGithub teams={teams} isOwner={isOwner} />
 

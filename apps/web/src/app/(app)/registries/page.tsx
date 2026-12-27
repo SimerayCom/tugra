@@ -12,6 +12,7 @@ import { ErrorState } from "../../../components/error-state";
 import { IconBtn } from "../../../components/icon-btn";
 import { useConfirm } from "../../../components/confirm";
 import { Field, Select, TextInput } from "../../../components/form";
+import { PageTitle } from "../../../components/page-header";
 
 const TYPES = ["dockerhub", "ghcr", "gitlab", "generic"];
 
@@ -46,10 +47,7 @@ export default function RegistriesPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 880 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <Package size={20} color="var(--c-a)" /> {t("registries.title")}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("registries.subtitle")}</p>
+      <PageTitle icon={Package} title={t("registries.title")} subtitle={t("registries.subtitle")} />
 
       {isError && registries.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />

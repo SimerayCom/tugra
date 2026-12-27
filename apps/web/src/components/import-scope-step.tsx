@@ -37,6 +37,7 @@ import { needsCampaign } from "../lib/campaign";
 import { hostTugraTeam, type TeamScope } from "../lib/import-team";
 import { TeamFilterToggle } from "./import/team-filter-toggle";
 import type { ImportPlan, Team } from "../lib/types";
+import { Tile } from "./choice";
 
 export type { ScopeServer };
 
@@ -230,17 +231,19 @@ export function ImportScopeStep({
           {MODES.filter((m) => m.show).map(({ mode }) => {
             const checked = sel.mode === mode;
             return (
-              <button
+              <Tile
                 key={mode}
-                type="button"
+                on={checked}
                 role="radio"
                 aria-checked={checked}
                 onClick={() => setMode(mode)}
-                style={{ flex: "1 1 180px", textAlign: "left", fontFamily: "inherit", minHeight: 44, padding: "10px 14px", borderRadius: "var(--r1)", cursor: "pointer", border: "1px solid var(--c-bd)", background: checked ? "var(--c-a)" : "var(--c-el)", color: checked ? "var(--c-on-a)" : "var(--c-tx)" }}
+                className="min-h-11 w-auto flex-[1_1_180px] px-3.5 py-2.5"
               >
-                <span style={{ display: "block", fontSize: 14, fontWeight: 600 }}>{t(`import.scope.mode.${mode}`)}</span>
-                <span style={{ display: "block", fontSize: 12, opacity: 0.85 }}>{mode === "everything" && filter ? t("import.scope.mode.everythingTeamHint", { team: filter.teamName }) : t(`import.scope.mode.${mode}Hint`)}</span>
-              </button>
+                <span className="min-w-0 flex-1">
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 600 }}>{t(`import.scope.mode.${mode}`)}</span>
+                  <span style={{ display: "block", fontSize: 12, opacity: 0.85 }}>{mode === "everything" && filter ? t("import.scope.mode.everythingTeamHint", { team: filter.teamName }) : t(`import.scope.mode.${mode}Hint`)}</span>
+                </span>
+              </Tile>
             );
           })}
         </div>

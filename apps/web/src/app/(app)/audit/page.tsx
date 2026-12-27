@@ -6,14 +6,16 @@ import { Download, ScrollText } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
 import { filterAudit, auditToCsv } from "../../../lib/audit";
 import { useT } from "../../../i18n/provider";
-import { Badge, Btn, Card, EmptyState } from "../../../components/ui";
+import { Badge, Btn, EmptyState } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { formatDateTime } from "../../../lib/format-time";
 import { TextInput } from "../../../components/form";
 import { useTeamScope } from "../../../components/team-scope";
 import { useToast } from "../../../components/toast";
+import { DataTable } from "@/components/data-table";
 import { FleetRuns } from "../../../components/fleet-runs";
 import { Skeleton, SkeletonTable } from "../../../components/skeleton";
+import { PageTitle } from "../../../components/page-header";
 
 function fmt(iso: string) {
   return formatDateTime(iso);
@@ -76,10 +78,7 @@ export default function AuditPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 960 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-        <ScrollText size={20} color="var(--c-a)" /> {t("audit.title")}
-      </h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("audit.subtitle")}</p>
+      <PageTitle icon={ScrollText} title={t("audit.title")} subtitle={t("audit.subtitle")} />
 
       <FleetRuns />
 
@@ -128,34 +127,17 @@ export default function AuditPage() {
           {shown.length === 0 ? (
             <EmptyState icon={ScrollText} title={t("audit.noMatchTitle")}>{t("audit.noMatch")}</EmptyState>
           ) : (
-          <Card>
-          <div className="tg-tablewrap">
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-            <thead>
-              <tr style={{ textAlign: "left", color: "var(--c-tx3)" }}>
-                <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.actor")}</th>
-                <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.action")}</th>
-                <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.target")}</th>
-                <th style={{ padding: "8px 10px", fontWeight: 600 }}>{t("audit.time")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((e) => (
-                <tr key={e.id} style={{ borderTop: "1px solid var(--c-bd)" }}>
-                  <td style={{ padding: "8px 10px", color: "var(--c-tx2)" }}>{e.actor}</td>
-                  <td style={{ padding: "8px 10px" }}>
-                    <code style={{ fontSize: 12 }}>{e.action}</code>
-                  </td>
-                  <td style={{ padding: "8px 10px", color: "var(--c-tx3)", fontFamily: "var(--font-mono, monospace)", fontSize: 12 }}>
-                    {e.target ?? "—"}
-                  </td>
-                  <td style={{ padding: "8px 10px", color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{fmt(e.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </Card>
+          <DataTable
+            label={t("audit.title")}
+            rows={shown}
+            rowKey={(e) => e.id}
+            columns={[
+              { id: "actor", label: t("audit.actor"), wide: true, cell: (e) => <span style={{ color: "var(--c-tx2)" }}>{e.actor}</span> },
+              { id: "action", label: t("audit.action"), cell: (e) => <code style={{ fontSize: 12 }}>{e.action}</code> },
+              { id: "target", label: t("audit.target"), cell: (e) => <span style={{ color: "var(--c-tx3)", fontFamily: "var(--font-mono, monospace)", fontSize: 12 }}>{e.target ?? "—"}</span> },
+              { id: "time", label: t("audit.time"), cell: (e) => <span style={{ color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{fmt(e.createdAt)}</span> },
+            ]}
+          />
           )}
           {hasNextPage && (
             <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>

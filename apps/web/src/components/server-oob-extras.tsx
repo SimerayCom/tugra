@@ -12,6 +12,7 @@ import { useToast } from "./toast";
 import { TypedConfirmField } from "./typed-confirm-field";
 import type { OobFirewall, OobFirewallRisk, OobSnapshot, OobStatus, OobUpgradeOffer } from "../lib/types";
 import { formatDate } from "../lib/format-time";
+import { Button } from "@/components/shadcn/button";
 
 /** Where an upgrade is ordered: Contabo's own customer panel. */
 const CONTABO_PANEL_URL = "https://my.contabo.com/";
@@ -58,9 +59,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   const Icon = open ? ChevronDown : ChevronRight;
   return (
     <div style={{ marginTop: 12, borderTop: "1px solid var(--c-bd)", paddingTop: 4 }}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", minHeight: 44, background: "transparent", border: "none", padding: 0, color: "var(--c-tx)", fontSize: 13, fontWeight: 600, cursor: "pointer", textAlign: "left" }}>
+      <Button variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)} className="h-auto min-h-11 w-full shrink cursor-pointer justify-start gap-1.5 p-0 text-left text-[13px] font-semibold whitespace-normal">
         <Icon size={14} aria-hidden /> {title}
-      </button>
+      </Button>
       {open && <div>{children}</div>}
     </div>
   );

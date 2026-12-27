@@ -13,7 +13,7 @@ import type { MonitorType } from "../../../lib/types";
 import { relativeTime } from "../../../lib/fleet";
 import { jobColor, jobStatus } from "../../../lib/job-ping";
 import { useT } from "../../../i18n/provider";
-import { Btn, Card, EmptyState } from "../../../components/ui";
+import { Btn, Card, EmptyState, LinkBtn } from "../../../components/ui";
 import { ChannelChecks } from "../../../components/channel-checks";
 import { ErrorState } from "../../../components/error-state";
 import { Field, Select, TextInput } from "../../../components/form";
@@ -153,12 +153,8 @@ export default function MonitorsPage() {
         subtitle={t("monitors.subtitle")}
         actions={
           <>
-            <Link href="/monitors/status" style={{ textDecoration: "none" }}>
-              <Btn variant="ghost">{t("nav.statusPage")}</Btn>
-            </Link>
-            <Link href="/monitors/import" style={{ textDecoration: "none" }}>
-              <Btn variant="ghost">{t("monitors.importFromKuma")}</Btn>
-            </Link>
+            <LinkBtn href="/monitors/status" variant="ghost">{t("nav.statusPage")}</LinkBtn>
+            <LinkBtn href="/monitors/import" variant="ghost">{t("monitors.importFromKuma")}</LinkBtn>
           </>
         }
       />

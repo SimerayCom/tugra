@@ -11,6 +11,7 @@ import { useT } from "../i18n/provider";
 import type { ServerView } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
+import { Chip } from "./choice";
 
 const STORE = "tugra.fleetJob.bulk-command";
 
@@ -100,14 +101,9 @@ export function BulkRunModal({
             <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("bulk.presets")}</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
               {BULK_PRESETS.map((p) => (
-                <button
-                  key={p.key}
-                  type="button"
-                  onClick={() => setCommand(p.command)}
-                  style={{ fontFamily: "inherit", fontSize: 12, cursor: "pointer", border: "1px solid var(--c-bd)", background: command === p.command ? "var(--c-ad)" : "transparent", color: command === p.command ? "var(--c-a)" : "var(--c-tx2)", borderRadius: 999, padding: "4px 11px" }}
-                >
+                <Chip key={p.key} on={command === p.command} onClick={() => setCommand(p.command)}>
                   {t(`bulk.${p.labelKey}`)}
-                </button>
+                </Chip>
               ))}
             </div>
             <input

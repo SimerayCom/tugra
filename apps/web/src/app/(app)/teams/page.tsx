@@ -11,6 +11,7 @@ import { ErrorState } from "../../../components/error-state";
 import { EntityTile } from "../../../components/entity-identity";
 import { MailNotConfiguredNote } from "../../../components/mail-not-configured-note";
 import { roleLabel } from "../../../lib/status";
+import { PageTitle } from "../../../components/page-header";
 
 const field: React.CSSProperties = {
   padding: "8px 10px",
@@ -44,8 +45,7 @@ export default function TeamsPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("teams.title")}</h1>
-      <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("teams.subtitle")}</p>
+      <PageTitle title={t("teams.title")} subtitle={t("teams.subtitle")} />
 
       <div style={{ marginBottom: 16 }}><MailNotConfiguredNote dismissible consequence={t("teams.inviteNoMail")} /></div>
 

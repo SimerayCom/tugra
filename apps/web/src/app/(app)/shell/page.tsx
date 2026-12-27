@@ -8,8 +8,10 @@ import { Maximize2, Minimize2, Terminal as TerminalIcon, RefreshCw } from "lucid
 import { api } from "../../../lib/api";
 import { useT } from "../../../i18n/provider";
 import { Spinner } from "../../../components/ui";
+import { Button } from "@/components/shadcn/button";
 import { TerminalTargetPicker } from "../../../components/terminal-target-picker";
 import { targetFromQuery, terminalQuery, type TerminalStatus, type TerminalTarget } from "../../../lib/ws";
+import { PageTitle } from "../../../components/page-header";
 
 const TerminalView = dynamic(() => import("../../../components/terminal"), { ssr: false, loading: () => <Spinner /> });
 
@@ -55,10 +57,7 @@ function ShellInner() {
   if (!target) {
     return (
       <div style={{ padding: "var(--page-pad)" }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
-          <TerminalIcon size={20} color="var(--c-a)" /> {t("terminal.title")}
-        </h1>
-        <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("terminal.subtitle")}</p>
+        <PageTitle icon={TerminalIcon} title={t("terminal.title")} subtitle={t("terminal.subtitle")} />
         <div style={{ textAlign: "center", margin: "8px 0 20px" }}>
           <div style={{ fontWeight: 600, fontSize: 15 }}>{t("terminal.startTitle")}</div>
           <div style={{ fontSize: 13, color: "var(--c-tx3)", marginTop: 4 }}>{t("terminal.startHint")}</div>
@@ -93,16 +92,18 @@ function ShellInner() {
 
 function TBtn({ onClick, label, children }: { onClick: () => void; label: string; children: React.ReactNode }) {
   return (
-    <button
+    <Button
+      variant="outline"
+      size="icon-sm"
       onClick={onClick}
       // Don't take focus away from the terminal on click — keystrokes must keep reaching the shell.
       onMouseDown={(e) => e.preventDefault()}
       title={label}
       aria-label={label}
-      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 30, height: 28, background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", cursor: "pointer" }}
+      className="cursor-pointer text-(--c-tx2)"
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

@@ -7,6 +7,7 @@ import { Btn } from "../ui";
 import { IconBtn } from "../icon-btn";
 import { fieldStyle } from "../form";
 import { looksLikePrivateKey } from "../../lib/github-manifest";
+import { TextBtn } from "../choice";
 
 /** Drop (or choose) the App's .pem private key; the text is read in the browser and handed up, never shown. A paste
  *  box is available behind a link for people who copied the key instead. Max 64 KiB: a PEM key is about 2 KiB. */
@@ -77,9 +78,9 @@ export function PemDrop({ value, onChange, id }: { value: string; onChange: (pem
       )}
       {error && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 6 }}>{t("sources.pemInvalid")}</div>}
       {!paste && (
-        <button type="button" onClick={() => setPaste(true)} style={{ background: "none", border: "none", padding: "10px 0 0", color: "var(--c-tx3)", fontSize: 12, textDecoration: "underline", cursor: "pointer", minHeight: 32 }}>
+        <TextBtn onClick={() => setPaste(true)} className="mt-1 min-h-8 text-xs text-(--c-tx3) underline">
           {t("sources.pemPaste")}
-        </button>
+        </TextBtn>
       )}
     </div>
   );

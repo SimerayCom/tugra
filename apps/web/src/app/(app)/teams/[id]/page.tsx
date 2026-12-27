@@ -265,7 +265,7 @@ export default function TeamDetailPage() {
                 <div key={inv.id} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                   <span style={{ flex: 1, fontSize: 13 }}>{inv.email}</span>
                   <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : roleLabel(t, inv.role)}</span>
-                  <button disabled={revoke.isPending && revoke.variables === inv.id} aria-busy={(revoke.isPending && revoke.variables === inv.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) revoke.mutate(inv.id); }} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 6 }}>{revoke.isPending && revoke.variables === inv.id && <ActivitySpinner size={10} />}{t("teams.revoke")}</button>
+                  <Btn variant="ghost" className="min-h-7 gap-1.5 px-2 py-0.5 text-xs text-(--c-tx3)" disabled={revoke.isPending && revoke.variables === inv.id} aria-busy={(revoke.isPending && revoke.variables === inv.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) revoke.mutate(inv.id); }}>{revoke.isPending && revoke.variables === inv.id && <ActivitySpinner size={10} />}{t("teams.revoke")}</Btn>
                 </div>
               ))}
             </div>
@@ -332,7 +332,7 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
               <span style={{ flex: 1, fontSize: 12, color: "var(--c-tx3)" }}>
                 {r.portal ? t("teams.clientRoleNote") : r.permissions.length ? r.permissions.map((p) => t(`teams.perm_${p.replace(":", "_")}`)).join(", ") : t("teams.noPermissions")}
               </span>
-              {!r.portal && <button onClick={() => startEdit(r)} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit" }}>{t("teams.editRole")}</button>}
+              {!r.portal && <Btn variant="ghost" onClick={() => startEdit(r)} className="min-h-7 px-2 py-0.5 text-xs text-(--c-tx2)">{t("teams.editRole")}</Btn>}
               <IconBtn label={t("teams.deleteRole")} danger onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) del.mutate(r.id); }}>×</IconBtn>
             </div>
           ))}

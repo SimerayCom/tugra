@@ -13,6 +13,7 @@ import { Modal } from "../../../components/modal";
 import { Field, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
 import { useCan } from "../../../hooks/useCan";
+import { PageTitle } from "../../../components/page-header";
 
 export default function ClustersPage() {
   const t = useT();
@@ -24,13 +25,7 @@ export default function ClustersPage() {
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 18, gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("clusters.title")}</h1>
-          <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "4px 0 0", maxWidth: 520 }}>{t("clusters.subtitle")}</p>
-        </div>
-        {canAdd && <Btn onClick={() => setCreating(true)}>{t("clusters.new")}</Btn>}
-      </div>
+      <PageTitle title={t("clusters.title")} subtitle={t("clusters.subtitle")} actions={canAdd && <Btn onClick={() => setCreating(true)}>{t("clusters.new")}</Btn>} />
       {isLoading && <Spinner />}
       {isError && !clusters && <ErrorState onRetry={() => refetch()} />}
       {clusters && scoped.length === 0 && (

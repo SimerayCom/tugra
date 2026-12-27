@@ -13,6 +13,7 @@ import { formatDateTime } from "../lib/format-time";
 import type { DiagnosisStatus, DomainDiagnosis } from "../lib/types";
 import { useToast } from "./toast";
 import { Btn, EmptyState, SectionCard, Spinner } from "./ui";
+import { Button } from "@/components/shadcn/button";
 
 const ICON: Record<DiagnosisStatus, LucideIcon> = { ok: CircleCheck, info: Info, warning: TriangleAlert, failed: CircleX, unknown: CircleHelp, waiting: CircleDashed, skipped: CircleMinus };
 
@@ -104,12 +105,12 @@ export function DomainCheck({ app, hostname, onHostname }: { app: { id: string; 
           const waitsFor = d.steps.findIndex((x) => x.status === "failed" || (x.key === "record" && x.status === "unknown")) + 1;
           return (
             <li key={s.key} style={{ borderTop: "1px solid var(--c-bd)" }}>
-              <button type="button" aria-expanded={isOpen} aria-controls={`step-${s.key}`} onClick={() => setOpen(isOpen ? null : s.key)} style={{ display: "flex", gap: 10, alignItems: "center", width: "100%", minHeight: 48, padding: "8px 0", background: "none", border: 0, color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" }}>
+              <Button variant="ghost" aria-expanded={isOpen} aria-controls={`step-${s.key}`} onClick={() => setOpen(isOpen ? null : s.key)} className="h-auto min-h-12 w-full shrink cursor-pointer justify-start gap-2.5 px-0 py-2 text-left font-normal whitespace-normal">
                 <Icon size={16} aria-hidden color={STATUS_COLOR[s.status]} style={{ flexShrink: 0 }} />
                 <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: failed ? 600 : 400 }}>{i + 1}. {t(`domains.check.step.${s.key}`)}</span>
                 <span style={{ fontSize: 12, color: STATUS_COLOR[s.status], textAlign: "right" }}>{s.status === "waiting" ? t("domains.check.waitingFor", { n: waitsFor }) : t(`domains.check.status.${s.status}`)}</span>
                 <ChevronDown size={14} aria-hidden color="var(--c-tx3)" style={{ flexShrink: 0, transform: isOpen ? "rotate(180deg)" : undefined }} />
-              </button>
+              </Button>
               {isOpen && (
                 <div id={`step-${s.key}`} style={{ padding: "0 0 14px 26px", fontSize: 13, lineHeight: 1.5 }}>
                   <p style={{ margin: 0 }}>{s.status === "waiting" ? t("domains.check.waitingFor", { n: waitsFor }) : t(`domains.check.code.${s.code}`)}</p>

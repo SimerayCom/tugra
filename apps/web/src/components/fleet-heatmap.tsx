@@ -9,7 +9,7 @@ import type { WallMetric } from "../lib/fleet-wall";
 import { buildHeatmap, heatHasTrend, heatStep, HEAT_PAGE, HEAT_STEPS, type HeatRow } from "../lib/fleet-heatmap";
 import { useT } from "../i18n/provider";
 import { useChartTimes } from "../lib/appearance";
-import { Card, EmptyState, StatusDot } from "./ui";
+import { Btn, Card, EmptyState, StatusDot } from "./ui";
 import { TeamDot } from "./team-scope";
 import { Skeleton } from "./skeleton";
 import { formatStamp, formatTick, pickTimeTicks } from "./charts";
@@ -205,14 +205,9 @@ export function FleetHeatmap({
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, fontSize: 12.5, color: "var(--c-tx3)" }}>
         <span role="status" data-testid="fleet-heat-count">{t("fleet.heatShowing", { shown: shown.length, total: heat.rows.length })}</span>
         {shown.length < heat.rows.length && (
-          <button
-            type="button"
-            className="fleet-chip"
-            onClick={() => setLimit((l) => l + HEAT_PAGE)}
-            style={{ all: "unset", cursor: "pointer", padding: "5px 11px", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 12 }}
-          >
+          <Btn variant="ghost" className="fleet-chip text-xs" onClick={() => setLimit((l) => l + HEAT_PAGE)}>
             {t("fleet.heatShowMore")}
-          </button>
+          </Btn>
         )}
       </div>
     </div>

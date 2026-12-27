@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 import type { Placement, PlacementConstraint } from "../lib/types";
+import { IconBtn } from "./icon-btn";
 
 const field: React.CSSProperties = {
   padding: "6px 9px",
@@ -126,14 +127,14 @@ export function PlacementPicker({ appId, clusterId, initial, canWrite }: { appId
                   )
                 )}
                 {canWrite && (
-                  <button type="button" aria-label={t("apps.placementRemoveRule")} onClick={() => removeRule(i)} style={{ ...field, cursor: "pointer", width: 30 }}>×</button>
+                  <IconBtn label={t("apps.placementRemoveRule")} onClick={() => removeRule(i)}>×</IconBtn>
                 )}
               </div>
             ))}
           </div>
 
           {canWrite && constraints.length < MAX_RULES && (
-            <button type="button" onClick={addRule} style={{ ...field, cursor: "pointer", marginTop: 8 }}>{t("apps.placementAddRule")}</button>
+            <Btn variant="ghost" onClick={addRule} className="mt-2">{t("apps.placementAddRule")}</Btn>
           )}
 
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 12 }}>

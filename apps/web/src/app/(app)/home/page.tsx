@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -12,7 +11,9 @@ import { launcherTiles, type LauncherTile } from "../../../lib/launcher";
 import { loadPins, savePins, togglePin, filterTiles, sortByPins } from "../../../lib/launcher-prefs";
 import { appColor } from "../../../lib/apps";
 import { useT } from "../../../i18n/provider";
-import { Btn, Card, EmptyState, Spinner } from "../../../components/ui";
+import { TextBtn } from "@/components/choice";
+import { Button } from "@/components/shadcn/button";
+import { Btn, Card, EmptyState, Spinner, LinkBtn } from "../../../components/ui";
 import { Select, TextInput } from "../../../components/form";
 import { ErrorState } from "../../../components/error-state";
 import { ExposeModal } from "../../../components/expose-modal";
@@ -29,6 +30,7 @@ import {
   applyOrder, assignToFolder, countLabel, folderOf, groupTilesByFolder, groupTilesByTeam, homeScale, moveBefore, pickGaugeServer, suggestFleet,
 } from "../../../lib/home-mode";
 import { useCan } from "../../../hooks/useCan";
+import { PageTitle } from "../../../components/page-header";
 
 const grid: React.CSSProperties = {
   display: "grid",
@@ -138,7 +140,6 @@ export default function HomePage() {
     );
     if (!editing) return node;
     const i = list.findIndex((x) => x.id === tile.id);
-    const arrow = { background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: 6, width: 30, height: 30, display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "var(--c-tx)" } as const;
     return (
       <div
         key={tile.id}
@@ -152,8 +153,8 @@ export default function HomePage() {
       >
         {node}
         <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}>
-          <button style={arrow} disabled={i <= 0} aria-label={t("home.moveEarlier", { name: tile.name })} title={t("home.moveEarlier", { name: tile.name })} onClick={() => shift(list, tile.id, -1)}><ArrowLeft size={14} /></button>
-          <button style={arrow} disabled={i >= list.length - 1} aria-label={t("home.moveLater", { name: tile.name })} title={t("home.moveLater", { name: tile.name })} onClick={() => shift(list, tile.id, 1)}><ArrowRight size={14} /></button>
+          <Button variant="outline" size="icon-sm" className="cursor-pointer" disabled={i <= 0} aria-label={t("home.moveEarlier", { name: tile.name })} title={t("home.moveEarlier", { name: tile.name })} onClick={() => shift(list, tile.id, -1)}><ArrowLeft size={14} /></Button>
+          <Button variant="outline" size="icon-sm" className="cursor-pointer" disabled={i >= list.length - 1} aria-label={t("home.moveLater", { name: tile.name })} title={t("home.moveLater", { name: tile.name })} onClick={() => shift(list, tile.id, 1)}><ArrowRight size={14} /></Button>
           {layout.folders.length > 0 && (
             <Select
               value={folderOf(layout.folders, tile.id) ?? ""}
@@ -170,15 +171,15 @@ export default function HomePage() {
 
   return (
     <div style={{ padding: "var(--page-pad)", background: WALLPAPER_CSS[layout.wallpaper], minHeight: "100%" }}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("home.title")}</h1>
-          <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: 0 }}>{t("home.subtitle")}</p>
-        </div>
-        <Btn variant="ghost" icon={SlidersHorizontal} aria-pressed={editing} onClick={() => setEditing((v) => !v)}>
-          {editing ? t("home.customizeDone") : t("home.customize")}
-        </Btn>
-      </div>
+      <PageTitle
+        title={t("home.title")}
+        subtitle={t("home.subtitle")}
+        actions={
+          <Btn variant="ghost" icon={SlidersHorizontal} aria-pressed={editing} onClick={() => setEditing((v) => !v)}>
+            {editing ? t("home.customizeDone") : t("home.customize")}
+          </Btn>
+        }
+      />
 
       {/* Home is built for one box. With several servers or teams, say so — and offer the better fit. */}
       {showHint && (
@@ -215,7 +216,7 @@ export default function HomePage() {
         <EmptyState
           icon={Boxes}
           title={t("home.noAppsTitle")}
-          action={canAdd && <Link href="/app-store"><Btn>{t("home.browseStore")}</Btn></Link>}
+          action={canAdd && <LinkBtn href="/app-store">{t("home.browseStore")}</LinkBtn>}
         >
           {canAdd ? t("home.noApps") : t("screenStates.readOnly")}
         </EmptyState>
@@ -274,14 +275,16 @@ export default function HomePage() {
 function Tile({ tile, t, pinned, editing, onManage, onExpose }: { tile: LauncherTile; t: ReturnType<typeof useT>; pinned?: boolean; editing?: boolean; onManage: () => void; onExpose: () => void }) {
   const manageLabel = t("home.manage");
   const menuBtn = (
-    <button
+    <Button
+      variant="ghost"
+      size="icon-sm"
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); onManage(); }}
       title={manageLabel}
       aria-label={manageLabel}
-      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: 6, background: "transparent", border: "none", cursor: "pointer", color: "var(--c-tx3)" }}
+      className="cursor-pointer text-(--c-tx3)"
     >
       <MoreVertical size={16} />
-    </button>
+    </Button>
   );
 
   const inner = (
@@ -303,12 +306,12 @@ function Tile({ tile, t, pinned, editing, onManage, onExpose }: { tile: Launcher
         <div style={{ fontSize: 12, marginTop: 4, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ color: "var(--c-tx3)" }}>{t("home.notSecure")}</span>
           {tile.canWrite && (
-            <button
+            <TextBtn
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); onExpose(); }}
-              style={{ fontWeight: 600, color: "var(--c-a)", background: "transparent", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}
+              className="text-xs font-semibold text-(--c-a)"
             >
               {t("home.addSecureLink")}
-            </button>
+            </TextBtn>
           )}
         </div>
       ) : tile.url ? (

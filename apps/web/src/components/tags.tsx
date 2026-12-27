@@ -4,6 +4,9 @@ import { useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useT } from "../i18n/provider";
 import { Btn, SectionCard } from "./ui";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
+import { Chip, TextBtn } from "./choice";
 
 /** Client-side preview of the server-side normalizeTags (lowercase + hyphenate). */
 function clean(raw: string): string {
@@ -54,17 +57,15 @@ export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[
         }
         const on = selected.includes(tag);
         return (
-          <button
+          <Chip
             key={tag}
-            type="button"
-            className="tg-row"
+            on={on}
             onClick={() => onSelect(tag)}
-            aria-pressed={on}
             aria-label={t("tags.filterBy", { tag })}
-            style={{ ...small, cursor: "pointer", fontFamily: "inherit", ...(on ? { background: "var(--c-a)", color: "var(--c-on-a)", borderColor: "var(--c-a)", fontWeight: 700 } : {}) }}
+            className={cn("min-h-6 px-2", on && "font-bold")}
           >
             {tag}
-          </button>
+          </Chip>
         );
       })}
     </span>
@@ -91,33 +92,15 @@ export function TagFilter({
       {all.map((tag) => {
         const on = selected.includes(tag);
         return (
-          <button
-            key={tag}
-            type="button"
-            aria-pressed={on}
-            onClick={() => toggle(tag)}
-            style={{
-              ...chip,
-              cursor: "pointer",
-              fontFamily: "inherit",
-              background: on ? "var(--c-a)" : "var(--c-el)",
-              color: on ? "var(--c-on-a)" : "var(--c-tx2)",
-              borderColor: on ? "var(--c-a)" : "var(--c-bd)",
-              fontWeight: on ? 700 : 400,
-            }}
-          >
+          <Chip key={tag} on={on} onClick={() => toggle(tag)} className={cn(on && "font-bold")}>
             {tag}
-          </button>
+          </Chip>
         );
       })}
       {selected.length > 0 && (
-        <button
-          type="button"
-          onClick={() => onChange([])}
-          style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}
-        >
+        <TextBtn onClick={() => onChange([])} className="text-xs">
           {t("tags.clear")}
-        </button>
+        </TextBtn>
       )}
     </div>
   );
@@ -164,14 +147,16 @@ export function TagsCard({
           <span key={tag} style={chip}>
             {tag}
             {canWrite && (
-              <button
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => setValue(value.filter((x) => x !== tag))}
                 disabled={saving}
-                style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", padding: 0, fontFamily: "inherit", fontSize: 13 }}
+                className="size-5 cursor-pointer text-[13px] text-(--c-tx3)"
                 aria-label={t("tags.remove", { tag })}
               >
                 ×
-              </button>
+              </Button>
             )}
           </span>
         ))}

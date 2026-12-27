@@ -5,6 +5,9 @@ import { useT } from "../i18n/provider";
 import { useChartTimes, type ChartTimes } from "../lib/appearance";
 import { formatUtc, formatWithOptions, withUtc } from "../lib/format-time";
 import { formatFixed } from "../lib/format";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
+import { ChartPlot, type PlotMarker, type PlotSeries } from "./chart-plot";
 
 /** Compact trend line for table rows. `fixedMax` pins the top of the scale (e.g. 100 for a percent series)
  *  so a quiet host reads as a low flat line instead of being stretched to fill the cell. */
@@ -327,34 +330,6 @@ export function seriesDash(slot: number): string | undefined {
   return slot >= 0 && slot < SERIES_DASH.length ? SERIES_DASH[slot] : "1 4";
 }
 
-/** SVG path data for a line: one `M … L …` subpath per run (runs of a single point are skipped — drawn as dots). */
-export function linePath(xs: number[], ys: number[], runs: [number, number][]): string {
-  const parts: string[] = [];
-  for (const [a, b] of runs) {
-    if (b <= a) continue;
-    let d = "";
-    for (let i = a; i <= b; i++) d += `${i === a ? "M" : " L"} ${xs[i].toFixed(1)},${ys[i].toFixed(1)}`;
-    parts.push(d);
-  }
-  return parts.join(" ");
-}
-
-/** A closed fill between an `upper` and a `lower` edge, one subpath per run. */
-function bandPath(xs: number[], upper: number[], lower: number[], runs: [number, number][]): string {
-  const parts: string[] = [];
-  for (const [a, b] of runs) {
-    if (b <= a) continue;
-    const up: string[] = [];
-    const lo: string[] = [];
-    for (let i = a; i <= b; i++) {
-      up.push(`${xs[i].toFixed(1)},${upper[i].toFixed(1)}`);
-      lo.push(`${xs[i].toFixed(1)},${lower[i].toFixed(1)}`);
-    }
-    parts.push(`M ${up.join(" L ")} L ${lo.reverse().join(" L ")} Z`);
-  }
-  return parts.join(" ");
-}
-
 const Y_GUTTER = 34; // px reserved left of the plot for the Y-axis numbers
 const PAD = 8; // px of vertical breathing room inside the plot
 
@@ -394,13 +369,7 @@ function useElementWidth(fallback: number) {
   return [setEl, width] as const;
 }
 
-const CARD_STYLE = {
-  background: "var(--c-sb)",
-  border: "1px solid var(--c-bd)",
-  borderRadius: "var(--r2)",
-  padding: 16,
-  minWidth: 0,
-} as const;
+const CARD_CLASS = "min-w-0 rounded-xl border bg-card p-4 text-card-foreground";
 
 /** Stable metric-card grid: cards never narrower than 420px (so ~2 per row on a desktop content area, 3 only on very
  *  wide screens, 1 on tablet/phone) with a fixed plot height so cards read wide-and-short, never square. */
@@ -420,27 +389,9 @@ const stackPresentAt = (its: Item[], i: number) => its.some((it) => it.kind === 
 
 export function ToggleButton({ pressed, onClick, children, label }: { pressed: boolean; onClick: () => void; children: ReactNode; label?: string }) {
   return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      aria-label={label}
-      onClick={onClick}
-      style={{
-        font: "inherit",
-        fontSize: 12,
-        lineHeight: "14px",
-        padding: "2px 8px",
-        minHeight: 22,
-        cursor: "pointer",
-        border: "1px solid var(--c-bd)",
-        borderRadius: 6,
-        background: pressed ? "var(--c-ad)" : "transparent",
-        color: pressed ? "var(--c-tx)" : "var(--c-tx2)",
-        fontWeight: pressed ? 600 : 400,
-      }}
-    >
+    <Button variant="outline" size="xs" aria-pressed={pressed} aria-label={label} onClick={onClick} className={cn("cursor-pointer bg-transparent dark:bg-transparent", pressed ? "bg-(--c-ad) font-semibold text-foreground dark:bg-(--c-ad)" : "font-normal text-muted-foreground")}>
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -459,7 +410,7 @@ export function ChartCard({
 }) {
   const uid = useId().replace(/:/g, "");
   return (
-    <section aria-labelledby={`cc${uid}`} style={CARD_STYLE}>
+    <section aria-labelledby={`cc${uid}`} className={CARD_CLASS}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 10 }}>
         <div style={{ minWidth: 0 }}>
           <div id={`cc${uid}`} style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)" }}>
@@ -634,50 +585,40 @@ export function MetricChart({
     const axisMax = isPct ? (dataMax > 100 ? niceMax(dataMax) : 100) : niceMax(dataMax);
     const yOf = (v: number) => PAD + (1 - Math.min(Math.max(v, 0), axisMax) / axisMax) * plotH;
 
+    const inAxis = (v: number) => Math.min(Math.max(v, 0), axisMax);
     const entries = plotItems.map((it, k) => {
       const stacked = it.kind === "stacked";
       // A stack breaks where EVERY stacked series is missing (never drawn as a real-looking zero).
-      const runs = stacked ? buildRuns(n, timeBreak, (i) => stackPresentAt(plotItems, i)) : buildRuns(n, timeBreak, (i) => finite(it.vals[i]));
-      const top = n && xs.length === n ? (stacked ? upperOf[k] : it.vals).map((v) => (finite(v) ? yOf(v) : NaN)) : [];
-      const dots = runs.filter(([a, b]) => a === b).map(([a]) => a);
-      let lineD = "";
-      let areaD = "";
-      let bandD = "";
-      if (top.length === n && n > 0) {
-        if (stacked) {
-          const lo = lowerOf[k].map((v) => yOf(v));
-          areaD = bandPath(xs, top, lo, runs);
-        } else {
-          lineD = linePath(xs, top, runs);
-          if (it.kind === "area") {
-            areaD = runs
-              .filter(([a, b]) => b > a)
-              .map(([a, b]) => {
-                const pts: string[] = [];
-                for (let i = a; i <= b; i++) pts.push(`L ${xs[i].toFixed(1)},${top[i].toFixed(1)}`);
-                return `M ${xs[a].toFixed(1)},${baseY} ${pts.join(" ")} L ${xs[b].toFixed(1)},${baseY} Z`;
-              })
-              .join(" ");
-          }
-          if (cleanPeaks && !showPeak && plotItems.length === 1) {
-            const up = cleanPeaks.map((v) => (finite(v) ? yOf(v) : NaN));
-            bandD = bandPath(xs, up, top, runs);
-          }
-        }
-      }
-      return { item: it, stacked, runs, top, dots, lineD, areaD, bandD };
+      const present = (i: number) => (stacked ? stackPresentAt(plotItems, i) : finite(it.vals[i]));
+      const runs = buildRuns(n, timeBreak, present);
+      const lone = runs.filter(([a, b]) => a === b).map(([a]) => a);
+      const upper = stacked ? upperOf[k] : it.vals;
+      const plot: PlotSeries = {
+        key: it.key,
+        color: it.color,
+        kind: it.kind,
+        dash: it.dash,
+        // One point alone has no area to fill.
+        points: it.vals.map((v, i) => (!present(i) || (stacked && lone.includes(i)) ? null : stacked ? [inAxis(lowerOf[k][i]), inAxis(upper[i])] : inAxis(v))),
+        band: cleanPeaks && !showPeak && plotItems.length === 1 && !stacked ? it.vals.map((v, i) => (present(i) ? [inAxis(v), inAxis(cleanPeaks[i])] : null)) : undefined,
+        lone,
+        drawable: runs.some(([a, b]) => b > a),
+      };
+      return { item: it, plot, top: upper.map((v) => (finite(v) ? yOf(v) : NaN)) };
     });
-    const gaps: [number, number][] = [];
-    for (let i = 1; i < n; i++) if (timeBreak[i] && xs[i] !== undefined) gaps.push([xs[i - 1], xs[i]]);
-    return { plotH, baseY, axisMax, entries, gaps, hasStack: stackedIdx.length > 0 };
-  }, [plotItems, n, height, unit, cleanPeaks, showPeak, timeBreak, xs, threshold?.value]);
-  const { plotH, baseY, axisMax, entries, gaps, hasStack } = geo;
+    return { plotH, baseY, axisMax, entries, plots: entries.map((e) => e.plot), hasStack: stackedIdx.length > 0 };
+  }, [plotItems, n, height, unit, cleanPeaks, showPeak, timeBreak, threshold?.value]);
+  const { plotH, baseY, axisMax, entries, plots, hasStack } = geo;
   const noData = n === 0;
   const showLoading = loading && noData;
   const thresholdY =
     threshold && finite(threshold.value) ? PAD + (1 - Math.min(Math.max(threshold.value, 0), axisMax) / axisMax) * plotH : null;
 
-  const gridFracs = [0, 0.25, 0.5, 0.75, 1];
+  // Stable objects, so a hover or a parent render leaves the drawing alone.
+  const thresholdColor = threshold?.color ?? "var(--c-am)";
+  const thresholdAt = thresholdY !== null && !noData && threshold ? Math.min(Math.max(threshold.value, 0), axisMax) : null;
+  const plotThreshold = useMemo(() => (thresholdAt === null ? undefined : { value: thresholdAt, color: thresholdColor }), [thresholdAt, thresholdColor]);
+  const plotMarkers = useMemo<PlotMarker[]>(() => markers.map((m, i) => ({ x: m.x, color: EVENT_COLOR[m.kind], title: markerTitles[i] })), [markers, markerTitles]);
   const stats = useMemo(() => {
     if (!lone) return null;
     const vals = items[0] ? items[0].vals.filter(finite) : [];
@@ -789,7 +730,7 @@ export function MetricChart({
   const legacyHeader = lone && !controls;
 
   return (
-    <div style={bare ? { minWidth: 0 } : CARD_STYLE}>
+    <div className={bare ? undefined : CARD_CLASS} style={{ minWidth: 0 }}>
       {!hideHeader && (
         <div
           style={
@@ -932,71 +873,13 @@ export function MetricChart({
                     onKeyDown,
                   }
                 : {})}
-              style={{ position: "relative", flex: 1, minWidth: 0, height, touchAction: "pan-y", cursor: interactive && n ? "crosshair" : "default", borderRadius: 4 }}
+              style={{ position: "relative", flex: 1, minWidth: 0, height, touchAction: "pan-y", cursor: interactive && n ? "crosshair" : "default", borderRadius: 4, background: "color-mix(in srgb, var(--c-bd) 18%, transparent)" }}
             >
-              {/* True-pixel drawing: the viewBox is the MEASURED pixel width, so 1 user unit = 1 CSS px — strokes,
-                  dots and the hover marker are never stretched. */}
-              <svg width="100%" viewBox={`0 0 ${width} ${height}`} style={{ display: "block", height, overflow: "visible" }} aria-hidden="true">
-                <defs>
-                  {entries.map((e, k) =>
-                    e.item.kind === "area" ? (
-                      <linearGradient key={k} id={`g${uid}${k}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={e.item.color} stopOpacity={entries.length > 1 ? 0.2 : 0.35} />
-                        <stop offset="100%" stopColor={e.item.color} stopOpacity={0.02} />
-                      </linearGradient>
-                    ) : null,
-                  )}
-                </defs>
-                <rect x={0} y={0} width={width} height={height} fill="color-mix(in srgb, var(--c-bd) 18%, transparent)" />
-                {gridFracs.map((f) => {
-                  const gy = PAD + f * plotH;
-                  return <line key={f} x1={0} x2={width} y1={gy} y2={gy} stroke="var(--c-bd)" strokeWidth={1} strokeDasharray="4 4" opacity={0.5} />;
-                })}
-                {gaps.map(([x0, x1], i) => (
-                  <rect
-                    key={i}
-                    data-testid="chart-gap"
-                    aria-hidden="true"
-                    x={x0}
-                    y={PAD}
-                    width={Math.max(x1 - x0, 0)}
-                    height={plotH}
-                    fill="color-mix(in srgb, var(--c-tx3) 12%, transparent)"
-                  />
-                ))}
-                {entries.map((e, k) => (
-                  <g key={e.item.key + k}>
-                    {e.bandD && <path data-testid="chart-peak-band" d={e.bandD} fill={e.item.color} fillOpacity={0.14} stroke="none" />}
-                    {e.areaD && e.stacked && (
-                      <path data-testid={`chart-stack-${e.item.key}`} d={e.areaD} fill={e.item.color} fillOpacity={0.9} stroke="var(--c-sb)" strokeWidth={1.5} strokeLinejoin="round" />
-                    )}
-                    {e.areaD && !e.stacked && <path d={e.areaD} fill={`url(#g${uid}${k})`} stroke="none" />}
-                    {e.lineD && (
-                      <path data-testid={`chart-line-${e.item.key}`} d={e.lineD} fill="none" stroke={e.item.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap={e.item.dash ? "butt" : "round"} strokeDasharray={e.item.dash} />
-                    )}
-                    {!e.stacked && e.dots.map((i) => <circle key={i} cx={xs[i]} cy={e.top[i]} r={4} fill={e.item.color} />)}
-                  </g>
-                ))}
-                {threshold && thresholdY !== null && !noData && (
-                  <line data-testid="chart-threshold" x1={0} x2={width} y1={thresholdY} y2={thresholdY} stroke={threshold.color ?? "var(--c-am)"} strokeWidth={1.5} strokeDasharray="2 3" opacity={0.9} />
-                )}
-                {markers.map((m, i) => {
-                  const c = EVENT_COLOR[m.kind];
-                  const tx = Math.min(Math.max(m.x, 4), width - 4); // keep the triangle inside the plot box at the edges
-                  return (
-                    <g key={`ev${m.ts}-${i}`} data-testid="chart-event">
-                      {/* solid thin line (distinct from the dashed gridlines), drawn OVER the series so it stays visible */}
-                      <line x1={m.x} x2={m.x} y1={PAD} y2={baseY} stroke={c} strokeWidth={1.5} opacity={0.7} />
-                      {/* wide transparent hit line so the hover title is reachable — the 1.5px line is a poor target */}
-                      <line x1={m.x} x2={m.x} y1={PAD} y2={baseY} stroke="transparent" strokeWidth={10} style={{ pointerEvents: "stroke" }}>
-                        <title>{markerTitles[i]}</title>
-                      </line>
-                      <path d={`M ${tx - 4} ${PAD} L ${tx + 4} ${PAD} L ${tx} ${PAD + 5.5} Z`} fill={c} stroke="var(--c-sb)" strokeWidth={1}>
-                        <title>{markerTitles[i]}</title>
-                      </path>
-                    </g>
-                  );
-                })}
+              <div aria-hidden="true">
+                <ChartPlot id={uid} width={width} height={height} pad={PAD} axisMax={axisMax} xs={xs} breakBefore={timeBreak} series={plots} threshold={plotThreshold} markers={plotMarkers} />
+              </div>
+              {/* The hover layer, in the same pixels as the drawing (the viewBox is the MEASURED width, 1 unit = 1 CSS px). */}
+              <svg data-testid="chart-overlay" width="100%" viewBox={`0 0 ${width} ${height}`} style={{ position: "absolute", inset: 0, display: "block", height, overflow: "visible", pointerEvents: "none" }} aria-hidden="true">
                 {idx !== null && xs[idx] !== undefined && (
                   <>
                     <line data-testid="chart-crosshair" x1={xs[idx]} x2={xs[idx]} y1={PAD} y2={baseY} stroke="var(--c-tx3)" strokeWidth={1} />

@@ -6,6 +6,8 @@ import { Btn, Card } from "./ui";
 import { Checkbox, Select, TextInput } from "./form";
 import { GROUP_MODES, WALLPAPERS, WIDGETS, WALLPAPER_CSS, type GroupMode, type HomeLayout, type Wallpaper, type WidgetId } from "../lib/home-layout";
 import type { HomeFolder } from "../lib/home-mode";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/shadcn/button";
 
 const sectionLabel: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", marginBottom: 6 };
 
@@ -38,20 +40,17 @@ export function HomeCustomizePanel({ layout, onChange }: { layout: HomeLayout; o
           {WALLPAPERS.map((w: Wallpaper) => {
             const active = layout.wallpaper === w;
             return (
-              <button
+              <Button
                 key={w}
+                variant="outline"
                 role="radio"
                 aria-checked={active}
                 onClick={() => onChange({ wallpaper: w })}
-                style={{
-                  display: "inline-flex", alignItems: "center", gap: 8, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit", fontSize: 12,
-                  color: "var(--c-tx)", background: "var(--c-el)", borderRadius: "var(--r1)",
-                  border: `1px solid ${active ? "var(--c-a)" : "var(--c-bd)"}`,
-                }}
+                className={cn("h-auto cursor-pointer gap-2 bg-(--c-el) px-2.5 py-1.5 text-xs font-normal dark:bg-(--c-el)", active && "border-(--c-a) dark:border-(--c-a)")}
               >
                 <span aria-hidden style={{ width: 18, height: 18, borderRadius: 5, border: "1px solid var(--c-bd)", background: WALLPAPER_CSS[w] ?? "var(--c-bg)" }} />
                 {t(`home.wallpaper_${w}`)}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -82,14 +81,16 @@ export function HomeCustomizePanel({ layout, onChange }: { layout: HomeLayout; o
                 aria-label={t("home.folderName")}
                 onChange={(e) => setFolders(layout.folders.map((x) => (x.id === f.id ? { ...x, name: e.target.value } : x)))}
               />
-              <button
+              <Button
+                variant="ghost"
+                size="icon"
                 onClick={() => setFolders(layout.folders.filter((x) => x.id !== f.id))}
                 aria-label={t("home.folderRemove", { name: f.name })}
                 title={t("home.folderRemove", { name: f.name })}
-                style={{ display: "inline-flex", width: 30, height: 30, alignItems: "center", justifyContent: "center", flexShrink: 0, background: "transparent", border: "none", cursor: "pointer", color: "var(--c-tx3)" }}
+                className="shrink-0 cursor-pointer text-(--c-tx3)"
               >
                 <X size={16} />
-              </button>
+              </Button>
             </div>
           ))}
           <div>

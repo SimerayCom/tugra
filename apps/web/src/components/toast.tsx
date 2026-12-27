@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { CheckCircle2, Info, X, XCircle, type LucideIcon } from "lucide-react";
 import { subscribeToast, emitToast, type ToastType, type ToastAction, type ToastOptions } from "../lib/toast-bus";
 import { useT } from "../i18n/provider";
+import { Button } from "@/components/shadcn/button";
+import { IconBtn } from "./icon-btn";
 
 interface Toast {
   id: number;
@@ -185,50 +187,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <TypeIcon size={16} aria-hidden style={{ color: COLOR[toast.type], flexShrink: 0, marginTop: 1 }} />
                 <span style={{ flex: 1, wordBreak: "break-word", paddingTop: 1 }}>{toast.message}</span>
                 {toast.action && (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => {
                       toast.action!.onClick();
                       dismiss(toast.id);
                     }}
-                    style={{
-                      flexShrink: 0,
-                      background: "transparent",
-                      border: "none",
-                      color: COLOR[toast.type],
-                      cursor: "pointer",
-                      fontFamily: "inherit",
-                      fontSize: 13,
-                      fontWeight: 600,
-                      padding: "0 4px",
-                      minHeight: 32,
-                    }}
+                    className="min-h-8 shrink-0 cursor-pointer px-1 text-[13px] font-semibold"
+                    style={{ color: COLOR[toast.type] }}
                   >
                     {toast.action.label}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  onClick={() => dismiss(toast.id)}
-                  aria-label={t("common.dismiss")}
-                  style={{
-                    flexShrink: 0,
-                    background: "transparent",
-                    border: "none",
-                    color: "var(--c-tx3)",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    // 32px touch target (the glyph stays 15px); negative margin keeps the padded hit area
-                    // from inflating the toast's height/edges.
-                    minWidth: 32,
-                    minHeight: 32,
-                    margin: "-6px -6px -6px 0",
-                    padding: 0,
-                    fontFamily: "inherit",
-                  }}
-                >
+                <IconBtn label={t("common.dismiss")} onClick={() => dismiss(toast.id)}>
                   <X size={15} />
-                </button>
+                </IconBtn>
               </div>
             );
           })}

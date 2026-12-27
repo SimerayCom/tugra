@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import { Btn, SectionCard } from "./ui";
 import { PlacementPicker } from "./placement-picker";
 import type { Placement } from "../lib/types";
+import { IconBtn } from "./icon-btn";
 
 const field: React.CSSProperties = {
   padding: "6px 9px",
@@ -107,7 +108,7 @@ export function ClusterDeployCard({
         </select>
         {cluster && !hasVolumes && (
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <button type="button" aria-label={t("apps.replicasDecrease")} onClick={() => setReps((r) => clampReplicas(r - 1))} style={{ ...field, cursor: "pointer", width: 32 }}>−</button>
+            <IconBtn label={t("apps.replicasDecrease")} onClick={() => setReps((r) => clampReplicas(r - 1))}>−</IconBtn>
             <input
               type="number"
               min={1}
@@ -117,7 +118,7 @@ export function ClusterDeployCard({
               aria-label={t("apps.replicas")}
               style={{ ...field, width: 64, textAlign: "center" }}
             />
-            <button type="button" aria-label={t("apps.replicasIncrease")} onClick={() => setReps((r) => clampReplicas(r + 1))} style={{ ...field, cursor: "pointer", width: 32 }}>+</button>
+            <IconBtn label={t("apps.replicasIncrease")} onClick={() => setReps((r) => clampReplicas(r + 1))}>+</IconBtn>
           </div>
         )}
         {cluster && hasVolumes && <span style={{ ...field, color: "var(--c-tx3)" }}>{t("apps.clusterReplicasPinned")}</span>}
