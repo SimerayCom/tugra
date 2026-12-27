@@ -2,6 +2,7 @@
 
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
+import { useT } from "../i18n/provider";
 import { api } from "../lib/api";
 import { ProgressView, type RunResult } from "./progress-view";
 import { StopRun } from "./stop-run";
@@ -79,6 +80,9 @@ export function ProgressRun<R>({ job, nameOf, resultOf, title, footer }: {
   title?: string;
   footer?: ReactNode;
 }) {
+  const t = useT();
+  // a result that was left out is not a failure, and the caller's own words for a missing one would call it that
+  const said = (it: FleetJobItem<R>): RunResult | null => (it.withheld ? { text: t("progressRun.withheld"), tone: "muted" } : resultOf(it));
   return (
     <ProgressView
       title={job.finishedAt ? undefined : title}
@@ -92,7 +96,7 @@ export function ProgressRun<R>({ job, nameOf, resultOf, title, footer }: {
           startedAt: it.startedAt,
           finishedAt: it.finishedAt,
           log: it.log,
-          result: it.state === "done" || it.state === "failed" ? resultOf(it) : null,
+          result: it.state === "done" || it.state === "failed" ? said(it) : null,
         })),
         total: job.total,
         done: job.done,
@@ -118,7 +122,7 @@ export function ProgressRun<R>({ job, nameOf, resultOf, title, footer }: {
 export function bulkOpAsJob(op: BulkOperation, startedAt: string): FleetJob {
   const state = (s: string, code: number | null): FleetJobItem["state"] =>
     s === "PENDING" ? "pending" : s === "RUNNING" ? "running" : s === "SKIPPED" ? "halted" : s === "DONE" && (code ?? 0) === 0 ? "done" : "failed";
-  const items = op.tasks.map((t) => ({ serverId: t.serverId, state: state(t.status, t.exitCode) }));
+  const items = op.tasks.map((t) => ({ serverId: t.serverId, state: state(t.status, t.exitCode), ...(t.withheld ? { withheld: true } : {}) }));
   const ended = items.filter((i) => i.state !== "pending" && i.state !== "running").length;
   // the last task's own end, so a run reopened later does not count the time the window was closed
   const last = op.tasks.reduce((n, t) => Math.max(n, t.finishedAt ? Date.parse(t.finishedAt) : 0), 0);

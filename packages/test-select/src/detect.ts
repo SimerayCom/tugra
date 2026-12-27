@@ -50,16 +50,27 @@ const manifest = (tree: Tree, dir: string | null): Manifest => {
 };
 const uses = (m: Manifest, name: string): boolean => !!(m.dependencies?.[name] ?? m.devDependencies?.[name]);
 
-/** What a shell keeps for itself: it differs from one folder and window to the next. Only counts when code reads it by name. */
-const SHELL = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
+/** Every test process gets these whether or not a suite names them (see cleanEnv), and they tell two machines or users apart, not two results. */
+const MACHINE = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR"];
+/**
+ * What the shell, the terminal, the login and the container set for themselves: other values on every machine, often in every session. That a
+ * file mentions such a name says nothing. One left out here is not passed on to the tests either, so its value cannot change a result unseen;
+ * it counts as soon as code reads it by name (`process.env.HOSTNAME`).
+ */
+const SESSION = new Set([
+  "PWD", "OLDPWD", "SHLVL", "_", "HOSTNAME",
+  "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "COLUMNS", "LINES",
+  "SSH_AUTH_SOCK", "SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY",
+]);
 const SCRIPT = /(?:\.(?:[cm]?[jt]sx?|prisma|sh|bash|zsh|py|rb|go|ya?ml)|(?:^|\/)(?:Dockerfile|Makefile)[^/]*|(?:^|\/)\.env[^/]*)$/;
 /**
  * Variables the project's code asks for by name, and those of `env` whose name it mentions in any way: read through a function, from a list,
  * or put together from a beginning or an ending. The tests are given these and no others, so none can matter without being compared.
+ * MACHINE and SESSION are the exceptions; naming one of them in the `env` of a suite makes it count like any other.
  */
 export function variables(tree: Tree, env: NodeJS.ProcessEnv = process.env): string[] {
   const out = new Set<string>();
-  const open = new Set(Object.keys(env).filter((n) => /^[A-Za-z_]\w+$/.test(n) && env[n] !== undefined && !SHELL.has(n)));
+  const open = new Set(Object.keys(env).filter((n) => /^[A-Za-z_]\w+$/.test(n) && env[n] !== undefined && !SESSION.has(n)));
   for (const f of tree.files.keys()) {
     if (!SCRIPT.test(f) || f.startsWith(".github/")) continue; // what runs on a build server is told by the variables of that server
     const text = textOf(tree, f);
@@ -74,8 +85,7 @@ export function variables(tree: Tree, env: NodeJS.ProcessEnv = process.env): str
     for (const m of text.matchAll(/process\.env(?:\?\.|\.)([A-Za-z_]\w*)|process\.env\[\s*["'`]([^"'`$]+)["'`]\s*\]|\benv\(\s*["']([A-Za-z_]\w*)["']/g)) out.add(m[1] ?? m[2] ?? m[3]);
     for (const m of text.matchAll(/\{([^{}]*)\}\s*=\s*process\.env\b/g)) for (const n of m[1].split(",")) if (/^\s*[A-Za-z_]\w*/.test(n)) out.add(/[A-Za-z_]\w*/.exec(n)![0]);
   }
-  // these are passed on anyway and differ from one shell to the next without meaning anything to a test
-  for (const n of ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR"]) out.delete(n);
+  for (const n of MACHINE) out.delete(n);
   return [...out].sort();
 }
 

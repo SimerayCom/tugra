@@ -170,6 +170,10 @@ export class BulkService {
     return { opId, stopped: count > 0, tasks };
   }
 
+  /**
+   * An operation of the caller. What a server answered to a command is shown only while they may still run commands on it; none of the
+   * servers it reached left to them reads as no such operation. An import has a view and rules of its own.
+   */
   async get(userId: string, opId: string) {
     const op = await this.prisma.bulkOperation.findUnique({
       where: { id: opId },
@@ -179,6 +183,13 @@ export class BulkService {
     if (op.actorId !== userId) throw new ForbiddenException("not your operation");
     // Never expose the importer migration-token columns (even the hash + expiry reveal token liveness).
     const { migrationTokenHash: _h, migrationTokenExpiresAt: _e, ...safe } = op;
-    return safe;
+    if (op.kind !== "command") return safe;
+    // a skipped server was sent nothing: its line holds only the hub's own reason
+    const ids = [...new Set(op.tasks.filter((t) => t.status !== "SKIPPED").map((t) => t.serverId))];
+    if (ids.length === 0) return safe;
+    const servers = await this.prisma.server.findMany({ where: { id: { in: ids } }, select: { id: true, teamId: true } });
+    const allowed = new Set(planTargets(ids, servers, await this.access.permissionsByTeam(userId), "bulk").filter((p) => p.run).map((p) => p.serverId));
+    if (servers.length > 0 && allowed.size === 0) throw new NotFoundException("operation not found");
+    return { ...safe, tasks: safe.tasks.map((t) => (t.status === "SKIPPED" || allowed.has(t.serverId) ? t : { ...t, output: null, withheld: true as const })) };
   }
 }

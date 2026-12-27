@@ -9,6 +9,7 @@
   "state_running": "Running…",
   "state_done": "Done",
   "state_failed": "Failed",
+  "withheld": "Result not shown: the server was removed or you no longer have access to it",
   "checking": "Checking…",
   "newRun": "Start a new run",
   "keepsRunning": "This keeps running in the hub if you close this window or leave the page; open it again to see where it is.",

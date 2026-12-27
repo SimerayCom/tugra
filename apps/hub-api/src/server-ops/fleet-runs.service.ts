@@ -38,7 +38,7 @@ export class FleetRunsService {
 
   /**
    * A job of the caller, as far as they may still operate its servers: what a server answered (its result and output, a staged run's plan)
-   * is shown only while they hold the permission the job was started with. None of its servers left to them reads as no such job.
+   * is shown only while they hold the permission the job was started with; an item it was left out of says so (`withheld`). None of its servers left to them reads as no such job.
    */
   async getJob(userId: string, id: string): Promise<FleetJob> {
     return this.shown(userId, await this.jobs.get(userId, id));
@@ -56,7 +56,7 @@ export class FleetRunsService {
     const servers = await this.prisma.server.findMany({ where: { id: { in: ids } }, select: { id: true, teamId: true } });
     const allowed = new Set(planTargets(ids, servers, await this.access.permissionsByTeam(userId), "servers:ops").filter((p) => p.run).map((p) => p.serverId));
     if (servers.length > 0 && allowed.size === 0) throw new NotFoundException("job not found");
-    return { ...job, items: job.items.map((i) => (allowed.has(i.serverId) ? i : { ...i, result: undefined, log: undefined })) };
+    return { ...job, items: job.items.map((i) => (allowed.has(i.serverId) ? i : { ...i, result: undefined, log: undefined, withheld: true as const })) };
   }
 
   /** Clean one server up; `preparedAt` approves the preview that waits. A refusal (rights, a changed preview) answers the request itself. */

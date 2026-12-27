@@ -9,6 +9,7 @@
   "state_running": "Sürüyor…",
   "state_done": "Tamam",
   "state_failed": "Başarısız",
+  "withheld": "Sonuç gösterilmiyor: sunucu kaldırılmış ya da artık erişiminiz yok",
   "checking": "Denetleniyor…",
   "newRun": "Yeni işlem başlat",
   "keepsRunning": "Bu pencereyi kapatsanız da sayfadan ayrılsanız da işlem hub'da sürer; nerede olduğunu görmek için yeniden açın.",

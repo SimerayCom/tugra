@@ -161,6 +161,12 @@ describe("following a job", () => {
     expect(t("patch-apply", { online: true, exitCode: 100, servicesDown: ["nginx"] }, "failed")).toBe("the package manager ended with 100, STILL DOWN: nginx");
     expect(t("cleanup", { error: "no space" }, "failed")).toBe("no space");
   });
+  it("a result the hub left out is said to be left out, not read as an empty one", () => {
+    for (const kind of ["cleanup", "patch-check", "patch-apply", "server-scan"]) {
+      expect(resultText(kind, { serverId: "a", state: "done", withheld: true })).toMatch(/^result not shown: /);
+    }
+    expect(resultText("cleanup", { serverId: "a", state: "running", withheld: true })).toBe("");
+  });
   it("is a success only when every server asked for is done", () => {
     const end = { finishedAt: "x", done: 1 };
     expect(jobExit(job(end))).toBe(0);

@@ -1016,6 +1016,8 @@ export interface FleetJobItem<R = unknown> {
   result?: R;
   /** The last lines the operation printed, as they come in. */
   log?: string;
+  /** The hub left the result and the log out: the server was removed or the reader lost access to it. */
+  withheld?: boolean;
 }
 /** What a finished line of a "cleanup" job carries. */
 export interface CleanupRunResult {
@@ -1749,6 +1751,8 @@ export interface BulkTask {
   exitCode: number | null;
   output: string | null;
   finishedAt?: string | null;
+  /** The hub left the output out: the server was removed or the reader may no longer run commands there. */
+  withheld?: boolean;
 }
 
 export interface BulkOperation {

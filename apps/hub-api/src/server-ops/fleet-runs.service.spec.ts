@@ -60,9 +60,10 @@ describe("FleetRunsService: a job is shown and stopped with the permission it wa
     id: "j1", kind: "patch-apply", userId: "u1", createdAt: "2026-01-01T00:00:00.000Z", total: 2, done: 2, failed: 0, skipped: [], stages: [["s1"], ["s2"]],
     items: [{ serverId: "s1", state: "done", result: { exitCode: 0 }, log: "one" }, { serverId: "s2", state: "done", result: { exitCode: 0 }, log: "two" }],
   };
-  function reader(teams: string[]) {
+  const both = [{ id: "s1", teamId: "t1" }, { id: "s2", teamId: "t2" }];
+  function reader(teams: string[], servers = both) {
     const jobs = { get: jest.fn().mockResolvedValue(job), stop: jest.fn().mockResolvedValue(job) };
-    const prisma = { server: { findMany: jest.fn().mockResolvedValue([{ id: "s1", teamId: "t1" }, { id: "s2", teamId: "t2" }]) } };
+    const prisma = { server: { findMany: jest.fn().mockResolvedValue(servers) } };
     const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map(teams.map((t) => [t, new Set(["servers:ops"])]))) };
     return { svc: new FleetRunsService(prisma as never, access as never, {} as never, {} as never, jobs as never), jobs };
   }
@@ -77,6 +78,14 @@ describe("FleetRunsService: a job is shown and stopped with the permission it wa
     expect(two.state).toBe("done");
     expect(two.result).toBeUndefined();
     expect(two.log).toBeUndefined();
+  });
+
+  it("says which results were kept back, for a server that was removed too", async () => {
+    for (const { svc } of [reader(["t1"]), reader(["t1"], [both[0]])]) {
+      expect((await svc.getJob("u1", "j1")).items.map((i) => i.withheld)).toEqual([undefined, true]);
+      expect((await svc.stopJob("u1", "j1")).items.map((i) => i.withheld)).toEqual([undefined, true]);
+    }
+    expect((await reader(["t1"], []).svc.getJob("u1", "j1")).items.map((i) => i.withheld)).toEqual([true, true]);
   });
 
   it("reads as no such job, plan included, and cannot be stopped, when none of its servers is left to the starter", async () => {

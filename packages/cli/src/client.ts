@@ -208,7 +208,7 @@ export interface FleetJobShape {
   done: number;
   failed: number;
   skipped: string[];
-  items: { serverId: string; state: "pending" | "running" | "done" | "failed" | "halted"; stage?: number; result?: unknown; log?: string }[];
+  items: { serverId: string; state: "pending" | "running" | "done" | "failed" | "halted"; stage?: number; result?: unknown; log?: string; withheld?: boolean }[];
   stages?: string[][];
   haltedReason?: string;
 }

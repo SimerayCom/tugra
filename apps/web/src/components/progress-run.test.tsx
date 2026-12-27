@@ -26,6 +26,25 @@ describe("ProgressRun", () => {
     expect(screen.getByTestId("progress-halted").textContent).toContain("3 of 5 containers running");
     expect(screen.getByText("Not started (the run stopped)")).toBeTruthy();
   });
+
+  it("a result the hub left out reads as not shown, never as failed", () => {
+    const now = new Date().toISOString();
+    const fleet: FleetJob = {
+      id: "j", kind: "patch-apply", createdAt: now, finishedAt: now, total: 2, done: 2, failed: 0, skipped: [],
+      items: [{ serverId: "a", state: "done", result: {} }, { serverId: "b", state: "done", withheld: true }],
+    };
+    const bulk = bulkOpAsJob({ id: "o", command: "env", tasks: [
+      { id: "1", serverId: "a", status: "DONE", exitCode: 0, output: "x", finishedAt: now },
+      { id: "2", serverId: "b", status: "DONE", exitCode: 0, output: null, finishedAt: now, withheld: true },
+    ] }, now);
+    for (const job of [fleet, bulk]) {
+      const { unmount } = render(<I18nProvider><ProgressRun job={job} nameOf={(id) => `srv-${id}`} resultOf={(it) => (it.serverId === "a" ? { text: "Updated", tone: "ok" } : { text: "Failed", tone: "bad" })} /></I18nProvider>);
+      expect(screen.getByText("Updated")).toBeTruthy();
+      expect(screen.getByText(/^Result not shown/)).toBeTruthy();
+      expect(screen.queryByText("Failed")).toBeNull();
+      unmount();
+    }
+  });
 });
 
 describe("bulkOpAsJob", () => {

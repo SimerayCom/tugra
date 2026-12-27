@@ -59,6 +59,7 @@ export function resultText(kind: string, item: Item): string {
   if (r.online === false) return "the server's agent is offline";
   if (r.error) return plain(r.error).trim().slice(-500);
   if (item.state !== "done" && item.state !== "failed") return "";
+  if (item.withheld) return "result not shown: the server was removed or you no longer have access to it";
   const services = [r.servicesRestarted?.length ? `started again: ${r.servicesRestarted.join(", ")}` : "", r.servicesDown?.length ? `STILL DOWN: ${r.servicesDown.join(", ")}` : ""];
   const parts =
     kind === "server-scan"

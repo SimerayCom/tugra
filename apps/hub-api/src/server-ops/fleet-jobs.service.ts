@@ -16,6 +16,8 @@ export interface FleetJobItem {
   result?: unknown;
   /** The last lines the operation printed, as they come in; secret-looking values are masked. */
   log?: string;
+  /** Set for a reader who may no longer operate this server, or when it was removed: `result` and `log` were left out. Never stored. */
+  withheld?: true;
 }
 
 export interface FleetJob {

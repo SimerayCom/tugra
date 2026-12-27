@@ -152,3 +152,51 @@ describe("BulkService.stop", () => {
     await expect(make({ kind: "import" }).svc.stop("u1", "op1")).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+describe("BulkService.get", () => {
+  const task = (serverId: string, status = "DONE", output: string | null = `out of ${serverId}`) => ({ id: `t-${serverId}`, opId: "op1", serverId, status, exitCode: status === "DONE" ? 0 : null, output });
+  const SERVERS = [{ id: "s1", teamId: "t1" }, { id: "s2", teamId: "t2" }];
+  function make(teams: string[], over: { kind?: string; tasks?: ReturnType<typeof task>[]; servers?: typeof SERVERS; permission?: string } = {}) {
+    const op = { id: "op1", actorId: "u1", kind: over.kind ?? "command", command: "env", migrationTokenHash: "h", migrationTokenExpiresAt: null, tasks: over.tasks ?? [task("s1"), task("s2")] };
+    const prisma = {
+      server: { findMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => (over.servers ?? SERVERS).filter((s) => where.id.in.includes(s.id))) },
+      bulkOperation: { findUnique: jest.fn(async () => op) },
+    };
+    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map(teams.map((t) => [t, new Set([over.permission ?? "bulk"])]))) };
+    return { op, svc: new BulkService(prisma as never, access as never, {} as never, {} as never, {} as never) };
+  }
+
+  it("shows everything but the token columns while the starter may run commands on every server", async () => {
+    const { svc, op } = make(["t1", "t2"]);
+    expect(await svc.get("u1", "op1")).toEqual({ id: "op1", actorId: "u1", kind: "command", command: "env", tasks: op.tasks });
+  });
+
+  it("keeps back, and marks, what a server printed once the starter may no longer run commands there or it is gone", async () => {
+    for (const { svc, op } of [make(["t1"]), make(["t1"], { servers: [SERVERS[0]] })]) {
+      const [one, two] = (await svc.get("u1", "op1")).tasks;
+      expect(one).toEqual(op.tasks[0]);
+      expect(two).toEqual({ ...op.tasks[1], output: null, withheld: true });
+    }
+  });
+
+  it("reads as no such operation when none of the servers it reached is left to the starter; another permission does not count", async () => {
+    await expect(make([]).svc.get("u1", "op1")).rejects.toBeInstanceOf(NotFoundException);
+    await expect(make(["t1", "t2"], { permission: "servers:ops" }).svc.get("u1", "op1")).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it("is still shown, without output, when all its servers were removed", async () => {
+    expect((await make(["t1"], { servers: [] }).svc.get("u1", "op1")).tasks).toMatchObject([{ output: null, withheld: true }, { output: null, withheld: true }]);
+  });
+
+  it("a server that was skipped keeps its line and reason, also when no other was reached", async () => {
+    const skipped = [task("s2", "SKIPPED", STOPPED_SKIP)];
+    expect((await make(["t1"], { tasks: skipped }).svc.get("u1", "op1")).tasks).toEqual(skipped);
+    expect((await make(["t1"], { tasks: [task("s1"), ...skipped] }).svc.get("u1", "op1")).tasks).toEqual([task("s1"), ...skipped]);
+  });
+
+  it("leaves an import to its own rules, and stays closed to anyone but the starter", async () => {
+    const { svc, op } = make([], { kind: "import" });
+    expect((await svc.get("u1", "op1")).tasks).toEqual(op.tasks);
+    await expect(make(["t1", "t2"]).svc.get("u2", "op1")).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});

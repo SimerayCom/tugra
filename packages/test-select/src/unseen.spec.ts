@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { parseConfig } from "./config";
 import { describeProject, variables } from "./detect";
 import { toInputs } from "./inputs";
-import { Sources } from "./jest";
+import { cleanEnv, Sources } from "./jest";
 import { builtFrom } from "./packages";
 import { plan, sharedInputs } from "./plan";
 import { Recorder } from "./recorder";
@@ -129,6 +129,25 @@ describe("variables", () => {
   });
   it("one that only a script names counts, and what a shell keeps for itself does not", () => {
     expect(names('test -n "$LAB" && cd "$PWD"', { LAB: "1", PWD: "/x" }, "run.sh")).toEqual(["LAB"]);
+  });
+  it("what differs from machine to machine does not count for being mentioned, only for being read by name", () => {
+    const here = { PATH: "/a", HOME: "/a", USER: "a", SHELL: "/a", TMPDIR: "/a", PWD: "/a", HOSTNAME: "a", TERM: "a", SSH_AUTH_SOCK: "/a", LAB: "1" };
+    const all = Object.keys(here).map((n) => `"${n}"`).join(", ");
+    expect(names(`const known = [${all}]; const dir = "SSH_" + "_SOCK"; process.env[known[0]];`, here)).toEqual(["LAB"]);
+    expect(names("process.env.HOSTNAME; process.env.HOME; process.env.PWD", here)).toEqual(["HOSTNAME", "PWD"]);
+  });
+  it("one that does not count is not given to the tests, or is given to all of them", () => {
+    const env = { PATH: "/a", HOME: "/a", HOSTNAME: "a", TERM: "a", LAB: "1" };
+    expect(cleanEnv({ ...suite, env: names('["HOSTNAME", "TERM", "LAB"]', env) }, env)).toEqual({ PATH: "/a", HOME: "/a", LAB: "1" });
+  });
+  it("one the description names counts, whatever it is", () => {
+    put({ "test-select.json": JSON.stringify({ suites: [{ id: "s", tests: ["src/*.spec.ts"], everything: ["package.json"], env: ["HOME", "HOSTNAME"] }] }) });
+    const t = tree({ "package.json": "{}", "src/a.spec.ts": "" });
+    const [s] = describeProject(dir, t).config.suites;
+    expect(s.env).toEqual(["HOME", "HOSTNAME"]);
+    const on = (host: string, home: string) => sharedInputs({ suite: s, tree: t, salt: "s", env: { HOSTNAME: host, HOME: home } });
+    expect(on("a", "/a")).not.toEqual(on("b", "/a"));
+    expect(on("a", "/a")).not.toEqual(on("a", "/b"));
   });
   it("a described suite is given those its description forgets", () => {
     put({ "test-select.json": JSON.stringify({ suites: [{ id: "s", tests: ["src/*.spec.ts"], everything: ["package.json"], env: ["DB"] }] }) });
