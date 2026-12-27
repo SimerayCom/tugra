@@ -1102,7 +1102,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await http().post(`/apps/${id}/deploy`).set(auth).expect(200);
-    await sleep(150);
+    await deploysEnded(prisma, id);
     const sent = commands.join("\n");
     expect(sent).toContain("login 'base.example.com' -u 'puller' --password-stdin");
     expect(sent).toContain(Buffer.from("basesecret-2").toString("base64"));
