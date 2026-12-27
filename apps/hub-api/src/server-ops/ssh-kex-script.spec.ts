@@ -59,7 +59,7 @@ describe("post-quantum SSH only: the host scripts", () => {
   const log = () => (existsSync(at("log")) ? readFileSync(at("log"), "utf8").trim().split("\n") : []);
   const local = (s: string) => s.split("/etc/ssh/").join(`${R}/etc/ssh/`).split("/run/").join(`${R}/run/`).split("/etc/systemd/").join(`${R}/etc/systemd/`);
   const run = (script: string): string => {
-    const r = spawnSync("bash", ["-c", local(script)], { encoding: "utf8", env: { PATH: `${at("bin")}:/usr/sbin:/usr/bin:/bin`, R } });
+    const r = spawnSync("bash", ["-c", local(script)], { encoding: "utf8", env: { PATH: `${at("bin")}:/usr/sbin:/usr/bin:/bin` } });
     return r.stdout;
   };
 
@@ -67,7 +67,8 @@ describe("post-quantum SSH only: the host scripts", () => {
     R = mkdtempSync(join(tmpdir(), "tugra-sk-"));
     for (const d of ["bin", "etc/ssh/sshd_config.d", "etc/systemd/system", "run/systemd/system"]) mkdirSync(at(d), { recursive: true });
     for (const [name, body] of Object.entries(STUBS)) {
-      writeFileSync(at("bin", name), `#!/bin/sh\n${body}\n`);
+      // written into each stand-in, not exported: a script under test has an R of its own
+      writeFileSync(at("bin", name), `#!/bin/sh\nR='${R}'\n${body}\n`);
       chmodSync(at("bin", name), 0o755);
     }
     writeFileSync(at("etc/ssh/sshd_config"), `Include ${R}/etc/ssh/sshd_config.d/*.conf\nPort 22\n`);

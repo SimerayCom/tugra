@@ -30,6 +30,8 @@ interface Reviewed {
 const REVIEWED: Record<string, Reviewed> = {
   "deploy/compose-subnets.ts": { how: "helper", why: "its own --network host container of the agent image, which prints the server's /proc/net/route" },
   "deploy/private-images.ts": { how: "daemon", why: "docker commands and the engine API on the docker socket; `localhost` is only compared with the registry host in an image name" },
+  "deploy/health-diagnosis.ts": { how: "inside", why: "/proc/net/tcp is the new version's own: a container on its network (`--network container:`) prints it; 127.0.0.1 is only in the text of the message" },
+  "server-ops/ssh-kex-script.ts": { how: "host-namespaces", why: "sshd's configuration, systemctl and journalctl are the host's: all four commands go through wrapHostExec, so 127.0.0.1 is the server itself" },
   "server-ops/patch-script.ts": { how: "host-namespaces", why: "wrapHostExec: the package manager runs on the host through nsenter" },
   "server-ops/reboot-script.ts": { how: "helper", why: "its own --network host helper container of the agent image, then systemd-run on the host" },
   "server-ops/reboot.service.ts": { how: "inside", why: "message text only" },
@@ -92,6 +94,7 @@ const REVIEWED: Record<string, Reviewed> = {
   "coolify-cleanup/remnant-remove.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is removed in the host namespaces" },
   "coolify-cleanup/retire-key-scripts.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-retire.service.ts"], why: "/root/.ssh/authorized_keys and sshd on the server, and Coolify's keys in /data/coolify on the Coolify host, are the hosts' own" },
   "coolify-cleanup/retire-scripts.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-retire.service.ts"], why: "Coolify's database container and /data/coolify are read, backed up and archived in the host namespaces" },
+  "backups/drill-room.ts": { how: "helper", why: "the docker root and each mount of the database are measured in throwaway containers with a read-only --mount bind; without an image for them the agent's own df sees the docker root's backing disk, and /proc/meminfo is the server's in every container" },
   "backups/backup-script.ts": { how: "inside", why: "`docker exec` into the database container" },
   "server-ops/cleanup-preview.ts": {
     how: "host-namespaces",

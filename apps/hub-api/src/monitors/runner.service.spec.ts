@@ -63,6 +63,8 @@ describe("MonitorRunnerService: the warning level of a disk monitor", () => {
       },
       metric,
       heartbeat: { create: jest.fn().mockResolvedValue({}) },
+      monitorChannel: { findMany: jest.fn(async () => row.channels) },
+      notificationDelivery: { findMany: jest.fn(async () => []) }, // nothing waits, nothing failed
     }) as unknown as PrismaService;
     const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fire } as never, { decrypt: (v: string) => v } as never);
     const at = async (diskUsed: number, ageMs = 0) => {

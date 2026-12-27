@@ -177,7 +177,8 @@ export function Select({
       onChange={(e) => onChange(e.target.value)}
       style={{ ...fieldStyle, ...style }}
     >
-      <option value="" disabled>{placeholder ?? t("common.select")}</option>
+      {/* an option with an empty value is a choice of its own: the browser would show the placeholder instead of it */}
+      {!options.some((o) => o.value === "") && <option value="" disabled>{placeholder ?? t("common.select")}</option>}
       {options.map((o) => (
         <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
       ))}

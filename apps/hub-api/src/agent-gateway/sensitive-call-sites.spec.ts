@@ -25,14 +25,14 @@ const MUST_BE_SENSITIVE: Array<[string, string, string]> = [
   ["swarm join and rotate scripts (the tokens)", "clusters/swarm.service.ts", '"swarm", timeoutMs'],
   ["the S3 destination test (MC_HOST_*)", "destinations/destinations.service.ts", "buildDestinationTestScript("],
   ["the encryption check (the key)", "destinations/destinations.service.ts", "buildEncryptionCheckScript("],
-  ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", '"backup", commandTimeoutMs(RESTORE_TIMEOUT_MS'],
+  ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", 'db.serverId, command, "backup", timeoutMs'],
   ["a database backup, journaled or not", "backups/backup-runner.service.ts", "...(journaled ? { reqId, durable: true }"],
   ["the Cloudflare connector token", "tunnel/tunnel.service.ts", "buildTunnelSetupScript("],
   ["the TLS private keys written to acme.json", "cutover/cutover-cert.service.ts", "buildAcmeWriteScript("],
   ["the registry login test", "registries/registries.service.ts", '"deploy", 30_000'],
   ["the registry probe of the image updater", "applications/image-update.service.ts", "CMD_BASE_TIMEOUT_MS + CMD_PER_ITEM_TIMEOUT_MS * refs.length"],
   ["the swarm deploy, journaled or not", "clusters/swarm-deploy.service.ts", 'script, "swarm", timeoutMs, onChunk, undefined, {'],
-  ["the swarm build", "clusters/swarm-deploy.service.ts", "buildBuildOnlyScript(spec, deploymentId"],
+  ["the swarm build", "clusters/swarm-deploy.service.ts", "buildBuildOnlyScript(buildSpec, deploymentId"],
   ["the deploy, journaled", "applications/applications.service.ts", "reqId: `dep-${dep.id}`"],
   ["the deploy, NOT journaled (an agent without the journal)", "applications/applications.service.ts", "no journal on this agent"],
   ["the rollback (app env, cached image)", "applications/applications.service.ts", "buildRunScript now contains a graceful stop"],
@@ -52,6 +52,13 @@ describe("dispatches that carry secrets say so", () => {
       expect(call).toMatch(/sensitive: true/);
     });
   }
+
+  it("a restore that is followed across a restart is sensitive too: the flag is handed over and goes out with both of its dispatches", () => {
+    expect(src("backups/backup-runner.service.ts")).toMatch(/this\.commands\.run\(\{[^;]*\}, command, timeoutMs, true\)/);
+    const sends = src("backups/restore-commands.service.ts").match(/agentWs\.sendCommand\([^;]*;/g) ?? [];
+    expect(sends).toHaveLength(2);
+    for (const s of sends) expect(s).toMatch(/\{[^;]*\bsensitive\b[^;:]*[,}]/);
+  });
 
   it("a compose start and restart are sensitive (they render the app's environment); a bare docker start/restart is explicitly not, so any agent can run it", () => {
     const text = src("applications/applications.service.ts");

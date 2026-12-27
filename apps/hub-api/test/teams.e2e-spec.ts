@@ -261,7 +261,7 @@ describe("Teams (e2e)", () => {
     expect(limited.body).toMatchObject({ permissions: ["apps:deploy"], projectScoped: true });
     const mk = async (name: string) => {
       const project = await prisma.project.create({ data: { teamId: tid, name, environments: { create: { name: "production", isDefault: true } } }, include: { environments: true } });
-      const row = await prisma.application.create({ data: { teamId: tid, serverId: server.id, name: `${name}-app`, image: "nginx:1.27", environmentId: project.environments[0].id } });
+      const row = await prisma.application.create({ data: { teamId: tid, serverId: server.id, name: `${name}-app`, image: "nginx:1.27", env: [], environmentId: project.environments[0].id } });
       return { project, row };
     };
     const [mine, other] = [await mk("mine"), await mk("other")];

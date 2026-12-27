@@ -118,6 +118,12 @@ function scan(): Found {
 
 const found = scan();
 const locale = JSON.parse(readFileSync(LOCALE, "utf8")) as { codes: Record<string, unknown> };
+/** One sentence, or one for each English plural form (the web picks it by `count`). */
+const hasText = (v: unknown): boolean => {
+  if (typeof v === "string") return v.trim() !== "";
+  const forms = v as { one?: unknown; other?: unknown } | undefined;
+  return [forms?.one, forms?.other].every((f) => typeof f === "string" && f.trim() !== "");
+};
 const keyOf = (code: string): string => code.replace(/\./g, "_");
 
 /** Every code the sources emit: the literals plus the resolved templates. */
@@ -147,7 +153,7 @@ describe("every code the guided-migration hub can emit has an English sentence i
   });
 
   it("every emitted code has an entry under `codes` in en/migrationRun.json (key = the code with dots as underscores)", () => {
-    const missing = [...emitted.entries()].filter(([c]) => typeof locale.codes[keyOf(c)] !== "string" || (locale.codes[keyOf(c)] as string).trim() === "").map(([c, f]) => `${c}  (${f})`);
+    const missing = [...emitted.entries()].filter(([c]) => !hasText(locale.codes[keyOf(c)])).map(([c, f]) => `${c}  (${f})`);
     expect(missing).toEqual([]);
   });
 

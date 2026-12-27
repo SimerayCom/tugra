@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../../i18n/provider";
@@ -50,7 +50,8 @@ describe("databases list", () => {
   it("offers a new database only to who may add one", async () => {
     vi.spyOn(api, "listDatabases").mockResolvedValue([]);
     open();
-    expect(await screen.findAllByRole("link", { name: "+ New Database" })).toHaveLength(2);
+    // the one in the empty list comes after the list is read
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "+ New Database" })).toHaveLength(2));
     cleanup();
     vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Core", role: "VIEWER", permissions: [] }]);
     open();

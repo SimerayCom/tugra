@@ -45,6 +45,7 @@ describe("the images a deploy used with its own login (real bash + fake docker)"
     writeFileSync(join(dir, "docker"), DOCKER);
     writeFileSync(join(dir, "curl"), CURL);
     for (const f of ["docker", "curl"]) chmodSync(join(dir, f), 0o755);
+    writeFileSync(join(dir, "p.json"), '{"rules":[]}'); // buildPolicyWriteSteps writes it before every build
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

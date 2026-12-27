@@ -79,7 +79,7 @@ describe("deployment-view helpers", () => {
     // the OpenAPI schemas accept what the mapper produces (dates serialised)
     const json = JSON.parse(JSON.stringify(row));
     expect(DeploymentRowSchema.safeParse(json).success).toBe(true);
-    expect(DeploymentDetailSchema.safeParse({ ...json, diffBase: null, isCurrent: true, cancellable: false, finishedAt: "2026-11-14T10:00:05.000Z", actor: { kind: "user", name: "x" }, note: null }).success).toBe(true);
+    expect(DeploymentDetailSchema.safeParse({ ...json, diffBase: null, isCurrent: true, cancellable: false, imageBefore: null, finishedAt: "2026-11-14T10:00:05.000Z", actor: { kind: "user", name: "x" }, note: null }).success).toBe(true);
   });
 });
 

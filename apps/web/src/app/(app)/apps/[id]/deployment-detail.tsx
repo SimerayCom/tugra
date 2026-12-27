@@ -41,7 +41,7 @@ export function DeploymentDetailView({
   onRollback,
   renderFailure,
 }: {
-  app: Pick<Application, "canWrite" | "gitUrl" | "move">;
+  app: Pick<Application, "id" | "canWrite" | "gitUrl" | "move">;
   d: DeploymentDetail;
   /** Live SSE state while the row is RUNNING (lines accumulate; done flips when the deploy settles; ended = the
    *  stream closed with nothing to follow). */

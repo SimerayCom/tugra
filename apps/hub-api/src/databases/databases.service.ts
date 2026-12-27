@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
@@ -196,6 +197,7 @@ const DB_VERSION_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
 @Injectable()
 export class DatabasesService {
+  private readonly logger = new Logger(DatabasesService.name);
   /** Throwaways this process is using right now ({@link withSystemThrowaway}); any other one was left behind. */
   private readonly throwaways = new Set<string>();
 

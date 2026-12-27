@@ -23,16 +23,20 @@ const OPAQUE = new Set<string>([
   "steps/import/remap-env.step.ts: remap-env.needs-manual",
   "steps/import/preflight.step.ts: preflight.images-unpinned",
   "steps/import/preflight.step.ts: preflight.hosts-classified",
+  "steps/cutover/cutover.handler.ts: cutover.hosts-pending",
   "steps/cutover/cutover.handler.ts: cutover.webhooks-repoint",
   "steps/cutover/cutover.handler.ts: cutover.webhooks-repoint-apps",
   "steps/cutover/decommission.handler.ts: decommission.stop-source-unknown",
   "steps/cutover/decommission.handler.ts: decommission.stop-source-first",
 ]);
 
-const locale = JSON.parse(readFileSync(LOCALE, "utf8")) as { codes: Record<string, string> };
+const locale = JSON.parse(readFileSync(LOCALE, "utf8")) as { codes: Record<string, string | { one: string; other: string }> };
 const placeholdersOf = (code: string): string[] => {
   const text = locale.codes[code.replace(/\./g, "_")];
-  return typeof text === "string" ? [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))] : [];
+  if (text === undefined) return [];
+  // a sentence with plural forms is chosen by `count`, so that one is needed whether or not the sentence prints it
+  const [all, own] = typeof text === "string" ? [text, []] : [`${text.one} ${text.other}`, ["count"]];
+  return [...new Set([...own, ...[...all.matchAll(/\{(\w+)\}/g)].map((m) => m[1])])];
 };
 
 function sources(dir: string): string[] {

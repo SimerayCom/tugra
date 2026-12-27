@@ -165,6 +165,7 @@ describe("ObserveService: keeping data", () => {
     let status = 0;
     for (let i = 0; i < 20 && status !== 429; i++) await d.svc.ingest(d.sender, "logs", true, big, NOW).catch((e: { status: number }) => (status = e.status));
     expect(status).toBe(429);
+    await settle(d.svc); // a write still under way would take the answer the next test gives its store
   });
 
   it("goes to the new destination when the settings change while the old one fails", async () => {
@@ -191,7 +192,7 @@ describe("ObserveService: keeping data", () => {
       await settle(d.svc);
     }
     await expect(d.svc.ingest(d.sender, "logs", true, logs(["still taken"]), NOW)).resolves.toBeUndefined();
-  });
+  }, 30_000); // packs 12 files of 7 MB
 
   it("drops what cannot be stored once the app is turned off", async () => {
     const d = setup();

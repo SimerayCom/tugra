@@ -191,7 +191,7 @@ describe("DiskMemoryCard", () => {
     stubs.fns.getServerEvents = async () => [];
     mount({ cleanupEnabled: false, lastCleanupAt: null });
     expect(await screen.findByText("Automatic cleanup is off")).toBeInTheDocument();
-    expect(screen.getByText("No cleanup has run yet")).toBeInTheDocument();
+    expect(await screen.findByText("No cleanup has run yet")).toBeInTheDocument(); // said once the events are read
     cleanup();
     mount({ bulkProtected: true });
     expect(await screen.findByText("Automatic cleanup leaves this server alone, because it is protected.")).toBeInTheDocument();
@@ -235,7 +235,7 @@ describe("DiskMemoryCard", () => {
     ];
     mount();
     const list = await screen.findByRole("region", { name: "Recent events" });
-    expect(within(list).getByRole("link", { name: "Deploy of Shop ran out of memory" })).toHaveAttribute("href", "/apps/a1/deployments/d1");
+    expect(await within(list).findByRole("link", { name: "Deploy of Shop ran out of memory" })).toHaveAttribute("href", "/apps/a1/deployments/d1");
     expect(within(list).getByRole("link", { name: "Deploy of Shop probably ran out of disk space" })).toBeInTheDocument();
     expect(list).toHaveTextContent("Cleanup freed 2.1GB");
   });

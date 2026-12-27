@@ -250,6 +250,8 @@ describe("no compose invocation escapes the wrapper", () => {
               const t = l.trim();
               // comments, doc blocks, message text and file names are not invocations
               if (/^(\/\/|\*|\/\*)/.test(t) || /echo|message:|reason|return "docker compose|->|could not render|\.ya?ml|docker-compose-plugin|run: docker compose up|exec docker compose --env-file/.test(t)) return; // (the adopt helper's own `exec docker compose` runs inside a container that only sees what `docker run` gives it)
+              // Tugra's own stack, in the update helper's container: the same function scripts/update.sh has, and no app's variables
+              if (p.endsWith("release-check-script.ts") && t === `'compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }',`) return;
               offenders.push(`${p.slice(root.length + 1)}:${i + 1}: ${t.slice(0, 120)}`);
             });
         }

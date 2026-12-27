@@ -466,7 +466,8 @@ describe("TakeoverPanel", () => {
     first.unmount();
     spy.mockResolvedValue([view("TESTING", [item()], { phase: null })]);
     mount();
-    await screen.findByTestId("takeover-rollup");
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    // the answer of the first mount is on the screen until the new one is read
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    expect(screen.getByTestId("takeover-rollup")).toBeTruthy();
   });
 });

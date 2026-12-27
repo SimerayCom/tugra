@@ -101,8 +101,9 @@ describe("read access", () => {
     const h = setup({ limited: true, write: false });
     const m = await h.prisma.objectMigration.create({ data: { teamId: "team-1", createdById: "u", name: "x", targetServerId: "srv-1", srcEndpoint: "a", dstEndpoint: "b", srcAccessKeyEnc: "e", srcSecretKeyEnc: "e", dstAccessKeyEnc: "e", dstSecretKeyEnc: "e" } });
     await expect(h.svc.get("u1", m.id)).rejects.toBeInstanceOf(ForbiddenException);
+    const findMany = jest.spyOn(h.prisma.objectMigration, "findMany");
     await h.svc.list("u1");
-    expect(h.prisma.objectMigration.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { teamId: { in: [] } } }));
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { teamId: { in: [] } } }));
   });
 });
 

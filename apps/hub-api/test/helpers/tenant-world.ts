@@ -94,7 +94,8 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
     teamId, projectId: ids.project, profileId: ids.testProfile, profileName: n("tests"), image: `ghcr.io/${n("image")}@sha256:${"0".repeat(64)}`, commitSha: "0".repeat(40), command: [n("test-command")],
     cpuMilli: 1000, memMb: 512, scratchMb: 64, pids: 64, timeoutSec: 60, priority: 1, idempotencyKey: n("test-key"), inputDigest: "x", requestedBy: u.id, state: "QUEUED", result: null, cancelRequestedAt: null, output: n("test-output"),
   });
-  const worker = { teamId, enabled: true, cpuMilli: 1000, memMb: 512 };
+  // Beside apps: a server for tests only refuses every new app and database, before it is asked whose the other ids are.
+  const worker = { teamId, enabled: true, besideApps: true, cpuMilli: 1000, memMb: 512 };
   await prisma.testWorker.upsert({ where: { serverId: ids.server }, create: { serverId: ids.server, ...worker }, update: worker });
   return ids;
 }
