@@ -395,8 +395,8 @@ export default function NotificationsPage() {
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {headers.map((r, i) => (
                   <div key={i} style={{ display: "flex", gap: 6 }}>
-                    <TextInput style={{ width: 200 }} placeholder={t("notifications.headerKey")} value={r.key} onChange={(e) => setHeaderRow(i, { key: e.target.value })} />
-                    <TextInput style={{ flex: 1 }} placeholder={t("notifications.headerValue")} value={r.value} onChange={(e) => setHeaderRow(i, { value: e.target.value })} />
+                    <TextInput style={{ flex: "0 1 200px", minWidth: 0 }} placeholder={t("notifications.headerKey")} value={r.key} onChange={(e) => setHeaderRow(i, { key: e.target.value })} />
+                    <TextInput style={{ flex: "1 1 150px", minWidth: 0 }} placeholder={t("notifications.headerValue")} value={r.value} onChange={(e) => setHeaderRow(i, { value: e.target.value })} />
                     <Btn variant="ghost" aria-label={t("common.remove")} onClick={() => setHeaders((rs) => rs.filter((_, j) => j !== i))}><X size={14} /></Btn>
                   </div>
                 ))}

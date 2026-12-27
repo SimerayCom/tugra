@@ -191,7 +191,7 @@ export default function ClusterDetailPage() {
                 key={s.id}
                 className="row-link"
                 onClick={(e) => { if (!clickedInteractive(e)) push(`/servers/${s.id}`); }}
-                style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}
+                style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}
               >
                 <span style={{ width: 8, height: 8, borderRadius: 999, background: s.status === "ONLINE" ? "var(--c-g)" : s.status === "OFFLINE" ? "var(--c-r)" : "var(--c-am)" }} />
                 <Link href={`/servers/${s.id}`} style={{ fontWeight: 600, fontSize: 13, color: "inherit", textDecoration: "none" }}>{s.name}</Link>
@@ -521,6 +521,7 @@ function FormSwarmModal({ cluster, onClose }: { cluster: ClusterDetail; onClose:
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("clusters.formSwarmHint")}</div>
       <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.swarmManager")}</label>
       <NativeSelect
+        aria-label={t("clusters.swarmManager")}
         value={managerServerId}
         onChange={(e) => setManagerServerId(e.target.value)}
         style={{ width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-bg)", color: "var(--c-tx)" }}
@@ -567,6 +568,7 @@ function AddNodeModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; swa
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("clusters.addNodeHint")}</div>
       <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.addNodeServer")}</label>
       <NativeSelect
+        aria-label={t("clusters.addNodeServer")}
         value={serverId}
         onChange={(e) => setServerId(e.target.value)}
         style={{ width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-bg)", color: "var(--c-tx)" }}
@@ -617,6 +619,7 @@ function AddManagerModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; 
         <>
           <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.addManagerServer")}</label>
           <NativeSelect
+            aria-label={t("clusters.addManagerServer")}
             value={serverId}
             onChange={(e) => setServerId(e.target.value)}
             style={{ width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-bg)", color: "var(--c-tx)" }}

@@ -264,7 +264,7 @@ export function ComposePreviewPanel({ id }: { id: string }) {
               </ul>
             </div>
           )}
-          <pre className="mono" aria-label={t("apps.composePreviewTitle")} style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx2)", whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10 }}>{state.result.resolvedCompose}</pre>
+          <pre className="mono" tabIndex={0} aria-label={t("apps.composePreviewTitle")} style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx2)", whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10 }}>{state.result.resolvedCompose}</pre>
         </div>
       )}
     </SectionCard>
@@ -370,7 +370,7 @@ function AdoptConversionPreview({ appId }: { appId: string }) {
           {line(t("apps.adoptConvertCarried"), t("apps.adoptConvertCarriedValue", { variables: p.variables.length, files: p.envFiles.length }))}
           <details>
             <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.adoptConvertFile")}</summary>
-            <pre className="mono" style={{ fontSize: 12, maxHeight: 320, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: "6px 0 0" }}>{read.data?.resolvedCompose}</pre>
+            <pre className="mono" tabIndex={0} style={{ fontSize: 12, maxHeight: 320, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: "6px 0 0" }}>{read.data?.resolvedCompose}</pre>
           </details>
         </div>
       )}
@@ -480,7 +480,7 @@ export function TaskRunHistory({ appId, taskId }: { appId: string; taskId: strin
             {r.durationMs != null && <span style={{ color: "var(--c-tx3)" }}>{Math.round(r.durationMs / 100) / 10}s</span>}
           </div>
           {r.error && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{r.error}</span>}
-          {r.output && <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 180, fontSize: 12, margin: 0 }}>{r.output}</pre>}
+          {r.output && <pre className="mono" tabIndex={0} style={{ ...TERMINAL_PRE_STYLE, maxHeight: 180, fontSize: 12, margin: 0 }}>{r.output}</pre>}
         </div>
       ))}
     </div>

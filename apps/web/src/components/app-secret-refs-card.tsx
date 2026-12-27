@@ -120,6 +120,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                 value={providerId}
                 onChange={setProviderId}
                 placeholder={t("apps.secretRefsPickProvider")}
+                ariaLabel={t("apps.secretRefsPickProvider")}
                 options={eligible.map((p) => ({ value: p.id, label: `${p.name} · ${p.kind}` }))}
                 disabled={gate}
                 style={{ minWidth: 200 }}

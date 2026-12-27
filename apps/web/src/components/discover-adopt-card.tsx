@@ -278,7 +278,7 @@ function AdoptModal({
       {container.ports.length > 1 && (
         <>
           <label style={label}>{t("servers.adoptPort")}</label>
-          <NativeSelect style={field} value={portIndex} onChange={(e) => setPortIndex(Number(e.target.value))}>
+          <NativeSelect aria-label={t("servers.adoptPort")} style={field} value={portIndex} onChange={(e) => setPortIndex(Number(e.target.value))}>
             {container.ports.map((p, i) => (
               <option key={i} value={i}>{fmtPort(p)}</option>
             ))}

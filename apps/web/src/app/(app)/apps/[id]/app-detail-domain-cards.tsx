@@ -49,8 +49,8 @@ export function BasicAuthCard({ id, usernames }: { id: string; usernames: string
           const pwMissing = !!r.user.trim() && !r.password;
           return (
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <input style={{ ...envField, flex: 1, ...(userMissing ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.basicAuthUser")} value={r.user} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, user: e.target.value } : x)))} aria-label={t("apps.basicAuthUser")} aria-invalid={userMissing} />
-              <input style={{ ...envField, flex: 1, ...(pwMissing ? { borderColor: "var(--c-r)" } : {}) }} type="password" placeholder={t("apps.basicAuthPassword")} value={r.password} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, password: e.target.value } : x)))} aria-label={t("apps.basicAuthPassword")} aria-invalid={pwMissing} />
+              <input style={{ ...envField, flex: 1, minWidth: 0, ...(userMissing ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.basicAuthUser")} value={r.user} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, user: e.target.value } : x)))} aria-label={t("apps.basicAuthUser")} aria-invalid={userMissing} />
+              <input style={{ ...envField, flex: 1, minWidth: 0, ...(pwMissing ? { borderColor: "var(--c-r)" } : {}) }} type="password" placeholder={t("apps.basicAuthPassword")} value={r.password} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, password: e.target.value } : x)))} aria-label={t("apps.basicAuthPassword")} aria-invalid={pwMissing} />
               <Btn variant="ghost" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>{t("apps.remove")}</Btn>
             </div>
           );

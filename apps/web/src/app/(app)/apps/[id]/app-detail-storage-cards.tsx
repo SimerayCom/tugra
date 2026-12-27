@@ -57,8 +57,8 @@ export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {rows.map((r, i) => (
           <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <input style={{ ...envField, width: 160 }} placeholder={t("apps.volumeName")} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} aria-label={t("apps.volumeName")} />
-            <input style={{ ...envField, flex: 1 }} placeholder={t("apps.volumePath")} value={r.path} onChange={(e) => setRow(i, { path: e.target.value })} aria-label={t("apps.volumePath")} />
+            <input style={{ ...envField, flex: "0 1 160px", minWidth: 0 }} placeholder={t("apps.volumeName")} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} aria-label={t("apps.volumeName")} />
+            <input style={{ ...envField, flex: "1 1 150px", minWidth: 0 }} placeholder={t("apps.volumePath")} value={r.path} onChange={(e) => setRow(i, { path: e.target.value })} aria-label={t("apps.volumePath")} />
             <IconBtn label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
               <X size={14} />
             </IconBtn>
@@ -325,7 +325,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {backups.map((b) => (
           <div key={b.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
               <span className="mono" style={{ fontSize: 12, color: "var(--c-tx2)", width: 90 }}>{b.volumeName}</span>
               <span style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{formatSize(b.sizeBytes)}</span>

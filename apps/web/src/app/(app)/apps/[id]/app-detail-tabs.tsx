@@ -132,6 +132,7 @@ export function LiveLogCard({ lines }: { lines: string }) {
         <pre
           ref={ref}
           onScroll={onScroll}
+          tabIndex={0}
           className="mono"
           style={{ ...TERMINAL_PRE_STYLE, maxHeight: 360 }}
         >
@@ -198,7 +199,7 @@ export function LogsTab({ id, canWrite, isCompose, clustered = false, neverDeplo
       {!streamActive &&
         (lastDeployLog ? (
           <SectionCard title={t("apps.lastDeployLog")} style={{ marginBottom: 0 }}>
-            <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(lastDeployLog)} /></pre>
+            <pre className="mono" tabIndex={0} style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(lastDeployLog)} /></pre>
           </SectionCard>
         ) : (
           !canWrite && <Card style={{ padding: 16 }}><EmptyState>{t("apps.logFinder.noPermission")}</EmptyState></Card>
@@ -340,7 +341,7 @@ function ArchivedLog({ appId, depId }: { appId: string; depId: string }) {
       {q.data && (
         <>
           {q.data.logCut && <p style={{ margin: "0 0 4px", color: "var(--c-tx3)" }}>{t("apps.archived.logCut")}</p>}
-          <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(q.data.log)} /></pre>
+          <pre className="mono" tabIndex={0} style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(q.data.log)} /></pre>
         </>
       )}
     </div>

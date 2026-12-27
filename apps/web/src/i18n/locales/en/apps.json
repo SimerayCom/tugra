@@ -859,6 +859,8 @@
   "logStreamEnded": "Stream ended.",
   "logStreamPaused": "Paused (auto-scroll off).",
   "logSearch": "Search…",
+  "logSince": "Time window",
+  "logTail": "Number of lines",
   "sinceAll": "All",
   "since5m": "Last 5m",
   "since1h": "Last 1h",

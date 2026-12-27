@@ -50,7 +50,7 @@ function PasswordInput({ id, value, onChange, placeholder }: { id?: string; valu
   const [show, setShow] = useState(false);
   return (
     <div style={{ display: "flex", gap: 6 }}>
-      <TextInput id={id} type={show ? "text" : "password"} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={{ flex: 1 }} />
+      <TextInput id={id} type={show ? "text" : "password"} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
       <Btn variant="ghost" onClick={() => setShow((v) => !v)}>
         {show ? t("templates.hide") : t("templates.show")}
       </Btn>

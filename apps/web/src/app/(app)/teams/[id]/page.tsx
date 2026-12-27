@@ -160,7 +160,7 @@ export default function TeamDetailPage() {
       {canManage && (
         <Card style={{ padding: 16, marginBottom: 16 }}>
           <form onSubmit={(e) => { e.preventDefault(); rename.mutate(); }} style={{ display: "flex", gap: 8 }}>
-            <input style={{ ...field, flex: 1 }} placeholder={team.name} aria-label={t("teams.rename")} value={newName} onChange={(e) => setNewName(e.target.value)} />
+            <input style={{ ...field, flex: 1, minWidth: 0 }} placeholder={team.name} aria-label={t("teams.rename")} value={newName} onChange={(e) => setNewName(e.target.value)} />
             <Btn onClick={() => rename.mutate()} disabled={rename.isPending || !newName}>{t("teams.rename")}</Btn>
           </form>
         </Card>

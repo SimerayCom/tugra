@@ -189,7 +189,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
       {current.logTail && current.phase !== "COMPLETED" && (
         <details style={{ marginTop: 8, fontSize: 12 }}>
           <summary style={{ cursor: "pointer", color: "var(--c-tx2)" }}>{t("apps.moveLog")}</summary>
-          <pre className="mono" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--c-tx3)", maxHeight: 200, overflow: "auto" }}>{current.logTail}</pre>
+          <pre className="mono" tabIndex={0} style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--c-tx3)", maxHeight: 200, overflow: "auto" }}>{current.logTail}</pre>
         </details>
       )}
     </Card>

@@ -149,7 +149,7 @@ export default function FleetPage() {
         />
       </div>
 
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-start", marginBottom: 14 }}>
         <Segmented
           label={t("fleet.view")}
           value={view}

@@ -416,8 +416,8 @@ export function BuildArgsCard({ id, source, buildType }: { id: string; source?: 
           const isDup = !!r.key.trim() && dupSet.has(r.key.trim());
           return (
             <div key={i} style={{ display: "flex", gap: 6 }}>
-              <input style={{ ...envField, width: 200, ...(isDup ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.envKey")} value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} aria-invalid={isDup} aria-label={t("apps.envKey")} />
-              <input style={{ ...envField, flex: 1 }} placeholder={t("apps.envValue")} value={r.value} onChange={(e) => setRow(i, { value: e.target.value })} aria-label={t("apps.envValue")} />
+              <input style={{ ...envField, flex: "0 1 200px", minWidth: 0, ...(isDup ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.envKey")} value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} aria-invalid={isDup} aria-label={t("apps.envKey")} />
+              <input style={{ ...envField, flex: "1 1 150px", minWidth: 0 }} placeholder={t("apps.envValue")} value={r.value} onChange={(e) => setRow(i, { value: e.target.value })} aria-label={t("apps.envValue")} />
               <IconBtn label={t("common.remove")} danger onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><X size={14} /></IconBtn>
             </div>
           );
@@ -1032,9 +1032,9 @@ export function BuildSecretsCard({ id, buildType, source }: { id: string; buildT
               const masked = r.stored && !r.reveal;
               return (
                 <div key={i} style={{ display: "flex", gap: 6 }}>
-                  <input style={{ ...envField, width: 200, ...(isDup ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.envKey")} value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} aria-invalid={isDup} aria-label={t("apps.envKey")} />
+                  <input style={{ ...envField, flex: "0 1 200px", minWidth: 0, ...(isDup ? { borderColor: "var(--c-r)" } : {}) }} placeholder={t("apps.envKey")} value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} aria-invalid={isDup} aria-label={t("apps.envKey")} />
                   <input
-                    style={{ ...envField, flex: 1 }}
+                    style={{ ...envField, flex: "1 1 150px", minWidth: 0 }}
                     type="text"
                     placeholder={masked ? t("apps.buildSecretsValueHidden") : t("apps.envValue")}
                     value={masked ? "" : r.value}

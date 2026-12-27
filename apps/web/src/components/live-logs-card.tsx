@@ -85,6 +85,7 @@ export function LiveLogsCard({
         <Select
           value={since}
           onChange={setSince}
+          ariaLabel={t("apps.logSince")}
           style={{ fontSize: 12 }}
           options={[
             ...(sinceDeploy ? [{ value: "deploy", label: t("apps.sinceDeploy") }] : []),
@@ -96,6 +97,7 @@ export function LiveLogsCard({
         <Select
           value={String(tail)}
           onChange={(v) => setTail(Number(v))}
+          ariaLabel={t("apps.logTail")}
           style={{ fontSize: 12 }}
           options={[
             { value: "100", label: "100" },

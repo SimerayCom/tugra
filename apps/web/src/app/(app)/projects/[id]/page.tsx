@@ -143,7 +143,7 @@ export default function ProjectDetailPage() {
       {renaming && (
         <Card style={{ padding: 12, marginBottom: 12 }}>
           <form onSubmit={(e) => { e.preventDefault(); if (rname.trim()) rename.mutate(); }} style={{ display: "flex", gap: 8 }}>
-            <input style={{ ...field, minHeight: 44, flex: 1 }} aria-label={t("projects.rename")} value={rname} onChange={(e) => setRname(e.target.value)} autoFocus required />
+            <input style={{ ...field, minHeight: 44, flex: 1, minWidth: 0 }} aria-label={t("projects.rename")} value={rname} onChange={(e) => setRname(e.target.value)} autoFocus required />
             <Btn type="submit" disabled={rename.isPending || !rname.trim()}>{rename.isPending ? "…" : t("common.save")}</Btn>
             <Btn variant="ghost" onClick={() => setRenaming(false)}>{t("common.cancel")}</Btn>
           </form>
