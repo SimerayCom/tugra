@@ -212,7 +212,7 @@ export function AppearanceCard() {
         label={t("settings.appearanceScale")}
         hint={t("settings.appearanceScaleHint")}
         value={ap.uiScale}
-        options={UI_SCALES.map((v) => ({ value: v, label: formatPercent(v) }))}
+        options={UI_SCALES.map((v) => ({ value: v, label: formatPercent(Number(v)) }))}
         onChange={ap.setUiScale}
       />
 
