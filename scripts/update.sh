@@ -43,7 +43,8 @@
 # can write to this queue can choose an image. TUGRA_RELEASE_CHECK=0 in .env turns it off (the job is then believed, as before this check existed).
 #
 # PROVENANCE GATE: for a release of ours the same images must also carry the Sigstore attestation of our release workflow
-# (lib/provenance.sh, curl + openssl only), so the publisher key alone cannot install an image either. TUGRA_PROVENANCE_CHECK=0 in
+# (lib/provenance.sh, curl + openssl only), so the publisher key alone cannot install an image either. The list of its compose file
+# and scripts carries one too, checked before any of them is replaced (hf_prepare in lib/hostfiles.sh). TUGRA_PROVENANCE_CHECK=0 in
 # .env turns only this second check off. A publisher of your own (UPDATE_PUBLISHER_KEY) has no such workflow and is not asked for one.
 set -euo pipefail
 

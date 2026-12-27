@@ -473,9 +473,10 @@ describe("ApplicationsService", () => {
       const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output }) } as unknown as AgentWsServer;
       return { depUpdate, run: make(prisma, access, agentWs).deploy("u1", "app1") };
     };
-    const a = run("pull…\nTUGRA_DIGEST=nginx@sha256:abc123\ndone");
+    const ref = `nginx@sha256:${"a".repeat(64)}`;
+    const a = run(`pull…\nTUGRA_DIGEST=${ref}\ndone`);
     await a.run;
-    expect(a.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ imageDigest: "nginx@sha256:abc123" }) }));
+    expect(a.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ imageDigest: ref }) }));
     const b = run("deployed"); // no marker
     await b.run;
     expect(b.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ imageDigest: null }) }));
@@ -508,6 +509,30 @@ describe("ApplicationsService", () => {
     // byte-exact reconstruction: pull the digest ref + tag it as the target version locally.
     expect(sentCmd).toContain("docker pull 'nginx@sha256:deadbeef'");
     expect(sentCmd).toContain("docker tag 'nginx@sha256:deadbeef' tugra_app1:target");
+  });
+
+  it("records no image digest for a built app, and ignores one already on its row at rollback", async () => {
+    const ref = `nginx@sha256:${"a".repeat(64)}`;
+    const git = { ...app, source: "GIT", gitUrl: "https://github.com/acme/r.git", gitBranch: "main", buildType: "DOCKERFILE" };
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(git), update: jest.fn().mockResolvedValue({}) },
+      deployment: {
+        create: jest.fn().mockResolvedValue({ id: "d1", createdAt: new Date() }),
+        update,
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }),
+        findFirst: jest.fn().mockImplementation(({ where }: { where: { id?: string } }) => Promise.resolve(where.id === "target" ? { id: "target", status: "SUCCESS", imageTag: null, registryImage: null, imageDigest: ref } : null)),
+      },
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: `TUGRA_DIGEST=${ref}\nok` }) } as unknown as AgentWsServer;
+    const svc = make(prisma, access, agentWs);
+    await svc.deploy("u1", "app1");
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", imageDigest: null }) }));
+    await expect(svc.rollback("u1", "app1", "target")).rejects.toBeInstanceOf(NotFoundException);
   });
 
   // the importers call create() directly, past the request schema that refuses these
@@ -4212,11 +4237,11 @@ describe("ApplicationsService", () => {
     const agentWs = {
       // the build server (bs1) echoes the marker; the deploy server (registryPull path) does not.
       sendCommand: jest.fn().mockImplementation((server: string) =>
-        Promise.resolve({ exitCode: 0, output: server === "bs1" ? "built\nTUGRA_DIGEST=nginx@sha256:bsdigest" : "pulled+ran" }),
+        Promise.resolve({ exitCode: 0, output: server === "bs1" ? `built\nTUGRA_DIGEST=nginx@sha256:${"b".repeat(64)}` : "pulled+ran" }),
       ),
     } as unknown as AgentWsServer;
     await make(prisma, access, agentWs).deploy("u1", "app1");
-    expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ imageDigest: "nginx@sha256:bsdigest" }) }));
+    expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ imageDigest: `nginx@sha256:${"b".repeat(64)}` }) }));
   });
 
   it("a build-server build failure persists the real build output (not just a generic message)", async () => {
@@ -6271,7 +6296,7 @@ describe("ApplicationsService.releaseCommitPin (migration commit pin)", () => {
     (audit.log as jest.Mock).mockClear();
     await expect(svc.releaseCommitPin("u1", "app1", "abc1234")).resolves.toBe(true);
     expect(updateMany).toHaveBeenCalledWith({ where: { id: "app1", gitCommit: "abc1234" }, data: { gitCommit: null } });
-    expect(requirePermission).toHaveBeenCalledWith("u1", app.teamId, "apps:config");
+    expect(requirePermission).toHaveBeenCalledWith("u1", app.teamId, "apps:config", expect.objectContaining({ resourceId: "app1" }));
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.commit_pin.release", target: "app1" }));
     // the owner moved the pin since: nothing cleared, nothing audited
     (audit.log as jest.Mock).mockClear();
@@ -6430,7 +6455,7 @@ describe("ApplicationsService stateful auto-pin", () => {
   it("host mounts are refused on a clustered app, and can always be removed", async () => {
     const { prisma, update } = ccDeps({ ...app, source: "IMAGE", clusterId: "c1" });
     const svc = make(prisma, access, {} as AgentWsServer);
-    await expect(svc.setHostMounts("u1", "app1", [{ hostPath: "/srv/media", containerPath: "/media" }])).rejects.toThrow(/folders of its server/);
+    await expect(svc.setHostMounts("u1", "app1", [{ hostPath: "/mnt/media", containerPath: "/media" }])).rejects.toThrow(/folders of its server/);
     await svc.setHostMounts("u1", "app1", []);
     expect(update).toHaveBeenCalledTimes(1);
   });
@@ -6803,8 +6828,8 @@ describe("ApplicationsService resolveFsTarget / fsContext (file manager targets)
   it("resolves a declared volume to its docker volume on the app's server (the listFiles resolution)", async () => {
     const { svc, requirePermission } = build(single);
     await expect(svc.resolveFsTarget("u1", "app1", { volume: "data" }, read)).resolves.toMatchObject({ serverId: "s1", scope: "volume", subject: "tugra_appv_app1_data" });
-    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:config");
-    expect(requirePermission).not.toHaveBeenCalledWith("u1", "t1", "terminal"); // volumes never need the terminal permission
+    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:config", expect.objectContaining({ resourceId: "app1" }));
+    expect(requirePermission.mock.calls.map((c) => c[2])).not.toContain("terminal"); // volumes never need the terminal permission
   });
 
   it("refuses an undeclared volume, an external compose volume and a custom-named compose volume", async () => {
@@ -8422,7 +8447,7 @@ describe("ApplicationsService — rollout seams", () => {
     const dep = await svc.deployDetached("u1", "app1", { key: "rollout:r1:app1:2", noCache: true });
     expect(dep).toEqual(queued);
     expect(access.requireResourceAccess).toHaveBeenCalledWith("u1", "t1", expect.objectContaining({ resourceId: "app1" }));
-    expect(access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy");
+    expect(access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy", expect.objectContaining({ resourceId: "app1" }));
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), "u1", true, "rollout:r1:app1:2", { detach: true, trigger: "rollout" });
     // a demoted initiator fails closed
     (access.requirePermission as jest.Mock).mockRejectedValueOnce(new ForbiddenException("nope"));
@@ -8507,7 +8532,7 @@ describe("ApplicationsService — rollbackDetached (fleet rollback seam)", () =>
     const dep = await svc.rollbackDetached("u1", "app1", "base", { key: "rollout:rb:r1:app1:1" });
     expect(dep).toMatchObject({ status: "RUNNING", kind: "ROLLBACK", trigger: "rollout", requestedBy: "u1", idempotencyKey: "rollout:rb:r1:app1:1" });
     expect(d.access.requireResourceAccess).toHaveBeenCalled();
-    expect(d.access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy");
+    expect(d.access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy", expect.objectContaining({ resourceId: "app1" }));
     await new Promise((r) => setImmediate(r)); // the detached execute reaches the agent command on its own
     expect(d.sendCommand).toHaveBeenCalledTimes(1); // dispatched, not awaited by the caller
     d.release();
@@ -8737,8 +8762,8 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
 
     it("exit 0 → SUCCESS with the plan's tag, digest/commit parsed from the journaled output, app RUNNING, log finished, lease cleared", async () => {
       const f = fx();
-      await f.svc.finalizeAdopted(row(), { exitCode: 0, output: "TUGRA_COMMIT=abc1234\nTUGRA_DIGEST=nginx@sha256:aaaa\nok", killed: false });
-      expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: guard, data: expect.objectContaining({ status: "SUCCESS", kind: "DEPLOY", exitCode: 0, imageTag: "tugra_app1:d1", imageDigest: "nginx@sha256:aaaa", commitSha: "abc1234", ownerId: null, phase: null, durationMs: expect.any(Number) }) }));
+      await f.svc.finalizeAdopted(row(), { exitCode: 0, output: `TUGRA_COMMIT=abc1234\nTUGRA_DIGEST=nginx@sha256:${"a".repeat(64)}\nok`, killed: false });
+      expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: guard, data: expect.objectContaining({ status: "SUCCESS", kind: "DEPLOY", exitCode: 0, imageTag: "tugra_app1:d1", imageDigest: `nginx@sha256:${"a".repeat(64)}`, commitSha: "abc1234", ownerId: null, phase: null, durationMs: expect.any(Number) }) }));
       expect(f.appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { status: "RUNNING" } });
       expect(f.deployLogs.finish).toHaveBeenCalledWith("app1", expect.objectContaining({ status: "SUCCESS", deploymentId: "d1" }));
     });
@@ -8967,10 +8992,10 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(d.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
     });
 
-    it("finalizeAdopted (swarm plan): exit 0 -> SUCCESS with the SERVICE digest, no local image tag, registry ref kept, app RUNNING, NO prune/cleanup/post-deploy command to any server", async () => {
-      const f = fxSwarm();
-      await f.svc.finalizeAdopted(swarmRow(), { exitCode: 0, output: "TUGRA_SVC_DIGEST=ghcr.io/o/a@sha256:dd\nconverged", killed: false });
-      expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID }, data: expect.objectContaining({ status: "SUCCESS", kind: "DEPLOY", exitCode: 0, imageTag: null, registryImage: "ghcr.io/o/tugra_app1:d1", imageDigest: "ghcr.io/o/a@sha256:dd", commitSha: "abc1234", ownerId: null, phase: null }) }));
+    it.each([["IMAGE", `ghcr.io/o/a@sha256:${"d".repeat(64)}`], ["GIT", null]])("finalizeAdopted (swarm plan, %s): exit 0 -> SUCCESS with the SERVICE digest of a published image only, no local image tag, registry ref kept, app RUNNING, NO prune/cleanup/post-deploy command to any server", async (source, imageDigest) => {
+      const f = fxSwarm(1, source);
+      await f.svc.finalizeAdopted(swarmRow(), { exitCode: 0, output: `TUGRA_SVC_DIGEST=ghcr.io/o/a@sha256:${"d".repeat(64)}\nconverged`, killed: false });
+      expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID }, data: expect.objectContaining({ status: "SUCCESS", kind: "DEPLOY", exitCode: 0, imageTag: null, registryImage: "ghcr.io/o/tugra_app1:d1", imageDigest, commitSha: "abc1234", ownerId: null, phase: null }) }));
       expect(f.appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { status: "RUNNING" } });
       expect(f.sendCommand).not.toHaveBeenCalled();
       // the container that was stopped for the service is settled too, with what the plan says about the time before
@@ -9070,11 +9095,11 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     function swarmRow(over: Record<string, unknown> = {}) {
       return { id: "d1", appId: "app1", status: "RUNNING", kind: "DEPLOY", requestedBy: "u1", startedAt: new Date(Date.now() - 5000), createdAt: new Date(Date.now() - 6000), dispatchPlan: swarmPlan, ownerId: TEST_BOOT_ID, phase: "DISPATCHED", agentReqId: "dep-d1", agentServerId: "mgr1", ...over } as never;
     }
-    function fxSwarm(count = 1) {
+    function fxSwarm(count = 1, source = "GIT") {
       const updateMany = jest.fn().mockResolvedValue({ count });
       const appUpdate = jest.fn().mockResolvedValue({});
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue({ ...app, clusterId: "c1", source: "GIT" }), update: appUpdate },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, clusterId: "c1", source }), update: appUpdate },
         deployment: { updateMany, count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) },
         projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
         server: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -10071,7 +10096,7 @@ describe("ApplicationsService container health (status honesty)", () => {
     const where = findMany.mock.calls[0][0].where;
     expect(where.serverId).toEqual({ in: ["s1"] });
     expect(JSON.stringify(where.OR)).not.toContain("__rollout"); // the not-yet-live rollout container never drives health
-    expect(findMany.mock.calls[0][0].select).toEqual({ status: true, health: true, updatedAt: true }); // derived enum only
+    expect(findMany.mock.calls[0][0].select).toEqual({ status: true, health: true, startedAt: true, updatedAt: true }); // no health command, no log
   });
 
   it("get() resolves the check type from the deploy config (HTTP when a domain is set)", async () => {
@@ -10509,7 +10534,7 @@ describe("ApplicationsService — image update available (IMAGE apps)", () => {
       const { prisma } = prismaFor([]);
       const svc = make(prisma, access({ requirePermission, membershipPermissions: jest.fn().mockResolvedValue(new Set(["apps:deploy"])) }), {} as AgentWsServer, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { checkApp });
       const res = await svc.checkImageUpdate("u1", "app1");
-      expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy");
+      expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy", expect.objectContaining({ resourceId: "app1" }));
       expect(checkApp).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), false);
       expect(res).toEqual({ imageUpdate: { state: "up_to_date" } });
       expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.image_update_check.run", meta: { state: "up_to_date" } }));
@@ -12675,7 +12700,7 @@ describe("ApplicationsService.prebuild (guided-migration early build)", () => {
     const requirePermission = jest.fn().mockRejectedValue(new ForbiddenException());
     const svc = make(prisma, { requirePermission } as Partial<TeamAccessService>, { sendCommand: jest.fn() } as unknown as AgentWsServer);
     await expect(svc.prebuild("u1", "app1")).rejects.toBeInstanceOf(ForbiddenException);
-    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy");
+    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy", expect.objectContaining({ resourceId: "app1" }));
   });
 });
 

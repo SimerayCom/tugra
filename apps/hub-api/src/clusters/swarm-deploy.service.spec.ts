@@ -44,7 +44,7 @@ function make(opts: { swarmStatus?: string; swarmManagerId?: string | null; mana
   } as unknown as PrismaService;
   const send =
     opts.sendImpl ??
-    jest.fn(async (_serverId: string, _cmd: string, _cap: string) => ({ exitCode: 0, output: "TUGRA_ROLLOUT: converged\nTUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:dd" }));
+    jest.fn(async (_serverId: string, _cmd: string, _cap: string) => ({ exitCode: 0, output: "TUGRA_ROLLOUT: converged\nTUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:" + "d".repeat(64) }));
   const agent = { sendCommand: send, supportsOp: () => false, agentSupports: jest.fn().mockReturnValue(opts.journal ?? false), isOnline: jest.fn().mockImplementation(opts.online ?? (() => true)) } as unknown as AgentWsServer;
   const swarmProxy = { ensure: jest.fn().mockResolvedValue(undefined) } as unknown as import("./swarm-proxy.service").SwarmProxyService;
   return { svc: new SwarmDeployService(prisma, agent, swarmProxy), send, prisma, swarmProxy, agent };
@@ -96,7 +96,7 @@ describe("SwarmDeployService.deploy", () => {
     expect(script).toContain("docker network create -d overlay --opt encrypted --attachable 'tugra-swarm'");
     expect(script).toContain("docker service create --detach");
     expect(script).toContain("'ghcr.io/org/app:1'");
-    expect(r).toMatchObject({ exitCode: 0, digest: "ghcr.io/org/app@sha256:dd", registryRef: null });
+    expect(r).toMatchObject({ exitCode: 0, digest: `ghcr.io/org/app@sha256:${"d".repeat(64)}`, registryRef: null });
   });
 
   it("IMAGE with a registry login: the manager is asked first whether the image is private, and a refused question stops nothing", async () => {
@@ -767,7 +767,7 @@ describe("SwarmDeployService.deploy — durable (hub-restart-surviving) mode", (
     const send = jest.fn(async (_id: string, cmd: string, _cap: string, _t: number, _chunk?: unknown, _start?: unknown, opts?: { reqId?: string; durable?: boolean; beforeSend?: (r: string) => Promise<void> }) => {
       order.push(opts ? "send:durable" : cmd.includes("docker build") ? "send:build" : "send:other");
       if (opts?.beforeSend) await opts.beforeSend(opts.reqId!);
-      return { exitCode: 0, output: "TUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:dd" };
+      return { exitCode: 0, output: "TUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:" + "d".repeat(64) };
     });
     const { svc } = make({ sendImpl: send as unknown as jest.Mock, journal: true });
     await svc.deploy(app(), spec(), "dep1", { timeoutMs: 300_000, durable: h.durable });

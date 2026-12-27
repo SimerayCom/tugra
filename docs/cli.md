@@ -100,6 +100,9 @@ about to do and wait for a typed `yes`. `--yes` goes on without asking. Without 
 Your role in the team counts too: `scan`, `check`, `cleanup`, `patch` and `reboot` need the permission to operate servers, `restart` and `rollout` the
 permission to deploy apps. A token that lacks a scope gets an error that names it.
 
+`fleet status` names a part it could not read in its output (`unavailable` with `--json`) and still ends with 0; only when it can read neither servers
+nor apps does it fail.
+
 **Following and stopping.** Scans, checks, cleanups, OS updates and rollouts run in the hub and go on when the terminal is closed. `--wait`
 follows them. `tugra fleet rollout list` and `status <id> --wait` find a rollout again. For the others, `tugra fleet jobs` lists your latest 20
 and `tugra fleet job <id> --wait` follows one, for a week and only for the person who started it. A cleanup is one job per server.

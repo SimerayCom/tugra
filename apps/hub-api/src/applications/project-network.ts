@@ -10,8 +10,8 @@ export function projectNetworksOn(env: Record<string, string | undefined> = proc
 }
 
 /**
- * The network the app shares with the other apps of its project on this server, or null (setting off, or an app this does not cover yet:
- * compose, swarm, a hand-written `--network`). It is joined NEXT TO the networks the app has always had: nothing is taken away, so no
+ * The network the app shares with the other apps of its project on this server, or null (setting off, a preview, or an app this does not
+ * cover yet: compose, swarm, a hand-written `--network`). A preview runs a branch nobody has merged: it keeps to its own networks. It is joined NEXT TO the networks the app has always had: nothing is taken away, so no
  * connection that works today ends. The network carries a grant label like a user network, and the deploy checks it the same way.
  *
  * The name holds the project's id and its prefix is reserved, so the row can only be this project's: a project that moved to another team
@@ -19,9 +19,9 @@ export function projectNetworksOn(env: Record<string, string | undefined> = proc
  */
 export async function projectNetworkOf(
   prisma: PrismaService,
-  app: { serverId: string; teamId: string; environmentId: string | null; source: string; clusterId?: string | null; dockerOptions?: string | null },
+  app: { serverId: string; teamId: string; environmentId: string | null; source: string; clusterId?: string | null; dockerOptions?: string | null; isPreview?: boolean },
 ): Promise<{ name: string; grant: NetworkGrantRef } | null> {
-  if (!projectNetworksOn() || app.source === "COMPOSE" || app.clusterId || hasNetworkOpt(app.dockerOptions)) return null;
+  if (!projectNetworksOn() || app.isPreview || app.source === "COMPOSE" || app.clusterId || hasNetworkOpt(app.dockerOptions)) return null;
   const { projectId } = await loadProjectCtx(prisma, app.environmentId);
   if (!projectId) return null;
   const name = projectNetworkName(projectId);

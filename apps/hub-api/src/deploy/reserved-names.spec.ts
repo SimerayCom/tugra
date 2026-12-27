@@ -1,6 +1,6 @@
 import { assertSafeCompose, evaluateComposePolicy } from "./compose-safety";
 import { buildEffectiveCompose } from "./compose-effective";
-import { classifyViolation, decideViolations, NON_EXCUSABLE_RULES } from "./compose-policy-rules";
+import { decideViolations, NON_EXCUSABLE_RULES } from "./compose-policy-rules";
 import { assertSafeDockerOptions } from "./docker-options-safety";
 import { isReservedName, linkNames } from "./reserved-names";
 import { PROXY_NAME, PROXY_NETWORK, containerName } from "./deploy-script";
@@ -66,7 +66,7 @@ describe("compose: no tenant service answers to a reserved name", () => {
     expect(NON_EXCUSABLE_RULES.has("reserved-name")).toBe(true);
     const legacy = { legacy: true, excusedRules: ["reserved-name", "container-name"], graceEndsAt: "2099-01-01T00:00:00Z", now: "2026-12-12T00:00:00Z" };
     expect(decideViolations(v, legacy).blocking).toHaveLength(1);
-    expect(classifyViolation("reserved name: service name \"x\" (...)").rule).toBe("reserved-name");
+    expect(evaluateComposePolicy("services:\n  tugra-proxy:\n    image: nginx\n", policy).map((x) => x.rule)).toEqual(["reserved-name"]);
   });
   it("keeps every legitimate compose working", () => {
     const ok = [

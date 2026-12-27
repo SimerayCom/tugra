@@ -24,8 +24,8 @@ on:
         type: boolean
         default: false
 
-# Least privilege at the top: only build/merge need packages:write (GHCR push; merge alone holds the
-# Sigstore id-token/attestations) and the publishing jobs declare their own contents:write. ci + guard then run with contents:read only, so test code on an
+# Least privilege at the top: only build/merge need packages:write (GHCR push; merge and attest-host-files
+# alone hold the Sigstore id-token/attestations) and the publishing jobs declare their own contents:write. ci + guard then run with contents:read only, so test code on an
 # unvetted commit never holds a token that can publish.
 permissions:
   contents: read
@@ -339,6 +339,51 @@ jobs:
           name: image-digest-${{ matrix.name }}
           path: ${{ matrix.name }}.digest
 
+  # The compose file and the installer/updater scripts are no image: their list (HOSTFILES, one sha256 per file) gets its own build
+  # attestation, which the updater asks for before it replaces any of them. A job of its own because the signing token must not be
+  # near installed dependencies: this one runs a checkout and one shell script. publish-manifest builds the same list again, signs it
+  # with the publisher key and publishes both; it stops when the two lists differ. After the images, so that a release that fails before them has none. A dry
+  # run makes one too, under a name no updater asks for.
+  attest-host-files:
+    needs: [meta, build-push]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # mint the OIDC token for keyless Sigstore (Fulcio) signing
+      attestations: write # write the attestation to GitHub's attestation store
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }} # the exact commit ci + guard vetted (a tag could be moved mid-run)
+          persist-credentials: false
+      - id: list
+        name: List the host files
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash scripts/host-files-list.sh "$VERSION" > HOSTFILES
+          cat HOSTFILES
+          digest=$(sha256sum HOSTFILES | cut -d' ' -f1)
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no digest for the host files list" >&2; exit 1; }
+          echo "digest=sha256:$digest" >> "$GITHUB_OUTPUT"
+      # The subject name is what scripts/lib/provenance.sh asks for (PV_HOST_FILES/<version>).
+      - id: attest
+        name: Attest the host files list (Sigstore-signed)
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: tugra-host-files${{ github.event.inputs.dry_run == 'true' && '-dry-run' || '' }}/${{ needs.meta.outputs.version }}
+          subject-digest: ${{ steps.list.outputs.digest }}
+      - name: Keep the attestation
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" HOSTFILES.sigstore.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-files-attestation
+          path: HOSTFILES.sigstore.json
+          if-no-files-found: error
+
   # Join point that keeps the old job id: every image is built, merged, verified and signed. publish-manifest
   # and github-release depend on this job and read the version/channel from it exactly as before.
   build-push:
@@ -359,7 +404,7 @@ jobs:
   # versions.json commits to the manifest's sha256 as `hostFilesDigest`). One commit, so the manifest can never
   # advertise host files that are not yet published.
   publish-manifest:
-    needs: build-push
+    needs: [build-push, attest-host-files]
     if: ${{ github.event.inputs.dry_run != 'true' }}
     runs-on: ubuntu-24.04
     # Serialize with the manual notice workflow (same group) so the two gh-pages manifest writers never
@@ -460,6 +505,21 @@ jobs:
           # The permanent record of this release (commit, image digests, host files digest) from the versions.json just signed:
           # versions.json keeps only each channel's newest release, this keeps every one (releases/<version>/RELEASE.json).
           node scripts/sign-release-record.mjs --version "$VERSION" --channel "$CHANNEL" --commit "$GITHUB_SHA" --versions out/versions.json --out-dir out
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-files-attestation
+          path: attestation
+      # Again the check every installed updater makes, now on the list that was just signed: an attestation of any other list (or one the
+      # updater cannot verify) stops the release here, before anything is published.
+      - name: Add the host files attestation, verified as the updater will
+        env:
+          VERSION: ${{ needs.build-push.outputs.version }}
+        run: |
+          set -euo pipefail
+          . scripts/lib/hostfiles.sh
+          . scripts/lib/provenance.sh
+          pv_check_host_files "out/host/$VERSION/HOSTFILES" attestation/HOSTFILES.sigstore.json "$VERSION" || { echo "::error::$PV_ERROR" >&2; exit 1; }
+          cp attestation/HOSTFILES.sigstore.json "out/host/$VERSION/HOSTFILES.sigstore.json"
       - name: Publish to gh-pages
         env:
           VERSION: ${{ needs.build-push.outputs.version }}
@@ -470,6 +530,7 @@ jobs:
           git config user.email "o.aydinoglu@simeray.com"
           # Stash the signed output, then switch the working copy to gh-pages (the build already produced
           # everything we need above, so the main tree is no longer required).
+          . scripts/lib/hostfiles.sh; . scripts/lib/provenance.sh # for pv_check_host_files below: gh-pages has no scripts/
           tmp="$(mktemp -d)"; cp out/versions.json out/versions.json.sig "$tmp/"; cp -R out/host "$tmp/host"; cp -R out/releases "$tmp/releases"
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
             git fetch origin gh-pages --depth 1
@@ -479,12 +540,15 @@ jobs:
             git rm -rf . >/dev/null 2>&1 || true
           fi
           cp "$tmp/versions.json" "$tmp/versions.json.sig" .
-          # host/<version>/ is immutable once published: a re-run of the same version must reproduce it byte for byte.
+          # host/<version>/ is immutable once published: a re-run of the same version must reproduce it byte for byte. Only the attestation
+          # differs between runs (its certificate and log entry are new each time): both prove the same list, and the published one stays while it is good.
           mkdir -p host
-          if [ -e "host/$VERSION" ] && ! diff -r "$tmp/host/$VERSION" "host/$VERSION" >/dev/null; then
+          att=HOSTFILES.sigstore.json
+          if [ -e "host/$VERSION" ] && ! diff -r -x "$att" "$tmp/host/$VERSION" "host/$VERSION" >/dev/null; then
             echo "::error::host/$VERSION is already published with different content — refusing to overwrite a released version" >&2
             exit 1
           fi
+          if [ -e "host/$VERSION/$att" ] && pv_check_host_files "host/$VERSION/HOSTFILES" "host/$VERSION/$att" "$VERSION"; then cp "host/$VERSION/$att" "$tmp/host/$VERSION/$att"; fi
           rm -rf "host/$VERSION"; cp -R "$tmp/host/$VERSION" "host/$VERSION"
           # releases/<version>/ is written once: the first record of a release is the one that stays (a re-run may rebuild images).
           mkdir -p releases

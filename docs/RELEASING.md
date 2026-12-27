@@ -113,8 +113,14 @@ gh attestation verify oci://ghcr.io/simeraycom/tugra-hub:<version> --repo Simera
 ```
 
 A pass proves the image was built by this repo's release workflow from the attested commit. The permissions
-for this (`id-token: write` + `attestations: write`) live **only on the `merge` job** — `ci`/`guard`/`build`
+for this (`id-token: write` + `attestations: write`) live **only on the `merge` and `attest-host-files` jobs** — `ci`/`guard`/`build`
 run without them, so unvetted test code on a tagged commit can never mint a signing token.
+
+The compose file and the scripts of a release are attested too. `attest-host-files` prints their list with
+`scripts/host-files-list.sh` (a checkout and that script, no dependency is installed) and attests it as
+`tugra-host-files/<version>`. `publish-manifest` signs its own copy of the list, checks the attestation against it with the updater's
+own code and publishes it as `host/<version>/HOSTFILES.sigstore.json`; when the two lists differ the release stops there. A re-run
+keeps the attestation that is already published.
 
 ### Pinned third-party images
 
@@ -160,7 +166,7 @@ Digests are recorded in the signed manifest and pin updates by content hash. The
 each image's provenance attestation from GHCR and checks it with `openssl` (`scripts/lib/provenance.sh`, no cosign needed).
 
 > **Sigstore's trust root is pinned in that file** (Fulcio root + intermediate, Rekor key). `publish-manifest` runs the same check
-> on the four images before it signs the manifest, so an attestation the updater could not verify stops the release and never
+> on the four images before it signs the manifest, and on the host files list before it publishes, so an attestation the updater could not verify stops the release and never
 > reaches a server. Installed updaters use the root of *their* release: when Sigstore announces a new root, or before
 > `actions/attest-build-provenance` is moved to a version that writes another bundle format, first ship a release whose
 > `provenance.sh` accepts both, and only then switch. An install that skipped that release needs

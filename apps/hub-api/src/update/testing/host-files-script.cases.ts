@@ -636,6 +636,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
       const answers = (rc: 0 | 1) => `PV_ERROR=""
 pv_check_release() { echo "provenance $1 $HF_REL_HUB $HF_REL_WEB" >> "$SHIM_LOG"; PV_ERROR="the hub image has no build attestation"; return ${rc}; }
 pv_check_image() { echo "provenance-image $*" >> "$SHIM_LOG"; PV_ERROR="the $1 image has no build attestation"; return ${rc}; }
+pv_check_host_files() { echo "provenance-files $(sha256sum < "$1" | cut -d' ' -f1) $(cat "$2") $3" >> "$SHIM_LOG"; [ "$(cat "$2")" = good ] && return 0; PV_ERROR="the build attestation of the files is not good"; return 1; }
 `;
 
       it("asks about the signed digests before anything is changed, and goes on when they are proven", () => {
@@ -667,6 +668,65 @@ pv_check_image() { echo "provenance-image $*" >> "$SHIM_LOG"; PV_ERROR="the $1 i
         expect(finalStatus(log)).toContain('"phase":"done"');
         expect(log).not.toContain("provenance 0.2.0");
       });
+      describe("the release's compose file and scripts", () => {
+        /** An official release that changes files. `bundle: null` = no attestation is published next to the list. */
+        const filesRig = (bundle: string | null, extraEnv: string[] = [], files: (rig: Rig) => Record<string, string> = () => changedFiles()) => {
+          const rig = officialRig(answers(0), extraEnv);
+          const digest = publish(rig, "0.2.0", files(rig));
+          if (bundle !== null) writeFileSync(join(rig.rel, "0.2.0", "HOSTFILES.sigstore.json"), bundle);
+          publishVersions(site(rig), rig.priv, { beta: { ...entry(), hostFilesDigest: digest } });
+          return { rig, digest, job: { targetVersion: "0.2.0" } };
+        };
+        const untouched = (rig: Rig) => {
+          expect(read(rig, "deploy/docker-compose.yml")).toBe(OLD_COMPOSE);
+          expect(read(rig, "scripts/install.sh")).toBe(OLD_INSTALL);
+          expect(leftovers(rig)).toEqual([]);
+        };
+        it("are replaced once their signed list is proven, which is asked before any of them is downloaded", () => {
+          const { rig, digest, job } = filesRig("good");
+          const { log } = run(rig, job);
+          expect(finalStatus(log)).toContain('"phase":"done"');
+          expect(log).toContain(`provenance-files ${digest} good 0.2.0`);
+          expect(log.match(/provenance-files/g)).toHaveLength(1);
+          expect(log.indexOf("provenance-files")).toBeLessThan(log.indexOf(fileCurls(log)[0]));
+          expect(read(rig, "deploy/docker-compose.yml")).toBe(NEW_COMPOSE);
+        });
+        it.each<[string, string | null, RegExp]>([
+          ["has no attestation", null, /could not download the build attestation of the release's compose file and scripts/],
+          ["has one that is not good", "bad", /the build attestation of the files is not good/],
+        ])("a signed list that %s refuses the update with nothing changed", (_n, bundle, why) => {
+          const { rig, job } = filesRig(bundle);
+          const { log } = run(rig, job);
+          refused(rig, log, why);
+          expect(fileCurls(log)).toEqual([]);
+          untouched(rig);
+        });
+        it("an updater whose check is an older one refuses too", () => {
+          const { rig, job } = filesRig("good");
+          writeFileSync(join(rig.repo, "scripts", "lib", "provenance.sh"), answers(0).replace(/^pv_check_host_files.*$/m, ""), { mode: 0o755 });
+          refused(rig, run(rig, job).log, /updater's scripts are incomplete/);
+          untouched(rig);
+        });
+        it("a release that changes none of them is not asked for one", () => {
+          const { rig, job } = filesRig(null, [], (r) => unchangedFiles(r));
+          const { log } = run(rig, job);
+          expect(finalStatus(log)).toContain('"phase":"done"');
+          expect(log).not.toMatch(/provenance-files|sigstore\.json/);
+        });
+        it("TUGRA_PROVENANCE_CHECK=0 turns it off, and the log says so", () => {
+          const { rig, job } = filesRig(null, ["TUGRA_PROVENANCE_CHECK=0"]);
+          const { log, out } = run(rig, job);
+          expect(finalStatus(log)).toContain('"phase":"done"');
+          expect(out).toContain("who made the release's compose file and scripts is NOT checked");
+          expect(read(rig, "deploy/docker-compose.yml")).toBe(NEW_COMPOSE);
+        });
+        it("TUGRA_RELEASE_CHECK=0 does not turn it off", () => {
+          const { rig, digest } = filesRig("bad", ["TUGRA_RELEASE_CHECK=0"]);
+          refused(rig, run(rig, { ...SIGNED, targetVersion: "0.2.0", hostFilesDigest: digest }).log, /attestation of the files is not good/);
+          untouched(rig);
+        });
+      });
+
       it("the start-up refresh pulls no updater image that is not proven", () => {
         const rig = officialRig(answers(1));
         const { log, out } = run(rig, {}, { SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0", SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" });

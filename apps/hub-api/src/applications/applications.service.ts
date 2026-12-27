@@ -31,7 +31,7 @@ import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, withStreamEnd, type DispatchPlan } from "./deploy-outcome";
 import { rollbackChoice, servingNow } from "./deployment-failure";
-import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
+import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, pullsPublishedImage, toDeploymentRow, trustedRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
 import { TeamAccessService, canAccessResource, projectRolePermissions, type PermissionScope } from "../common/team-access.service";
@@ -170,7 +170,7 @@ import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
 import { assertOwnNames } from "./foreign-names";
 import { assertHostFoldersApart, assertNoProxyNetworkAddress, assertStoredCustomLabels } from "./stored-app-rules";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
-import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
+import { decideViolations, formatBlocking, STRICT_STANCE, violationOf } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
@@ -2821,7 +2821,7 @@ export class ApplicationsService {
       }
     }
     const hit = rows.find((d) =>
-      isCompose ? !!(d.configSnapshot as ConfigSnapshot | null)?.composeFile : rollbackSourceKind(d, app.serverId, registryReady) !== null,
+      isCompose ? !!(d.configSnapshot as ConfigSnapshot | null)?.composeFile : rollbackSourceKind(trustedRow(app.source, d), app.serverId, registryReady) !== null,
     );
     return hit?.id ?? null;
   }
@@ -3419,7 +3419,7 @@ export class ApplicationsService {
             failureEvidence: swarmFailure.evidence,
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
             registryImage: ok ? sd.registryRef : null,
-            imageDigest: ok ? sd.digest : null,
+            imageDigest: ok && pullsPublishedImage(app.source) ? sd.digest : null,
             commitSha: sc?.sha ?? null,
             commitMessage: sc?.message ?? null,
             treeSha: sc ? parseTree(sd.output, markNonce) : null,
@@ -3688,7 +3688,7 @@ export class ApplicationsService {
           registryImage: ok ? registryRef : null,
           // The resolved upstream digest the deploy script echoed (IMAGE pulls only) — provenance +
           // a byte-exact rollback source when the local tag is later pruned.
-          imageDigest: ok && !isCompose ? parseImageDigest(combinedOutput) : null,
+          imageDigest: ok && !isCompose && pullsPublishedImage(app.source) ? parseImageDigest(combinedOutput) : null,
           commitSha: cc?.sha ?? null,
           commitMessage: cc?.message ?? null,
           treeSha: cc ? parseTree(combinedOutput, markNonce) : null,
@@ -3887,7 +3887,7 @@ export class ApplicationsService {
         failureEvidence: failure.evidence,
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
         registryImage: ok ? plan.registryRef : null,
-        imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
+        imageDigest: ok && !plan.isCompose && pullsPublishedImage(app.source) ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
         commitSha: cc?.sha ?? null,
         commitMessage: cc?.message ?? null,
         treeSha: cc ? parseTree(fullOutput, plan.markNonce) : null,
@@ -4026,6 +4026,7 @@ export class ApplicationsService {
     const isCompose = app.source === "COMPOSE";
     let registryPull: { auth: RegistryAuth; ref: string } | null = null;
     let composeFile: string | null = null;
+    target = target && trustedRow(app.source, target);
     if (isCompose) {
       // Compose apps have no single image tag; the rollbackable artifact is the compose YAML captured
       // verbatim in the target deploy's config snapshot. Env stays CURRENT (same as IMAGE/GIT rollback).
@@ -4205,7 +4206,7 @@ export class ApplicationsService {
   private async rollbackSwarm(
     userId: string,
     app: Application,
-    target: {
+    found: {
       id: string;
       registryImage: string | null;
       imageDigest: string | null;
@@ -4214,6 +4215,7 @@ export class ApplicationsService {
       treeSha?: string | null;
     } | null,
   ) {
+    const target = found && trustedRow(app.source, found);
     if (!target || (!target.registryImage && !target.imageDigest)) {
       throw new NotFoundException("no rollbackable deployment with that id");
     }
@@ -4251,7 +4253,7 @@ export class ApplicationsService {
           exitCode: sd.exitCode,
           imageTag: null,
           registryImage: ok ? ref : null,
-          imageDigest: ok ? sd.digest : null,
+          imageDigest: ok && pullsPublishedImage(app.source) ? sd.digest : null,
           // Carry the target deploy's commit forward so the rollback row shows what is now live.
           commitSha: ok ? target.commitSha : null,
           commitMessage: ok ? target.commitMessage : null,
@@ -4624,7 +4626,7 @@ export class ApplicationsService {
     // Diff each deploy's config against the immediately older one (rows are newest-first, so the previous
     // deploy is the next index). `slim` drops the heavy `logs` column for the list view (rollout/hasLogs are
     // computed first); the detail endpoint serves the full log of one row.
-    return rows.map((d, i) => toDeploymentRow(d, { isCompose, prevSnapshot: (rows[i + 1]?.configSnapshot as ConfigSnapshot | null) ?? null, slim: opts.slim, currentServerId: app.serverId }));
+    return rows.map((d, i) => toDeploymentRow(d, { isCompose, source: app.source, prevSnapshot: (rows[i + 1]?.configSnapshot as ConfigSnapshot | null) ?? null, slim: opts.slim, currentServerId: app.serverId }));
   }
 
   /** The source platform's deployments a move kept for this app (newest first). Metadata only, so any member who may see the app reads them. */
@@ -4674,7 +4676,7 @@ export class ApplicationsService {
         ? this.prisma.user.findUnique({ where: { id: d.requestedBy }, select: { name: true, email: true } }).catch(() => null)
         : Promise.resolve(null),
     ]);
-    const row = toDeploymentRow(d, { isCompose: app.source === "COMPOSE", prevSnapshot: (base?.configSnapshot as ConfigSnapshot | null) ?? null, currentServerId: app.serverId });
+    const row = toDeploymentRow(d, { isCompose: app.source === "COMPOSE", source: app.source, prevSnapshot: (base?.configSnapshot as ConfigSnapshot | null) ?? null, currentServerId: app.serverId });
     const cancellable =
       d.status === "QUEUED" ||
       (d.status === "RUNNING" && !isSwarmDispatch(d) && (this.activeDeployCommands.has(d.id) || (!!d.agentReqId && !!d.agentServerId && (d.phase === "DISPATCHED" || d.phase === "RECOVERING"))));
@@ -4729,7 +4731,7 @@ export class ApplicationsService {
       },
       Date.now(),
     );
-    return { row: d, serving, ...rollbackChoice(earlier, serving, { isCompose: app.source === "COMPOSE", serverId: app.serverId, hasRegistry: !!app.registryId }) };
+    return { row: d, serving, ...rollbackChoice(earlier.map((e) => trustedRow(app.source, e)), serving, { isCompose: app.source === "COMPOSE", serverId: app.serverId, hasRegistry: !!app.registryId }) };
   }
 
   /** AI-powered diagnosis of a deployment's logs (opt-in; writer-only). */
@@ -7915,8 +7917,7 @@ export class ApplicationsService {
       // an existing one is refused unless an admin exception for that rule is still running. Both get the preflight text.
       if (!(e instanceof BadRequestException)) throw e;
       const stance = spec.composePolicy ?? STRICT_STANCE;
-      const v = classifyViolation(`attaching to a Tugra-managed network: ${e.message}`);
-      const decision = decideViolations([{ ...v, rule: "foreign-network", severity: "critical", field: "networks" }], stance);
+      const decision = decideViolations([violationOf("foreign-network", `attaching to a Tugra-managed network: ${e.message}`)], stance);
       if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
       // excused for now: use the legacy (unlabeled, tugra.managed) network exactly as before, never another grant's network
       grants = Object.fromEntries(names.map((n) => [n, { id: "excused", legacy: true }]));

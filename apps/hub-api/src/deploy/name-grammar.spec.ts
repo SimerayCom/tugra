@@ -1,6 +1,6 @@
 import { assertSafeCompose, evaluateComposePolicy } from "./compose-safety";
 import { buildEffectiveCompose } from "./compose-effective";
-import { classifyViolation, decideViolations, NON_EXCUSABLE_RULES } from "./compose-policy-rules";
+import { decideViolations, NON_EXCUSABLE_RULES } from "./compose-policy-rules";
 import { assertSafeDockerOptions } from "./docker-options-safety";
 import { parseNetworkOpt, DockerOptionSyntaxError } from "./docker-run-names";
 
@@ -182,7 +182,7 @@ describe("compose: every name field is judged on the grammar, on the raw file an
     expect(NON_EXCUSABLE_RULES.has("name-grammar")).toBe(true);
     const legacy = { legacy: true, excusedRules: ["name-grammar", "reserved-name", "container-name"], graceEndsAt: "2099-01-01T00:00:00Z", now: "2026-12-12T00:00:00Z" };
     expect(decideViolations(v, legacy).blocking).toHaveLength(1);
-    expect(classifyViolation('name not accepted: label key "x" is not plain ASCII').rule).toBe("name-grammar");
+    expect(evaluateComposePolicy(compose(`    labels:\n      ${q(`a${NEL}b`)}: "1"`), policy).map((x) => x.rule)).toEqual(["name-grammar"]);
   });
   it("a reserved container_name is the reserved-name rule now (it was a warning a grace window let through)", () => {
     const v = evaluateComposePolicy(compose("    container_name: tugra-proxy"), policy);

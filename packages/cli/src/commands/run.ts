@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { activeClient } from "../session";
-import { printJson, printLine, printTable } from "../output";
+import { printJson, printLine, printRow, printTable } from "../output";
 
 /**
  * `tugra import run ...`: the guided Coolify/Dokploy -> Tugra migration run (`/migration-runs`). Every sub-command maps
@@ -557,11 +557,7 @@ export function formatStatus(v: RunView): string[] {
     if (ap.ttlSec) out.push(`    valid for ${Math.round(ap.ttlSec / 60)} min after you approve`);
   }
   out.push("");
-  out.push(
-    formatSteps(v.steps)
-      .map((l) => `  ${l}`)
-      .join("\n"),
-  );
+  out.push(...formatSteps(v.steps).map((l) => `  ${l}`));
   return out;
 }
 
@@ -864,12 +860,12 @@ async function perform(action: RunAction, runId: string, o: RunOpts & { json?: b
   if (action === "safety-hints" || action === "image-pin" || action === "worker-mark") return printSafetyHints(res as SafetyHints);
   if (action === "events") {
     const page = res as { events: RunEventView[]; lastSeq: number; hasMore: boolean };
-    for (const e of page.events) printLine(formatEvent(e));
+    for (const e of page.events) printRow(formatEvent(e));
     printLine(`next: --after-seq ${page.lastSeq}${page.hasMore ? " (more events available)" : ""}`);
     return;
   }
   if (action === "report" || action === "source-session") return printJson(res);
-  for (const l of formatStatus(res as RunView)) printLine(l);
+  for (const l of formatStatus(res as RunView)) printRow(l);
 }
 
 interface CommandResult {
@@ -894,7 +890,7 @@ export function formatSafetyHints(h: SafetyHints): string[] {
   return out;
 }
 function printSafetyHints(h: SafetyHints): void {
-  for (const l of formatSafetyHints(h)) printLine(l);
+  for (const l of formatSafetyHints(h)) printRow(l);
 }
 
 function printCommand(r: CommandResult): void {
@@ -1025,7 +1021,7 @@ export function register(program: Command): void {
       });
       const view = await api().requestRaw<RunView>(req.method, req.path, req.body);
       if (o.json) return printJson(view);
-      for (const l of formatStatus(view)) printLine(l);
+      for (const l of formatStatus(view)) printRow(l);
       printLine("");
       printLine(`next: tugra import run ${o.dryRun ? "status" : "watch"} ${view.id}${o.dryRun ? "   (then `start` it to promote the dry run into a real run)" : ""}`);
     });
@@ -1123,7 +1119,7 @@ export function register(program: Command): void {
       const rep = await fetchCampaignReport(o.campaign, (path) => api().requestRaw("GET", path));
       if (o.json || o.format === "json") return printJson(rep);
       if (o.format === "md") return void printLine(formatCampaignMarkdown(rep));
-      for (const l of formatCampaignReport(rep)) printLine(l);
+      for (const l of formatCampaignReport(rep)) printRow(l);
     });
 
   run
@@ -1137,10 +1133,10 @@ export function register(program: Command): void {
       const view = await watchRun(
         id,
         { interval: o.interval ?? 5, untilWaiting: o.untilWaiting },
-        { get: (p) => client.requestRaw("GET", p), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), write: (l) => printLine(l) },
+        { get: (p) => client.requestRaw("GET", p), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), write: (l) => printRow(l) },
       );
       if (o.json) return printJson(view);
       printLine("");
-      for (const l of formatStatus(view)) printLine(l);
+      for (const l of formatStatus(view)) printRow(l);
     });
 }

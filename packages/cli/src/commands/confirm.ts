@@ -1,4 +1,5 @@
 import * as readline from "node:readline";
+import { oneLine } from "../output";
 
 export interface Asker {
   ask: (question: string) => Promise<string>;
@@ -23,12 +24,15 @@ const TERMINAL: Asker = {
     }),
 };
 
+/** Whether the person typed the name they were shown: as the hub has it, or as it reads on a terminal. */
+export const typedName = (typed: string, name: string): boolean => typed.trim() === name || typed.trim() === oneLine(name).trim();
+
 /** Say what is about to happen, then go on only with a typed "yes" or `--yes`. Without a terminal there is nobody to ask, so it refuses. */
 export async function confirmed(plan: string[], opts: { yes?: boolean; json?: boolean }, asker: Asker = TERMINAL): Promise<void> {
   // who is asked has to see the plan, also when the output goes to a file
   const asks = !opts.yes && asker.interactive;
   const out = opts.json || (asks && !process.stdout.isTTY) ? process.stderr : process.stdout;
-  for (const l of plan) out.write(`${l}\n`);
+  for (const l of plan) out.write(`${oneLine(l)}\n`);
   if (opts.yes) return;
   if (!asker.interactive) throw new Error("nothing was started: run this in a terminal to confirm it, or pass --yes");
   if ((await asker.ask('Type "yes" to go on: ')).trim().toLowerCase() !== "yes") throw new Error("not confirmed, nothing was started");

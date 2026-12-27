@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { activeClient } from "../session";
-import { formatTable, printJson, printLine } from "../output";
+import { formatTable, printJson, printLine, printRow } from "../output";
 import type { AppPolicyShape, PolicyExceptionShape, PolicyImpactShape, Row } from "../client";
 
 const WORDS: Record<AppPolicyShape["status"], string> = {
@@ -56,7 +56,7 @@ export function register(program: Command): void {
     .action(async (opts: { app?: string; all?: boolean; json?: boolean }) => {
       const r = await activeClient().client.getPolicyImpact(opts.app);
       if (opts.json) printJson(r);
-      else for (const l of formatImpact(r, opts)) printLine(l);
+      else for (const l of formatImpact(r, opts)) printRow(l);
     });
 
   policy
@@ -66,7 +66,7 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { json?: boolean }) => {
       const a = await activeClient().client.getAppPolicy(id);
       if (opts.json) printJson(a);
-      else for (const l of formatImpact({ generatedAt: new Date().toISOString(), graceEndsAt: null, summary: { apps: 1, compliant: a.status === "compliant" ? 1 : 0, needsChange: a.status === "needs_change" ? 1 : 0, critical: a.status === "critical" ? 1 : 0, unverifiable: a.status === "unverifiable" ? 1 : 0, legacy: a.legacy ? 1 : 0 }, apps: [a] }, { all: true })) printLine(l);
+      else for (const l of formatImpact({ generatedAt: new Date().toISOString(), graceEndsAt: null, summary: { apps: 1, compliant: a.status === "compliant" ? 1 : 0, needsChange: a.status === "needs_change" ? 1 : 0, critical: a.status === "critical" ? 1 : 0, unverifiable: a.status === "unverifiable" ? 1 : 0, legacy: a.legacy ? 1 : 0 }, apps: [a] }, { all: true })) printRow(l);
     });
 
   const ex = policy.command("exceptions").description("Time-boxed exceptions for EXISTING apps (max 30 days, audited, never for a new app)");

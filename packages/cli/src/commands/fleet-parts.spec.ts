@@ -1,7 +1,8 @@
 import { ApiError, type FleetAppRow, type FleetJobShape, type FleetServerRow, type RebootStatusShape, type RebootViewShape, type RolloutShape } from "../client";
 import { confirmed, type Asker } from "./confirm";
 import type { Clock } from "./deploy-wait";
-import { bytes, formatPreview, jobExit, jobPrinter, plain, reportJobs, resultText, unseen } from "./fleet-jobs";
+import { bytes, formatPreview, jobExit, jobPrinter, reportJobs, resultText, unseen } from "./fleet-jobs";
+import { plain } from "../output";
 import { formatRollout, formatRolloutPlan, parseSteps, rolloutExit } from "./fleet-rollout";
 import { planReboots, planRestarts, rebootOne, restartOne, roundExit, runRound, type Outcome } from "./fleet-round";
 import { filterApps, pickApps, pickDue, pickServers, rebootDue } from "./fleet-select";

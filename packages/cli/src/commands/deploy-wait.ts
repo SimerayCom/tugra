@@ -1,5 +1,5 @@
 import { ApiError, type DeploymentFailureShape, type DeploymentShape, type TugraClient } from "../client";
-import { printJson, printLine } from "../output";
+import { printJson, printLine, printNote } from "../output";
 
 const POLL_MS = 5_000;
 /** How long the hub may stay unreachable while a deploy is followed: it restarts during its own update. */
@@ -81,13 +81,13 @@ export async function deployAndWait(client: TugraClient, appId: string, opts: { 
   try {
     end = await followDeployment(() => readDeployment(client, appId, started.id), started, opts.timeoutMs, (d) => (opts.json ? undefined : printLine(`${d.id}  ${d.status}`)), clock);
   } catch (e) {
-    process.stderr.write(`deploy ${started.id} was started, but how it ended is not known: ${e instanceof Error ? e.message : String(e)}\n`);
+    printNote(`deploy ${started.id} was started, but how it ended is not known: ${e instanceof Error ? e.message : String(e)}`);
     return 2;
   }
   const failure = end.status === "FAILED" ? await client.getDeploymentFailure(appId, end.id).catch(() => null) : null;
   if (opts.json) printJson(failure ? { ...end, failure } : end);
   else if (failure) for (const l of formatFailure(failure)) printLine(l);
-  if (!isOver(end)) process.stderr.write(`deploy ${end.id} is not finished; it goes on, only the wait ended\n`);
+  if (!isOver(end)) printNote(`deploy ${end.id} is not finished; it goes on, only the wait ended`);
   return exitCodeOf(end);
 }
 

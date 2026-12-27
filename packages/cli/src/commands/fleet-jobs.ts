@@ -1,5 +1,5 @@
 import type { CleanupPreviewShape, FleetJobRow, FleetJobShape, TugraClient } from "../client";
-import { printJson, printLine } from "../output";
+import { plain, printJson, printNote, printRow } from "../output";
 import { follow, type Clock } from "./deploy-wait";
 
 type Item = FleetJobShape["items"][number];
@@ -7,15 +7,6 @@ export type NameOf = (serverId: string) => string;
 
 const KINDS: Record<string, string> = { "server-scan": "scan", cleanup: "cleanup", "patch-check": "update check", "patch-apply": "OS update" };
 export const kindName = (kind: string): string => KINDS[kind] ?? kind;
-
-/** What a server printed goes to this terminal: without colours, cursor moves and other control characters. */
-export function plain(text: string): string {
-  return text
-    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, "")
-    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])/g, "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
-}
 
 export function bytes(n: number): string {
   const units = ["B", "kB", "MB", "GB", "TB"];
@@ -154,7 +145,7 @@ export async function reportJobs(
   opts: { wait?: boolean; timeoutMs: number; json?: boolean; list?: boolean },
   clock: Clock = { now: () => Date.now(), sleep: () => new Promise((r) => setTimeout(r, 5_000)) },
 ): Promise<number> {
-  const say = (l: string) => (opts.json ? undefined : printLine(l));
+  const say = (l: string) => (opts.json ? undefined : printRow(l));
   const until = clock.now() + opts.timeoutMs;
   const ends: FleetJobShape[] = [];
   let lost = false;
@@ -169,7 +160,7 @@ export async function reportJobs(
         }, clock);
       } catch (e) {
         lost = true; // the hub will not answer for the others either
-        process.stderr.write(`the ${kindName(job.kind)} was started and runs in the hub, but how it ends is not known: ${e instanceof Error ? e.message : String(e)}\n`);
+        printNote(`the ${kindName(job.kind)} was started and runs in the hub, but how it ends is not known: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     ends.push(last);

@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import type { RolloutInput, RolloutPlanShape, RolloutShape, Row, TugraClient } from "../client";
-import { formatTable, printJson, printLine } from "../output";
+import { formatTable, printJson, printLine, printNote, printRow } from "../output";
 import { activeClient } from "../session";
 import { confirmed } from "./confirm";
 import { follow, parseMinutes, type Clock } from "./deploy-wait";
@@ -60,7 +60,7 @@ export function formatRollout(r: RolloutShape): string[] {
 
 /** Follow a rollout to its end or its halt and tell each app's change once. */
 export async function watchRollout(client: Pick<TugraClient, "getRollout">, first: RolloutShape, opts: { timeoutMs: number; json?: boolean; goal?: "COMPLETED" | "ROLLED_BACK" }, clock?: Clock): Promise<number> {
-  const say = (l: string) => (opts.json ? undefined : printLine(l));
+  const say = (l: string) => (opts.json ? undefined : printRow(l));
   const seen = new Map<string, string>();
   let baking = "";
   let end = first;
@@ -76,13 +76,13 @@ export async function watchRollout(client: Pick<TugraClient, "getRollout">, firs
       baking = r.bakeUntil ?? "";
     }, clock);
   } catch (e) {
-    process.stderr.write(`rollout ${first.id} runs in the hub, but how it ends is not known: ${e instanceof Error ? e.message : String(e)}\n`);
+    printNote(`rollout ${first.id} runs in the hub, but how it ends is not known: ${e instanceof Error ? e.message : String(e)}`);
     if (opts.json) printJson(end);
     return 2;
   }
   if (opts.json) printJson(end);
-  else for (const l of formatRollout(end)) printLine(l);
-  if (!rolloutOver(end)) process.stderr.write(`rollout ${end.id} is not finished; it goes on, only the wait ended\n`);
+  else for (const l of formatRollout(end)) printRow(l);
+  if (!rolloutOver(end)) printNote(`rollout ${end.id} is not finished; it goes on, only the wait ended`);
   return rolloutExit(end, opts.goal);
 }
 
@@ -162,8 +162,8 @@ export function register(fleet: Command): void {
       const { plan: p, left } = await plan(activeClient().client, refs, opts);
       if (opts.json) {
         printJson(p);
-        for (const l of left) process.stderr.write(`${l}\n`);
-      } else for (const l of [...formatRolloutPlan(p), ...left]) printLine(l);
+        for (const l of left) printNote(l);
+      } else for (const l of [...formatRolloutPlan(p), ...left]) printRow(l);
     });
 
   choose(rollout.command("start [apps...]"))
@@ -177,7 +177,7 @@ export function register(fleet: Command): void {
       const { input, plan: p, left } = await plan(client, refs, opts);
       const lines = [...formatRolloutPlan(p), ...left];
       if (p.blocked) {
-        for (const l of lines) process.stderr.write(`${l}\n`);
+        for (const l of lines) printNote(l);
         throw new Error(`${p.blocked} of ${p.targets.length} apps cannot join, so nothing was started${opts.skipBlocked ? "" : " (--skip-blocked leaves them out)"}`);
       }
       await confirmed(lines, opts);
@@ -216,7 +216,7 @@ export function register(fleet: Command): void {
       const r = await client.getRollout(id);
       if (opts.wait) process.exitCode = await watchRollout(client, r, { timeoutMs: opts.timeout * 60_000, json: opts.json, goal: r.status === "ROLLING_BACK" || r.status === "ROLLED_BACK" ? "ROLLED_BACK" : "COMPLETED" });
       else if (opts.json) printJson(r);
-      else for (const l of formatRollout(r)) printLine(l);
+      else for (const l of formatRollout(r)) printRow(l);
     });
 
   rollout
@@ -226,7 +226,7 @@ export function register(fleet: Command): void {
     .action(async (id: string, opts: { json?: boolean }) => {
       const r = await activeClient().client.rolloutAction(id, "halt");
       if (opts.json) printJson(r);
-      else for (const l of formatRollout(r)) printLine(l);
+      else for (const l of formatRollout(r)) printRow(l);
     });
 
   const steps = [
@@ -246,7 +246,7 @@ export function register(fleet: Command): void {
         const after = await client.rolloutAction(id, s.action);
         if (opts.wait && s.goal) process.exitCode = await watchRollout(client, after, { timeoutMs: opts.timeout * 60_000, json: opts.json, goal: s.goal });
         else if (opts.json) printJson(after);
-        else for (const l of formatRollout(after)) printLine(l);
+        else for (const l of formatRollout(after)) printRow(l);
       });
   }
 }

@@ -13,6 +13,8 @@
 #      the signed versions.json committed to (a different but validly signed manifest cannot be substituted),
 #   3. parses HOSTFILES strictly (header, version == target, sorted unique `<sha256>  <path>` lines, every path a
 #      compose file / scripts/*.sh / scripts/lib/*.sh and nothing else),
+#      For a release of ours (the official key) the list must also carry the build attestation of our release workflow, published next
+#      to it as HOSTFILES.sigstore.json (lib/provenance.sh; asked when a file will change). TUGRA_PROVENANCE_CHECK=0 turns that off.
 #   4. downloads ONLY the files whose local sha256 differs, and checks each against its signed hash and a size cap,
 #   5. validates the result BEFORE touching the checkout: `bash -n` on every script, `docker compose config` of the
 #      new compose file against the real .env, and a refusal when it introduces a variable the .env cannot satisfy.
@@ -36,6 +38,7 @@ HF_OFFICIAL_PUBLISHER_KEY="MCowBQYDK2VwAyEA4+vvlIQS9SWHEKc0Fo1UD2ZW+DSl0AJA9hOK5
 HF_MAX_FILES=64
 HF_MAX_FILE_BYTES=1048576
 HF_MAX_MANIFEST_BYTES=16384
+HF_MAX_BUNDLE_BYTES=262144
 HF_HEADER="tugra-host-files v1"
 HF_STATE_FILE=".tugra-host-applied"   # `<sha256>  <path>` of the last in-app apply (bootstrap.sh uses it to reset git state)
 
@@ -330,12 +333,27 @@ hf_cleanup() {
   HF_STAGE=""
 }
 
+# _hf_proven <version> <release url>: was the staged HOSTFILES made by our release workflow? Only a release of ours has that proof.
+_hf_proven() {
+  [ "$HF_KEY" = "$HF_OFFICIAL_PUBLISHER_KEY" ] || return 0
+  if [ "$(_snap_cfg TUGRA_PROVENANCE_CHECK 1)" = "0" ]; then
+    log "WARNING: TUGRA_PROVENANCE_CHECK=0 — who made the release's compose file and scripts is NOT checked"
+    return 0
+  fi
+  declare -F pv_check_host_files >/dev/null 2>&1 || { HF_ERROR="the updater's scripts are incomplete (run git pull && ./scripts/install.sh)"; return 1; }
+  hf_fetch "$2/HOSTFILES.sigstore.json" "$HF_STAGE/HOSTFILES.sigstore.json" "$HF_MAX_BUNDLE_BYTES" \
+    || { HF_ERROR="could not download the build attestation of the release's compose file and scripts from $2/HOSTFILES.sigstore.json (a mirror must host it too; TUGRA_PROVENANCE_CHECK=0 in .env skips this check)"; return 1; }
+  pv_check_host_files "$HF_STAGE/HOSTFILES" "$HF_STAGE/HOSTFILES.sigstore.json" "$1" \
+    || { HF_ERROR="$PV_ERROR (TUGRA_PROVENANCE_CHECK=0 in .env skips this check)"; return 1; }
+  log "provenance check: the compose file and scripts of $1 come from Tugra's release workflow"
+}
+
 # hf_prepare <target-version> <hostFilesDigest>
 # Download + verify + validate the release's host files into a private staging dir WITHOUT touching the checkout.
 #   0  ok — HF_CHANGED lists what would change (empty = the fast path: the checkout already matches the release)
 #   1  failed — HF_ERROR says why; nothing was changed
 hf_prepare() {
-  local target="$1" digest="$2" rc i path sha local_sha url hexre='^[0-9a-f]{64}$'
+  local target="$1" digest="$2" rc i path sha local_sha url proven=0 hexre='^[0-9a-f]{64}$'
   HF_CHANGED=(); HF_ERROR=""; HF_SCRIPTS_CHANGED=0; HF_COMPOSE_CHANGED=0; HF_VERIFIED=0
   hf_cleanup
   hf_version_ok "$target" || { HF_ERROR="invalid target version"; return 1; }
@@ -372,6 +390,7 @@ hf_prepare() {
     local_sha=""
     [ -f "$REPO_DIR/$path" ] && local_sha="$(hf_sha256 "$REPO_DIR/$path")"
     [ "$local_sha" != "$sha" ] || continue
+    if [ "$proven" -eq 0 ]; then _hf_proven "$target" "$url" || return 1; proven=1; fi
     mkdir -p "$HF_STAGE/files/$(dirname "$path")" || { HF_ERROR="cannot stage $path"; return 1; }
     hf_fetch "$url/$path" "$HF_STAGE/files/$path" "$HF_MAX_FILE_BYTES" || { HF_ERROR="could not download $path"; return 1; }
     [ "$(hf_sha256 "$HF_STAGE/files/$path")" = "$sha" ] || { HF_ERROR="$path does not match its signed hash"; return 1; }

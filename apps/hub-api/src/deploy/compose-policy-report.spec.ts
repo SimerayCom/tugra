@@ -1,5 +1,5 @@
 import { assertSafeCompose, evaluateComposePolicy } from "./compose-safety";
-import { CRITICAL_RULES } from "./compose-policy-rules";
+import { CRITICAL_RULES, decideViolations, type ComposePolicyStance } from "./compose-policy-rules";
 
 const DATA = "/etc/tugra/compose/abc";
 const deploy = { project: "tugra_abc", dataRoot: DATA, allowHostBinds: false, hubNetworks: [] as string[] };
@@ -56,6 +56,42 @@ describe("evaluateComposePolicy: every violation, classified (one engine for dep
   it("a collector left by a throwing call never leaks into the next one", () => {
     evaluateComposePolicy(svc("    privileged: true"), deploy);
     expect(() => assertSafeCompose(svc("    privileged: true"))).toThrow(/privileged/);
+  });
+});
+
+describe("the rule of a violation comes from the check that made it, whatever the compose calls its folders, services and names", () => {
+  const WORDS = ["security_opt", "cap_add", "devices", "device_cgroup", "privileged", "docker socket", "pid host", "userns_mode", "cgroup_parent", "env_file", "driver_opts", "log driver", "image tag", "build.network", "granted", "host network", "interpolation", "include", "hook", "nested", "X"];
+  const places: [string, string, (w: string) => string][] = [
+    ["a host folder", "host-bind", (w) => svc(`    volumes:\n      - ${JSON.stringify(`/data/${w}:/m`)}`)],
+    ["a sensitive host folder", "host-bind", (w) => svc(`    volumes:\n      - { type: bind, source: ${JSON.stringify(`/etc/${w}`)}, target: /m }`)],
+    ["an env_file", "host-file-read", (w) => svc(`    env_file: ${JSON.stringify(`/data/${w}`)}`)],
+    ["a service label", "reserved-label", (w) => svc(`    labels:\n      ${JSON.stringify(`traefik.${w}`)}: "1"`)],
+    ["a network label", "reserved-label", (w) => `${svc("")}networks:\n  n:\n    labels:\n      ${JSON.stringify(`tugra.${w}`)}: "1"\n`],
+    ["an external network", "foreign-network", (w) => `${svc("")}networks:\n  n:\n    name: ${JSON.stringify(w)}\n    external: true\n`],
+    ["an external volume", "foreign-volume", (w) => `${svc("")}volumes:\n  ${JSON.stringify(w)}:\n    external: true\n`],
+    ["a volume name", "foreign-volume", (w) => `${svc("")}volumes:\n  v:\n    name: ${JSON.stringify(w)}\n`],
+    ["a volume driver", "foreign-volume", (w) => `${svc("")}volumes:\n  v:\n    driver: ${JSON.stringify(w)}\n`],
+    ["an unknown service key", "unknown-key", (w) => svc(`    ${JSON.stringify(`my ${w}`)}: 1`)],
+  ];
+  it.each(places)("%s is always %s", (_n, rule, make) => {
+    for (const w of WORDS) expect({ w, rules: evaluateComposePolicy(make(w), deploy).map((v) => v.rule) }).toEqual({ w, rules: evaluateComposePolicy(make("x"), deploy).map((v) => v.rule) });
+    expect(new Set(evaluateComposePolicy(make("x"), deploy).map((v) => v.rule))).toEqual(new Set([rule]));
+  });
+
+  it("an exception excuses its own rule and no other", () => {
+    const stance = (rule: string): ComposePolicyStance => ({ legacy: true, excusedRules: [rule], graceEndsAt: null, now: "2027-01-10T00:00:00.000Z" });
+    const bind = (w: string) => evaluateComposePolicy(svc(`    volumes:\n      - "/data/${w}:/m"`), deploy);
+    for (const [w, rule] of [["security_opt", "security-opt"], ["cap_add", "dangerous-cap"], ["devices", "host-device"], ["privileged", "privileged"]]) {
+      expect(decideViolations(bind(w), stance(rule)).blocking.map((v) => v.rule)).toEqual(["host-bind"]);
+      expect(decideViolations(bind(w), stance("host-bind")).blocking).toEqual([]);
+    }
+  });
+
+  it("a long-syntax volume whose type is still a variable is judged as a bind when it is saved", () => {
+    const long = (type: string, source: string) => svc(`    volumes:\n      - { type: ${JSON.stringify(type)}, source: ${JSON.stringify(source)}, target: /m }`);
+    expect(() => assertSafeCompose(long("${T:-volume}", "/etc"))).toThrow(/sensitive host path/);
+    expect(() => assertSafeCompose(long("${T:-volume}", "/var/run/docker.sock"))).toThrow(/docker socket/);
+    for (const [type, source] of [["${T:-volume}", "data"], ["volume", "data"], ["tmpfs", ""], ["bind", "./data"]]) expect(() => assertSafeCompose(long(type, source))).not.toThrow();
   });
 });
 

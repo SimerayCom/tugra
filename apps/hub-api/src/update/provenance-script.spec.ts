@@ -154,6 +154,31 @@ suite("scripts/lib/provenance.sh", () => {
       }
     });
 
+    describe("the list of a release's compose file and scripts", () => {
+      const LIST = "tugra-host-files v1\nversion 0.2.0\n";
+      const list = (o: Opts = {}, text = LIST, version = VERSION) => {
+        writeFileSync(file("HOSTFILES"), text);
+        writeFileSync(file("h.json"), bundle({ image: `tugra-host-files/${VERSION}`, digest: sha256(LIST), ...o }));
+        return bash(`${roots} pv_check_host_files "$1" "$2" "$3" && echo proven || echo "refused: $PV_ERROR"`, [file("HOSTFILES"), file("h.json"), version]);
+      };
+      const no = "refused: the build attestation of the release's compose file and scripts is not good: ";
+      it("made by the release workflow for this version is proven", () => {
+        expect(list()).toBe("proven");
+        expect(list({ leaf: "main" })).toBe("proven");
+      });
+      it("an attestation of another list, of an image or of another version's list proves nothing", () => {
+        expect(list({}, `${LIST}x`)).toBe(`${no}it describes other files`);
+        expect(list({ image: IMAGE })).toBe(`${no}it describes other files`);
+        expect(list({ image: "tugra-host-files/0.1.0", leaf: "main" })).toBe(`${no}it describes other files`);
+        expect(list({}, LIST, "0.3.0")).toMatch(/not by Tugra's release workflow for 0\.3\.0/);
+        expect(list({ leaf: "fork" })).toMatch(/made by https:\/\/github\.com\/someone/);
+      });
+      it("a list that is not there, or a version that is none, is refused", () => {
+        expect(list({}, LIST, "../x")).toMatch(/^refused: there is no list/);
+        expect(bash(`pv_check_host_files "$1" "$2" 0.2.0 && echo proven || echo "refused: $PV_ERROR"`, [file("missing"), file("h.json")])).toMatch(/^refused: there is no list/);
+      });
+    });
+
     describe("read from the registry (a curl that serves a folder)", () => {
       const TYPE = "application/vnd.dev.sigstore.bundle.v0.3+json";
       let site: string;

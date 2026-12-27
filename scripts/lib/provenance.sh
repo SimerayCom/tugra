@@ -16,6 +16,9 @@
 #   5. the certificate's key signed the statement, and the statement is a SLSA provenance of exactly this image and digest.
 # Not checked: the certificate's CT timestamp and the log's inclusion proof (the signed entry timestamp is Rekor's own promise of it).
 #
+# The list of a release's compose file and scripts (HOSTFILES) is proven the same way: the workflow attests it under the name
+# tugra-host-files/<version>, and the bundle is published next to the list (pv_check_host_files).
+#
 # Needs from hostfiles.sh: _hf_json_flat, _hf_flat_get, _hf_hex_or_fail, hf_sha256, hf_version_ok, HF_REL_*.
 
 PV_REPOSITORY="https://github.com/SimerayCom/tugra"
@@ -23,6 +26,7 @@ PV_WORKFLOW=".github/workflows/release.yml"
 PV_OIDC_ISSUER="https://token.actions.githubusercontent.com"
 PV_REGISTRY="ghcr.io"
 PV_IMAGE_PREFIX="simeraycom/tugra-"
+PV_HOST_FILES="tugra-host-files"
 PV_PREDICATE="https://slsa.dev/provenance/v1"
 PV_BUNDLE_TYPE="application/vnd.dev.sigstore.bundle"
 PV_PAYLOAD_TYPE="application/vnd.in-toto+json"
@@ -172,6 +176,16 @@ pv_check_image() {
   esac
   rm -rf "$work"
   return "$rc"
+}
+
+# pv_check_host_files <HOSTFILES> <bundle file> <version>: offline. 0 = this very list was made by our release workflow for <version>.
+pv_check_host_files() {
+  local digest
+  PV_ERROR="there is no list of the release's compose file and scripts to check"
+  hf_version_ok "$3" && digest="$(hf_sha256 "$1")" && [ -n "$digest" ] || return 1
+  pv_verify_bundle "$2" "$PV_HOST_FILES/$3" "$digest" "$3" && return 0
+  PV_ERROR="the build attestation of the release's compose file and scripts is not good: ${PV_ERROR/another image/other files}"
+  return 1
 }
 
 # The agent is pulled by its per-platform digest while the attestation is about the index: the index, fetched by its own digest, must list them.

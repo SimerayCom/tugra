@@ -32,7 +32,8 @@ Docker socket — a root-equivalent surface — so it is deliberately minimal:
   **itself**: an ed25519 signature (the publisher key that signs the release manifest, over a version-bound list of
   per-file sha256 hashes whose own hash the signed manifest commits to), a strict path allowlist (the compose file and
   `scripts/**/*.sh`; never `.env`), `bash -n` / `docker compose config` validation, then a backup, atomic renames and an
-  automatic rollback. File content never travels through the hub or Redis, so a compromised hub cannot inject it.
+  automatic rollback. File content never travels through the hub or Redis, so a compromised hub cannot inject it. For an official
+  release the list must also carry the build attestation described below, so the publisher key alone cannot change these files.
 - The **image digests** it installs are the publisher's too. Before anything is changed the sidecar downloads the signed
   release metadata (`versions.json`, or `releases/<version>/RELEASE.json` when a newer release is out already), checks the
   ed25519 signature itself and pins the hub, web, agent and updater images to the digests in it. A queue job that names other
@@ -44,7 +45,8 @@ Docker socket — a root-equivalent surface — so it is deliberately minimal:
 - For an official release it also checks **who built** those images: their Sigstore attestation must come from this
   repository's release workflow on GitHub Actions, for the tag of that version. It is verified offline against a pinned Sigstore root
   and Rekor key (certificate chain at the logged time, log signature, statement signature, workflow identity, image digest); a
-  missing or bad one refuses the update. `TUGRA_PROVENANCE_CHECK=0` in `.env` turns this one off. Limits: the certificate's CT
+  missing or bad one refuses the update. The signed list of the release's compose file and scripts carries such an attestation too,
+  checked the same way before any of them is replaced. `TUGRA_PROVENANCE_CHECK=0` in `.env` turns this one off. Limits: the certificate's CT
   timestamp and the log's inclusion proof are not checked, and agents that the hub updates on other servers use the signed digests only.
 - It reaches Redis only on the internal compose network (no external port).
 - The hub verifies the release manifest's **ed25519 signature** before queueing any update, refuses any
