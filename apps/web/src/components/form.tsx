@@ -177,7 +177,8 @@ export function Select({
       onChange={(e) => onChange(e.target.value)}
       style={{ ...fieldStyle, ...style }}
     >
-      <option value="" disabled>{placeholder ?? t("common.select")}</option>
+      {/* an own "nothing chosen" option is what shows then: a prompt with the same value would be picked first */}
+      {(placeholder !== undefined || !options.some((o) => o.value === "")) && <option value="" disabled>{placeholder ?? t("common.select")}</option>}
       {options.map((o) => (
         <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
       ))}

@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Post-quantum SSH only (new, off by default):** *Server → Maintenance* can make a server's SSH accept only post-quantum hybrid key exchanges. You first see what would go away and who logged in lately, then run a 15-minute trial that the server ends by itself unless you keep it; undo works at any time. Older SSH clients cannot connect while it is on. See [Security](docs/security.md#post-quantum-ssh-on-your-servers).
 - **CLI:** `tugra` starts again. Every command, `--help` included, ended with "cannot add alias 'server'".
 - **CLI output:** text that comes from the hub is shown on a terminal without control codes, so the colors of a log are gone there. A log written to a file or a pipe is unchanged.
+- **Selection lists** whose first choice stands for nothing chosen, such as *No folder* or *Public Git Repository*, show that choice instead of "Select…".
 - **Compose exceptions:** a refusal names its rule more exactly. When a deploy with a running exception is refused, the message names the rule: give the exception for that one.
 - **Observe:** a request with more than 150,000 metric points, or 50,000 spans or log records, is answered with `413`.
 - **API tokens:** adding or changing a log drain answers with its `endpoint` and `options` only when the token has `read:secrets`. Reading a server's SSH key exchange settings needs the `deploy` scope.
