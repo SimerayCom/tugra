@@ -6,6 +6,7 @@ import { api } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card } from "../../../components/ui";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Owner-only panel to control token (PAT) API access: a master kill-switch and an IP/CIDR allowlist.
@@ -62,12 +63,12 @@ export function InstanceApiAccessCard() {
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 14px" }}>{t("settings.apiAccessDesc")}</p>
 
       <label style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer", fontSize: 13, marginBottom: 14, minHeight: 44 }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ marginTop: 2, width: 18, height: 18, accentColor: "var(--c-a)" }} />
+        <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ marginTop: 2 }} />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.apiEnabled")}</span>
           <span
             data-testid="api-state"
-            style={{ marginLeft: 8, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: enabled ? "var(--c-g)" : "var(--c-am)" }}
+            style={{ marginLeft: 8, fontSize: 12, fontWeight: 700, color: enabled ? "var(--c-g)" : "var(--c-am)" }}
           >
             {enabled ? t("settings.apiStateOn") : t("settings.apiStateOff")}
           </span>

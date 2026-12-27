@@ -17,6 +17,7 @@ import { RecoveryChecksField } from "../../../../components/recovery-checks-fiel
 import { useToast } from "../../../../components/toast";
 import { JobMonitorDetail } from "../../../../components/job-monitor";
 import { MonitorFavicon } from "../../../../components/monitor-favicon";
+import { CheckInput } from "@/components/native-controls";
 
 export default function MonitorDetailPage() {
   const t = useT();
@@ -189,7 +190,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
         )}
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, margin: "12px 0" }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         {t("monitors.enabled")}
       </label>
       <div style={{ marginBottom: 12 }}>
@@ -201,7 +202,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
           <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
             {teamChannels.map((c) => (
               <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                <input type="checkbox" checked={channelIds.includes(c.id)} onChange={() => toggleChannel(c.id)} />
+                <CheckInput checked={channelIds.includes(c.id)} onChange={() => toggleChannel(c.id)} />
                 {c.name}
               </label>
             ))}

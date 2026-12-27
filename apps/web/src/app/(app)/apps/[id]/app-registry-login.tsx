@@ -7,6 +7,7 @@ import { Btn } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { api } from "../../../../lib/api";
 import { envField } from "./app-detail-shared";
+import { NativeSelect } from "@/components/native-controls";
 
 const BY_HAND = "__by_hand__";
 
@@ -71,13 +72,13 @@ export function RegistryLogin({ id, teamId, kind, registryUrl, registryUser, pri
       {/* the fields wait for the list: they would be swapped for the choice while someone types in them */}
       {!isPending && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         {team.length > 0 && (
-          <select style={field("220px")} value={picked} onChange={(e) => setPicked(e.target.value)} aria-label={t("apps.regLogin.which")}>
+          <NativeSelect style={field("220px")} value={picked} onChange={(e) => setPicked(e.target.value)} aria-label={t("apps.regLogin.which")}>
             <option value="">{t(registryUser ? "apps.regLogin.change" : "apps.regLogin.choose")}</option>
             {team.map((r) => (
               <option key={r.id} value={r.id}>{`${r.name} (${r.username})`}</option>
             ))}
             <option value={BY_HAND}>{t("apps.regLogin.byHand")}</option>
-          </select>
+          </NativeSelect>
         )}
         {byHand && (
           <>

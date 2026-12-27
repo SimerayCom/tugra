@@ -11,6 +11,7 @@ import { defaultChannelSelection, defaultMonitorSelection } from "../lib/monitor
 import type { KumaApplyResult, KumaContainer, KumaPlan, KumaSource, KumaWarning } from "../lib/types";
 import { Btn, Card, Working, LinkBtn } from "./ui";
 import { Checkbox, Field, Select } from "./form";
+import { RadioInput } from "@/components/native-controls";
 
 const MAX_FILE_CHARS = 3_500_000; // the hub accepts a little under 4 MB of JSON per request
 
@@ -360,7 +361,7 @@ export function KumaImport() {
                   border: `1px solid ${kind === k ? "var(--c-a)" : "var(--c-bd)"}`, borderRadius: "var(--r2)",
                 }}
               >
-                <input type="radio" name="kuma-source" checked={kind === k} onChange={() => { setKind(k); setPlan(null); }} style={{ marginTop: 3 }} />
+                <RadioInput name="kuma-source" checked={kind === k} onChange={() => { setKind(k); setPlan(null); }} style={{ marginTop: 3 }} />
                 <span>
                   <span style={{ display: "block", fontWeight: 600, fontSize: 14 }}>{t(k === "backup" ? "monitors.kuma.sourceBackup" : "monitors.kuma.sourceServer")}</span>
                   <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t(k === "backup" ? "monitors.kuma.sourceBackupHint" : "monitors.kuma.sourceServerHint")}</span>

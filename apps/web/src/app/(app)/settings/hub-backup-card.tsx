@@ -11,6 +11,7 @@ import { ScheduleField, scheduleFromFields, scheduleToFields, type ScheduleValue
 import { KeysExportModal } from "./keys-export-modal";
 import { DeadmanSection, OffBoxNudge, RestoreDrillSection } from "./hub-backup-safety";
 import { formatDateTime } from "../../../lib/format-time";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /**
  * Owner-only scheduled backup of the HUB's OWN Postgres (control-plane DB). Runs on the local agent, always
@@ -88,7 +89,7 @@ export function HubBackupCard() {
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 14px", lineHeight: 1.5 }}>{t("settings.hubBackup_desc")}</p>
 
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 12 }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         {t("settings.hubBackup_enable")}
       </label>
 
@@ -111,10 +112,10 @@ export function HubBackupCard() {
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx3)" }}>
           {t("settings.hubBackup_destination")}
-          <select style={{ ...fieldStyle, minWidth: 180 }} value={destinationId} onChange={(e) => setDestinationId(e.target.value)} aria-label={t("settings.hubBackup_destination")}>
+          <NativeSelect style={{ ...fieldStyle, minWidth: 180 }} value={destinationId} onChange={(e) => setDestinationId(e.target.value)} aria-label={t("settings.hubBackup_destination")}>
             <option value="">{t("settings.hubBackup_localDisk")}</option>
             {(destinations ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
+          </NativeSelect>
         </label>
       </div>
 
@@ -124,14 +125,14 @@ export function HubBackupCard() {
 
       <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx3)", marginTop: 12, maxWidth: 320 }}>
         {t("settings.hubBackup_extra")}
-        <select style={fieldStyle} value={extraDestinationId} onChange={(e) => setExtraDestinationId(e.target.value)} aria-label={t("settings.hubBackup_extra")}>
+        <NativeSelect style={fieldStyle} value={extraDestinationId} onChange={(e) => setExtraDestinationId(e.target.value)} aria-label={t("settings.hubBackup_extra")}>
           <option value="">{t("settings.hubBackup_extraNone")}</option>
           {(destinations ?? []).filter((d) => d.id !== destinationId).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        </NativeSelect>
       </label>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>{t("settings.hubBackup_extraHint")}</div>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginTop: 12 }}>
-        <input type="checkbox" checked={drillEnabled} onChange={(e) => setDrillEnabled(e.target.checked)} />
+        <CheckInput checked={drillEnabled} onChange={(e) => setDrillEnabled(e.target.checked)} />
         {t("settings.hubBackup_drillEnable")}
       </label>
 

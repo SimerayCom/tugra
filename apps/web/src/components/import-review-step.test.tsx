@@ -311,7 +311,7 @@ describe("ImportReviewStep", () => {
     mount();
     await screen.findByRole("button", { name: /^Apply 2 apps/ });
     expect((screen.getAllByLabelText("Name in Tugra")[0] as HTMLInputElement).style.minHeight).toBe("44px");
-    expect((screen.getByLabelText("Include web") as HTMLInputElement).style.width).toBe("20px");
+    expect(screen.getByLabelText("Include web").closest("label")!.style.minHeight).toBe("44px"); // the box is small, its label takes the finger
     const live = document.querySelector('[aria-live="polite"]')!;
     await waitFor(() => expect(live.textContent).toMatch(/2 apps, 1 databases, 0 renamed/));
     // each row is a labelled group that wraps into a card (auto-fit grid) on narrow screens

@@ -41,7 +41,7 @@ function AttestRow({ runId, step, checkId, subject }: { runId: string; step: Mig
       {/* a manual-DNS host lists the exact records to enter and what the resolvers show right now */}
       {records.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("migrationRun.attest.records")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t("migrationRun.attest.records")}</div>
           {records.map((r, i) => (
             <div key={`${r}:${i}`} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <code className="mono" style={{ fontSize: 12, wordBreak: "break-all", flex: "1 1 200px", minWidth: 0 }}>{r}</code>

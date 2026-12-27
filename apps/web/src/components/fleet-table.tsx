@@ -209,7 +209,7 @@ const FleetCardView = memo(
 function Gauge({ label, value, stale }: { label: string; value: number | null; stale: boolean }) {
   return (
     <div style={{ background: "var(--c-el)", borderRadius: "var(--r1)", padding: "8px 6px", textAlign: "center" }}>
-      <div style={{ fontSize: 12, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: ".05em" }}>{label}</div>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{label}</div>
       <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: pctColor(value, stale) }}>{value === null ? "—" : formatPercent(value)}</div>
     </div>
   );

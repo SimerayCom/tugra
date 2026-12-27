@@ -36,6 +36,7 @@ import type { ImportApplyExtras, ImportMappingDoc, ImportPlan, ImportRemoteKind,
 import { formatDateTime } from "../lib/format-time";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/shadcn/button";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const label: React.CSSProperties = { display: "block", fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" };
 const field: React.CSSProperties = { width: "100%", minHeight: 44, padding: "8px 10px", fontSize: 14, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit", boxSizing: "border-box" };
@@ -270,7 +271,7 @@ export function ImportReviewStep({
             <Btn variant="ghost" onClick={() => discard.mutate()} loading={discard.isPending}>{t("import.review.profileDiscard")}</Btn>
             <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32, cursor: "pointer" }}>
               {/* the scope the user chose lives in the mapping: ignoring the saved one would widen a narrowed move to everything */}
-              <input type="checkbox" checked={ignoreSaved && !importScope?.narrowed} disabled={!!importScope?.narrowed} onChange={(e) => setIgnoreSaved(e.target.checked)} />
+              <CheckInput checked={ignoreSaved && !importScope?.narrowed} disabled={!!importScope?.narrowed} onChange={(e) => setIgnoreSaved(e.target.checked)} />
               {importScope?.narrowed ? t("import.review.scopeKept") : t("import.review.ignoreSaved")}
             </label>
           </div>
@@ -293,7 +294,7 @@ export function ImportReviewStep({
         {serverMap ? null : choosable.length === 0 ? (
           <p style={{ fontSize: 12, color: "var(--c-am)", margin: "0 0 8px" }}>{t("import.review.noTarget")}</p>
         ) : (
-          <select id="imp-review-target" style={{ ...field, maxWidth: 360 }} value={serverId} onChange={(e) => setServerId(e.target.value)}>
+          <NativeSelect id="imp-review-target" style={{ ...field, maxWidth: 360 }} value={serverId} onChange={(e) => setServerId(e.target.value)}>
             {byTeam.map(([tid, list]) => (
               <optgroup key={tid} label={teams.find((x) => x.id === tid)?.name ?? tid}>
                 {list.map((sv) => (
@@ -301,7 +302,7 @@ export function ImportReviewStep({
                 ))}
               </optgroup>
             ))}
-          </select>
+          </NativeSelect>
         )}
         {target && <p style={{ fontSize: 12, margin: "6px 0 0" }}>{t("import.review.targetTeam", { team: targetTeam })}</p>}
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 14px" }}>{t("import.review.targetTeamHint")}</p>
@@ -397,7 +398,7 @@ export function ImportReviewStep({
             </div>
 
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "14px 0 0", cursor: "pointer", minHeight: 32 }}>
-              <input type="checkbox" checked={reconcile} onChange={(e) => setReconcile(e.target.checked)} style={{ marginTop: 3 }} />
+              <CheckInput checked={reconcile} onChange={(e) => setReconcile(e.target.checked)} style={{ marginTop: 3 }} />
               <span>
                 <span style={{ fontSize: 13 }}>{t("import.review.reconcile")}</span>
                 <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("import.review.reconcileHelp")}</span>

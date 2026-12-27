@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import type { ServerView } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 /** Apply one Docker-cleanup schedule to many selected servers (fleet bulk op). */
 export function CleanupBulkModal({
@@ -45,7 +46,7 @@ export function CleanupBulkModal({
       {!result ? (
         <form onSubmit={(e) => { e.preventDefault(); apply.mutate(); }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 10 }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
             {t("servers.cleanupSchedule")}
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 10 }}>
@@ -59,7 +60,7 @@ export function CleanupBulkModal({
             />
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 14 }}>
-            <input type="checkbox" checked={volumes} onChange={(e) => setVolumes(e.target.checked)} />
+            <CheckInput checked={volumes} onChange={(e) => setVolumes(e.target.checked)} />
             {t("servers.cleanupVolumes")}
           </label>
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 14 }}>

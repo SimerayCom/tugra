@@ -40,6 +40,7 @@
   "dissolveSwarm": "Dissolve swarm",
   "dissolveConfirm": "Dissolve this swarm? Every node leaves the swarm (your deployed apps are not removed).",
   "swarmManager": "Manager",
+  "swarmWorker": "Worker",
   "swarmLive": "Live nodes",
   "swarmActionFailed": "The swarm operation failed.",
   "noOnlineMembers": "No online members",

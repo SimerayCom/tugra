@@ -5,6 +5,7 @@ import { useT } from "../../../i18n/provider";
 import { Btn } from "../../../components/ui";
 import { Modal } from "../../../components/modal";
 import { TextBtn } from "@/components/choice";
+import { CheckInput } from "@/components/native-controls";
 
 /** File-name-safe slug of a destination name. */
 export function slugify(name: string): string {
@@ -58,7 +59,7 @@ export function RecoveryKeyDialog({ name, recoveryKey, sftp, onClose }: { name: 
           <Btn variant="ghost" onClick={download}>{t("destinations.recoveryKey_download")}</Btn>
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-          <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+          <CheckInput checked={saved} onChange={(e) => setSaved(e.target.checked)} />
           {t("destinations.recoveryKey_saved")}
         </label>
         <div style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" }}>

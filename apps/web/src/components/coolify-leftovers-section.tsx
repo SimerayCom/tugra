@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import { cleanupErrorKey } from "../lib/coolify-cleanup";
 import { Btn } from "./ui";
 import { useConfirm } from "./confirm";
+import { NativeSelect } from "@/components/native-controls";
 
 const dim: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
 
@@ -49,13 +50,13 @@ export function CoolifyLeftoversSection({ view, serverName, online, teamId }: { 
           {usable.length > 1 && (
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, minWidth: 0 }}>
               <span>{t("coolifyCleanup.leftovers.destination")}</span>
-              <select value={destinationId} onChange={(e) => setPicked(e.target.value)} style={{ minHeight: 44, maxWidth: "100%" }}>
+              <NativeSelect value={destinationId} onChange={(e) => setPicked(e.target.value)} style={{ minHeight: 44, maxWidth: "100%" }}>
                 {usable.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
           <Btn variant="danger" disabled={!online || !destinationId || remove.isPending} loading={remove.isPending} onClick={onRemove} style={{ minHeight: 44, alignSelf: "flex-start" }}>

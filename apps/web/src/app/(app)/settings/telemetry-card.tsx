@@ -9,6 +9,7 @@ import { Badge, Btn, Card } from "../../../components/ui";
 import { useToast } from "../../../components/toast";
 import { TextBtn } from "@/components/choice";
 import { formatDateTime } from "../../../lib/format-time";
+import { CheckInput } from "@/components/native-controls";
 
 const FIELD_KEYS = [
   "settings.telemetryFieldHub",
@@ -86,12 +87,11 @@ export function TelemetryCard() {
       )}
 
       <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: data?.forcedOff ? "not-allowed" : "pointer", fontSize: 13, margin: "0 0 14px", opacity: data?.forcedOff ? 0.55 : 1 }}>
-        <input
-          type="checkbox"
+        <CheckInput
           checked={!!data?.dbEnabled}
           disabled={data?.forcedOff || toggle.isPending}
           onChange={(e) => toggle.mutate(e.target.checked)}
-          style={{ marginTop: 2, accentColor: "var(--c-a)" }}
+          style={{ marginTop: 2 }}
         />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.telemetryEnabledLabel")}</span>

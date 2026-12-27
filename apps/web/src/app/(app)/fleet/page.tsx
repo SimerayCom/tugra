@@ -24,6 +24,7 @@ import { ErrorState } from "../../../components/error-state";
 import { SkeletonTable } from "../../../components/skeleton";
 import type { FleetLatestRow, ServerStatus } from "../../../lib/types";
 import { PageTitle } from "../../../components/page-header";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /** The label of each column that can be hidden: the table header's own text. */
 const COLUMN_LABEL: Record<FleetOptionalColumn, string> = {
@@ -161,7 +162,7 @@ export default function FleetPage() {
             <div role="group" aria-label={t("fleet.columns")} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "8px 10px", marginTop: 4, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
               {FLEET_OPTIONAL_COLUMNS.map((c) => (
                 <label key={c} style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 28 }}>
-                  <input type="checkbox" checked={!hidden.has(c)} onChange={() => toggleColumn(c)} />
+                  <CheckInput checked={!hidden.has(c)} onChange={() => toggleColumn(c)} />
                   {t(COLUMN_LABEL[c])}
                 </label>
               ))}
@@ -178,7 +179,7 @@ export default function FleetPage() {
             />
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx3)", marginLeft: "auto" }}>
               {t("fleet.wallSort")}
-              <select
+              <NativeSelect
                 value={wallSort}
                 onChange={(e) => setWallSort(e.target.value as WallSort)}
                 className="fleet-chip"
@@ -187,7 +188,7 @@ export default function FleetPage() {
                 <option value="hot">{t("fleet.sortHot")}</option>
                 <option value="name">{t("fleet.sortName")}</option>
                 <option value="status">{t("fleet.sortStatus")}</option>
-              </select>
+              </NativeSelect>
             </label>
           </>
         )}

@@ -9,6 +9,7 @@ import type { BulkCapabilityResult, ServerView } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
 import { Chip } from "./choice";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Grant or revoke the opt-in capabilities (terminal, files, file changes, swarm) on many selected servers. The
@@ -66,7 +67,7 @@ export function CapabilitiesBulkModal({ servers, selectedIds, onClose }: { serve
           <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
             {BULK_CAPABILITIES.map((c) => (
               <label key={c} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-                <input type="checkbox" checked={picked.includes(c)} onChange={() => setPicked((p) => togglePick(p, c, mode))} style={{ marginTop: 2 }} />
+                <CheckInput checked={picked.includes(c)} onChange={() => setPicked((p) => togglePick(p, c, mode))} style={{ marginTop: 2 }} />
                 <span>
                   {capName(c)}
                   <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.4 }}>{t(`servers.bulkCaps.desc_${c}`)}</span>

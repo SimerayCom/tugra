@@ -24,7 +24,7 @@ import { ROLLOUT_KNOWN, TRIGGER_KNOWN, formatDuration, rolloutColor } from "./ap
 import { formatFixed } from "../../../../lib/format";
 import { statusLabel } from "../../../../lib/status";
 
-const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
+const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 3 };
 
 /**
  * The deployment DETAIL view (Coolify/Dokploy pattern), presentational: status + notes, the queued → started →
@@ -132,7 +132,7 @@ export function DeploymentDetailView({
           node: (
             <span style={{ wordBreak: "break-word", display: "inline-flex", gap: 6, alignItems: "baseline", flexWrap: "wrap" }}>
               {links.commit ? (
-                <a href={links.commit} target="_blank" rel="noreferrer noopener" className="mono tg-link" title={t("apps.depOpenCommit")}>{d.commitSha.slice(0, 7)} <ExternalLink size={11} aria-hidden style={{ verticalAlign: "-1px" }} /></a>
+                <a href={links.commit} target="_blank" rel="noreferrer noopener" className="mono tg-link inline-flex items-center gap-1 whitespace-nowrap" title={t("apps.depOpenCommit")}>{d.commitSha.slice(0, 7)} <ExternalLink size={11} aria-hidden className="shrink-0" /></a>
               ) : (
                 <span className="mono">{d.commitSha.slice(0, 7)}</span>
               )}
@@ -168,7 +168,7 @@ export function DeploymentDetailView({
       {/* Header: status, kind, rollout, current-version badge, actions */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <StatusPill size="md" label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} />
-        {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
+        {d.kind && d.kind !== "DEPLOY" && <span className="tg-cap" style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t(`apps.kind_${d.kind}`)}</span>}
         {d.rollout && <StatusPill label={ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout} color={rolloutColor(d.rollout)} />}
         {d.isCurrent && <StatusPill label={t("apps.depCurrentVersion")} color="var(--c-g)" />}
         {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} />}

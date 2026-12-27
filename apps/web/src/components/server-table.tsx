@@ -30,6 +30,7 @@ import { serverDisplayName } from "../lib/server-name";
 import { scannable, useBulkScan } from "./scan-bulk";
 import { ScanProgress } from "./scan-progress";
 import { useToast } from "./toast";
+import { CheckInput } from "@/components/native-controls";
 
 /** Rows per page by default, and the choices offered. Selection persists across pages; the header select-all acts on the visible page only. */
 export const SERVER_PAGE_SIZE = 100;
@@ -188,10 +189,10 @@ export function ServerTable({
       label: "",
       width: 36,
       wide: true,
+      pick: true,
       header: (
-        <input
+        <CheckInput
           ref={selectAllRef}
-          type="checkbox"
           aria-label={t("servers.selectAll")}
           checked={allPageSelected}
           disabled={pageWritable.length === 0}
@@ -199,7 +200,7 @@ export function ServerTable({
         />
       ),
       cell: (s) => (
-        <input type="checkbox" disabled={!s.canWrite} checked={selected.has(s.id)} onChange={() => toggle(s.id)} aria-label={t("servers.selectRow", { name: serverDisplayName(s, t) })} title={s.canWrite ? "" : t("servers.readonly")} />
+        <CheckInput disabled={!s.canWrite} checked={selected.has(s.id)} onChange={() => toggle(s.id)} aria-label={t("servers.selectRow", { name: serverDisplayName(s, t) })} title={s.canWrite ? "" : t("servers.readonly")} />
       ),
     },
     {

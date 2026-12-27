@@ -14,6 +14,7 @@ import { Card, Btn, Badge, EmptyState } from "./ui";
 import { Modal } from "./modal";
 import { useToast } from "./toast";
 import { DataTable, type DataTableColumn } from "./data-table";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 function fmtPort(p: DiscoveredPort): string {
   return p.host != null ? `${p.host}→${p.container}/${p.protocol}` : `${p.container}/${p.protocol}`;
@@ -277,11 +278,11 @@ function AdoptModal({
       {container.ports.length > 1 && (
         <>
           <label style={label}>{t("servers.adoptPort")}</label>
-          <select style={field} value={portIndex} onChange={(e) => setPortIndex(Number(e.target.value))}>
+          <NativeSelect style={field} value={portIndex} onChange={(e) => setPortIndex(Number(e.target.value))}>
             {container.ports.map((p, i) => (
               <option key={i} value={i}>{fmtPort(p)}</option>
             ))}
-          </select>
+          </NativeSelect>
         </>
       )}
 
@@ -291,7 +292,7 @@ function AdoptModal({
           <div style={{ maxHeight: 160, overflowY: "auto", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 8, marginBottom: 12 }}>
             {container.env.map((e) => (
               <label key={e.key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, padding: "2px 0" }}>
-                <input type="checkbox" checked={!excluded.has(e.key)} onChange={() => toggleEnv(e.key)} />
+                <CheckInput checked={!excluded.has(e.key)} onChange={() => toggleEnv(e.key)} />
                 <span className="mono" style={{ wordBreak: "break-all" }}>{e.key}</span>
               </label>
             ))}
@@ -319,7 +320,7 @@ const field: React.CSSProperties = {
   width: "100%",
   padding: "7px 9px",
   fontSize: 13,
-  background: "var(--c-bg2)",
+  background: "var(--c-el)",
   border: "1px solid var(--c-bd)",
   borderRadius: "var(--r1)",
   color: "var(--c-tx)",

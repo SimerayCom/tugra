@@ -12,6 +12,7 @@ import type { ImportPlan, ImportRemoteKind, ImportServicePreview } from "../../l
 import { useToast } from "../toast";
 import { Btn, EmptyState, SectionCard, Spinner } from "../ui";
 import { NotMovedList } from "./not-moved-list";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const STEPS = ["choose", "preview", "blockers", "review"] as const;
 type Step = (typeof STEPS)[number];
@@ -179,7 +180,7 @@ export function StackSteps({ plan, kind, sourceName, sessionId, servers, teamNam
               <fieldset key={env} style={{ border: 0, padding: 0, margin: "16px 0 0", minWidth: 0 }}>
                 <legend style={{ padding: 0, width: "100%" }}>
                   <label style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
-                    <input type="checkbox" checked={on === list.length} ref={(el) => { if (el) el.indeterminate = on > 0 && on < list.length; }} onChange={(e) => toggle(list.map((r) => r.itemRef), e.target.checked)} style={{ width: 20, height: 20 }} />
+                    <CheckInput checked={on === list.length} ref={(el) => { if (el) el.indeterminate = on > 0 && on < list.length; }} onChange={(e) => toggle(list.map((r) => r.itemRef), e.target.checked)} />
                     <span style={{ overflowWrap: "anywhere" }}>{list[0].envName}</span>
                   </label>
                 </legend>
@@ -187,7 +188,7 @@ export function StackSteps({ plan, kind, sourceName, sessionId, servers, teamNam
                   {list.map((r) => (
                     <div key={r.itemRef} style={cardBox}>
                       <label style={{ display: "flex", gap: 10, alignItems: "center", flex: "1 1 220px", minHeight: 44, minWidth: 0, cursor: "pointer" }}>
-                        <input type="checkbox" checked={pick.selected.has(r.itemRef)} onChange={(e) => toggle([r.itemRef], e.target.checked)} style={{ width: 20, height: 20, flexShrink: 0 }} />
+                        <CheckInput checked={pick.selected.has(r.itemRef)} onChange={(e) => toggle([r.itemRef], e.target.checked)} style={{ flexShrink: 0 }} />
                         <span style={{ minWidth: 0 }}>
                           <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflowWrap: "anywhere" }}>{r.name}</span>
                           <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}><Counts row={r} /></span>
@@ -293,9 +294,9 @@ function ServerSelect({ id, label, servers, value, onChange, teamNames }: { id?:
   const teams = [...new Set(servers.map((s) => s.teamId))];
   const option = (s: StackServer) => <option key={s.id} value={s.id}>{s.status === "ONLINE" ? s.name : t("import.stacks.serverOffline", { name: s.name })}</option>;
   return (
-    <select id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={field}>
+    <NativeSelect id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={field}>
       {teams.length > 1 ? teams.map((tid) => <optgroup key={tid} label={teamNames[tid] ?? tid}>{servers.filter((s) => s.teamId === tid).map(option)}</optgroup>) : servers.map(option)}
-    </select>
+    </NativeSelect>
   );
 }
 

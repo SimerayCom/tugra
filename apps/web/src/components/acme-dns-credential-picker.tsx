@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import { formatDate } from "../lib/format-time";
+import { NativeSelect } from "@/components/native-controls";
 
 /**
  * Pick a team DNS credential to use for this server's DNS-01 certificates. Picking one COPIES its token onto the
@@ -35,14 +36,14 @@ export function AcmeDnsCredentialPicker({
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 4 }}>
         {t("servers.acmeDns.label")}
-        <select
+        <NativeSelect
           value={value}
           onChange={(e) => onChange(e.target.value)}
           style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontSize: 13, fontFamily: "inherit" }}
         >
           <option value="">{t("servers.acmeDns.none")}</option>
           {creds.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.provider})</option>)}
-        </select>
+        </NativeSelect>
       </label>
       {creds.length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.acmeDns.noCredentials")}</span>}
       {picked && (

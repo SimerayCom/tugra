@@ -8,12 +8,10 @@ import { DeployFailureBox } from "../../../../../../components/deploy-failure-bo
 import { ErrorState } from "../../../../../../components/error-state";
 import { PageHeader } from "../../../../../../components/page-header";
 import { useToast } from "../../../../../../components/toast";
-import { Card, EmptyState, Spinner, StatusPill } from "../../../../../../components/ui";
+import { Card, EmptyState, Spinner } from "../../../../../../components/ui";
 import { useDeploymentLogStream } from "../../../../../../hooks/useDeployLogStream";
 import { useT } from "../../../../../../i18n/provider";
 import { ApiError, api } from "../../../../../../lib/api";
-import { deploymentColor } from "../../../../../../lib/apps";
-import { statusLabel } from "../../../../../../lib/status";
 import { DeploymentDetailView } from "../../deployment-detail";
 import { formatDateTime } from "../../../../../../lib/format-time";
 
@@ -88,7 +86,6 @@ export default function DeploymentDetailPage() {
       ]}
       title={t("apps.depDetailTitle")}
       icon={<Rocket size={18} color="var(--c-lapis)" />}
-      badge={d ? <StatusPill size="md" label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} /> : undefined}
     />
   );
 

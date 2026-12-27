@@ -94,7 +94,7 @@ export function HostVerify({ serverId, rows, onDone }: { serverId: string | null
       )}
       {!working && failed.length > 0 && (
         <div>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 4 }}>{t("hostMatch.verify.failedTitle")}</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", marginBottom: 4 }}>{t("hostMatch.verify.failedTitle")}</div>
           <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: 3 }}>
             {failed.map((x) => (
               <li key={x.id} style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5, overflowWrap: "anywhere" }}>

@@ -9,6 +9,7 @@ import type { ImportPlanItem } from "../../lib/types";
 import { PlanAppRows } from "../plan-app-rows";
 import { UNKNOWN_SOURCE_HOST, type SourceServerRow } from "../../lib/migration-run";
 import { hostOfItemRef } from "../../lib/import-scope";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * What a mixed placement becomes, shown before anything is created: one run for the servers that move to another server, then one run per server
@@ -167,7 +168,7 @@ export function RebuildPicker({ choices, chosen, onChange, disabled, serverName 
       {choices.length === 0 && <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("placement.campaign.rebuild.none")}</p>}
       {choices.map((c) => (
         <label key={c.itemRef} style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 13, overflowWrap: "anywhere" }}>
-          <input type="checkbox" checked={chosen.includes(c.itemRef)} onChange={() => onChange(toggleChoice(chosen, c.itemRef))} disabled={disabled} style={{ width: 20, height: 20, flexShrink: 0 }} />
+          <CheckInput checked={chosen.includes(c.itemRef)} onChange={() => onChange(toggleChoice(chosen, c.itemRef))} disabled={disabled} style={{ flexShrink: 0 }} />
           <span>{t("placement.campaign.rebuild.option", { name: c.name })}</span>
         </label>
       ))}

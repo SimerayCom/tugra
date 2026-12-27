@@ -8,6 +8,7 @@ import type { BackupDestination, BackupUsage } from "../../lib/types";
 import { Btn } from "../ui";
 import { ScheduleField, scheduleComplete, type ScheduleValue } from "./schedule-field";
 import { RetentionFields, type RetentionValue } from "./retention-fields";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const GIB = 1024 ** 3;
 
@@ -96,11 +97,11 @@ export function BackupPolicyCard({
 }) {
   const t = useT();
   const canSave = !enabled || scheduleComplete(schedule);
-  const heading: CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx2)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 };
+  const heading: CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx2)", marginBottom: 6 };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, marginBottom: 16 }}>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => onEnabled(e.target.checked)} />
+        <CheckInput checked={enabled} onChange={(e) => onEnabled(e.target.checked)} />
         {t("backups.schedule")}
       </label>
       <section>
@@ -113,10 +114,10 @@ export function BackupPolicyCard({
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div style={heading}>{t("backups.destination")}</div>
-        <select style={{ ...sel, width: "auto" }} value={destinationId} onChange={(e) => onDestination(e.target.value)} aria-label={t("backups.destination")}>
+        <NativeSelect style={{ ...sel, width: "auto" }} value={destinationId} onChange={(e) => onDestination(e.target.value)} aria-label={t("backups.destination")}>
           <option value="">{t("databases.localDisk")}</option>
           {destinations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        </NativeSelect>
         {destinationNote && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{destinationNote}</span>}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("backups.encryption")}</span>

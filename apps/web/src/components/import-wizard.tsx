@@ -48,6 +48,7 @@ import { formatDateTime } from "../lib/format-time";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/shadcn/button";
 import { Chip } from "./choice";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const toneColor: Record<"danger" | "warning" | "info", string> = {
   danger: "var(--c-r)",
@@ -1023,11 +1024,11 @@ function PlanView({
         {servers.length === 0 ? (
           <p style={{ fontSize: 12, color: "var(--c-am)", margin: "0 0 8px" }}>{t("import.noTarget")}</p>
         ) : (
-          <select id="imp-target" style={{ ...field, maxWidth: 320 }} value={target} onChange={(e) => setTargetServerId(e.target.value)}>
+          <NativeSelect id="imp-target" style={{ ...field, maxWidth: 320 }} value={target} onChange={(e) => setTargetServerId(e.target.value)}>
             {servers.map((sv) => (
               <option key={sv.id} value={sv.id}>{sv.name}</option>
             ))}
-          </select>
+          </NativeSelect>
         )}
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "-4px 0 12px" }}>{t("import.targetHint")}</p>
         {missingTargets > 0 && <p role="alert" style={{ fontSize: 12, color: "var(--c-am)", margin: "0 0 8px" }}>{t("import.services.needsTarget")}</p>}
@@ -1253,14 +1254,14 @@ function MigrateDataCard({ opId, sourceKind = "coolify" }: { opId: string; sourc
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 10px" }}>{t("import.vx.commands.desc")}</p>
           <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
             <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12 }}>
-              <input type="checkbox" checked={stopSource} onChange={(e) => setStopSource(e.target.checked)} style={{ marginTop: 2 }} />
+              <CheckInput checked={stopSource} onChange={(e) => setStopSource(e.target.checked)} style={{ marginTop: 2 }} />
               <span>
                 {t("import.vx.commands.stopSourceLabel")}
                 <span style={{ display: "block", color: stopSource ? "var(--c-am)" : "var(--c-tx3)" }}>{t("import.vx.warn.stopSource")}</span>
               </span>
             </label>
             <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12 }}>
-              <input type="checkbox" checked={allowBind} onChange={(e) => setAllowBind(e.target.checked)} style={{ marginTop: 2 }} />
+              <CheckInput checked={allowBind} onChange={(e) => setAllowBind(e.target.checked)} style={{ marginTop: 2 }} />
               <span>
                 {t("import.vx.commands.allowBindLabel")}
                 <span style={{ display: "block", color: allowBind ? "var(--c-am)" : "var(--c-tx3)" }}>{t("import.vx.warn.allowBind")}</span>

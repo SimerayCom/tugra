@@ -88,7 +88,7 @@ function HostCard({
 
       {!row.controlPlane && (
         <div>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 4 }}>{t("hostMatch.table.evidenceTitle")}</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", marginBottom: 4 }}>{t("hostMatch.table.evidenceTitle")}</div>
           {row.evidence.length === 0 ? (
             <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("hostMatch.table.noEvidence")}</p>
           ) : (

@@ -4,6 +4,7 @@ import { useEffect, type CSSProperties } from "react";
 import { useT } from "../i18n/provider";
 import { fieldStyle } from "./form";
 import type { Team } from "../lib/types";
+import { NativeSelect } from "@/components/native-controls";
 
 /** The one team chooser: the same dropdown design as the project picker. Pass only the teams that make sense on the screen. */
 export function TeamPicker({
@@ -39,11 +40,11 @@ export function TeamPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSelectFirst, value, teams.length]);
   return (
-    <select id={id} aria-label={ariaLabel} aria-describedby={aria["aria-describedby"]} aria-invalid={aria["aria-invalid"]} required={required} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} style={{ ...fieldStyle, minHeight: 44, fontSize: 14, ...style }}>
+    <NativeSelect id={id} aria-label={ariaLabel} aria-describedby={aria["aria-describedby"]} aria-invalid={aria["aria-invalid"]} required={required} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} style={{ ...fieldStyle, minHeight: 44, fontSize: 14, ...style }}>
       {value === "" && <option value="" disabled>{t("pickers.team.select")}</option>}
       {teams.map((tm) => (
         <option key={tm.id} value={tm.id}>{tm.name}</option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }

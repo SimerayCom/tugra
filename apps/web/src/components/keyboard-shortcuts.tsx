@@ -6,6 +6,7 @@ import { useT } from "../i18n/provider";
 import { GO_KEYS, GO_WINDOW_MS, NEW_RESOURCE_HREF, setShortcutsOn, shortcutKey, shortcutsOn } from "../lib/shortcuts";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Single-key shortcuts for the whole panel: `/` search, `c` new resource, `g` then a letter to open a page, `?` this list. They never act while
@@ -69,7 +70,7 @@ function ShortcutHelp({ allowed, onClose }: { allowed: (href: string) => boolean
         ))}
       </dl>
       <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "14px 0", fontSize: 13, minHeight: 32, cursor: "pointer" }}>
-        <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); setShortcutsOn(e.target.checked); }} />
+        <CheckInput checked={on} onChange={(e) => { setOn(e.target.checked); setShortcutsOn(e.target.checked); }} />
         {t("nav.shortcutsUse")}
       </label>
       <div style={{ display: "flex", justifyContent: "flex-end" }}><Btn variant="ghost" onClick={onClose}>{t("nav.shortcutsClose")}</Btn></div>

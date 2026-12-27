@@ -8,6 +8,7 @@ import { useT } from "../../../i18n/provider";
 import { Btn, Card } from "../../../components/ui";
 import { Field, TextInput } from "../../../components/form";
 import { CopyRow } from "../../../components/copy-row";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Owner-only OIDC single sign-on (SSO) configuration, on every edition. Rendered for every settings visitor
@@ -85,7 +86,7 @@ export function SsoConfigCard() {
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 14px" }}>{t("settings.ssoDesc")}</p>
 
       <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer", fontSize: 13, marginBottom: 14 }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)" }} />
+        <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ marginTop: 2 }} />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.ssoEnabled")}</span>
           <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.ssoEnabledHint")}</span>

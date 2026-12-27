@@ -16,6 +16,7 @@ import { useConfirm } from "../../../../components/confirm";
 import { IdentityCard } from "../../../../components/identity-card";
 import { MailNotConfiguredNote } from "../../../../components/mail-not-configured-note";
 import { roleLabel } from "../../../../lib/status";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /** What the invite picker can hold: a built-in role, or one of the two customer-portal presets. */
 type InviteChoice = Role | "CLIENT_VIEW" | "CLIENT_DEPLOY";
@@ -183,7 +184,7 @@ export default function TeamDetailPage() {
                   </div>
                   {m.clientAccess && <Badge tone="lapis">{t("teams.clientBadge")}</Badge>}
                   {canManage && !lastOwner ? (
-                    <select
+                    <NativeSelect
                       style={field}
                       aria-label={m.email}
                       disabled={rolePicked !== null}
@@ -215,7 +216,7 @@ export default function TeamDetailPage() {
                           ))}
                         </optgroup>
                       )}
-                    </select>
+                    </NativeSelect>
                   ) : (
                     <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{m.roleName ?? roleLabel(t, m.role)}</span>
                   )}
@@ -238,7 +239,7 @@ export default function TeamDetailPage() {
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 10 }}>{t("teams.invite")}</div>
           <form onSubmit={(e) => { e.preventDefault(); invite.mutate(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input style={{ ...field, flex: 1, minWidth: 180 }} type="email" placeholder={t("teams.inviteEmail")} aria-label={t("teams.inviteEmail")} value={email} onChange={(e) => setEmail(e.target.value)} required />
-            <select style={field} aria-label={t("teams.invite")} value={inviteRole} onChange={(e) => setInviteRole(e.target.value as InviteChoice)}>
+            <NativeSelect style={field} aria-label={t("teams.invite")} value={inviteRole} onChange={(e) => setInviteRole(e.target.value as InviteChoice)}>
               <option value="VIEWER">{roleLabel(t, "VIEWER")}</option>
               <option value="ADMIN">{roleLabel(t, "ADMIN")}</option>
               {isOwner && <option value="OWNER">{roleLabel(t, "OWNER")}</option>}
@@ -246,7 +247,7 @@ export default function TeamDetailPage() {
                 <option value="CLIENT_VIEW">{t("teams.clientView")}</option>
                 <option value="CLIENT_DEPLOY">{t("teams.clientDeploy")}</option>
               </optgroup>
-            </select>
+            </NativeSelect>
             <Btn onClick={() => invite.mutate()} disabled={invite.isPending || !email}>{t("teams.invite")}</Btn>
           </form>
           {clientOf(inviteRole) && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("teams.clientHint")}</div>}
@@ -344,7 +345,7 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
         <input style={{ ...field, width: "100%", marginBottom: 10, boxSizing: "border-box" }} placeholder={t("teams.roleName")} aria-label={t("teams.roleName")} value={name} onChange={(e) => setName(e.target.value)} />
         {!editing && (
           <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, fontSize: 13, cursor: "pointer" }}>
-            <input type="checkbox" role="switch" checked={scoped} onChange={(e) => limit(e.target.checked)} />
+            <CheckInput role="switch" checked={scoped} onChange={(e) => limit(e.target.checked)} />
             {t("teams.projectRole")}
           </label>
         )}
@@ -352,7 +353,7 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 6, marginBottom: 12 }}>
           {offered.map((p) => (
             <label key={p} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)", cursor: "pointer" }}>
-              <input type="checkbox" checked={perms.has(p)} onChange={() => toggle(p)} />
+              <CheckInput checked={perms.has(p)} onChange={() => toggle(p)} />
               {t(`teams.perm_${p.replace(":", "_")}`)}
             </label>
           ))}
@@ -399,7 +400,7 @@ function MemberAccessEditor({
     <div style={{ marginLeft: 12, padding: "8px 12px", background: "var(--c-el)", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)" }}>
       {!byRole && (
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
+          <CheckInput checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
           {t("teams.restrictAccess")}
         </label>
       )}
@@ -410,7 +411,7 @@ function MemberAccessEditor({
             {projects.length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("teams.noProjects")}</span>}
             {projects.map((p) => (
               <label key={p.id} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--c-tx2)" }}>
-                <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
+                <CheckInput checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
                 {p.name}
               </label>
             ))}

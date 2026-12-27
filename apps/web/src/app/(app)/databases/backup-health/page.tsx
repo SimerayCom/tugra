@@ -28,6 +28,7 @@ import { Tabs } from "../../../../components/tabs-nav";
 import { useTeamScope } from "../../../../components/team-scope";
 import { Badge, Btn, EmptyState, LinkBtn } from "../../../../components/ui";
 import { useCan } from "../../../../hooks/useCan";
+import { CheckInput } from "@/components/native-controls";
 
 export default function BackupHealthPage() {
   const t = useT();
@@ -203,7 +204,7 @@ function DatabaseRow({ row, checked, onCheck }: { row: DatabaseHealth; checked?:
       href={href}
       name={row.name}
       what={engineLabel(row.engine as DbEngine)}
-      check={onCheck && row.canWrite ? <input type="checkbox" checked={!!checked} aria-label={t("backupHealth.select", { name: row.name })} onChange={(e) => onCheck(e.target.checked)} style={{ width: 18, height: 18, flexShrink: 0 }} /> : undefined}
+      check={onCheck && row.canWrite ? <CheckInput checked={!!checked} aria-label={t("backupHealth.select", { name: row.name })} onChange={(e) => onCheck(e.target.checked)} style={{ flexShrink: 0 }} /> : undefined}
       badge={<>{row.stopped && <Badge>{t("common.status.STOPPED")}</Badge>}{!row.testsOn && <Badge>{t("backupHealth.testOff")}</Badge>}</>}
       facts={[
         <span key="t">

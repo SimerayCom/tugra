@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import type { NodeDrainEffect, NodeDrainPreview } from "../lib/types";
 import { Btn, Working } from "./ui";
 import { useToast } from "./toast";
+import { CheckInput } from "@/components/native-controls";
 
 /** What needs a decision first, then what goes on by itself. */
 const ORDER: NodeDrainEffect[] = ["starts_empty", "waits", "stops", "moves", "global"];
@@ -97,7 +98,7 @@ export function NodeDrainPanel({ clusterId, serverId, name, action, onClose, onD
       {go.error && !changed && !preview?.blocked && <div role="alert" style={{ color: "var(--c-r)" }}>{go.error instanceof Error ? go.error.message : t(action === "drain" ? "clusters.drainFailed" : "clusters.removeNodeFailed")}</div>}
       {preview && needsYes && !preview.blocked && (
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
-          <input type="checkbox" checked={accepted === preview.confirm} disabled={go.isPending} onChange={(e) => setAccepted(e.target.checked ? preview.confirm : null)} style={{ marginTop: 3 }} />
+          <CheckInput checked={accepted === preview.confirm} disabled={go.isPending} onChange={(e) => setAccepted(e.target.checked ? preview.confirm : null)} style={{ marginTop: 3 }} />
           <span>{t(action === "drain" ? "clusters.drainAccept" : "clusters.removeAccept")}</span>
         </label>
       )}

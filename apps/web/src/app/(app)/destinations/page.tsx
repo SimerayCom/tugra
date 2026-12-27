@@ -18,6 +18,7 @@ import { RecoveryKeyDialog } from "./recovery-key-dialog";
 import { useToast } from "../../../components/toast";
 import { useCan } from "../../../hooks/useCan";
 import { PageTitle } from "../../../components/page-header";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const BANNER_KEY = "tugra.destinations.legacyBannerDismissed";
 const readDismissed = (): boolean => {
@@ -125,7 +126,7 @@ function DeleteDestinationModal({ dest, onClose, onDeleted }: { dest: BackupDest
           <>
             <div style={{ fontSize: 13, color: "var(--c-am)", lineHeight: 1.5 }}>{t("destinations.delete_keyLoss")}</div>
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13 }}>
-              <input type="checkbox" checked={discard} onChange={(e) => setDiscard(e.target.checked)} style={{ marginTop: 2 }} />
+              <CheckInput checked={discard} onChange={(e) => setDiscard(e.target.checked)} style={{ marginTop: 2 }} />
               {t("destinations.delete_discardAck")}
             </label>
           </>
@@ -255,10 +256,10 @@ export default function DestinationsPage() {
           style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
         >
           <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams} ariaLabel={t("common.team")} style={{ width: "auto", minWidth: 130 }} />
-          <select style={{ ...field, minHeight: 44 }} aria-label={t("destinations.type")} value={type} onChange={(e) => setType(e.target.value as "S3" | "SFTP")}>
+          <NativeSelect style={{ ...field, minHeight: 44 }} aria-label={t("destinations.type")} value={type} onChange={(e) => setType(e.target.value as "S3" | "SFTP")}>
             <option value="S3">{destTypeLabel("S3")}</option>
             <option value="SFTP">{destTypeLabel("SFTP")}</option>
-          </select>
+          </NativeSelect>
           <input style={{ ...field, width: 130 }} placeholder={t("destinations.name")} aria-label={t("destinations.name")} value={name} onChange={(e) => setName(e.target.value)} required />
           {type === "SFTP" ? (
             <SftpFields value={sftp} onChange={setSftp} hostKey={hostKey} />
@@ -273,7 +274,7 @@ export default function DestinationsPage() {
           </>
           )}
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
-            <input type="checkbox" checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
+            <CheckInput checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
             {t("destinations.encrypt")}
           </label>
           <Btn type="submit" disabled={create.isPending || (type === "SFTP" && (!hostKey.value || !validSftpPath(sftp.path)))}>

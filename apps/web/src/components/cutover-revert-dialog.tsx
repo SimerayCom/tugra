@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import { useToast } from "./toast";
 import { Btn } from "./ui";
 import { Modal } from "./modal";
+import { CheckInput } from "@/components/native-controls";
 
 /** Revert flipped hosts to their pre-flip DNS. The records are restored exactly; data written on Tugra after the
  *  flip is NOT carried back, so the owner must acknowledge that before the button enables. */
@@ -33,11 +34,11 @@ export function CutoverRevertDialog({ opId, hostnames, onClose }: { opId: string
       </ul>
       <p style={{ fontSize: 13, color: "var(--c-am)", margin: "0 0 12px", lineHeight: 1.5 }}>{t("cutover.revert.dataLoss")}</p>
       <label style={checkRow}>
-        <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} style={box} />
+        <CheckInput checked={ack} onChange={(e) => setAck(e.target.checked)} style={box} />
         <span>{t("cutover.revert.ackDataLoss")}</span>
       </label>
       <label style={checkRow}>
-        <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} style={box} />
+        <CheckInput checked={force} onChange={(e) => setForce(e.target.checked)} style={box} />
         <span>{t("cutover.revert.force")}</span>
       </label>
       {revert.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginBottom: 10 }}>{(revert.error as Error).message}</div>}
@@ -52,4 +53,4 @@ export function CutoverRevertDialog({ opId, hostnames, onClose }: { opId: string
 }
 
 const checkRow: React.CSSProperties = { display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 12, fontSize: 13, color: "var(--c-tx2)", cursor: "pointer", lineHeight: 1.5 };
-const box: React.CSSProperties = { marginTop: 2, accentColor: "var(--c-a)", flexShrink: 0 };
+const box: React.CSSProperties = { marginTop: 2 };

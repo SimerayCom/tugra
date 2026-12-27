@@ -69,12 +69,16 @@
   --c-term-fg: #cdd3de;
   --c-term-mute: #8089a0; /* placeholder/empty text on the terminal surface (AA on --c-term-bg) */
   --c-term-sel: #33343b;
+  --tg-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a19b8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  color-scheme: dark; /* what the browser draws itself (an open list, a date picker, spin buttons) follows the theme */
   --page-pad: clamp(16px, 4vw, 28px); /* page-root padding: 28 on desktop, tighter on mobile */
   --font: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
 [data-theme="light"] {
+  color-scheme: light;
+  --tg-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2352525b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   /* Clean neutral light theme (no warm/beige cast). A soft GREY canvas with WHITE cards gives the
      surfaces real elevation — a near-white canvas (#fafafa) sat too close to #fff cards, so everything
      read as one flat, over-bright sheet. Gold stays the accent only — never a background tint. */
@@ -236,9 +240,136 @@ body {
   select {
     min-height: 44px !important;
   }
-  .tg-dt input[type="checkbox"] {
-    width: 24px;
-    height: 24px;
+}
+/* The panel's check box and radio button: the browser's own element in the panel's colours (components/native-controls.tsx). */
+.tg-check {
+  appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  vertical-align: middle;
+  border: 1px solid var(--c-ctl);
+  border-radius: 4px;
+  background: var(--c-el);
+  cursor: pointer;
+}
+.tg-check[type="radio"] {
+  border-radius: 50%;
+}
+.tg-check::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--c-on-a);
+  clip-path: polygon(14% 47%, 4% 58%, 38% 90%, 97% 22%, 86% 12%, 37% 68%);
+  visibility: hidden;
+}
+.tg-check[type="radio"]::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  clip-path: none;
+}
+.tg-check:indeterminate:not([type="radio"])::before {
+  height: 2px;
+  clip-path: none;
+}
+.tg-check:checked,
+.tg-check:indeterminate:not([type="radio"]) {
+  border-color: var(--c-a);
+  background: var(--c-a);
+}
+.tg-check:checked::before,
+.tg-check:indeterminate:not([type="radio"])::before {
+  visibility: visible;
+}
+.tg-check:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The box stays small, the finger gets 44px: an invisible frame around it, the whole line of its label, a table row as tall. */
+@media (pointer: coarse) {
+  .tg-check {
+    width: 18px;
+    height: 18px;
+  }
+  .tg-check::after {
+    content: "";
+    position: absolute;
+    inset: -14px;
+  }
+  label:has(> .tg-check) {
+    min-height: 44px;
+  }
+  td:has(> .tg-check) {
+    height: 44px;
+  }
+}
+/* A tag inside a row: 44px to touch, a 24px pill to look at (its line is drawn inside), and the row does not grow. */
+@media (pointer: coarse) {
+  .tg-chip-slim[data-slot="button"] {
+    margin-block: -10px;
+    border: 0 solid transparent;
+    border-block-width: 10px;
+    border-radius: 12px / 22px;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--c-bd);
+  }
+  .tg-chip-slim[aria-pressed="true"] {
+    box-shadow: none;
+  }
+}
+/* The panel's select: the browser's own list behind the panel's field. !important: most fields set their background and padding inline. */
+.tg-select {
+  appearance: none;
+  min-width: 0;
+  padding: 8px 10px;
+  padding-right: 30px !important;
+  border: 1px solid var(--c-ctl);
+  border-radius: var(--r1);
+  background-color: var(--c-el);
+  background-image: var(--tg-chevron) !important;
+  background-repeat: no-repeat !important;
+  background-position: right 9px center !important;
+  background-size: 14px 14px !important;
+  color: var(--c-tx);
+  font-family: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tg-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+/* Forced colours paint over a drawn mark, the browser's own controls keep theirs. */
+@media (forced-colors: active) {
+  .tg-check,
+  .tg-select {
+    appearance: auto;
+    background-image: none !important;
+  }
+  .tg-check::before {
+    display: none;
+  }
+}
+/* A word that comes in small letters ("rollback") standing on its own. */
+.tg-cap {
+  display: inline-block;
+}
+.tg-cap::first-letter {
+  text-transform: uppercase;
+}
+/* The line between two groups of actions. On a phone the groups wrap, and a line at the start of a row divides nothing. */
+@media (min-width: 768px) {
+  .tg-action-sep {
+    margin-left: 4px;
+    padding-left: 10px;
+    border-left: 1px solid var(--c-bd);
   }
 }
 /* The in-progress spinner stands still for people who ask for less motion (it sets its animation inline, hence !important). */
@@ -561,6 +692,23 @@ a.log-divider:hover {
     content: attr(data-label);
     font-size: 12px;
     color: var(--c-tx3);
+  }
+  /* The box that selects the row stands in front of the row's name, both above the values. */
+  .tg-dt[data-phone="stack"] tbody tr:has(> .tg-dt-pick) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 14px;
+  }
+  .tg-dt[data-phone="stack"] tbody tr:has(> .tg-dt-pick) > td {
+    grid-column: 1 / -1;
+  }
+  .tg-dt[data-phone="stack"] tbody tr > td.tg-dt-pick {
+    grid-column: 1;
+    align-self: center;
+    width: auto !important;
+  }
+  .tg-dt[data-phone="stack"] tbody tr > td.tg-dt-pick + td {
+    grid-column: 2;
   }
   /* A value the row does not have takes no line. */
   .tg-dt[data-phone="stack"] td:has(> .tg-dt-cell:empty) {

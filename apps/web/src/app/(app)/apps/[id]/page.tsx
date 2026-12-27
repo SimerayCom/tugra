@@ -56,7 +56,7 @@ import { ConfigLayout } from "../../../../components/config-layout";
 import { CONFIG_GROUP_KEYS, backupVolumes, visibleConfigGroups, type ConfigCardId } from "../../../../lib/config-groups";
 import { resolveTab } from "../../../../lib/tab-param";
 import { LayoutDashboard, Settings2, Rocket, Activity, BarChart3, ScrollText, FolderOpen, Hammer, RotateCw, Play, Square, Terminal, CloudDownload, CloudUpload, Pencil, Trash2, Copy, Waypoints } from "lucide-react";
-import { CONFIG_GROUP_ICONS, actionGroup, actionGroupSep } from "./app-detail-shared";
+import { CONFIG_GROUP_ICONS, actionGroup } from "./app-detail-shared";
 import { AnalyticsTab } from "./app-detail-analytics-tab";
 import { ObserveTab } from "../../../../components/observe/observe-tab";
 import { AppLinksMenu } from "./app-links-menu";
@@ -69,6 +69,7 @@ import { PendingChangesBadge } from "../../../../components/pending-changes-badg
 import { DeployChecks } from "../../../../components/deploy-checks";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, HealthSilentNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
+import { CheckInput } from "@/components/native-controls";
 
 export default function AppDetailPage() {
   const t = useT();
@@ -402,7 +403,7 @@ export default function AppDetailPage() {
           </div>
           <WebhookEventHelp />
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>
-            <input type="checkbox" checked={appData.autoDeploy} disabled={autoDeployMut.isPending} onChange={(e) => autoDeployMut.mutate(e.target.checked)} />
+            <CheckInput checked={appData.autoDeploy} disabled={autoDeployMut.isPending} onChange={(e) => autoDeployMut.mutate(e.target.checked)} />
             {t("apps.autoDeploy")}
           </label>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
@@ -410,7 +411,7 @@ export default function AppDetailPage() {
           {appData.source === "GIT" && appData.skipUnchangedPushAvailable && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>
-                <input type="checkbox" checked={appData.skipUnchangedPush ?? false} disabled={skipUnchangedMut.isPending || !appData.canWrite} onChange={(e) => skipUnchangedMut.mutate(e.target.checked)} />
+                <CheckInput checked={appData.skipUnchangedPush ?? false} disabled={skipUnchangedMut.isPending || !appData.canWrite} onChange={(e) => skipUnchangedMut.mutate(e.target.checked)} />
                 {t("apps.skipUnchangedPush")}
               </label>
               <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.skipUnchangedPushHint")}</p>
@@ -470,7 +471,7 @@ export default function AppDetailPage() {
           canShip ? (
             <>
               {/* One primary (ship code) + a lifecycle group (restart/start, stop) + an overflow menu for
-                  the rest (shell, rebuild, rename, clone, delete). Groups 2/3 carry a border-left separator. */}
+                  the rest (shell, rebuild, rename, clone, delete). Groups 2/3 carry a line on their left (.tg-action-sep), except on a phone, where they wrap. */}
               <div role="group" aria-label={t("apps.actionsDeploy")} style={actionGroup}>
                 <Btn
                   icon={appData.status === "NEW" ? Rocket : CloudUpload}
@@ -484,7 +485,7 @@ export default function AppDetailPage() {
                   {deploy.isPending ? t("apps.deploying") : appData.status === "NEW" ? t("apps.deploy") : t("apps.redeploy")}
                 </Btn>
               </div>
-              <div role="group" aria-label={t("apps.actionsLifecycle")} style={actionGroupSep}>
+              <div role="group" aria-label={t("apps.actionsLifecycle")} className="tg-action-sep" style={actionGroup}>
                 {primary === "restart" && (
                   <Btn icon={RotateCw} variant={failedDep ? "ghost" : "primary"} iconTone="warn" loading={restart.isPending} disabled={moveLocked} title={moveLocked ? lockTitle : t("apps.restartHint")} onClick={() => restart.mutate()}>{restart.isPending ? t("apps.restarting") : t("apps.restart")}</Btn>
                 )}
@@ -493,7 +494,7 @@ export default function AppDetailPage() {
                 )}
                 <Btn icon={Square} variant="dangerGhost" loading={stop.isPending} disabled={!isRunning || moveLocked} title={lockTitle} onClick={async () => { if (await confirm({ body: t("apps.stopConfirm"), danger: true })) stop.mutate(); }}>{t("apps.stop")}</Btn>
               </div>
-              {appData.canWrite && <div role="group" aria-label={t("apps.actionsTools")} style={actionGroupSep}>
+              {appData.canWrite && <div role="group" aria-label={t("apps.actionsTools")} className="tg-action-sep" style={actionGroup}>
                 <Menu
                   label={t("apps.more")}
                   items={[
@@ -531,11 +532,11 @@ export default function AppDetailPage() {
           </span>
           {appData.source !== "COMPOSE" && (
             <span
+              className="tg-cap"
               style={{
+                fontFamily: "var(--font)",
                 fontSize: 12,
-                fontWeight: 700,
-                textTransform: "uppercase",
-                letterSpacing: "0.04em",
+                fontWeight: 600,
                 padding: "1px 6px",
                 borderRadius: "var(--r1)",
                 background: "var(--c-el)",

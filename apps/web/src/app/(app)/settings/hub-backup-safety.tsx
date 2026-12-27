@@ -9,6 +9,7 @@ import { useToast } from "../../../components/toast";
 import { Btn } from "../../../components/ui";
 import type { HubBackupView } from "../../../lib/types";
 import { formatDateTime } from "../../../lib/format-time";
+import { CheckInput } from "@/components/native-controls";
 
 const fieldStyle: React.CSSProperties = { background: "var(--c-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", padding: "6px 8px", font: "inherit", fontSize: 13 };
 const note: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
@@ -84,7 +85,7 @@ export function DeadmanSection({ data }: { data: HubBackupView }) {
       <div style={{ fontWeight: 600, fontSize: 13 }}>{t("settings.hubBackup_deadmanTitle")}</div>
       <p style={{ ...note, margin: "4px 0 10px" }}>{t("settings.hubBackup_deadmanDesc")}</p>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 10 }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         {t("settings.hubBackup_deadmanEnable")}
       </label>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>

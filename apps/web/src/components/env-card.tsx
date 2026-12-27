@@ -18,6 +18,7 @@ import { ErrorState } from "./error-state";
 import { IconBtn } from "./icon-btn";
 import { useToast } from "./toast";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
+import { CheckInput } from "@/components/native-controls";
 
 // Env vars read best in a monospace field; value is a password field until revealed.
 const envField: CSSProperties = {
@@ -499,7 +500,7 @@ function FlagOption({ label, hint, checked, disabled, onChange }: { label: strin
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 12, color: "var(--c-tx)" }}>
       <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <input type="checkbox" checked={checked} disabled={disabled} aria-describedby={hintId} onChange={(e) => onChange(e.target.checked)} />
+        <CheckInput checked={checked} disabled={disabled} aria-describedby={hintId} onChange={(e) => onChange(e.target.checked)} />
         {label}
       </label>
       <span id={hintId} style={{ color: "var(--c-tx3)", paddingLeft: 24 }}>{hint}</span>

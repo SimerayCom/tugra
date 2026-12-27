@@ -38,6 +38,7 @@ import { hostTugraTeam, type TeamScope } from "../lib/import-team";
 import { TeamFilterToggle } from "./import/team-filter-toggle";
 import type { ImportPlan, Team } from "../lib/types";
 import { Tile } from "./choice";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 export type { ScopeServer };
 
@@ -266,7 +267,7 @@ export function ImportScopeStep({
                 const cp = isControlPlaneHost(plan, h.ref);
                 return (
                   <label key={h.ref} style={row}>
-                    <input type="checkbox" checked={sel.hosts.has(h.ref)} onChange={() => toggle("hosts", h.ref)} style={{ width: 20, height: 20 }} />
+                    <CheckInput checked={sel.hosts.has(h.ref)} onChange={() => toggle("hosts", h.ref)} />
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflowWrap: "anywhere" }}>{hostLabel(h.ref, h.name)}</span>
                       <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{countsText(h)}</span>
@@ -288,7 +289,7 @@ export function ImportScopeStep({
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {projects.map((p) => (
                 <label key={p.ref} style={row}>
-                  <input type="checkbox" checked={sel.projects.has(p.ref)} onChange={() => toggle("projects", p.ref)} style={{ width: 20, height: 20 }} />
+                  <CheckInput checked={sel.projects.has(p.ref)} onChange={() => toggle("projects", p.ref)} />
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflowWrap: "anywhere" }}>{p.name}</span>
                     <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{countsText(p)}</span>
@@ -349,7 +350,7 @@ export function ImportScopeStep({
                   return (
                     <div key={h.ref}>
                       <label htmlFor={id} style={label}>{t("import.scope.movesToLabel", { name })}</label>
-                      <select id={id} style={field} value={target} onChange={(e) => place(h.ref, e.target.value)}>
+                      <NativeSelect id={id} style={field} value={target} onChange={(e) => place(h.ref, e.target.value)}>
                         {target === "" && <option value="" disabled>{t("import.scope.choose")}</option>}
                         {(mappedTeam ? [mappedTeam] : multiTeamOk && teamIds.length > 1 ? teamIds : [""]).map((tid) => {
                           const group = tid === "" ? teamServers : teamServers.filter((s) => s.teamId === tid);
@@ -364,7 +365,7 @@ export function ImportScopeStep({
                           // servers of several teams are told apart by the team they belong to
                           return tid === "" ? options : <optgroup key={tid} label={teamName(tid) || tid}>{options}</optgroup>;
                         })}
-                      </select>
+                      </NativeSelect>
                       {mappedTeam && <p style={note}>{t("import.teamFilter.movesInto", { team: teamName(mappedTeam) })}</p>}
                       {mappedTeam && !servers.some((s) => s.teamId === mappedTeam) && (
                         <p role="status" style={{ ...note, color: "var(--c-am)" }}>

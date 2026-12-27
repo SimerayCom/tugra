@@ -20,7 +20,7 @@ const logoBox: React.CSSProperties = {
 const grid3: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 };
 const sectionHeading: React.CSSProperties = {
   display: "flex", alignItems: "center", gap: 8, margin: "0 0 12px",
-  fontSize: 12, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", color: "var(--c-tx2)",
+  fontSize: 12, fontWeight: 700, color: "var(--c-tx2)",
 };
 const openLink: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--c-a)", display: "inline-flex", alignItems: "center", gap: 3 };
 const installedPill = (running: boolean): React.CSSProperties => ({

@@ -10,6 +10,7 @@ import { useIsPro } from "../hooks/useIsPro";
 import { Badge, Btn, EmptyState, SectionCard } from "./ui";
 import { Select, fieldStyle } from "./form";
 import { IconBtn } from "./icon-btn";
+import { RadioInput } from "@/components/native-controls";
 
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Light client check for a locator, Vault "<mount>/<path>#<field>" or Infisical "<project id>/<environment>/<folder>#<name>" — the hub is
@@ -126,8 +127,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
               <div role="radiogroup" aria-label={t("apps.secretRefsMode")} style={{ display: "flex", flexWrap: "wrap", gap: 16, fontSize: 13 }}>
                 {[false, true].map((whole) => (
                   <label key={String(whole)} style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", minHeight: 32 }}>
-                    <input
-                      type="radio"
+                    <RadioInput
                       name="secretRefMode"
                       checked={wholePath === whole}
                       onChange={() => { setWholePath(whole); setRemoteKey(""); bind.reset(); fields.reset(); }}

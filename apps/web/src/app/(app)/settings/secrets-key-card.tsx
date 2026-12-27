@@ -11,6 +11,7 @@ import { useToast } from "../../../components/toast";
 import { OpProgress } from "../../../components/progress-view";
 import type { SecretsKeyInfo } from "../../../lib/types";
 import { formatDateTime } from "../../../lib/format-time";
+import { CheckInput } from "@/components/native-controls";
 
 const ERR_CODES = new Set(["referenced", "grace", "rotation_running", "ring_degraded", "no_root", "not_decrypt_only", "not_retired", "already_env_root", "unknown_key"]);
 
@@ -214,7 +215,7 @@ export function SecretsKeyCard() {
           <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 6px" }}>{t("settings.secretsKeyRotateTitle")}</h2>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 14px" }}>{t("settings.secretsKeyRotateBody")}</p>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 16 }}>
-            <input type="checkbox" checked={reencryptNow} onChange={(e) => setReencryptNow(e.target.checked)} />
+            <CheckInput checked={reencryptNow} onChange={(e) => setReencryptNow(e.target.checked)} />
             {t("settings.secretsKeyRotateReencryptNow")}
           </label>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>

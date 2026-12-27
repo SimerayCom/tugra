@@ -6,6 +6,7 @@ import { ProgressBar, ProgressView } from "../progress-view";
 import { fmtBytes } from "../../lib/fleet";
 import { bucketPct, nextActions, objectMigrationProgress, overallPct } from "../../lib/object-migration";
 import type { ObjectBucketStatus, ObjectBucketView, ObjectMigrationView } from "../../lib/types";
+import { CheckInput } from "@/components/native-controls";
 
 /** Literal keys so static key-usage checks keep working. */
 const BUCKET_STATUS_KEY: Record<ObjectBucketStatus, string> = {
@@ -80,7 +81,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
     <SectionCard title={t("objectMigration.title")} style={{ padding: 16, marginBottom: 0 }}>
       {h.needsMergeAck && (
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12, color: "var(--c-am)", marginBottom: 10 }}>
-          <input type="checkbox" checked={h.mergeAck} onChange={(e) => h.onMergeAck(e.target.checked)} style={{ marginTop: 3 }} />
+          <CheckInput checked={h.mergeAck} onChange={(e) => h.onMergeAck(e.target.checked)} style={{ marginTop: 3 }} />
           {t("objectMigration.phase.mergeAck")}
         </label>
       )}

@@ -9,6 +9,7 @@ import { useContainerLogStream } from "../hooks/useContainerLogStream";
 import { useT } from "../i18n/provider";
 import { Btn, Card, Spinner, btnClass } from "./ui";
 import { TextInput, Select } from "./form";
+import { CheckInput } from "@/components/native-controls";
 
 // Strip the leading `docker logs --timestamps` ISO prefix for the "hide timestamps" view (display only;
 // the raw line — timestamp included — is still what server-side search/grep matched).
@@ -108,15 +109,15 @@ export function LiveLogsCard({
           {t("apps.download")}
         </a>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} />
+          <CheckInput checked={wrap} onChange={(e) => setWrap(e.target.checked)} />
           {t("apps.logWrap")}
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={showTs} onChange={(e) => setShowTs(e.target.checked)} />
+          <CheckInput checked={showTs} onChange={(e) => setShowTs(e.target.checked)} />
           {t("apps.logTimestamps")}
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={following} onChange={(e) => setFollowing(e.target.checked)} />
+          <CheckInput checked={following} onChange={(e) => setFollowing(e.target.checked)} />
           {t("apps.follow")}
         </label>
       </div>

@@ -56,7 +56,7 @@ function CopyNextCard({ run }: { run: MigrationRunView }) {
         <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
           {na.kind === "engine" ? <ActivitySpinner size={14} /> : <Hourglass size={16} aria-hidden color="var(--c-tx3)" style={{ flexShrink: 0, marginTop: 2 }} />}
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>
               {t(NEXT_KIND_KEY[na.kind])}
               {stepName && <> · {stepName}</>}
             </div>

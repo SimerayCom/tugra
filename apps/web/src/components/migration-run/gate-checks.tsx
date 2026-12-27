@@ -29,7 +29,7 @@ export function GateChecks({ checks, dense = false, hideInputLinks = false, inPl
           <CheckIcon status={c.status} />
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ wordBreak: "break-word", color: "var(--c-tx)" }}>
-              <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: checkStatusColor(c.status), marginRight: 6 }}>{t(CHECK_STATUS_KEY[c.status])}</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: checkStatusColor(c.status), marginRight: 6 }}>{t(CHECK_STATUS_KEY[c.status])}</span>
               {inPlaceServerHref && c.ownerInput === "acmeEmail" && c.status !== "pass" && !c.acked ? t("inPlaceRun.gate.acmeEmail") : codeText(t, c.code, c.params)}
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 3 }}>

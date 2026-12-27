@@ -7,6 +7,7 @@ import { Checkbox, Field, TextInput } from "./form";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { CheckInput } from "@/components/native-controls";
 
 /** Shared dialog chrome: a title, optional body, and a right-aligned action row. */
 function DialogShell({ title, onClose, children, actions }: { title: string; onClose: () => void; children?: ReactNode; actions: ReactNode }) {
@@ -189,8 +190,7 @@ export function ChmodDialog({
               <th scope="row" className="py-1 pr-2.5 text-left text-xs font-semibold text-muted-foreground">{t(`apps.files.${row}`)}</th>
               {COL_KEY.map((ck, ci) => (
                 <td key={ck} className="px-2.5 py-1 text-center">
-                  <input
-                    type="checkbox"
+                  <CheckInput
                     checked={grid[ri][ck]}
                     onChange={() => toggle(ri, ck)}
                     aria-label={`${t(`apps.files.${row}`)} ${t(`apps.files.${COLS[ci]}`)}`}

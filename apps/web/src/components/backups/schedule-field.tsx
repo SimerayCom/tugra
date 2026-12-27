@@ -7,6 +7,7 @@ import { useT } from "../../i18n/provider";
 import { formatDateTime } from "../../lib/format-time";
 import { useTimeZone } from "../time-zone";
 import { Chip } from "../choice";
+import { RadioInput } from "@/components/native-controls";
 
 export interface ScheduleValue {
   mode: "interval" | "cron";
@@ -82,11 +83,11 @@ export function ScheduleField({ value, onChange, minGapHours }: { value: Schedul
     <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
       <div role="radiogroup" aria-label={t("backups.schedule")} style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx2)" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <input type="radio" name={groupName} checked={value.mode === "interval"} onChange={() => onChange({ ...value, mode: "interval" })} />
+          <RadioInput name={groupName} checked={value.mode === "interval"} onChange={() => onChange({ ...value, mode: "interval" })} />
           {t("backups.scheduleInterval")}
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <input type="radio" name={groupName} checked={value.mode === "cron"} onChange={() => onChange({ ...value, mode: "cron", cron: value.cron || CRON_PRESETS[1].cron })} />
+          <RadioInput name={groupName} checked={value.mode === "cron"} onChange={() => onChange({ ...value, mode: "cron", cron: value.cron || CRON_PRESETS[1].cron })} />
           {t("backups.scheduleCron")}
         </label>
       </div>

@@ -11,7 +11,7 @@ import type { MigrationRunView, VerificationReport, VerificationView, VerifyPage
 import { formatDateTime } from "../../lib/format-time";
 
 const verdictColor: Record<VerifyVerdict, string> = { same: "var(--c-g)", similar: "var(--c-g)", differs: "var(--c-r)", unknown: "var(--c-am)" };
-const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "0 0 8px" };
+const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", margin: "0 0 8px" };
 const muted: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
 
 const VERDICT_KEY: Record<VerifyVerdict, string> = {

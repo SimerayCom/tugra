@@ -12,6 +12,7 @@ import { CopyBtn } from "./copy-row";
 import { useToast } from "./toast";
 import type { DnsAutoSetupResult, DnsManualRecords } from "../lib/types";
 import { DataTable, type DataTableColumn } from "./data-table";
+import { CheckInput } from "@/components/native-controls";
 
 const NEW = "__new__";
 /** The providers the hub writes DNS records at. */
@@ -183,15 +184,14 @@ export function DnsAutoSetup({
       )}
 
       <label style={{ display: "flex", gap: 8, alignItems: "center", margin: "10px 0", fontSize: 13, color: "var(--c-tx2)" }}>
-        <input type="checkbox" checked={includeWww} onChange={(e) => setIncludeWww(e.target.checked)} />
+        <CheckInput checked={includeWww} onChange={(e) => setIncludeWww(e.target.checked)} />
         {t("apps.dnsAutoIncludeWww")}
       </label>
 
       {showOverwrite && (
         <div style={{ margin: "6px 0" }}>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: "var(--c-tx2)" }}>
-            <input
-              type="checkbox"
+            <CheckInput
               checked={overwrite}
               onChange={(e) => {
                 setOverwrite(e.target.checked);

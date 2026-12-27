@@ -19,6 +19,7 @@ import { Modal } from "./modal";
 import { Btn } from "./ui";
 import { Field, Select, Textarea } from "./form";
 import { TextBtn } from "./choice";
+import { CheckInput } from "@/components/native-controls";
 
 // The public repository that receives issues. A prefilled issue opens here in the user's own browser.
 const REPO = "SimerayCom/tugra";
@@ -106,7 +107,7 @@ export function FeedbackModal({ onClose }: { onClose: () => void }) {
         </Field>
 
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "var(--c-tx2)", cursor: "pointer", lineHeight: 1.5 }}>
-          <input type="checkbox" checked={includeDiag} onChange={(e) => setIncludeDiag(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)", flexShrink: 0 }} />
+          <CheckInput checked={includeDiag} onChange={(e) => setIncludeDiag(e.target.checked)} style={{ marginTop: 2, flexShrink: 0 }} />
           <span>{t("feedback.includeDiagnostics")}</span>
         </label>
 

@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import type { AppVolume, VolumeBackupPolicy } from "../../lib/types";
+import { CheckInput } from "@/components/native-controls";
 
 /** A volume the table lists. `optional`: a compose volume, backed up only once the owner chooses it (an enabled policy). */
 export type PolicyVolume = AppVolume & { optional?: boolean };
@@ -38,13 +39,13 @@ function PolicyModal({ appId, volume, policy, onClose }: { appId: string; volume
       <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14, maxWidth: "100%" }}>
         <div style={{ fontWeight: 700 }}>{t("backups.volumes.editTitle", { volume })}</div>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
           {t("backups.enabled")}
         </label>
         {enabled && (
           <>
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-              <input type="checkbox" checked={custom} onChange={(e) => setCustom(e.target.checked)} />
+              <CheckInput checked={custom} onChange={(e) => setCustom(e.target.checked)} />
               {t("backups.volumes.customSchedule")}
             </label>
             {custom && <ScheduleField value={schedule} onChange={setSchedule} minGapHours={1} />}
@@ -92,7 +93,7 @@ export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }:
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx2)", textTransform: "uppercase", letterSpacing: 0.4 }}>{t("backups.volumes.title")}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx2)" }}>{t("backups.volumes.title")}</div>
       {volumes.some((v) => v.optional) && <div style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("backups.volumes.chooseHint")}</div>}
       {volumes.map((v) => {
         const p = policies.find((x) => x.volumeName === v.name);
@@ -102,7 +103,7 @@ export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }:
             <span className="mono" style={{ fontSize: 12, minWidth: 90 }}>{v.name}</span>
             {v.optional && (
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-                <input type="checkbox" checked={chosen} disabled={!canWrite || choose.isPending} onChange={(e) => choose.mutate({ volume: v.name, on: e.target.checked })} aria-label={`${t("backups.volumes.backUp")} ${v.name}`} />
+                <CheckInput checked={chosen} disabled={!canWrite || choose.isPending} onChange={(e) => choose.mutate({ volume: v.name, on: e.target.checked })} aria-label={`${t("backups.volumes.backUp")} ${v.name}`} />
                 {t("backups.volumes.backUp")}
               </label>
             )}

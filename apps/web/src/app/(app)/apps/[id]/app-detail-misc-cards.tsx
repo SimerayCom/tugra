@@ -28,6 +28,7 @@ import { type Application, type ComposePreviewResult, type Deployment, type PrPr
 import { linkKindText } from "./app-links-menu";
 import { AUTO_COMPOSE_PATH, envField, taskRunColor } from "./app-detail-shared";
 import { formatDateTime } from "../../../../lib/format-time";
+import { CheckInput } from "@/components/native-controls";
 
 /** At-a-glance summary for a non-compose app's Overview tab: the live URL plus a compact stat grid
  *  (status, source, exposure, placement, resources, port, environment, last deployment). Replaces the
@@ -64,7 +65,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", paddingBottom: 14, marginBottom: 14, borderBottom: "1px solid var(--c-bd)" }}>
-        <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)" }}>{t("apps.ovLiveUrl")}</span>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t("apps.ovLiveUrl")}</span>
         {app.links.length > 0 ? (
           <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {app.links.map((l, i) => {
@@ -87,7 +88,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 190px), 1fr))", gap: 14 }}>
         {stats.map((s) => (
           <div key={s.label} style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{s.label}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 3 }}>{s.label}</div>
             <div style={{ fontSize: 13, color: "var(--c-tx)", minWidth: 0, overflow: "hidden" }}>{s.node}</div>
           </div>
         ))}
@@ -532,7 +533,7 @@ export function TaskRow({ appId, task }: { appId: string; task: ScheduledTask })
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <input type="checkbox" aria-label={t("apps.taskEnabled")} checked={task.enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
+        <CheckInput aria-label={t("apps.taskEnabled")} checked={task.enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
         <span style={{ fontSize: 13, width: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{task.name}</span>
         {!task.enabled && <Badge>{t("common.disabled")}</Badge>}
         <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", width: 110 }}>{task.schedule}</span>
@@ -632,8 +633,7 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit, tt
       ) : (
         <>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, marginBottom: 8 }}>
-            <input
-              type="checkbox"
+            <CheckInput
               checked={previewEnabled}
               disabled={toggle.isPending}
               onChange={(e) => toggle.mutate(e.target.checked)}

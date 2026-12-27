@@ -38,9 +38,6 @@ export function formatDuration(ms: number): string {
 /** App-header action clusters: tight gap inside a group. */
 export const actionGroup: React.CSSProperties = { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" };
 
-/** Groups 2 and 3 carry their own left separator, so a wrap can never strand a free-floating divider. */
-export const actionGroupSep: React.CSSProperties = { ...actionGroup, borderLeft: "1px solid var(--c-bd)", paddingLeft: 10, marginLeft: 4 };
-
 export const envField: React.CSSProperties = {
   padding: "6px 9px",
   background: "var(--c-el)",

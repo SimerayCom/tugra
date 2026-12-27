@@ -14,6 +14,7 @@ import type { DiagnosisStatus, DomainDiagnosis } from "../lib/types";
 import { useToast } from "./toast";
 import { Btn, EmptyState, SectionCard, Spinner } from "./ui";
 import { Button } from "@/components/shadcn/button";
+import { NativeSelect } from "@/components/native-controls";
 
 const ICON: Record<DiagnosisStatus, LucideIcon> = { ok: CircleCheck, info: Info, warning: TriangleAlert, failed: CircleX, unknown: CircleHelp, waiting: CircleDashed, skipped: CircleMinus };
 
@@ -83,9 +84,9 @@ export function DomainCheck({ app, hostname, onHostname }: { app: { id: string; 
       {d.hostnames.length > 1 && (
         <div style={{ marginBottom: 14 }}>
           <label htmlFor="domain-check-host" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("domains.domain")}</label>
-          <select id="domain-check-host" value={d.hostname} onChange={(e) => onHostname(e.target.value)} style={{ width: "100%", maxWidth: 360, minHeight: 44, padding: "7px 9px", fontSize: 16, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit" }}>
+          <NativeSelect id="domain-check-host" value={d.hostname} onChange={(e) => onHostname(e.target.value)} style={{ width: "100%", maxWidth: 360, minHeight: 44, padding: "7px 9px", fontSize: 16, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit" }}>
             {d.hostnames.map((h) => <option key={h} value={h}>{h}</option>)}
-          </select>
+          </NativeSelect>
         </div>
       )}
       <div role="status" style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>

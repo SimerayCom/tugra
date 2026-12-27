@@ -4,11 +4,14 @@ import { useState } from "react";
 import { Link2, Unlink } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { engineLabel } from "../lib/databases";
+import type { DbEngine } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Btn, EmptyState, SectionCard, Spinner } from "./ui";
 import { ErrorState } from "./error-state";
 import { IconBtn } from "./icon-btn";
 import { Select, fieldStyle } from "./form";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Link managed databases to an app so each one's connection URI is injected into the app's env on
@@ -71,7 +74,7 @@ export function DatabaseLinksCard({ id, serverId, canWrite }: { id: string; serv
           {list.map((l) => (
             <div key={l.linkId} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
               <span style={{ fontWeight: 600, fontSize: 13 }}>{l.restricted ? "•••" : l.name}</span>
-              {l.engine && <span style={{ fontSize: 12, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{l.engine}</span>}
+              {l.engine && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{engineLabel(l.engine as DbEngine) ?? l.engine}</span>}
               <code style={{ fontSize: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{l.envVar}</code>
               {l.shadowedBy === "app-env" && <span style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.dbLinksShadowed")}</span>}
               <span style={{ flex: 1 }} />
@@ -116,7 +119,7 @@ export function DatabaseLinksCard({ id, serverId, canWrite }: { id: string; serv
               />
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx3)" }}>
-              <input type="checkbox" checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
+              <CheckInput checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
               {t("apps.dbLinksAdopt")}
             </label>
             <div style={{ display: "flex" }}>

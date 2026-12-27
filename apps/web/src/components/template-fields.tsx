@@ -5,6 +5,7 @@ import type { FormField } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Field, Select, TextInput } from "./form";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -90,7 +91,7 @@ export function TemplateFields({
             ) : f.type === "boolean" ? (
               // The Field label above already names this control (htmlFor → id); a bare checkbox
               // avoids repeating the label text next to it.
-              <input id={id} type="checkbox" checked={value === "true"} onChange={(e) => onChange(f.key, e.target.checked ? "true" : "false")} style={{ width: 16, height: 16, accentColor: "var(--c-lapis)" }} />
+              <CheckInput id={id} checked={value === "true"} onChange={(e) => onChange(f.key, e.target.checked ? "true" : "false")} />
             ) : f.type === "password" ? (
               <PasswordInput id={id} value={value} onChange={(v) => onChange(f.key, v)} placeholder={placeholder} />
             ) : (

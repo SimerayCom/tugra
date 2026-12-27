@@ -54,7 +54,7 @@ export function SafetyCard({ run, focusToken = 0 }: { run: MigrationRunView; foc
   );
 }
 
-const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
+const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", };
 const hint: React.CSSProperties = { margin: "4px 0 0", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
 
 function useSave(runId: string) {

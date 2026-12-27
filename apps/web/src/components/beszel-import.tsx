@@ -23,6 +23,7 @@ import {
   type BeszelPreview,
   type BeszelUnmatchedReason,
 } from "../lib/beszel-import";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 // Literal keys behind lookups, so the key-usage check can see every message the page can show.
 const ERR = {
@@ -84,7 +85,7 @@ const FAILURE = { rejected: "beszelImport.result.failure.rejected", error: "besz
 
 const row: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "10px 0", borderTop: "1px solid var(--c-bd)", minHeight: 44 };
 const hint: CSSProperties = { fontSize: 12, color: "var(--c-tx3)", margin: 0 };
-const check: CSSProperties = { width: 20, height: 20, flexShrink: 0, accentColor: "var(--c-a)" };
+const check: CSSProperties = { marginTop: 2 };
 /** A label wrapping a control gives the whole row a 44 px tap target. */
 const tapLabel: CSSProperties = { display: "flex", alignItems: "center", gap: 10, minHeight: 44, cursor: "pointer", fontSize: 13, color: "var(--c-tx)" };
 
@@ -215,11 +216,11 @@ export function BeszelImport() {
           {teams.length > 1 && (
             <>
               <Field label={t("beszelImport.connect.team")} htmlFor="bz-team">
-                <select id="bz-team" style={{ ...fieldStyle, minHeight: 44 }} value={teamId} onChange={(e) => setPickedTeam(e.target.value)}>
+                <NativeSelect id="bz-team" style={{ ...fieldStyle, minHeight: 44 }} value={teamId} onChange={(e) => setPickedTeam(e.target.value)}>
                   {teams.map((x) => (
                     <option key={x.id} value={x.id}>{x.name}</option>
                   ))}
-                </select>
+                </NativeSelect>
               </Field>
               <div style={{ height: 12 }} />
             </>
@@ -236,7 +237,7 @@ export function BeszelImport() {
             <input id="bz-password" style={fieldStyle} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" required />
           </Field>
           <label style={{ ...tapLabel, marginTop: 8 }}>
-            <input type="checkbox" style={check} checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+            <CheckInput style={check} checked={keep} onChange={(e) => setKeep(e.target.checked)} />
             <span>{t("beszelImport.connect.keep")}</span>
           </label>
           <p style={{ ...hint, margin: "0 0 14px" }}>{t("beszelImport.connect.keepHelp")}</p>
@@ -273,7 +274,7 @@ export function BeszelImport() {
           <div key={s.id} style={row}>
             {s.match ? (
               <label style={{ ...tapLabel, flex: "1 1 220px" }}>
-                <input type="checkbox" style={check} checked={!excluded.has(s.id)} onChange={() => toggleSystem(s.id)} aria-label={t("beszelImport.systems.include", { name: s.name })} />
+                <CheckInput style={check} checked={!excluded.has(s.id)} onChange={() => toggleSystem(s.id)} aria-label={t("beszelImport.systems.include", { name: s.name })} />
                 <span style={{ minWidth: 0 }}>
                   <strong style={{ fontWeight: 600 }}>{s.name}</strong>
                   <span className="mono" style={{ ...hint, display: "block", overflowWrap: "anywhere" }}>{s.host}</span>
@@ -294,7 +295,7 @@ export function BeszelImport() {
                 <span style={hint}>{t(UNMATCHED[s.unmatchedReason ?? "none"])}</span>
               )}
               {(!s.match || s.match.by === "manual") && preview.servers.length > 0 && (
-                <select
+                <NativeSelect
                   aria-label={t("beszelImport.systems.pickLabel", { name: s.name })}
                   value={overrides[s.id] ?? ""}
                   disabled={refreshing}
@@ -305,7 +306,7 @@ export function BeszelImport() {
                   {preview.servers.map((srv) => (
                     <option key={srv.id} value={srv.id}>{srv.name}</option>
                   ))}
-                </select>
+                </NativeSelect>
               )}
               {!s.match && preview.servers.length === 0 && <span style={hint}>{t("beszelImport.systems.noServers")}</span>}
             </div>
@@ -315,7 +316,7 @@ export function BeszelImport() {
 
       <SectionCard title={t("beszelImport.alerts.title")} desc={t("beszelImport.alerts.desc")}>
         <label style={tapLabel}>
-          <input type="checkbox" style={check} checked={parts.alerts} onChange={(e) => setParts({ ...parts, alerts: e.target.checked })} />
+          <CheckInput style={check} checked={parts.alerts} onChange={(e) => setParts({ ...parts, alerts: e.target.checked })} />
           <span>{t("beszelImport.parts.alerts")}</span>
         </label>
         {preview.alerts.length === 0 ? (
@@ -333,7 +334,7 @@ export function BeszelImport() {
 
       <SectionCard title={t("beszelImport.channels.title")} desc={t("beszelImport.channels.desc")}>
         <label style={tapLabel}>
-          <input type="checkbox" style={check} checked={parts.channels} onChange={(e) => setParts({ ...parts, channels: e.target.checked })} />
+          <CheckInput style={check} checked={parts.channels} onChange={(e) => setParts({ ...parts, channels: e.target.checked })} />
           <span>{t("beszelImport.parts.channels")}</span>
         </label>
         {preview.channels.length === 0 ? (
@@ -360,7 +361,7 @@ export function BeszelImport() {
 
       <SectionCard title={t("beszelImport.history.title")} desc={t("beszelImport.history.desc", { days: preview.history.windowDays })}>
         <label style={tapLabel}>
-          <input type="checkbox" style={check} checked={parts.history} disabled={sum.historyPoints === 0} onChange={(e) => setParts({ ...parts, history: e.target.checked })} />
+          <CheckInput style={check} checked={parts.history} disabled={sum.historyPoints === 0} onChange={(e) => setParts({ ...parts, history: e.target.checked })} />
           <span>{t("beszelImport.parts.history")}</span>
         </label>
         <p style={hint}>

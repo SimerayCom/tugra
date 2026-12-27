@@ -159,7 +159,7 @@ function RebootDialog({ id, serverName, mode, onClose, onDone }: { id: string; s
       )}
 
       <div data-testid="reboot-impact" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", marginBottom: 12, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("reboot.dialog.impactTitle")}</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 6 }}>{t("reboot.dialog.impactTitle")}</div>
         {preview.isLoading ? (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Spinner /> {t("reboot.dialog.impactLoading")}</span>
         ) : preview.data ? (
@@ -258,7 +258,7 @@ function LastReboot({ reboot }: { reboot: RebootView }) {
   return (
     <div data-testid="reboot-report" style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--c-bd)" }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 4 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{t("reboot.report.title")}</span>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t("reboot.report.title")}</span>
         <Badge tone={RESULT_TONE[result]}>{t(`reboot.report.result.${result}`)}</Badge>
       </div>
       {reboot.verifiedAt && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 8 }}>{t("reboot.report.when", { when: formatLocal(reboot.verifiedAt) })}</div>}

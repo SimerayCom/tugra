@@ -13,6 +13,7 @@ import { TypedConfirmField } from "./typed-confirm-field";
 import type { OobFirewall, OobFirewallRisk, OobSnapshot, OobStatus, OobUpgradeOffer } from "../lib/types";
 import { formatDate } from "../lib/format-time";
 import { Button } from "@/components/shadcn/button";
+import { CheckInput } from "@/components/native-controls";
 
 /** Where an upgrade is ordered: Contabo's own customer panel. */
 const CONTABO_PANEL_URL = "https://my.contabo.com/";
@@ -109,7 +110,7 @@ function TypedDialog({ title, body, expected, label, confirmLabel, done, risk, r
         <div style={{ marginBottom: 12 }}>
           {risks.map((r) => <Warning key={r}>{r}</Warning>)}
           <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, minHeight: 44, cursor: "pointer" }}>
-            <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} style={{ marginTop: 3 }} />
+            <CheckInput checked={accepted} onChange={(e) => setAccepted(e.target.checked)} style={{ marginTop: 3 }} />
             <span>{t("oob.firewalls.acceptRisk")}</span>
           </label>
         </div>

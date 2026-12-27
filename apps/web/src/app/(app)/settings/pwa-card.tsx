@@ -123,7 +123,7 @@ export function PushDevicesCard() {
       )}
 
       <div style={{ marginTop: 18 }}>
-        <div id="push-devices-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>
+        <div id="push-devices-label" style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 6 }}>
           {t("pwa.devices")}
         </div>
         {devices.length === 0 ? (

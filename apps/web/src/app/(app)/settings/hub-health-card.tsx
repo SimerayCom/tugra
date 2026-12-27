@@ -21,7 +21,7 @@ function Row({ label, children, tone }: { label: string; children: ReactNode; to
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div style={{ marginTop: 14 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{title}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 4 }}>{title}</div>
       {children}
     </div>
   );

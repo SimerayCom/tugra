@@ -12,6 +12,7 @@ import { fieldStyle } from "./form";
 import { serverBlock } from "../lib/cta-readiness";
 import { BlockedNote } from "./cta-parts";
 import { ProgressView, type ProgressData, type ProgressState } from "./progress-view";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const NODE_CHOICES = [12, 14, 16, 18, 20, 22, 24];
 /** The same rule the hub applies to a health-check path (empty = no check). */
@@ -289,13 +290,12 @@ function PlanRow({
   return (
     <div style={rowStyle}>
       <div style={lineStyle}>
-        <input
-          type="checkbox"
+        <CheckInput
           checked={checked}
           disabled={p.status !== "ready"}
           onChange={onToggle}
           aria-label={p.name}
-          style={{ accentColor: "var(--c-a)", flexShrink: 0, width: 18, height: 18 }}
+          style={{ flexShrink: 0 }}
         />
         <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{p.name}</span>
         <span style={dim}>{p.user}</span>
@@ -316,7 +316,7 @@ function PlanRow({
           <div style={lineStyle}>
             <label style={{ ...dim, display: "inline-flex", alignItems: "center", gap: 6 }}>
               {t("servers.pm2Move.node")}
-              <select
+              <NativeSelect
                 value={p.nodeMajor ?? ""}
                 onChange={(e) => e.target.value && onNode(Number(e.target.value))}
                 style={{ ...fieldStyle, width: "auto", minHeight: 36 }}
@@ -328,7 +328,7 @@ function PlanRow({
                     {n}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             {p.nodeSource !== "none" && <span style={dim}>{t(`servers.pm2Move.nodeSource.${p.nodeSource}`)}</span>}
             {guessed && (

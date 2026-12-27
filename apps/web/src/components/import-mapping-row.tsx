@@ -10,6 +10,7 @@ import { importItemIcon } from "../lib/import-icon";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
 import { IconBtn } from "./icon-btn";
 import { TextBtn } from "./choice";
+import { CheckInput } from "@/components/native-controls";
 
 const cellInput: React.CSSProperties = { width: "100%", minHeight: 44, padding: "8px 10px", fontSize: 14, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit", boxSizing: "border-box" };
 const STATUS_KEY = { pending: "pending", blocked: "blocked", already_imported: "alreadyImported", excluded: "excluded" } as const;
@@ -186,7 +187,7 @@ export function ImportMappingRow({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
         <label style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer" }}>
-          <input type="checkbox" checked={included} onChange={(e) => onEdit("include", e.target.checked)} aria-label={t("import.review.includeFor", { name: item.name })} style={{ width: 20, height: 20 }} />
+          <CheckInput checked={included} onChange={(e) => onEdit("include", e.target.checked)} aria-label={t("import.review.includeFor", { name: item.name })} />
           <span aria-hidden style={{ width: 20, height: 20, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
             <ResourceIcon image={brand.image} brand={brand.brand} name={item.name} size={20} fallback={<KindIcon size={14} style={{ color: "var(--c-tx3)" }} />} />
           </span>

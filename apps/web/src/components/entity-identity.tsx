@@ -66,8 +66,7 @@ export function EntityTile({
 export function EntityBadge({ color, children }: { color: string | null | undefined; children: ReactNode }) {
   const vars = useVars(color);
   const style: CSSProperties = {
-    fontSize: "var(--fs-xs)", fontWeight: 700, letterSpacing: "0.04em", padding: "2px 7px", borderRadius: 6, textTransform: "uppercase",
-    display: "inline-flex", alignItems: "center", gap: 5,
+    fontSize: "var(--fs-xs)", fontWeight: 600, padding: "2px 7px", borderRadius: 6, display: "inline-flex", alignItems: "center", gap: 5,
   };
   if (!vars) return <span style={{ ...style, background: "color-mix(in srgb, var(--c-lapis) 15%, transparent)", color: "var(--c-lapis)" }}>{children}</span>;
   return (

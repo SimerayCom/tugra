@@ -11,6 +11,7 @@ import { Badge, Btn } from "./ui";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
 import { OpProgress, ProgressView, type ProgressData } from "./progress-view";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const TONE = { BACKING_UP: "lapis", ARCHIVING: "lapis", RETIRED: "ok", UNDOING: "lapis", UNDONE: "muted", FAILED: "danger" } as const;
 const dim: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
@@ -100,13 +101,13 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
       {canStart && usable.length > 1 && (
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, minWidth: 0 }}>
           <span>{t("coolifyCleanup.retire.destination")}</span>
-          <select value={destinationId} onChange={(e) => setPicked(e.target.value)} style={{ minHeight: 44, maxWidth: "100%" }}>
+          <NativeSelect value={destinationId} onChange={(e) => setPicked(e.target.value)} style={{ minHeight: 44, maxWidth: "100%" }}>
             {usable.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           <span style={dim}>{t("coolifyCleanup.retire.destinationHint")}</span>
         </label>
       )}
@@ -149,7 +150,7 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
             <>
               <p style={{ ...dim, margin: 0 }}>{t("coolifyCleanup.retire.key.intro")}</p>
               <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, minHeight: 44 }}>
-                <input type="checkbox" checked={harden} onChange={(e) => setHarden(e.target.checked)} />
+                <CheckInput checked={harden} onChange={(e) => setHarden(e.target.checked)} />
                 {t("coolifyCleanup.retire.key.harden")}
               </label>
               {v.failureCode === "key_last" && (

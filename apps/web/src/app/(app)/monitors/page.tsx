@@ -28,6 +28,7 @@ import { ListCard, ListRow } from "../../../components/list";
 import { PageTitle } from "../../../components/page-header";
 import { statusLabel } from "../../../lib/status";
 import { useCan } from "../../../hooks/useCan";
+import { CheckInput } from "@/components/native-controls";
 
 function typeLabel(t: ReturnType<typeof useT>, v: (typeof MANUAL_MONITOR_TYPES)[number]): string {
   switch (v) {
@@ -258,8 +259,7 @@ export default function MonitorsPage() {
           {monitors.map((m, i) => (
             // Whole row navigates on click; the name link inside is the keyboard path, so no extra tab stop.
             <ListRow key={m.id} index={i} onClick={() => push(`/monitors/${m.id}`)} tabbable={false}>
-              <input
-                type="checkbox"
+              <CheckInput
                 disabled={!m.canWrite}
                 checked={selected.has(m.id)}
                 onChange={() => toggleSel(m.id)}

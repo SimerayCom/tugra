@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import { ConfigCard, NumberInput, Select, useSaveFeedback } from "./form";
 import { RowRemoveButton } from "./row-remove-button";
+import { CheckInput } from "@/components/native-controls";
 
 type PortRow = { hostPort: string; hostPortEnd: string; containerPort: string; protocol: "tcp" | "udp"; loopback: boolean; hostIp: string };
 
@@ -130,7 +131,7 @@ export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: n
                   <NumberInput style={cell(e?.field === "container" || e?.field === "both")} min={1} max={65535} placeholder={t("apps.extraPortContainer")} aria-label={t("apps.extraPortContainer")} value={r.containerPort} onChange={(ev) => setRow(i, { containerPort: ev.target.value })} aria-invalid={e?.field === "container" || e?.field === "both"} />
                   <Select value={r.protocol} onChange={(v) => setRow(i, { protocol: v as "tcp" | "udp" })} ariaLabel={t("apps.extraPortProtocol")} options={[{ value: "tcp", label: "TCP" }, { value: "udp", label: "UDP" }]} style={{ flex: "0 0 92px", width: 92 }} />
                   <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }} title={t("apps.extraPortLoopbackDesc")}>
-                    <input type="checkbox" checked={r.loopback} onChange={(ev) => setRow(i, { loopback: ev.target.checked })} />
+                    <CheckInput checked={r.loopback} onChange={(ev) => setRow(i, { loopback: ev.target.checked })} />
                     {t("apps.extraPortLoopback")}
                   </label>
                   <input

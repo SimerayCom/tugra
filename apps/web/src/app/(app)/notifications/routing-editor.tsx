@@ -10,6 +10,7 @@ import { Button } from "@/components/shadcn/button";
 import { Field, Select, TextInput } from "../../../components/form";
 import { draftFromChannel, parseTopics, toggleIn, type RoutingDraft } from "../../../lib/notification-routing";
 import type { Channel } from "../../../lib/types";
+import { CheckInput } from "@/components/native-controls";
 
 /** The routing vocabulary served by the hub (GET /channels/events) — nothing is hardcoded here. */
 export interface RoutingVocab {
@@ -57,7 +58,7 @@ export function RoutingEditor({
         <div style={{ display: "flex", flexWrap: "wrap", columnGap: 20 }}>
           {vocab.categories.map((cat) => (
             <label key={cat} style={tapRow}>
-              <input type="checkbox" checked={draft.categories.includes(cat)} onChange={() => onChange({ ...draft, categories: toggleIn(draft.categories, cat) })} />
+              <CheckInput checked={draft.categories.includes(cat)} onChange={() => onChange({ ...draft, categories: toggleIn(draft.categories, cat) })} />
               {label(cat)}
             </label>
           ))}

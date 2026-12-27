@@ -10,6 +10,7 @@ import { Field, TextInput } from "./form";
 import { Modal } from "./modal";
 import { DnsAutoSetup } from "./dns-auto-setup";
 import { useToast } from "./toast";
+import { CheckInput, RadioInput } from "@/components/native-controls";
 
 type Mode = "magic" | "port" | "custom" | "none";
 const MODES: Mode[] = ["magic", "port", "custom", "none"];
@@ -86,7 +87,7 @@ export function ExposeModal({
               background: mode === m ? "var(--c-el)" : "transparent",
             }}
           >
-            <input type="radio" name="expose-mode" checked={mode === m} onChange={() => setMode(m)} style={{ marginTop: 2 }} />
+            <RadioInput name="expose-mode" checked={mode === m} onChange={() => setMode(m)} style={{ marginTop: 2 }} />
             <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <span style={{ fontSize: 14, color: "var(--c-tx)" }}>{t(`apps.exposeMode_${m}`)}</span>
               <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(`apps.exposeModeDesc_${m}`)}</span>
@@ -114,8 +115,7 @@ export function ExposeModal({
             cursor: appQ.data.domain ? "pointer" : "default", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)",
           }}
         >
-          <input
-            type="checkbox"
+          <CheckInput
             checked={appQ.data.tunnelExposed}
             disabled={setTunnel.isPending || !appQ.data.domain}
             onChange={(e) => setTunnel.mutate(e.target.checked)}

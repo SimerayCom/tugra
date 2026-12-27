@@ -28,6 +28,7 @@ import {
   type SettingsSection,
   type SettingsSectionPreview,
 } from "../../lib/import-settings";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /** Literal keys so static key-usage checks keep working. */
 const SECTION_TITLE: Record<SettingsSection, string> = {
@@ -211,7 +212,7 @@ export function ImportSettingsPanel({ sessionId, kind, opId, teamId, teamName, s
 
       {invites && (
         <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44, fontSize: 13, marginTop: 8 }}>
-          <input type="checkbox" checked={confirmInvites} onChange={(e) => setConfirmInvites(e.target.checked)} style={{ width: 20, height: 20 }} />
+          <CheckInput checked={confirmInvites} onChange={(e) => setConfirmInvites(e.target.checked)} />
           {t("import.settings.confirmInvites")}
         </label>
       )}
@@ -292,7 +293,7 @@ function EntryRow({ e, t, agentConsent, inputs, duplicate, servers, onToggle, on
   return (
     <li style={{ borderBottom: "1px solid var(--c-bd)", paddingBottom: 6 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-        <input id={boxId} type="checkbox" checked={checked && e.selectable} disabled={!e.selectable} onChange={(ev) => onToggle(e.id, ev.target.checked)} style={{ width: 20, height: 20, marginTop: 12, flexShrink: 0 }} />
+        <CheckInput id={boxId} checked={checked && e.selectable} disabled={!e.selectable} onChange={(ev) => onToggle(e.id, ev.target.checked)} style={{ marginTop: 12, flexShrink: 0 }} />
         <label htmlFor={boxId} style={{ flex: 1, minHeight: 44, display: "flex", flexDirection: "column", justifyContent: "center", cursor: e.selectable ? "pointer" : "not-allowed", opacity: e.selectable ? 1 : 0.7 }}>
           <span className="mono" style={{ fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" }}>{entryTitle(t, e)}</span>
           <span style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{e.blocked ? t(blockedKey(e, agentConsent)) : entrySummary(t, e)}</span>
@@ -315,19 +316,19 @@ function EntryRow({ e, t, agentConsent, inputs, duplicate, servers, onToggle, on
       {checked && e.selectable && e.needs?.includes("server") && (
         <div style={{ paddingLeft: 30, maxWidth: 420 }}>
           <label style={fieldLabel} htmlFor={`${boxId}-srv`}>{t("import.settings.field.server")}</label>
-          <select id={`${boxId}-srv`} style={field} value={inputs.servers[e.id] ?? ""} onChange={(ev) => onServer(e.id, ev.target.value)}>
+          <NativeSelect id={`${boxId}-srv`} style={field} value={inputs.servers[e.id] ?? ""} onChange={(ev) => onServer(e.id, ev.target.value)}>
             <option value="">{t("import.settings.field.pickServer")}</option>
             {servers.map((sv) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
-          </select>
+          </NativeSelect>
         </div>
       )}
       {checked && e.selectable && e.needs?.includes("role") && (
         <div style={{ paddingLeft: 30, maxWidth: 420 }}>
           <label style={fieldLabel} htmlFor={`${boxId}-role`}>{t("import.settings.field.role")}</label>
-          <select id={`${boxId}-role`} style={field} value={inputs.roles[e.id] ?? (e.detail.suggestedRole as "ADMIN" | "VIEWER") ?? "VIEWER"} onChange={(ev) => onRole(e.id, ev.target.value as "ADMIN" | "VIEWER")}>
+          <NativeSelect id={`${boxId}-role`} style={field} value={inputs.roles[e.id] ?? (e.detail.suggestedRole as "ADMIN" | "VIEWER") ?? "VIEWER"} onChange={(ev) => onRole(e.id, ev.target.value as "ADMIN" | "VIEWER")}>
             <option value="ADMIN">{t(ROLE_KEY.ADMIN)}</option>
             <option value="VIEWER">{t(ROLE_KEY.VIEWER)}</option>
-          </select>
+          </NativeSelect>
         </div>
       )}
       {duplicate && <p role="alert" style={{ margin: "6px 0 0 30px", fontSize: 12, color: "var(--c-am)" }}>{t("import.settings.serverDuplicate")}</p>}

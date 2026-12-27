@@ -16,6 +16,7 @@ import { EnvIntegrityPanel } from "./env-integrity";
 import { takeoverErrorText } from "./takeover-error";
 import { exactImageText } from "./exact-image-text";
 import { OpProgress } from "../progress-view";
+import { CheckInput } from "@/components/native-controls";
 
 type T = ReturnType<typeof useT>;
 
@@ -155,7 +156,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
           <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("coolifyInPlace.rebuild.hint")}</p>
           {candidates.map((c) => (
             <label key={c.itemRef} style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 13, overflowWrap: "anywhere" }}>
-              <input type="checkbox" checked={selected.includes(c.itemRef)} onChange={() => setChosen(toggleChoice(selected, c.itemRef))} disabled={busy || exclusive.has(c.itemRef)} style={{ width: 20, height: 20, flexShrink: 0 }} />
+              <CheckInput checked={selected.includes(c.itemRef)} onChange={() => setChosen(toggleChoice(selected, c.itemRef))} disabled={busy || exclusive.has(c.itemRef)} style={{ flexShrink: 0 }} />
               <span>
                 {t("coolifyInPlace.rebuild.option", { name: c.name })}
                 {exclusive.has(c.itemRef) && (

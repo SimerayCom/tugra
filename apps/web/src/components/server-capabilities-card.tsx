@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import type { ServerView } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Btn, SectionCard } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 /** Every capability a server can be granted, in display order. `files_write` is only meaningful on top of `files`. */
 export const CAPABILITIES = ["deploy", "database", "backup", "cleanup", "bulk", "terminal", "schedule", "patch", "logs", "files", "files_write", "tests", "swarm"];
@@ -49,8 +50,7 @@ export function CapabilitiesCard({ id, server }: { id: string; server: ServerVie
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginBottom: 12 }}>
         {CAPABILITIES.map((c) => (
           <label key={c} style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 13, color: "var(--c-tx2)", maxWidth: 320 }}>
-            <input
-              type="checkbox"
+            <CheckInput
               checked={caps.has(c)}
               disabled={c === "files_write" && !caps.has("files")}
               onChange={() => toggle(c)}

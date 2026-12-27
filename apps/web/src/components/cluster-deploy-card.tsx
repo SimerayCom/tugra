@@ -8,6 +8,7 @@ import { Btn, SectionCard } from "./ui";
 import { PlacementPicker } from "./placement-picker";
 import type { Placement } from "../lib/types";
 import { IconBtn } from "./icon-btn";
+import { NativeSelect } from "@/components/native-controls";
 
 const field: React.CSSProperties = {
   padding: "6px 9px",
@@ -95,7 +96,7 @@ export function ClusterDeployCard({
   return (
     <SectionCard title={t("apps.clusterDeploy")} desc={t("apps.clusterDeployDesc")}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select
+        <NativeSelect
           style={{ ...field, flex: "1 1 200px", minWidth: 160, maxWidth: 260 }}
           value={cluster}
           onChange={(e) => pick(e.target.value)}
@@ -105,7 +106,7 @@ export function ClusterDeployCard({
           {swarmClusters.map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
-        </select>
+        </NativeSelect>
         {cluster && !hasVolumes && (
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
             <IconBtn label={t("apps.replicasDecrease")} onClick={() => setReps((r) => clampReplicas(r - 1))}>−</IconBtn>

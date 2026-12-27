@@ -28,6 +28,7 @@ import { RestoreTestNotice } from "../../../components/backups/restore-test-noti
 import { BackupBulkModal } from "../../../components/backup-bulk-modal";
 import { useCan } from "../../../hooks/useCan";
 import type { Database as DatabaseRow } from "../../../lib/types";
+import { CheckInput } from "@/components/native-controls";
 
 export default function DatabasesPage() {
   const t = useT();
@@ -69,15 +70,15 @@ export default function DatabasesPage() {
       id: "select",
       label: "",
       wide: true,
+      pick: true,
       width: 36,
       header: <span className="sr-only">{t("databases.selectColumn")}</span>,
       cell: (d) => {
         const selectable = d.canWrite && d.backupSupported;
         return (
           // The label fills its corner of the row: a click that just misses the box must not open the database.
-          <label className="relative z-1 -m-2 inline-flex min-h-9 min-w-9 items-center justify-center p-2">
-            <input
-              type="checkbox"
+          <label className="relative z-1 -m-2 inline-flex min-h-9 min-w-9 items-center justify-center p-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11">
+            <CheckInput
               disabled={!selectable}
               checked={selected.has(d.id)}
               onChange={() => toggle(d.id)}
@@ -163,7 +164,7 @@ export default function DatabasesPage() {
                 saveListSort("databases", next);
               }}
             />
-            <TagFilter all={allTags} selected={selectedTags} onChange={setSelectedTags} />
+            <TagFilter inline all={allTags} selected={selectedTags} onChange={setSelectedTags} />
           </div>
           {visible.length > 0 && (
           <TeamGroups

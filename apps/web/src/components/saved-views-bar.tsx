@@ -11,6 +11,7 @@ import type { SavedView, ServerStatus } from "../lib/types";
 import { ActivitySpinner, Btn } from "./ui";
 import { Button } from "@/components/shadcn/button";
 import { TextBtn } from "./choice";
+import { NativeSelect } from "@/components/native-controls";
 
 /** Named fleet filters: save current status+tags (personal or shared with a team), re-apply, delete. */
 export function SavedViewsBar({
@@ -58,10 +59,10 @@ export function SavedViewsBar({
         <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate(); }} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t("servers.viewName")} maxLength={40} style={inputStyle} />
           {teams.length > 0 && (
-            <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label={t("servers.viewShareWith")} style={inputStyle}>
+            <NativeSelect value={target} onChange={(e) => setTarget(e.target.value)} aria-label={t("servers.viewShareWith")} style={inputStyle}>
               <option value="">{t("servers.viewPersonal")}</option>
               {teams.map((tm) => <option key={tm.id} value={tm.id}>{tm.name}</option>)}
-            </select>
+            </NativeSelect>
           )}
           <Btn type="submit" variant="ghost" disabled={!name.trim() || create.isPending}>{t("servers.save")}</Btn>
           <TextBtn onClick={() => { setSaving(false); setName(""); setTarget(""); }} className="text-xs text-(--c-tx3)">{t("bulk.close")}</TextBtn>

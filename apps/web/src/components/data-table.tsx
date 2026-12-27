@@ -33,6 +33,8 @@ export interface DataTableColumn<T> {
   num?: boolean;
   /** On a phone the cell spans the row without its label (the name of the row, its buttons). */
   wide?: boolean;
+  /** The cell holds the box that selects the row: on a phone it stands in front of the next cell instead of on a line of its own. */
+  pick?: boolean;
   width?: number;
   /** The cell names its row for a screen reader. */
   rowHeader?: boolean;
@@ -128,7 +130,7 @@ export function DataTable<T extends object>({
         accessorFn: () => null,
         enableSorting: !!c.sortKey,
         ...(c.width ? { size: c.width } : {}),
-        meta: { headerTitle: c.label, headerClassName: cn(c.num && "text-right"), cellClassName: cn(c.num && "text-right tabular-nums", c.className) },
+        meta: { headerTitle: c.label, headerClassName: cn(c.num && "text-right"), cellClassName: cn(c.num && "text-right tabular-nums", c.pick && "tg-dt-pick", c.className) },
       })),
     [columns],
   );

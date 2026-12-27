@@ -7,6 +7,7 @@ import type { ToastType } from "../lib/toast-bus";
 import { useT } from "../i18n/provider";
 import { SectionCard } from "./ui";
 import { useToast } from "./toast";
+import { CheckInput } from "@/components/native-controls";
 
 /** The shared enable/disable mutation (PUT /servers/:id/traffic-analytics): reflects how the proxy re-apply went via a
  *  toast and refreshes the server queries. Used by the server Maintenance card and the Traffic page's enable panel. */
@@ -39,8 +40,7 @@ export function TrafficAnalyticsCard({ id, enabled, canWrite }: { id: string; en
   return (
     <SectionCard title={t("traffic.toggleTitle")} desc={t("traffic.toggleDesc")} style={{ marginTop: 20 }}>
       <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-        <input
-          type="checkbox"
+        <CheckInput
           checked={checked}
           disabled={!canWrite || set.isPending}
           onChange={(e) => set.mutate(e.target.checked)}

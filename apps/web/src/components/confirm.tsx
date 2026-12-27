@@ -5,6 +5,7 @@ import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import { Modal } from "./modal";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { CheckInput } from "@/components/native-controls";
 
 export interface ConfirmOptions {
   title?: string;
@@ -106,11 +107,10 @@ function ConfirmCheckbox({ label, boxRef }: { label: string; boxRef: { current: 
   const [on, setOn] = useState(boxRef.current);
   return (
     <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 14, fontSize: 13, color: "var(--c-tx2)", cursor: "pointer", lineHeight: 1.5 }}>
-      <input
-        type="checkbox"
+      <CheckInput
         checked={on}
         onChange={(e) => { setOn(e.target.checked); boxRef.current = e.target.checked; }}
-        style={{ marginTop: 2, accentColor: "var(--c-a)", flexShrink: 0 }}
+        style={{ marginTop: 2, flexShrink: 0 }}
       />
       <span>{label}</span>
     </label>

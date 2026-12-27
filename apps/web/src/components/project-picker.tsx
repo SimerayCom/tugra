@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import { validateName } from "../lib/import-mapping";
 import { Btn } from "./ui";
 import { fieldStyle } from "./form";
+import { NativeSelect } from "@/components/native-controls";
 
 /** One project the picker offers. `name` is what is chosen; a project that does not exist yet is `isNew` (it is created when the work is applied). */
 export interface ProjectChoice {
@@ -106,7 +107,7 @@ export function ProjectPicker({
 
   return (
     <div style={{ minWidth: 0 }}>
-      <select
+      <NativeSelect
         id={sid}
         aria-label={ariaLabel}
         aria-invalid={invalid ? true : undefined}
@@ -125,7 +126,7 @@ export function ProjectPicker({
         {options.map((o) => (
           <option key={o.name} value={o.name}>{o.isNew ? t("pickers.project.willCreate", { name: o.name }) : o.name}</option>
         ))}
-      </select>
+      </NativeSelect>
       {creating && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-start", marginTop: 6 }}>
           <div style={{ flex: "1 1 160px", minWidth: 0 }}>

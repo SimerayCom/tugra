@@ -8,6 +8,7 @@ import { SectionCard, Btn, Spinner } from "../ui";
 import { useToast } from "../toast";
 import { CopyBtn } from "../copy-row";
 import type { ImportGitLinkRow, ImportGitStatus, ImportPlan, ImportRelinkResult } from "../../lib/types";
+import { NativeSelect } from "@/components/native-controls";
 
 /** Literal keys so static key-usage checks keep working. */
 export const GIT_GROUP_KEY: Record<ImportGitStatus, string> = {
@@ -175,12 +176,12 @@ export function GitRelinkCard({ opId }: { opId: string }) {
               <span style={{ color: r.outcome === "linked" || r.outcome === "already_linked" ? "var(--c-g)" : "var(--c-am)" }}>{t(OUTCOME_KEY[r.outcome])}{r.sourceName ? ` - ${r.sourceName}` : ""}</span>
               {r.candidates && r.candidates.length > 0 && open.some((o) => o.itemRef === r.itemRef) && (
                 <>
-                  <select aria-label={t("import.git.pickSource")} value={picks[r.itemRef] ?? ""} onChange={(e) => setPicks({ ...picks, [r.itemRef]: e.target.value })} style={{ fontSize: 12 }}>
+                  <NativeSelect aria-label={t("import.git.pickSource")} value={picks[r.itemRef] ?? ""} onChange={(e) => setPicks({ ...picks, [r.itemRef]: e.target.value })} style={{ fontSize: 12 }}>
                     <option value="">{t("import.git.pickSource")}</option>
                     {r.candidates.map((c) => (
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
-                  </select>
+                  </NativeSelect>
                   <Btn variant="ghost" disabled={!picks[r.itemRef] || relink.isPending} onClick={() => relink.mutate({ [r.itemRef]: picks[r.itemRef] })}>{t("import.git.pickLink")}</Btn>
                 </>
               )}

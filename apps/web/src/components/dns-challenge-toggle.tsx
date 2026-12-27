@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { useToast } from "./toast";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Per-app switch: issue the custom domain's certificate with DNS-01 instead of HTTP-01. It needs DNS-01
@@ -31,7 +32,7 @@ export function DnsChallengeToggle({ appId, serverId, dnsChallenge }: { appId: s
   return (
     <div style={{ marginTop: 10 }}>
       <label style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 13, color: blocked ? "var(--c-tx3)" : "var(--c-tx2)" }}>
-        <input type="checkbox" checked={on} disabled={blocked || save.isPending} onChange={(e) => save.mutate(e.target.checked)} style={{ marginTop: 2 }} />
+        <CheckInput checked={on} disabled={blocked || save.isPending} onChange={(e) => save.mutate(e.target.checked)} style={{ marginTop: 2 }} />
         <span>
           {t("apps.domainDnsChallenge.label")}
           <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.domainDnsChallenge.desc")}</span>

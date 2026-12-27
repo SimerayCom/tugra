@@ -41,11 +41,16 @@ const toneColor = (tone: "ok" | "warn" | "crit") => (tone === "crit" ? "var(--c-
 const loadingTitle: React.CSSProperties = { ...sectionTitle, margin: "0 0 10px" };
 
 /**
+ * Six tiles in one row where they fit (from 1160 px), else three and three, two or one on a phone: never five and one. The minimum
+ * switches between a sixth and a third of the row; the odd pixel keeps rounding from dropping a column.
+ */
+const FLEET_TILE_MIN = "max(170px, (100% - 71px) / 6, min((100% - 29px) / 3, (1160px - 100%) * 9999))";
+/**
  * Fleet tile grid, shared by the loading skeleton and the loaded cockpit. `auto-fill` (NOT `auto-fit`) keeps the
  * column tracks identical whether 3 status tiles or 6 tiles are present, so the CPU/RAM tiles landing after the
  * metrics fetch fill an existing cell instead of reflowing (re-widening) every tile in the row.
  */
-const FLEET_GRID: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 14 };
+const FLEET_GRID: React.CSSProperties = { display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${FLEET_TILE_MIN}, 1fr))`, gap: 14 };
 /** Reserved box of the tile's sparkline slot (also its drawn size) — present with or without trend data. */
 const SPARK_W = 72;
 const SPARK_H = 28;

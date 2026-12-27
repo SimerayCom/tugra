@@ -13,6 +13,7 @@ import type { DrainDelivery, LogDrain } from "../../lib/types";
 import { draftFromDrain, draftToPayload, validateDraft, type DrainDraft } from "./drain-model";
 import { DrainForm, scopeKind, type DrainScope } from "./drain-form";
 import { formatDateTime } from "../../lib/format-time";
+import { CheckInput } from "@/components/native-controls";
 
 const DELIVERY_TONE: Record<DrainDelivery, "muted" | "gold" | "lapis" | "danger" | "warn" | "ok"> = {
   ok: "ok",
@@ -110,7 +111,7 @@ export function DrainRow({ scope, drain, quiet = false, onChanged }: { scope: Dr
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, flexWrap: "wrap" }}>
-        <input type="checkbox" checked={toggle.isPending ? (toggle.variables ?? drain.enabled) : drain.enabled} disabled={toggle.isPending} aria-busy={toggle.isPending || undefined} onChange={(e) => toggle.mutate(e.target.checked)} aria-label={drain.name} />
+        <CheckInput checked={toggle.isPending ? (toggle.variables ?? drain.enabled) : drain.enabled} disabled={toggle.isPending} aria-busy={toggle.isPending || undefined} onChange={(e) => toggle.mutate(e.target.checked)} aria-label={drain.name} />
         <span style={{ fontWeight: 600, minWidth: 100, maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.name}</span>
         <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 5px" }}>{t(`logdrains.type_${drain.type.toLowerCase()}`)}</span>
         <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1, minWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.endpoint}</span>

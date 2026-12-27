@@ -6,8 +6,7 @@ import { useT } from "../../i18n/provider";
 
 export const sectionTitle: CSSProperties = {
   fontSize: 12, color: "var(--c-tx3)", margin: 0, fontWeight: 700,
-  textTransform: "uppercase", letterSpacing: "0.06em",
-};
+  };
 
 /** One dashboard card: an accessible section with its title row (title left, optional controls / "See all" right). */
 export function DashCard({ id, title, right, children, style }: { id: string; title: string; right?: ReactNode; children: ReactNode; style?: CSSProperties }) {

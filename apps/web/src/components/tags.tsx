@@ -62,7 +62,7 @@ export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[
             on={on}
             onClick={() => onSelect(tag)}
             aria-label={t("tags.filterBy", { tag })}
-            className={cn("min-h-6 px-2", on && "font-bold")}
+            className={cn("tg-chip-slim min-h-6 px-2", on && "font-bold")}
           >
             {tag}
           </Chip>
@@ -77,17 +77,20 @@ export function TagFilter({
   all,
   selected,
   onChange,
+  inline = false,
 }: {
   all: string[];
   selected: string[];
   onChange: (tags: string[]) => void;
+  /** Stands in a toolbar, which has its own spacing. */
+  inline?: boolean;
 }) {
   const t = useT();
   if (!all.length) return null;
   const toggle = (tag: string) =>
     onChange(selected.includes(tag) ? selected.filter((x) => x !== tag) : [...selected, tag]);
   return (
-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: inline ? 0 : 16 }}>
       <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("tags.filter")}:</span>
       {all.map((tag) => {
         const on = selected.includes(tag);

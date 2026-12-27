@@ -5,6 +5,7 @@ import type { ApiToken, ApiTokenScope } from "../../../lib/types";
 import { useT } from "../../../i18n/provider";
 import { Btn } from "../../../components/ui";
 import { EXPIRY_CHOICES, SCOPE_OPTIONS, field } from "./api-token-form";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const box: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 10, padding: 12, margin: 0, minWidth: 0, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", background: "var(--c-el)" };
 
@@ -31,9 +32,9 @@ export function ApiTokenRenew({ token, pending, error, onRenew, onCancel }: { to
       <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)" }}>{t("settings.tokenRenewBody")}</p>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <label htmlFor={id} style={{ fontSize: 12, fontWeight: 600 }}>{t("settings.tokenRenewExpiry")}</label>
-        <select id={id} style={{ ...field, background: "var(--c-bg)", maxWidth: 260 }} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+        <NativeSelect id={id} style={{ ...field, background: "var(--c-bg)", maxWidth: 260 }} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
           {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{t(`settings.${c.label}`)}</option>)}
-        </select>
+        </NativeSelect>
         {expiry === "never" && <span role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("settings.tokenExpiryNeverHint")}</span>}
       </div>
       <Actions label={t("settings.tokenRenew")} pending={pending} error={error} onCancel={onCancel} />
@@ -52,7 +53,7 @@ export function ApiTokenNarrow({ token, pending, error, onNarrow, onCancel }: { 
       <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)" }}>{t("settings.tokenNarrowBody")}</p>
       {held.map((s) => (
         <label key={s.key} style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 13, cursor: s.key === "read" ? "default" : "pointer" }}>
-          <input type="checkbox" checked={kept.includes(s.key)} disabled={s.key === "read"} onChange={() => setKept((k) => (k.includes(s.key) ? k.filter((x) => x !== s.key) : [...k, s.key]))} style={{ width: 18, height: 18, accentColor: "var(--c-a)" }} />
+          <CheckInput checked={kept.includes(s.key)} disabled={s.key === "read"} onChange={() => setKept((k) => (k.includes(s.key) ? k.filter((x) => x !== s.key) : [...k, s.key]))} />
           {t(`settings.scope${s.stem}`)}
         </label>
       ))}

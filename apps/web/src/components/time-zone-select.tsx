@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { fieldStyle } from "./form";
 import { listTimeZones } from "../lib/time-zone";
+import { NativeSelect } from "@/components/native-controls";
 
 /**
  * A select of every IANA time zone. The first option has the empty value and names "no choice" (the hub default for a
@@ -29,7 +30,7 @@ export function TimeZoneSelect({
     return value && !all.includes(value) ? [value, ...all] : all;
   }, [value]);
   return (
-    <select
+    <NativeSelect
       id={id}
       aria-label={ariaLabel}
       value={value}
@@ -41,6 +42,6 @@ export function TimeZoneSelect({
       {zones.map((z) => (
         <option key={z} value={z}>{z}</option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }

@@ -10,6 +10,7 @@ import type { CleanupPreview, CleanupRunResult, ServerView } from "../lib/types"
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import { ProgressRun, useFleetJob } from "./progress-run";
+import { RadioInput } from "@/components/native-controls";
 
 const panel: React.CSSProperties = { border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12, margin: "8px 0 0", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" };
 const actions: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 };
@@ -175,7 +176,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
           <legend style={{ fontSize: 12, color: "var(--c-tx3)", padding: 0, marginBottom: 4 }}>{t("servers.cleanupModeLegend")}</legend>
           {([false, true] as const).map((ask) => (
             <label key={String(ask)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 0" }}>
-              <input type="radio" name={`cleanup-mode-${id}`} checked={askFirst === ask} onChange={() => mode.mutate(ask)} disabled={mode.isPending} />
+              <RadioInput name={`cleanup-mode-${id}`} checked={askFirst === ask} onChange={() => mode.mutate(ask)} disabled={mode.isPending} />
               {t(ask ? "servers.cleanupModeAsk" : "servers.cleanupModeAuto")}
             </label>
           ))}

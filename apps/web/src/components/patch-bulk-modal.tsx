@@ -10,6 +10,7 @@ import { useConfirm } from "./confirm";
 import { Modal } from "./modal";
 import { ProgressRun, useFleetJob, type RunResult } from "./progress-run";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 /**
  * Check + apply OS package updates across many selected servers at once (fleet op). Both steps run as a background job in the hub:
@@ -154,7 +155,7 @@ export function PatchBulkModal({
           )}
 
           <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, marginBottom: 12, cursor: "pointer" }}>
-            <input type="checkbox" checked={keepApps} onChange={(e) => setKeepApps(e.target.checked)} style={{ marginTop: 2 }} />
+            <CheckInput checked={keepApps} onChange={(e) => setKeepApps(e.target.checked)} style={{ marginTop: 2 }} />
             <span>
               <span style={{ fontWeight: 600 }}>{t("bulk.patchKeepApps")}</span>
               <span style={{ display: "block", color: keepApps ? "var(--c-tx3)" : "var(--c-am)" }}>{t(keepApps ? "bulk.patchKeepAppsHint" : "bulk.patchRestartWarn")}</span>

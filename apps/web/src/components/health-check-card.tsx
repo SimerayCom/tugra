@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { ConfigCard, Field, NumberInput, TextInput, fieldStyle, useSaveFeedback } from "./form";
+import { NativeSelect } from "@/components/native-controls";
 
 /**
  * Container health check (auto / none / HTTP / CMD) and its timings. The HTTP path/port and the
@@ -86,28 +87,28 @@ export function HealthCheckCard({ id, healthCheckType, healthCheckPath, healthCh
     <ConfigCard title={t("apps.healthCheck")} desc={t("apps.healthCheckDesc")} dirty={dirty} saving={save.isPending} onSave={() => save.mutate()}>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
         <Field label={t("apps.healthCheckType")} style={{ flex: "1 1 200px", minWidth: 0 }}>
-          <select style={fieldStyle} value={type} onChange={(e) => setType(e.target.value)}>
+          <NativeSelect style={fieldStyle} value={type} onChange={(e) => setType(e.target.value)}>
             {["", "NONE", "HTTP", "CMD"].map((v) => (
               <option key={v || "auto"} value={v}>{t(`apps.healthCheckType_${v || "auto"}`)}</option>
             ))}
-          </select>
+          </NativeSelect>
         </Field>
         {type === "HTTP" && (
           <>
             <Field label={t("apps.healthCheckScheme")} style={item}>
-              <select style={fieldStyle} value={scheme} onChange={(e) => setScheme(e.target.value)}>
+              <NativeSelect style={fieldStyle} value={scheme} onChange={(e) => setScheme(e.target.value)}>
                 {["", "http", "https"].map((v) => (
                   <option key={v || "default"} value={v}>{t(`apps.healthCheckScheme_${v || "default"}`)}</option>
                 ))}
-              </select>
+              </NativeSelect>
             </Field>
             <Field label={t("apps.healthCheckMethod")} style={item}>
-              <select style={fieldStyle} value={method} onChange={(e) => setMethod(e.target.value)}>
+              <NativeSelect style={fieldStyle} value={method} onChange={(e) => setMethod(e.target.value)}>
                 <option value="">{t("apps.healthCheckMethod_default")}</option>
                 {HTTP_METHODS.map((v) => (
                   <option key={v} value={v}>{v}</option>
                 ))}
-              </select>
+              </NativeSelect>
             </Field>
             <Field label={t("apps.healthCheckPath")} style={{ flex: "2 1 200px", minWidth: 0 }}>
               <TextInput value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} autoComplete="off" />
@@ -128,7 +129,7 @@ export function HealthCheckCard({ id, healthCheckType, healthCheckPath, healthCh
       </div>
       {type !== "NONE" && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>{t("apps.healthTimings")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 8 }}>{t("apps.healthTimings")}</div>
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             <Field label={t("apps.healthInterval")} style={item}><NumberInput min={0} value={interval} onChange={(e) => setInterval(e.target.value)} /></Field>
             <Field label={t("apps.healthTimeout")} style={item}><NumberInput min={0} value={timeout} onChange={(e) => setTimeout(e.target.value)} /></Field>

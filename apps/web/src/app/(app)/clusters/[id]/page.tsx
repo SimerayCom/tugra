@@ -21,6 +21,7 @@ import { NodeLabelsEditor } from "../../../../components/node-labels-editor";
 import type { ClusterDetail, SwarmStatus, SwarmView } from "../../../../lib/types";
 import { statusLabel } from "../../../../lib/status";
 import { PageTitle } from "../../../../components/page-header";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const SWARM_COLOR: Record<SwarmStatus, string> = {
   NONE: "var(--c-tx3)",
@@ -255,7 +256,7 @@ export default function ClusterDetailPage() {
               )}
             </div>
             {swarm.quorum && !swarm.quorum.hasQuorum && (
-              <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", background: "var(--c-bg2)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
+              <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
                 {t("clusters.quorumLost", { online: swarm.quorum.managersOnline, total: swarm.quorum.managers })}
               </div>
             )}
@@ -265,7 +266,7 @@ export default function ClusterDetailPage() {
               </div>
             )}
             {swarm.swarmLastError && (
-              <div style={{ fontSize: 12, color: "var(--c-am)", background: "var(--c-bg2)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
+              <div style={{ fontSize: 12, color: "var(--c-am)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
                 {swarm.swarmLastError}
               </div>
             )}
@@ -274,12 +275,12 @@ export default function ClusterDetailPage() {
                 const liveNode = swarm.live?.find((x) => x.id === n.swarmNodeId) ?? null;
                 return (
                 <div key={n.serverId} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: n.swarmRole === "MANAGER" ? "var(--c-a)" : n.swarmRole === "WORKER" ? "var(--c-tx2)" : "var(--c-tx3)", minWidth: 60 }}>
-                    {n.swarmRole ?? "—"}
+                  <span style={{ fontSize: 12, fontWeight: 700, color: n.swarmRole === "MANAGER" ? "var(--c-a)" : n.swarmRole === "WORKER" ? "var(--c-tx2)" : "var(--c-tx3)", minWidth: 60 }}>
+                    {n.swarmRole === "MANAGER" ? t("clusters.swarmManager") : n.swarmRole === "WORKER" ? t("clusters.swarmWorker") : (n.swarmRole ?? "—")}
                   </span>
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{n.name}</span>
                   {n.swarmRole === "MANAGER" && n.serverId === swarm.managerServerId && (
-                    <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "var(--c-a)", border: "1px solid var(--c-a)", borderRadius: 999, padding: "1px 7px" }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-a)", border: "1px solid var(--c-a)", borderRadius: 999, padding: "1px 7px" }}>
                       {t("clusters.primaryManager")}
                     </span>
                   )}
@@ -390,7 +391,7 @@ export default function ClusterDetailPage() {
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 10 }}>{t("clusters.ingressReplicasHint")}</div>
           {cluster.canWrite && ingress && (
             <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginBottom: 10, cursor: "pointer" }}>
-              <input type="checkbox" checked={ingress.clientIp === true} disabled={setClientIp.isPending} onChange={(e) => void toggleClientIp(e.target.checked)} style={{ marginTop: 2 }} />
+              <CheckInput checked={ingress.clientIp === true} disabled={setClientIp.isPending} onChange={(e) => void toggleClientIp(e.target.checked)} style={{ marginTop: 2 }} />
               <span>
                 {t("clusters.ingressClientIp")}
                 <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("clusters.ingressClientIpHint")}</span>
@@ -440,7 +441,7 @@ function ManageMembersModal({ cluster, onClose }: { cluster: ClusterDetail; onCl
       <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: "50vh", overflowY: "auto" }}>
         {teamServers.map((s) => (
           <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "6px 8px", borderRadius: "var(--r1)", fontSize: 13 }}>
-            <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggle(s.id)} style={{ accentColor: "var(--c-a)" }} />
+            <CheckInput checked={selected.has(s.id)} onChange={() => toggle(s.id)} />
             <span style={{ fontWeight: 600 }}>{s.name}</span>
             <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
           </label>
@@ -519,7 +520,7 @@ function FormSwarmModal({ cluster, onClose }: { cluster: ClusterDetail; onClose:
       <div style={{ fontWeight: 700, marginBottom: 6 }}>{t("clusters.formSwarm")}</div>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("clusters.formSwarmHint")}</div>
       <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.swarmManager")}</label>
-      <select
+      <NativeSelect
         value={managerServerId}
         onChange={(e) => setManagerServerId(e.target.value)}
         style={{ width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-bg)", color: "var(--c-tx)" }}
@@ -528,7 +529,7 @@ function FormSwarmModal({ cluster, onClose }: { cluster: ClusterDetail; onClose:
         {online.map((s) => (
           <option key={s.id} value={s.id}>{s.name}</option>
         ))}
-      </select>
+      </NativeSelect>
       <div style={{ marginTop: 12 }}>
         <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.advertiseAddr")}</label>
         <TextInput value={advertiseAddr} onChange={(e) => setAdvertiseAddr(e.target.value)} placeholder={t("clusters.advertiseAddrPlaceholder")} />
@@ -565,7 +566,7 @@ function AddNodeModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; swa
       <div style={{ fontWeight: 700, marginBottom: 6 }}>{t("clusters.addNode")}</div>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("clusters.addNodeHint")}</div>
       <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.addNodeServer")}</label>
-      <select
+      <NativeSelect
         value={serverId}
         onChange={(e) => setServerId(e.target.value)}
         style={{ width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-bg)", color: "var(--c-tx)" }}
@@ -573,7 +574,7 @@ function AddNodeModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; swa
         {candidates.map((n) => (
           <option key={n.serverId} value={n.serverId}>{n.name}</option>
         ))}
-      </select>
+      </NativeSelect>
       {join.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{join.error instanceof Error ? join.error.message : t("clusters.addNodeFailed")}</div>}
       {join.isPending && <OpProgress title={t("clusters.joiningNode")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
@@ -615,7 +616,7 @@ function AddManagerModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; 
       ) : (
         <>
           <label style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.addManagerServer")}</label>
-          <select
+          <NativeSelect
             value={serverId}
             onChange={(e) => setServerId(e.target.value)}
             style={{ width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-bg)", color: "var(--c-tx)" }}
@@ -623,14 +624,14 @@ function AddManagerModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; 
             {candidates.map((n) => (
               <option key={n.serverId} value={n.serverId}>{n.name}</option>
             ))}
-          </select>
+          </NativeSelect>
           <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
         </>
       )}
       {errMsg && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{errMsg}</div>}
       {evenBlocked && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginTop: 8 }}>
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+          <CheckInput checked={ack} onChange={(e) => setAck(e.target.checked)} />
           {t("clusters.acknowledgeAndRetry")}
         </label>
       )}

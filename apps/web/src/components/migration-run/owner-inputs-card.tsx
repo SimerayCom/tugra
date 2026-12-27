@@ -83,7 +83,7 @@ export function OwnerInputsCard({ run }: { run: MigrationRunView }) {
             <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t(OWNER_INPUT_HINT_KEY.allowLiveShapeProbe)}</div>
           </div>
         </div>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "18px 0 4px" }}>{t("migrationRun.inputs.policiesTitle")}</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", margin: "18px 0 4px" }}>{t("migrationRun.inputs.policiesTitle")}</div>
         <p style={{ margin: "0 0 12px", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.inputs.policiesDesc")}</p>
         <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))" }}>
           {POLICY_KEYS.map((k) => (

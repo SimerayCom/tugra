@@ -17,6 +17,7 @@ import { envField } from "./app-detail-shared";
 import { CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock } from "@tugra/shared/dist/origin-lock";
 import { allowlistToSave } from "../../../../lib/ip-allowlist";
 import { formatDate } from "../../../../lib/format-time";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /** Protect a routed app with HTTP Basic Auth. Passwords are write-only (the API returns only usernames), so
  *  the card lists who's protected and edits by REPLACING the whole set — saving an empty list removes it. */
@@ -90,7 +91,7 @@ export function RedirectsCard({ id, redirects }: { id: string; redirects: { rege
             <input className="mono" style={{ ...envField, flex: "2 1 200px" }} placeholder={t("apps.redirectsRegex")} value={r.regex} onChange={(e) => patch(i, { regex: e.target.value })} aria-label={t("apps.redirectsRegex")} />
             <input className="mono" style={{ ...envField, flex: "2 1 200px" }} placeholder={t("apps.redirectsReplacement")} value={r.replacement} onChange={(e) => patch(i, { replacement: e.target.value })} aria-label={t("apps.redirectsReplacement")} />
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)", whiteSpace: "nowrap" }}>
-              <input type="checkbox" checked={r.permanent} onChange={(e) => patch(i, { permanent: e.target.checked })} />
+              <CheckInput checked={r.permanent} onChange={(e) => patch(i, { permanent: e.target.checked })} />
               {t("apps.redirectsPermanent")}
             </label>
             <Btn variant="ghost" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>{t("apps.remove")}</Btn>
@@ -392,18 +393,18 @@ export function DomainOptionsCard({
         {https ? "https://" : "http://"}{domain}
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select style={{ ...envField, minWidth: 200 }} value={redirect} onChange={(e) => setRedirect(e.target.value)} aria-label={t("apps.redirectLabel")}>
+        <NativeSelect style={{ ...envField, minWidth: 200 }} value={redirect} onChange={(e) => setRedirect(e.target.value)} aria-label={t("apps.redirectLabel")}>
           <option value="">{t("apps.redirectNone")}</option>
           <option value="root">{t("apps.redirectRoot")}</option>
           <option value="www">{t("apps.redirectWww")}</option>
           <option value="both">{t("apps.redirectBoth")}</option>
-        </select>
+        </NativeSelect>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={sec} onChange={(e) => setSec(e.target.checked)} />
+          <CheckInput checked={sec} onChange={(e) => setSec(e.target.checked)} />
           {t("apps.securityHeaders")}
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }} title={t("apps.gzipDesc")}>
-          <input type="checkbox" checked={gz} onChange={(e) => setGz(e.target.checked)} />
+          <CheckInput checked={gz} onChange={(e) => setGz(e.target.checked)} />
           {t("apps.gzip")}
         </label>
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
@@ -433,7 +434,7 @@ export function DomainOptionsCard({
         />
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.ipAllowlistDesc")}</p>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 8 }}>
-          <input type="checkbox" checked={cfLock} onChange={(e) => setCfLock(e.target.checked)} />
+          <CheckInput checked={cfLock} onChange={(e) => setCfLock(e.target.checked)} />
           {t("apps.cloudflareLock")}
         </label>
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(cfLock ? "apps.cloudflareLockOnDesc" : "apps.cloudflareLockDesc")}</p>
@@ -441,7 +442,7 @@ export function DomainOptionsCard({
         {cfLock && (
           <>
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 8 }}>
-              <input type="checkbox" checked={aop} onChange={(e) => setAop(e.target.checked)} />
+              <CheckInput checked={aop} onChange={(e) => setAop(e.target.checked)} />
               {t("apps.cloudflareAop")}
             </label>
             <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopDesc")}</p>
@@ -490,7 +491,7 @@ export function DomainOptionsCard({
             aria-label={t("apps.pathPrefix")}
           />
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-            <input type="checkbox" checked={strip} onChange={(e) => setStrip(e.target.checked)} />
+            <CheckInput checked={strip} onChange={(e) => setStrip(e.target.checked)} />
             {t("apps.stripPrefix")}
           </label>
         </div>
@@ -498,18 +499,18 @@ export function DomainOptionsCard({
       </div>
       <div style={{ marginTop: 10 }}>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={rlOn} onChange={(e) => setRlOn(e.target.checked)} />
+          <CheckInput checked={rlOn} onChange={(e) => setRlOn(e.target.checked)} />
           {t("apps.rateLimit")}
         </label>
         {rlOn && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6 }}>
             <input style={{ ...envField, width: 110 }} type="number" min={1} value={rlAvg} onChange={(e) => setRlAvg(e.target.value)} aria-label={t("apps.rateLimitAverage")} placeholder={t("apps.rateLimitAverage")} />
             <input style={{ ...envField, width: 110 }} type="number" min={1} value={rlBurst} onChange={(e) => setRlBurst(e.target.value)} aria-label={t("apps.rateLimitBurst")} placeholder={t("apps.rateLimitBurst")} />
-            <select style={{ ...envField, minWidth: 110 }} value={rlPeriod} onChange={(e) => setRlPeriod(e.target.value as "1s" | "1m" | "1h")} aria-label={t("apps.rateLimitPeriod")}>
+            <NativeSelect style={{ ...envField, minWidth: 110 }} value={rlPeriod} onChange={(e) => setRlPeriod(e.target.value as "1s" | "1m" | "1h")} aria-label={t("apps.rateLimitPeriod")}>
               <option value="1s">{t("apps.rateLimitPer_second")}</option>
               <option value="1m">{t("apps.rateLimitPer_minute")}</option>
               <option value="1h">{t("apps.rateLimitPer_hour")}</option>
-            </select>
+            </NativeSelect>
           </div>
         )}
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.rateLimitDesc")}</p>

@@ -12,6 +12,7 @@ import { importServiceIcon } from "../lib/import-icon";
 import { ResourceIcon } from "./resource-icon";
 import type { ImportPlan, ImportRemoteKind, ImportRiskLevel, ImportServiceChoice, ImportServicePreview, ImportServiceVerdict } from "../lib/types";
 import { TextBtn } from "./choice";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 type Choices = Record<string, ImportServiceChoice>;
 const VERDICT_TONE: Record<ImportServiceVerdict, "ok" | "warn" | "danger"> = { importable: "ok", partial: "warn", skipped: "danger" };
@@ -222,7 +223,7 @@ function ServiceCard({
         <Badge tone={VERDICT_TONE[card.verdict]}>{t(VERDICT_KEY[card.verdict])}</Badge>
         {card.hold && <Badge tone="warn">{t("import.services.hold.label")}</Badge>}
         <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
-          <input type="checkbox" checked={included} disabled={skipped} onChange={(e) => set({ skip: !e.target.checked })} />
+          <CheckInput checked={included} disabled={skipped} onChange={(e) => set({ skip: !e.target.checked })} />
           {t("import.services.include")}
         </label>
       </div>
@@ -261,12 +262,12 @@ function ServiceCard({
           {!inPlace && (
           <div>
             <label style={lbl} htmlFor={`svc-target-${card.itemRef}`}>{t("import.services.targetServer")}</label>
-            <select id={`svc-target-${card.itemRef}`} style={input} value={target} onChange={(e) => set({ targetServerId: e.target.value || undefined })}>
+            <NativeSelect id={`svc-target-${card.itemRef}`} style={input} value={target} onChange={(e) => set({ targetServerId: e.target.value || undefined })}>
               <option value="">{card.sourceServer === "localhost" ? t("import.services.targetPick") : t("import.services.targetDefault")}</option>
               {servers.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
-            </select>
+            </NativeSelect>
             {needsTarget && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>{t("import.services.needsTarget")}</div>}
           </div>
           )}
@@ -284,7 +285,7 @@ function ServiceCard({
             {m.reason && <span style={{ color: "var(--c-tx3)" }}>{m.reason}</span>}
             {m.status === "kept" && keptMembers.length > 1 && !skipped && (
               <label style={{ display: "flex", gap: 4, alignItems: "center", color: "var(--c-tx3)" }}>
-                <input type="checkbox" checked={dropSet.has(m.name)} onChange={() => toggleDrop(m.name)} />
+                <CheckInput checked={dropSet.has(m.name)} onChange={() => toggleDrop(m.name)} />
                 {t("import.services.memberSkip", { name: m.name })}
               </label>
             )}
@@ -320,11 +321,11 @@ function ServiceCard({
                     {v.policy === "copy" && <span style={{ color: "var(--c-tx3)" }}>{t("import.services.volume.sizeUnknown")}</span>}
                     <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
                       <span style={{ color: "var(--c-tx3)" }}>{t("import.services.volume.policy")}</span>
-                      <select aria-label={`${v.key} ${t("import.services.volume.policy")}`} style={{ ...input, width: "auto", marginBottom: 0 }} value={v.policy} onChange={(e) => setVolume(v.key, { policy: e.target.value as "copy" | "empty" | "skip", owner: cur?.owner })}>
+                      <NativeSelect aria-label={`${v.key} ${t("import.services.volume.policy")}`} style={{ ...input, width: "auto", marginBottom: 0 }} value={v.policy} onChange={(e) => setVolume(v.key, { policy: e.target.value as "copy" | "empty" | "skip", owner: cur?.owner })}>
                         <option value="copy">{t("import.services.volume.copy")}</option>
                         <option value="empty">{t("import.services.volume.empty")}</option>
                         <option value="skip">{t("import.services.volume.skip")}</option>
-                      </select>
+                      </NativeSelect>
                     </label>
                     <span style={{ display: "flex", gap: 4, alignItems: "center", color: "var(--c-tx3)" }}>
                       {t("import.services.volume.owner")}
@@ -342,11 +343,11 @@ function ServiceCard({
           <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
             {rows.map((r, i) => (
               <div key={i} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                <select aria-label={t("import.services.domain.service")} style={{ ...input, width: "auto", marginBottom: 0 }} value={r.service} onChange={(e) => setDomains(rows.map((x, j) => (j === i ? { ...x, service: e.target.value } : x)))}>
+                <NativeSelect aria-label={t("import.services.domain.service")} style={{ ...input, width: "auto", marginBottom: 0 }} value={r.service} onChange={(e) => setDomains(rows.map((x, j) => (j === i ? { ...x, service: e.target.value } : x)))}>
                   {keptMembers.map((m) => (
                     <option key={m.name} value={m.name}>{m.name}</option>
                   ))}
-                </select>
+                </NativeSelect>
                 <input aria-label={t("import.services.domain.hostname")} style={{ ...input, flex: "1 1 180px", marginBottom: 0 }} value={r.hostname} onChange={(e) => setDomains(rows.map((x, j) => (j === i ? { ...x, hostname: e.target.value } : x)))} inputMode="url" autoComplete="off" spellCheck={false} />
                 <input aria-label={t("import.services.domain.port")} type="number" min={1} max={65535} style={{ ...input, width: 80, marginBottom: 0 }} value={r.port} onChange={(e) => setDomains(rows.map((x, j) => (j === i ? { ...x, port: Number(e.target.value) } : x)))} />
                 <TextBtn onClick={() => setDomains(rows.filter((_, j) => j !== i))} className="text-xs text-(--c-a)">{t("import.services.domain.remove")}</TextBtn>
@@ -377,7 +378,7 @@ function ServiceCard({
                 ))}
               </div>
               <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, marginTop: 6, color: "var(--c-tx3)" }}>
-                <input type="checkbox" checked={choice?.pinImages === false} onChange={(e) => set({ pinImages: e.target.checked ? false : undefined })} />
+                <CheckInput checked={choice?.pinImages === false} onChange={(e) => set({ pinImages: e.target.checked ? false : undefined })} />
                 {t("import.services.image.keepFloating")}
               </label>
             </div>

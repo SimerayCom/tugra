@@ -4,6 +4,7 @@ import { SectionCard } from "../ui";
 import { useT } from "../../i18n/provider";
 import { ackableItems, consentRequiredItems, tokenReadOnlyItems } from "../../lib/import";
 import type { ImportCoverageEnvApp, ImportEnvReason, ImportPlan } from "../../lib/types";
+import { CheckInput } from "@/components/native-controls";
 
 /** Literal keys so static key-usage checks keep working. */
 const REASON_KEY: Record<ImportEnvReason, string> = {
@@ -59,8 +60,7 @@ export function EnvBlockers({ plan, acked, onChange }: { plan: ImportPlan; acked
       {items.length > 0 && (
         <SectionCard title={t("import.env.blockers.title")} desc={t("import.env.blockers.body")} style={{ padding: 16, marginBottom: 0, borderColor: "var(--c-am)" }}>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-            <input
-              type="checkbox"
+            <CheckInput
               checked={allAcked}
               onChange={(e) => onChange(e.target.checked ? new Set([...acked, ...items.map((it) => it.itemRef)]) : new Set([...acked].filter((r) => !items.some((it) => it.itemRef === r))))}
             />
@@ -73,7 +73,7 @@ export function EnvBlockers({ plan, acked, onChange }: { plan: ImportPlan; acked
               return (
                 <div key={it.itemRef} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10 }}>
                   <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, fontWeight: 600 }}>
-                    <input type="checkbox" checked={acked.has(it.itemRef)} onChange={(e) => toggle(it.itemRef, e.target.checked)} aria-label={t("import.env.ackItem", { name: it.name })} style={{ marginTop: 3 }} />
+                    <CheckInput checked={acked.has(it.itemRef)} onChange={(e) => toggle(it.itemRef, e.target.checked)} aria-label={t("import.env.ackItem", { name: it.name })} style={{ marginTop: 3 }} />
                     <span className="mono" style={{ wordBreak: "break-all" }}>{it.name}</span>
                   </label>
                   <KeyLists rep={rep} />

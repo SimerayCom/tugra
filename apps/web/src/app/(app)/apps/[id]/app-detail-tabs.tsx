@@ -243,7 +243,7 @@ export function DeploymentsTab({
               style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: 1, minWidth: 0, textAlign: "left", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", background: "transparent", color: "inherit", font: "inherit", cursor: "pointer", textDecoration: "none", transition: "background .12s, border-color .12s" }}
             >
               <StatusPill label={statusLabel(t, d.status)} color={deploymentColor(d.status)} busy={d.status === "RUNNING" || d.status === "QUEUED"} />
-              {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
+              {d.kind && d.kind !== "DEPLOY" && <span className="tg-cap" style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t(`apps.kind_${d.kind}`)}</span>}
               {rollout && (
                 <StatusPill label={ROLLOUT_KNOWN.has(rollout) ? t(`apps.rollout_${rollout}`) : rollout} color={rolloutColor(rollout)} />
               )}
@@ -305,7 +305,7 @@ export function ArchivedDeployments({ appId }: { appId: string }) {
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
         {rows.slice(0, shown).map((d) => (
           <li key={d.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px", fontSize: 12 }}>
-            <span style={{ fontWeight: 700, color: "var(--c-tx2)", textTransform: "uppercase", letterSpacing: "0.02em" }}>{statusLabel(t, d.status.toUpperCase())}</span>
+            <span style={{ fontWeight: 700, color: "var(--c-tx2)" }}>{statusLabel(t, d.status.toUpperCase())}</span>
             {d.trigger && <span style={{ color: "var(--c-tx3)" }}>{t(ARCHIVE_TRIGGER_KEY[d.trigger] ?? "apps.archived.trigger.manual")}</span>}
             {d.pullRequest != null && <span style={{ color: "var(--c-tx3)" }}>{t("apps.archived.pr", { n: d.pullRequest })}</span>}
             {d.commitSha && <span className="mono" style={{ color: "var(--c-tx3)" }}>{d.commitSha.slice(0, 7)}</span>}

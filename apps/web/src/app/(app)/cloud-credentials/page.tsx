@@ -15,6 +15,7 @@ import { useConfirm } from "../../../components/confirm";
 import { Field, fieldStyle, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
 import { PageTitle } from "../../../components/page-header";
+import { NativeSelect } from "@/components/native-controls";
 
 export default function CloudCredentialsPage() {
   const t = useT();
@@ -71,16 +72,16 @@ export default function CloudCredentialsPage() {
 
       {canCreate && (
         <Card style={{ padding: 16 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("cloudCredentials.create")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 6 }}>{t("cloudCredentials.create")}</div>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t(provider === "contabo" ? "cloudCredentials.howtoContabo" : "cloudCredentials.howto")}</p>
           <form onSubmit={(e) => { e.preventDefault(); if (name && ready && activeTeam) create.mutate(); }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
               <Field label={t("cloudCredentials.name")} htmlFor="cc-name"><TextInput id="cc-name" value={name} onChange={(e) => setName(e.target.value)} required /></Field>
               <Field label={t("cloudCredentials.team")}><TeamPicker value={activeTeam} onChange={setTeamId} teams={teams} /></Field>
               <Field label={t("cloudCredentials.provider")} htmlFor="cc-provider">
-                <select id="cc-provider" value={provider} onChange={(e) => { setProvider(e.target.value === "contabo" ? "contabo" : "hetzner"); create.reset(); }} style={fieldStyle}>
+                <NativeSelect id="cc-provider" value={provider} onChange={(e) => { setProvider(e.target.value === "contabo" ? "contabo" : "hetzner"); create.reset(); }} style={fieldStyle}>
                   {(["hetzner", "contabo"] as const).map((p) => <option key={p} value={p}>{providerName(p)}</option>)}
-                </select>
+                </NativeSelect>
               </Field>
               {provider === "contabo" ? (
                 <ContaboFields idPrefix="cc" value={login} onChange={setLogin} required />

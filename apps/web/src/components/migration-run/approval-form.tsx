@@ -103,7 +103,7 @@ export function ApprovalForm({ run, stepKey, binding, gate }: { run: MigrationRu
 
       {reviewEntries.length > 0 && (
         <div>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>{t("migrationRun.approval.review")}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 6 }}>{t("migrationRun.approval.review")}</div>
           <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "minmax(0, max-content) minmax(0, 1fr)", gap: "4px 14px", fontSize: 13 }}>
             {reviewEntries.map(([k, v]) => (
               <div key={k} style={{ display: "contents" }}>
@@ -117,7 +117,7 @@ export function ApprovalForm({ run, stepKey, binding, gate }: { run: MigrationRu
 
       {rows.length > 0 && (
         <fieldset style={{ border: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-          <legend style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6, padding: 0 }}>{t("migrationRun.approval.acks")}</legend>
+          <legend style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 6, padding: 0 }}>{t("migrationRun.approval.acks")}</legend>
           {rows.map((r) => {
             const first = r.checks[0];
             const label = first ? codeText(t, first.code, first.params) : r.id;

@@ -70,6 +70,7 @@ import { HelpLink } from "../../../../components/help-link";
 import { ServerAccessHelp } from "../../../../components/server-access-help";
 import { TypedConfirmField } from "../../../../components/typed-confirm-field";
 import { formatClock, formatDateTime } from "../../../../lib/format-time";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
@@ -725,20 +726,20 @@ function PatchWindowSetting({ id, serverName, current, timezone, protectedServer
     <div data-testid="patch-window" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", margin: "0 0 12px", display: "grid", gap: 6 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
+          <CheckInput checked={on} onChange={(e) => setOn(e.target.checked)} />
           {t("patching.window.label")}
         </label>
-        <select aria-label={t("patching.window.hour")} value={hour} disabled={!on} onChange={(e) => setHour(Number(e.target.value))} style={{ minHeight: 36 }}>
+        <NativeSelect aria-label={t("patching.window.hour")} value={hour} disabled={!on} onChange={(e) => setHour(Number(e.target.value))} style={{ minHeight: 36 }}>
           {Array.from({ length: 24 }, (_, h) => (
             <option key={h} value={h}>{`${String(h).padStart(2, "0")}:00`}</option>
           ))}
-        </select>
+        </NativeSelect>
         <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending || (allowing && typed !== serverName)} loading={save.isPending}>{t("patching.window.save")}</Btn>
       </div>
       <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.desc", { zone: timezone || "UTC" })}</span>
       {on && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={reboot} onChange={(e) => { setReboot(e.target.checked); setTyped(""); }} />
+          <CheckInput checked={reboot} onChange={(e) => { setReboot(e.target.checked); setTyped(""); }} />
           {t("patching.window.reboot")}
         </label>
       )}
@@ -1232,7 +1233,7 @@ function ProtectionCard({ id, server }: { id: string; server: ServerView }) {
   return (
     <SectionCard title={t("servers.protectionTitle")}>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, minHeight: 44 }}>
-        <input type="checkbox" checked={on} disabled={save.isPending} onChange={(e) => void toggle(e.target.checked)} />
+        <CheckInput checked={on} disabled={save.isPending} onChange={(e) => void toggle(e.target.checked)} />
         {t("servers.protectionLabel")}
       </label>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.protectionHint")}</p>
@@ -1257,12 +1258,12 @@ function BuildSlotsCard({ id, server }: { id: string; server: ServerView }) {
   return (
     <SectionCard title={t("servers.buildsTitle")}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select value={value} onChange={(e) => setValue(e.target.value)} aria-label={t("servers.buildsLabel")} style={{ ...cleanupField, minWidth: 160 }}>
+        <NativeSelect value={value} onChange={(e) => setValue(e.target.value)} aria-label={t("servers.buildsLabel")} style={{ ...cleanupField, minWidth: 160 }}>
           <option value="auto">{t("servers.buildsAuto")}</option>
           {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
             <option key={n} value={String(n)}>{t("servers.buildsInForce", { n })}</option>
           ))}
-        </select>
+        </NativeSelect>
         <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending || value === current}>{t("servers.save")}</Btn>
       </div>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.buildsHint")}</p>
@@ -1334,7 +1335,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("servers.cleanupDefaults")}</p>
       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
           {t("servers.cleanupSchedule")}
         </label>
         <label style={{ fontSize: 12, color: cron.trim() ? "var(--c-tx4, var(--c-tx3))" : "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6, opacity: cron.trim() ? 0.5 : 1 }}>
@@ -1362,7 +1363,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
           <input style={cleanupField} type="number" min={2} max={20} placeholder="5" value={images} onChange={(e) => setImages(e.target.value)} aria-label={t("servers.cleanupImagesKeep")} />
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={volumes} onChange={(e) => setVolumes(e.target.checked)} />
+          <CheckInput checked={volumes} onChange={(e) => setVolumes(e.target.checked)} />
           {t("servers.cleanupVolumes")}
         </label>
         <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending}>{t("servers.save")}</Btn>
@@ -1445,7 +1446,7 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
           <p style={{ fontSize: 13, color: "var(--c-tx2)", margin: "0 0 12px" }}>{t("servers.deleteConfirm", { name: server.name })}</p>
           {canDestroyVm && (
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 14 }}>
-              <input type="checkbox" checked={destroyVm} onChange={(e) => setDestroyVm(e.target.checked)} style={{ marginTop: 3 }} />
+              <CheckInput checked={destroyVm} onChange={(e) => setDestroyVm(e.target.checked)} style={{ marginTop: 3 }} />
               <span>
                 {t("servers.destroyVmLabel", { provider: server.provider ?? "" })}
                 <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.destroyVmHint")}</span>
@@ -1454,7 +1455,7 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
           )}
           {canForget && (
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 14 }}>
-              <input type="checkbox" checked={gone} onChange={(e) => setGone(e.target.checked)} style={{ marginTop: 3 }} />
+              <CheckInput checked={gone} onChange={(e) => setGone(e.target.checked)} style={{ marginTop: 3 }} />
               <span>
                 {t("servers.goneLabel")}
                 <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.goneHint")}</span>
@@ -1564,10 +1565,10 @@ function NetworkCard({ id, server }: { id: string; server: ServerView }) {
         </label>
         <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", flexDirection: "column", gap: 4 }}>
           {t("servers.certMode")}
-          <select style={netField} value={certMode} onChange={(e) => setCertMode(e.target.value)}>
+          <NativeSelect style={netField} value={certMode} onChange={(e) => setCertMode(e.target.value)}>
             <option value="http">{t("servers.certModeHttp")}</option>
             <option value="le-dns">{t("servers.certModeLeDns")}</option>
-          </select>
+          </NativeSelect>
         </label>
         {certMode === "le-dns" && (
           <>

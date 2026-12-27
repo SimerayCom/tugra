@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import type { Database } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 const numField: React.CSSProperties = {
   width: 90, padding: "6px 8px", background: "var(--c-el)", border: "1px solid var(--c-bd)",
@@ -54,7 +55,7 @@ export function BackupBulkModal({
       {!result ? (
         <form onSubmit={(e) => { e.preventDefault(); apply.mutate(); }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 10 }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            <CheckInput checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
             {t("databases.schedule")}
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 10 }}>

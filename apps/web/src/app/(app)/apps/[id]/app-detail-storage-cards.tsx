@@ -25,6 +25,7 @@ import { backupColor, formatSize, lastErrorLine } from "../../../../lib/backups"
 import { type AppVolume, type HostMount } from "../../../../lib/types";
 import { envField, volField } from "./app-detail-shared";
 import { formatDateTime } from "../../../../lib/format-time";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /** A backup file the hub wrote for a compose database dump (volume-backup-script dumpBackupFilename), never a volume's archive. */
 export function isDumpBackupFile(filename: string): boolean {
@@ -107,7 +108,7 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
             <span style={{ color: "var(--c-tx3)" }}>→</span>
             <input style={{ ...envField, flex: 1, minWidth: 150 }} placeholder={t("apps.hostMountContainerPath")} value={r.containerPath} onChange={(e) => setRow(i, { containerPath: e.target.value })} aria-label={t("apps.hostMountContainerPath")} />
             <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--c-tx2)" }}>
-              <input type="checkbox" checked={r.readOnly !== false} onChange={(e) => setRow(i, { readOnly: e.target.checked })} />
+              <CheckInput checked={r.readOnly !== false} onChange={(e) => setRow(i, { readOnly: e.target.checked })} />
               {t("apps.hostMountReadOnly")}
             </label>
             <IconBtn label={t("common.remove")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
@@ -257,17 +258,17 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
           <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.volImportDesc")}</div>
           <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
             {t("apps.volImportVolume")}
-            <select style={{ ...volField, width: "auto" }} value={impVol} onChange={(e) => setImpVol(e.target.value)}>
+            <NativeSelect style={{ ...volField, width: "auto" }} value={impVol} onChange={(e) => setImpVol(e.target.value)}>
               {volumes.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
-            </select>
+            </NativeSelect>
           </label>
           <input style={{ ...volField, width: "100%" }} placeholder="https://…/volume.tar.gz" value={impUrl} onChange={(e) => setImpUrl(e.target.value)} aria-label={t("apps.volImportUrl")} />
           <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={impGzip} onChange={(e) => setImpGzip(e.target.checked)} /> {t("apps.volImportGzip")}
+              <CheckInput checked={impGzip} onChange={(e) => setImpGzip(e.target.checked)} /> {t("apps.volImportGzip")}
             </label>
             <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={impEnc} onChange={(e) => setImpEnc(e.target.checked)} /> {t("apps.volImportEncrypted")}
+              <CheckInput checked={impEnc} onChange={(e) => setImpEnc(e.target.checked)} /> {t("apps.volImportEncrypted")}
             </label>
             {impEnc && <input style={{ ...volField, flex: 1, minWidth: 160 }} type="password" placeholder={t("apps.volImportKey")} value={impKey} onChange={(e) => setImpKey(e.target.value)} aria-label={t("apps.volImportKey")} />}
           </div>
@@ -302,14 +303,14 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
       >
         {!clustered && <div style={{ display: "grid", gap: 2 }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
-            <input type="checkbox" checked={quiesce} onChange={(e) => setQuiesce(e.target.checked)} />
+            <CheckInput checked={quiesce} onChange={(e) => setQuiesce(e.target.checked)} />
             {t("apps.volBackupQuiesce")}
           </label>
           <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupQuiesceDesc")}</span>
           {quiesce && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
-                <input type="checkbox" checked={localCopy} onChange={(e) => setLocalCopy(e.target.checked)} />
+                <CheckInput checked={localCopy} onChange={(e) => setLocalCopy(e.target.checked)} />
                 {t("apps.volBackupLocalCopy")}
               </label>
               <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupLocalCopyDesc")}</span>

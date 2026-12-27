@@ -6,8 +6,9 @@ import { useT } from "../../i18n/provider";
 import { EXACT_REASON_KEY, exactImageLine, groupExactImages } from "../../lib/migration-run";
 import type { MigrationRunSafetyHints } from "../../lib/types";
 import { useRunPlumbing } from "./use-run-actions";
+import { CheckInput } from "@/components/native-controls";
 
-const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
+const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", };
 const hint: React.CSSProperties = { margin: "4px 0 0", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
 
 /**
@@ -36,8 +37,7 @@ export function ExactImagesSection({ runId, hints, closed, onSaved }: { runId: s
           {groups.map((g) => (
             <li key={g.itemRef} style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
               <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 600, minHeight: 28, minWidth: 0 }}>
-                <input
-                  type="checkbox"
+                <CheckInput
                   checked={asked?.itemRef === g.itemRef ? asked.keep : g.kept}
                   disabled={closed || save.isPending}
                   aria-busy={asked?.itemRef === g.itemRef}

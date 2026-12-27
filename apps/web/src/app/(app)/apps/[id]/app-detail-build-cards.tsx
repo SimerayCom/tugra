@@ -22,6 +22,7 @@ import { aliasRefPreview, registryRefPreview, validatePushName, validateTagTempl
 import { type AppSource, type BuildType, type SourceCommitMode } from "../../../../lib/types";
 import { RegistryLogin } from "./app-registry-login";
 import { AUTO_COMPOSE_PATH, BUILD_TYPE_LABEL, envField, normalizeBaseDir } from "./app-detail-shared";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 /** Edit a git-sourced app's watch paths: one glob per line (leading `!` = exclude). Empty = deploy on every
  *  push. When set, only a push that touches a matching file triggers a deploy (monorepo-friendly). */
@@ -255,11 +256,11 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
   return (
     <SectionCard title={t("apps.buildSettings")} desc={t("apps.buildSettingsDesc")}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        {!noRepo && <select style={{ ...envField, width: 200 }} value={type} onChange={(e) => setType(e.target.value as BuildType)} aria-label={t("apps.buildSettings")}>
+        {!noRepo && <NativeSelect style={{ ...envField, width: 200 }} value={type} onChange={(e) => setType(e.target.value as BuildType)} aria-label={t("apps.buildSettings")}>
           {(["NIXPACKS", "DOCKERFILE", "STATIC", "RAILPACK", "HEROKU"] as BuildType[]).map((v) => (
             <option key={v} value={v}>{t(`apps.${BUILD_TYPE_LABEL[v]}`)}</option>
           ))}
-        </select>}
+        </NativeSelect>}
         {/* Monorepo base directory — applies to every build type, so it sits before the type-specific inputs. */}
         {!noRepo && <input style={{ ...envField, flex: "1 1 200px" }} placeholder={t("apps.buildBaseDirectory")} value={base} onChange={(e) => setBase(e.target.value)} aria-label={t("apps.buildBaseDirectory")} />}
         {type === "DOCKERFILE" && (
@@ -287,10 +288,10 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
         <div style={{ marginTop: 10 }}>
           {!noRepo && <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx)" }}>
             {t("apps.buildDockerfileSource")}
-            <select style={{ ...envField, width: 200 }} value={inlineOn ? "inline" : "repo"} onChange={(e) => setInlineOn(e.target.value === "inline")} aria-label={t("apps.buildDockerfileSource")}>
+            <NativeSelect style={{ ...envField, width: 200 }} value={inlineOn ? "inline" : "repo"} onChange={(e) => setInlineOn(e.target.value === "inline")} aria-label={t("apps.buildDockerfileSource")}>
               <option value="repo">{t("apps.buildDockerfileSourceRepo")}</option>
               <option value="inline">{t("apps.buildDockerfileSourceInline")}</option>
-            </select>
+            </NativeSelect>
           </label>}
           {inlineOn && (
             <div style={{ marginTop: 8 }}>
@@ -331,11 +332,11 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
         {!noRepo && <>
           <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx)" }}>
             {t("apps.buildSourceCommit")}
-            <select style={{ ...envField, width: 160 }} value={commitMode} onChange={(e) => setCommitMode(e.target.value as SourceCommitMode)} aria-label={t("apps.buildSourceCommit")}>
+            <NativeSelect style={{ ...envField, width: 160 }} value={commitMode} onChange={(e) => setCommitMode(e.target.value as SourceCommitMode)} aria-label={t("apps.buildSourceCommit")}>
               <option value="OFF">{t("apps.buildSourceCommitOff")}</option>
               <option value="RUNTIME">{t("apps.buildSourceCommitRuntime")}</option>
               <option value="BUILD">{t("apps.buildSourceCommitBuild")}</option>
-            </select>
+            </NativeSelect>
           </label>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("apps.buildSourceCommitHint")}</p>
           {commitMode === "BUILD" && (
@@ -353,7 +354,7 @@ function BuildToggle({ checked, onChange, disabled, label, hint }: { checked: bo
   return (
     <div>
       <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: disabled ? "var(--c-tx3)" : "var(--c-tx)" }}>
-        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <CheckInput checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
         {label}
       </label>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 22px" }}>{hint}</p>
@@ -478,13 +479,13 @@ export function DeploySettingsCard({ id, deployStrategy, rollbackOnFailure, imag
   return (
     <SectionCard title={t("apps.deploySettings")} desc={t("apps.deploySettingsDesc")}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select style={{ ...envField, width: 220 }} value={strategy} onChange={(e) => setStrategy(e.target.value as "ROLLING" | "RECREATE")} aria-label={t("apps.deployStrategy")}>
+        <NativeSelect style={{ ...envField, width: 220 }} value={strategy} onChange={(e) => setStrategy(e.target.value as "ROLLING" | "RECREATE")} aria-label={t("apps.deployStrategy")}>
           {(["ROLLING", "RECREATE"] as const).map((v) => (
             <option key={v} value={v}>{t(`apps.deployStrategy_${v}`)}</option>
           ))}
-        </select>
+        </NativeSelect>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx)" }}>
-          <input type="checkbox" checked={rollback} onChange={(e) => setRollback(e.target.checked)} />
+          <CheckInput checked={rollback} onChange={(e) => setRollback(e.target.checked)} />
           {t("apps.rollbackOnFailure")}
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx)" }}>
@@ -576,25 +577,25 @@ export function BuildConfigCard({ id, teamId, registryId, pushToRegistry, buildS
   return (
     <SectionCard title={t("apps.buildConfig")} desc={t("apps.buildConfigDesc")}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select style={{ ...envField, width: 240 }} value={reg} onChange={(e) => setReg(e.target.value)} aria-label={t("apps.buildRegistry")}>
+        <NativeSelect style={{ ...envField, width: 240 }} value={reg} onChange={(e) => setReg(e.target.value)} aria-label={t("apps.buildRegistry")}>
           <option value="">{t("apps.buildRegistryNone")}</option>
           {teamRegistries.map((r) => (
             <option key={r.id} value={r.id}>{r.name}</option>
           ))}
-        </select>
+        </NativeSelect>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: reg ? "var(--c-tx)" : "var(--c-tx3)" }}>
-          <input type="checkbox" checked={effectivePush} disabled={!reg || (!!buildServer && !!reg)} onChange={(e) => setPush(e.target.checked)} />
+          <CheckInput checked={effectivePush} disabled={!reg || (!!buildServer && !!reg)} onChange={(e) => setPush(e.target.checked)} />
           {t("apps.pushToRegistry")}
         </label>
         <Btn onClick={() => save.mutate()} disabled={save.isPending || nameInvalid || tagInvalid}>{t("apps.save")}</Btn>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
-        <select style={{ ...envField, width: 240 }} value={buildServer} onChange={(e) => setBuildServer(e.target.value)} aria-label={t("apps.buildServer")}>
+        <NativeSelect style={{ ...envField, width: 240 }} value={buildServer} onChange={(e) => setBuildServer(e.target.value)} aria-label={t("apps.buildServer")}>
           <option value="">{t("apps.buildServerNone")}</option>
           {buildServers.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
-        </select>
+        </NativeSelect>
         <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(reg ? "apps.buildServerHint" : "apps.buildServerCarryHint")}</span>
       </div>
       {/* Custom pushed repository + mutable alias tag (next to the always-pushed immutable :<deploymentId> tag). */}
@@ -682,7 +683,7 @@ export function ContainerCommandCard({ id, entrypoint, command }: { id: string; 
           <textarea style={field} placeholder={t("apps.containerCommandPlaceholder")} value={epText} disabled={clearEp} onChange={(e) => setEpText(e.target.value)} />
         </label>
         <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--c-tx2)" }}>
-          <input type="checkbox" checked={clearEp} onChange={(e) => setClearEp(e.target.checked)} />
+          <CheckInput checked={clearEp} onChange={(e) => setClearEp(e.target.checked)} />
           {t("apps.containerEntrypointClear")}
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -720,7 +721,7 @@ export function RestartPolicyCard({ id, restartPolicy, restartMaxRetries }: { id
   return (
     <SectionCard title={t("apps.restartPolicy")} desc={t("apps.restartPolicyDesc")}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <select
+        <NativeSelect
           aria-label={t("apps.restartPolicy")}
           value={policy}
           onChange={(e) => {
@@ -732,7 +733,7 @@ export function RestartPolicyCard({ id, restartPolicy, restartMaxRetries }: { id
           {POLICIES.map((p) => (
             <option key={p} value={p}>{label[p]}</option>
           ))}
-        </select>
+        </NativeSelect>
         {onFailure && (
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx)" }}>
             {t("apps.restartMaxRetries")}
@@ -782,8 +783,7 @@ export function ContainerPortCard({ id, containerPort, hostPort = null, hostPort
       {hostPort != null && (
         <div style={{ marginTop: 12 }}>
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-            <input
-              type="checkbox"
+            <CheckInput
               checked={hostPortBind === "loopback"}
               disabled={bind.isPending || (clustered && hostPortBind !== "loopback")}
               onChange={(e) => bind.mutate(e.target.checked)}
@@ -836,14 +836,14 @@ export function DeployHooksCard({ id, pre, post, source = "IMAGE", composeHookSe
             <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.deployHooksService")}</span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
               {names.length > 0 ? (
-                <select style={{ ...envField, width: 240 }} value={service} onChange={(e) => setService(e.target.value)} aria-label={t("apps.deployHooksService")}>
+                <NativeSelect style={{ ...envField, width: 240 }} value={service} onChange={(e) => setService(e.target.value)} aria-label={t("apps.deployHooksService")}>
                   <option value="">{t("apps.deployHooksServiceSelect")}</option>
                   {/* a stored service that the current file no longer lists stays visible so it can be fixed */}
                   {service && !names.includes(service) && <option value={service}>{service}</option>}
                   {names.map((n) => (
                     <option key={n} value={n}>{n}</option>
                   ))}
-                </select>
+                </NativeSelect>
               ) : (
                 <input style={{ ...envField, width: 240 }} placeholder={t("apps.deployHooksServicePlaceholder")} value={service} onChange={(e) => setService(e.target.value)} aria-label={t("apps.deployHooksService")} spellCheck={false} />
               )}

@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { relativeTime } from "../lib/fleet";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 const NOTE = { fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" } as const;
 /** The states in which nothing moves until someone acts, shown in the warning colour. */
@@ -38,7 +39,7 @@ export function DeployChecks({ id, canWrite, canDeploy, onDeploy }: { id: string
   return (
     <div style={{ marginTop: 12 }}>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-        <input type="checkbox" checked={v.enabled} disabled={save.isPending || !canWrite} onChange={(e) => save.mutate(e.target.checked)} />
+        <CheckInput checked={v.enabled} disabled={save.isPending || !canWrite} onChange={(e) => save.mutate(e.target.checked)} />
         {t("apps.deployChecks")}
       </label>
       <p style={NOTE}>{t("apps.deployChecksHint")}</p>

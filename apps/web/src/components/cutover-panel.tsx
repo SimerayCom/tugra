@@ -18,6 +18,7 @@ import { CutoverRevertDialog } from "./cutover-revert-dialog";
 import { CutoverTtlGuidance as TtlGuidance } from "./cutover-ttl-guidance";
 import { CutoverSourceStop } from "./cutover-source-stop";
 import { ProgressView } from "./progress-view";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const BIND_KEY: Record<string, string> = {
   public: "cutover.preflight.bindPublic",
@@ -142,10 +143,10 @@ export function CutoverPanel({ opId }: { opId: string }) {
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx3)", minWidth: 200 }}>
             {t("cutover.init.credential")}
-            <select value={credId} onChange={(e) => setCredId(e.target.value)} style={field}>
+            <NativeSelect value={credId} onChange={(e) => setCredId(e.target.value)} style={field}>
               <option value="">{t("cutover.init.credentialAuto")}</option>
               {credentials.map((c) => <option key={c.id} value={c.id}>{t("cutover.init.credentialOption", { name: c.name, provider: c.provider })}</option>)}
-            </select>
+            </NativeSelect>
           </label>
           <Btn variant={view && entries.length > 0 ? "ghost" : "primary"} onClick={() => init.mutate()} disabled={busy} loading={init.isPending}>
             {view && entries.length > 0 ? t("cutover.action.rescan") : t("cutover.action.init")}
@@ -196,15 +197,15 @@ export function CutoverPanel({ opId }: { opId: string }) {
               <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{selected.size > 0 ? t("cutover.selected", { count: selected.size }) : t("cutover.selectedNone")}</span>
             </div>
             <div style={bar}>
-              <select aria-label={t("cutover.challenge.label")} value={challenge} onChange={(e) => setChallenge(e.target.value as "dns01" | "http01")} style={{ ...field, width: "auto" }}>
+              <NativeSelect aria-label={t("cutover.challenge.label")} value={challenge} onChange={(e) => setChallenge(e.target.value as "dns01" | "http01")} style={{ ...field, width: "auto" }}>
                 <option value="dns01">{t("cutover.challenge.dns01")}</option>
                 <option value="http01">{t("cutover.challenge.http01")}</option>
-              </select>
+              </NativeSelect>
               <Btn onClick={() => prepare.mutate(all)} loading={prepare.isPending} disabled={busy || running || all.length === 0}>{t("cutover.action.prepareCerts")}</Btn>
-              <select aria-label={t("cutover.probe.label")} value={probeVia} onChange={(e) => setProbeVia(e.target.value as "hub" | "agent")} style={{ ...field, width: "auto" }}>
+              <NativeSelect aria-label={t("cutover.probe.label")} value={probeVia} onChange={(e) => setProbeVia(e.target.value as "hub" | "agent")} style={{ ...field, width: "auto" }}>
                 <option value="hub">{t("cutover.probe.viaHub")}</option>
                 <option value="agent">{t("cutover.probe.viaAgent")}</option>
-              </select>
+              </NativeSelect>
               <input aria-label={t("cutover.probe.healthPath")} placeholder={t("cutover.probe.healthPathPlaceholder")} value={healthPath} onChange={(e) => setHealthPath(e.target.value)} style={{ ...field, width: 150 }} spellCheck={false} autoComplete="off" />
               <Btn onClick={() => check.mutate(all)} loading={check.isPending} disabled={busy || all.length === 0}>{t("cutover.action.check")}</Btn>
               <Btn variant="ghost" onClick={() => ttl.mutate(all)} loading={ttl.isPending} disabled={busy || all.length === 0}>{t("cutover.action.lowerTtl")}</Btn>
@@ -237,7 +238,7 @@ export function CutoverPanel({ opId }: { opId: string }) {
               <thead>
                 <tr className="text-left text-muted-foreground">
                   <th className={TH}>
-                    <input type="checkbox" aria-label={t("cutover.action.selectAll")} checked={selected.size === entries.length && entries.length > 0} onChange={(e) => setSelected(e.target.checked ? new Set(entries.map((x) => x.hostname)) : new Set())} />
+                    <CheckInput aria-label={t("cutover.action.selectAll")} checked={selected.size === entries.length && entries.length > 0} onChange={(e) => setSelected(e.target.checked ? new Set(entries.map((x) => x.hostname)) : new Set())} />
                   </th>
                   {COLS.map((c) => <th key={c} className={TH}>{t(c)}</th>)}
                 </tr>
@@ -314,7 +315,7 @@ function Row({ e, checked, onToggle, busy, fixing, excluding, onFix, onExclude, 
   const ttlText = e.currentTtl === null && e.targetTtl === null ? "—" : t("cutover.ttl.change", { current: e.currentTtl ?? "—", target: e.targetTtl ?? "—" });
   return (
     <tr className="border-t align-top" style={{ opacity: isExcluded(e) ? 0.65 : 1 }}>
-      <td className={TD}><input type="checkbox" checked={checked} onChange={onToggle} aria-label={t("cutover.selectRow", { host: e.hostname })} /></td>
+      <td className={TD}><CheckInput checked={checked} onChange={onToggle} aria-label={t("cutover.selectRow", { host: e.hostname })} /></td>
       <td className={TD} data-label={t("cutover.col.host")}>
         <div className="mono" style={{ fontWeight: 600, wordBreak: "break-all" }}>{e.hostname}</div>
         {e.blockReason && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{tCode(t, BLOCK_KEY, e.blockReason)}</div>}
@@ -376,5 +377,5 @@ const field: React.CSSProperties = {
   fontFamily: "inherit",
 };
 const bar: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" };
-const TH = "px-2 py-1.5 text-xs font-semibold tracking-[0.04em] whitespace-nowrap uppercase";
+const TH = "px-2 py-1.5 text-xs font-semibold whitespace-nowrap";
 const TD = "p-2 text-(--c-tx2)";

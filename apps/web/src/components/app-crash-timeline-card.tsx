@@ -67,7 +67,7 @@ export function AppCrashTimelineCard({ id }: { id: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {containers.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)" }}>
             {t("apps.crash.current")}
           </div>
           {containers.map((c) => (
@@ -77,7 +77,7 @@ export function AppCrashTimelineCard({ id }: { id: string }) {
       )}
       {events.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)" }}>
             {t("apps.crash.timeline")}
           </div>
           {events.map((e) => (

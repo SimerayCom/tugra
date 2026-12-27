@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, GripVertical, RotateCcw } from "lucide-react";
 import { DASHBOARD_CARDS, dropCard, moveCard, toggleCard, type DashboardCardId, type DashboardLayout } from "../../lib/dashboard-layout";
 import { useT } from "../../i18n/provider";
 import { Btn, Card } from "../ui";
+import { CheckInput } from "@/components/native-controls";
 
 /** Show / hide / reorder the dashboard cards. Every action is reachable by keyboard (checkbox + up/down buttons);
  *  dragging a row is a bonus for pointer users. */
@@ -40,7 +41,7 @@ export function CustomizePanel({ layout, onChange, onReset, onClose }: { layout:
               >
                 <GripVertical size={15} color="var(--c-tx3)" aria-label={t("dashboard.customizeDrag", { name: name(id) })} role="img" style={{ cursor: "grab", flexShrink: 0 }} />
                 <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, fontSize: 13, cursor: "pointer" }}>
-                  <input type="checkbox" checked={visible} onChange={() => onChange(toggleCard(layout, id))} aria-label={t("dashboard.customizeShow", { name: name(id) })} />
+                  <CheckInput checked={visible} onChange={() => onChange(toggleCard(layout, id))} aria-label={t("dashboard.customizeShow", { name: name(id) })} />
                   <span style={{ color: visible ? "var(--c-tx)" : "var(--c-tx3)" }}>{name(id)}</span>
                 </label>
                 <Btn variant="ghost" icon={ArrowUp} aria-label={t("dashboard.customizeMoveUp", { name: name(id) })} disabled={i === 0} onClick={() => onChange(moveCard(layout, id, -1))} style={{ padding: "4px 8px" }} />

@@ -190,7 +190,7 @@ export function ProgressView({ data, title, indeterminate, steps, bar, keepOrder
             const first = staged && it.stage !== undefined && items.find((x) => x.stage === it.stage) === it;
             return (
               <div key={it.id}>
-                {first && <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--c-tx3)", padding: "8px 0 2px" }}>{stageLabel(it.stage ?? 0)}</div>}
+                {first && <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", padding: "8px 0 2px" }}>{stageLabel(it.stage ?? 0)}</div>}
                 <div data-state={it.state} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, padding: "6px 0", borderTop: "1px solid var(--c-bd)" }}>
                   <Icon size={14} aria-hidden style={{ color, flex: "none", animation: it.state === "running" ? "spin 1s linear infinite" : undefined }} />
                   <span style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "45%" }}>{it.name}</span>

@@ -51,7 +51,7 @@ const RUNNER_KEY = {
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{label}</div>
       <div style={{ fontSize: 14, marginTop: 3, wordBreak: "break-word" }}>{children}</div>
     </div>
   );

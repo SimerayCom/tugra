@@ -52,6 +52,7 @@ import { blockTag, serverBlock } from "../../../../lib/cta-readiness";
 import { compatibleRestoreTargets } from "../../../../lib/restore";
 import { formatDateTime, formatUtc } from "../../../../lib/format-time";
 import { useTimeZone } from "../../../../components/time-zone";
+import { CheckInput } from "@/components/native-controls";
 
 export default function DatabaseDetailPage() {
   const t = useT();
@@ -552,7 +553,7 @@ export default function DatabaseDetailPage() {
               <input style={{ ...fieldSm, width: 320, flex: "1 1 280px" }} placeholder={t("databases.importUrl")} aria-label={t("databases.importUrl")} value={importUrl} onChange={(e) => setImportUrl(e.target.value)} />
               <input style={{ ...fieldSm, width: 160 }} type="password" placeholder={t("databases.importKey")} aria-label={t("databases.importKey")} value={importKey} onChange={(e) => setImportKey(e.target.value)} />
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
-                <input type="checkbox" checked={importGzip} onChange={(e) => setImportGzip(e.target.checked)} />
+                <CheckInput checked={importGzip} onChange={(e) => setImportGzip(e.target.checked)} />
                 {t("databases.importGzip")}
               </label>
               <Btn onClick={async () => { if (importUrl.trim() && await confirm({ body: t("databases.importConfirm"), danger: true })) importMut.mutate(); }} disabled={importMut.isPending || !importUrl.trim()}>
@@ -824,7 +825,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
         )}
         {state === "ACTIVE" && (
           <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--c-tx2)" }} title={t("databases.pitrPurgeSpoolHint")}>
-            <input type="checkbox" checked={purge} onChange={(e) => setPurge(e.target.checked)} disabled={set.isPending} />
+            <CheckInput checked={purge} onChange={(e) => setPurge(e.target.checked)} disabled={set.isPending} />
             {t("databases.pitrPurgeSpool")}
           </label>
         )}
@@ -850,8 +851,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
           <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6, borderTop: "1px solid var(--c-bd)" }}>
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
               <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--c-tx2)", fontWeight: 600 }} title={t("databases.pitrBaseScheduleHint")}>
-                <input
-                  type="checkbox"
+                <CheckInput
                   checked={baseDraft.enabled}
                   onChange={(e) => setBaseDraft((d) => ({ ...d, enabled: e.target.checked }))}
                   disabled={baseSchedule.isPending}

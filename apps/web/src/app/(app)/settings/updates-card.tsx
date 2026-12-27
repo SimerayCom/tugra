@@ -17,6 +17,7 @@ import { SeverityMark } from "../../../components/status-parts";
 import { RUN_SEVERITY } from "../../../components/update/update-run";
 import { heldSummary } from "../../../lib/in-flight";
 import type { InstanceUpdaterStatus } from "../../../lib/types";
+import { CheckInput, RadioInput } from "@/components/native-controls";
 
 /** Ticks once a second while `running`; freezes at `endedAt` once the run finishes. */
 /** The channel "Automatic" resolves to for a running build: a prerelease (0.1.0-beta.N, rc, dev) follows Beta,
@@ -360,7 +361,7 @@ export function UpdatesCard() {
       </Field>
 
       <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer", fontSize: 13, margin: "14px 0" }}>
-        <input type="checkbox" checked={autoUpdate} onChange={(e) => setAutoUpdate(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)" }} />
+        <CheckInput checked={autoUpdate} onChange={(e) => setAutoUpdate(e.target.checked)} style={{ marginTop: 2 }} />
         <span>
           <span style={{ fontWeight: 600 }}>{t("settings.updateAuto")}</span>
           <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.updateAutoHint")}</span>
@@ -372,7 +373,7 @@ export function UpdatesCard() {
         <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{t("settings.agentAutoTitle")}</legend>
         {(["follow", "on", "off"] as const).map((v) => (
           <label key={v} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, minHeight: 32, cursor: "pointer" }}>
-            <input type="radio" name="agent-auto-update" checked={agentAuto === v} onChange={() => setAgentAuto(v)} style={{ accentColor: "var(--c-a)" }} />
+            <RadioInput name="agent-auto-update" checked={agentAuto === v} onChange={() => setAgentAuto(v)} />
             {t(v === "follow" ? "settings.agentAutoFollow" : v === "on" ? "settings.agentAutoOn" : "settings.agentAutoOff")}
           </label>
         ))}

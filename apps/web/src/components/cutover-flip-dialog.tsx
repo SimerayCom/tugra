@@ -12,6 +12,7 @@ import { Modal } from "./modal";
 import { CutoverTtlGuidance } from "./cutover-ttl-guidance";
 import { CutoverSourceStop } from "./cutover-source-stop";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { CheckInput } from "@/components/native-controls";
 
 const ACTION_KEY: Record<CutoverFlipPlanRecord["action"], string> = {
   create: "cutover.flip.recordCreate",
@@ -192,7 +193,7 @@ function NumField({ id, label, value, onChange, bad, hint }: { id: string; label
 function Check({ checked, onChange, label, hint, tone }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; tone?: "warn" }) {
   return (
     <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 10, fontSize: 13, color: tone === "warn" ? "var(--c-am)" : "var(--c-tx2)", cursor: "pointer", lineHeight: 1.5 }}>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ marginTop: 2, accentColor: "var(--c-a)", flexShrink: 0 }} />
+      <CheckInput checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ marginTop: 2, flexShrink: 0 }} />
       <span>
         {label}
         {hint && <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{hint}</span>}

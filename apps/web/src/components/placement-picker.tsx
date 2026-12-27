@@ -8,6 +8,7 @@ import { Btn } from "./ui";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 import type { Placement, PlacementConstraint } from "../lib/types";
 import { IconBtn } from "./icon-btn";
+import { NativeSelect } from "@/components/native-controls";
 
 const field: React.CSSProperties = {
   padding: "6px 9px",
@@ -76,7 +77,7 @@ export function PlacementPicker({ appId, clusterId, initial, canWrite }: { appId
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {constraints.map((c, i) => (
               <div key={i} style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                <select
+                <NativeSelect
                   aria-label={t("apps.placementRuleType")}
                   style={{ ...field, flex: "0 1 120px" }}
                   value={c.type === "nodeId" ? "hostname" : c.type}
@@ -91,38 +92,38 @@ export function PlacementPicker({ appId, clusterId, initial, canWrite }: { appId
                   <option value="hostname">{t("apps.placementRuleNode")}</option>
                   <option value="role">{t("apps.placementRuleRole")}</option>
                   <option value="label">{t("apps.placementRuleLabel")}</option>
-                </select>
-                <select aria-label={t("apps.placementOp")} style={{ ...field, flex: "0 1 90px" }} value={c.op} disabled={!canWrite} onChange={(e) => update(i, { ...c, op: e.target.value as "eq" | "ne" })}>
+                </NativeSelect>
+                <NativeSelect aria-label={t("apps.placementOp")} style={{ ...field, flex: "0 1 90px" }} value={c.op} disabled={!canWrite} onChange={(e) => update(i, { ...c, op: e.target.value as "eq" | "ne" })}>
                   <option value="eq">{t("apps.placementOpIs")}</option>
                   <option value="ne">{t("apps.placementOpIsNot")}</option>
-                </select>
+                </NativeSelect>
                 {(c.type === "hostname" || c.type === "nodeId") && (
-                  <select aria-label={t("apps.placementRuleNode")} style={{ ...field, flex: "1 1 140px" }} value={c.value} disabled={!canWrite} onChange={(e) => update(i, { type: "hostname", op: c.op, value: e.target.value })}>
+                  <NativeSelect aria-label={t("apps.placementRuleNode")} style={{ ...field, flex: "1 1 140px" }} value={c.value} disabled={!canWrite} onChange={(e) => update(i, { type: "hostname", op: c.op, value: e.target.value })}>
                     {/* Show the true stored value even when its node is no longer live, instead of silently
                         defaulting the controlled select to the first live option (which would misrepresent the pin). */}
                     {!hostnames.includes(c.value) && (
                       <option value={c.value} disabled>{(live.find((n) => n.id === c.value)?.hostname ?? c.value)} ({t("apps.placementNotLive")})</option>
                     )}
                     {hostnames.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
+                  </NativeSelect>
                 )}
                 {c.type === "role" && (
-                  <select aria-label={t("apps.placementRuleRole")} style={{ ...field, flex: "1 1 140px" }} value={c.value} disabled={!canWrite} onChange={(e) => update(i, { type: "role", op: c.op, value: e.target.value as "manager" | "worker" })}>
+                  <NativeSelect aria-label={t("apps.placementRuleRole")} style={{ ...field, flex: "1 1 140px" }} value={c.value} disabled={!canWrite} onChange={(e) => update(i, { type: "role", op: c.op, value: e.target.value as "manager" | "worker" })}>
                     <option value="manager">{t("apps.placementRoleManager")}</option>
                     <option value="worker">{t("apps.placementRoleWorker")}</option>
-                  </select>
+                  </NativeSelect>
                 )}
                 {c.type === "label" && (
                   labelKeys.length === 0 ? (
                     <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.placementNoLabels")}</span>
                   ) : (
                     <>
-                      <select aria-label={t("apps.placementRuleLabel")} style={{ ...field, flex: "1 1 100px" }} value={c.key} disabled={!canWrite} onChange={(e) => update(i, { type: "label", op: c.op, key: e.target.value, value: valuesFor(e.target.value)[0] ?? "" })}>
+                      <NativeSelect aria-label={t("apps.placementRuleLabel")} style={{ ...field, flex: "1 1 100px" }} value={c.key} disabled={!canWrite} onChange={(e) => update(i, { type: "label", op: c.op, key: e.target.value, value: valuesFor(e.target.value)[0] ?? "" })}>
                         {labelKeys.map((k) => <option key={k} value={k}>{k}</option>)}
-                      </select>
-                      <select aria-label={t("apps.placementLabelValue")} style={{ ...field, flex: "1 1 100px" }} value={c.value} disabled={!canWrite} onChange={(e) => update(i, { ...c, value: e.target.value })}>
+                      </NativeSelect>
+                      <NativeSelect aria-label={t("apps.placementLabelValue")} style={{ ...field, flex: "1 1 100px" }} value={c.value} disabled={!canWrite} onChange={(e) => update(i, { ...c, value: e.target.value })}>
                         {valuesFor(c.key).map((v) => <option key={v} value={v}>{v}</option>)}
-                      </select>
+                      </NativeSelect>
                     </>
                   )
                 )}
@@ -139,10 +140,10 @@ export function PlacementPicker({ appId, clusterId, initial, canWrite }: { appId
 
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 12 }}>
             <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.placementSpreadLabel")}</span>
-            <select aria-label={t("apps.placementSpreadLabel")} style={{ ...field, flex: "1 1 140px" }} value={spreadLabelKey ?? ""} disabled={!canWrite} onChange={(e) => setSpreadLabelKey(e.target.value || null)}>
+            <NativeSelect aria-label={t("apps.placementSpreadLabel")} style={{ ...field, flex: "1 1 140px" }} value={spreadLabelKey ?? ""} disabled={!canWrite} onChange={(e) => setSpreadLabelKey(e.target.value || null)}>
               <option value="">{t("apps.placementSpreadNone")}</option>
               {labelKeys.map((k) => <option key={k} value={k}>{k}</option>)}
-            </select>
+            </NativeSelect>
           </div>
 
           {canWrite && (

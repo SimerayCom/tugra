@@ -23,11 +23,12 @@ import { Modal } from "./modal";
 import { Btn, Working } from "./ui";
 import { Checkbox, Select, fieldStyle } from "./form";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { NativeSelect } from "@/components/native-controls";
 
 type Step = "target" | "review" | "confirm";
 const STEPS: Step[] = ["target", "review", "confirm"];
 
-const sectionTitle = { fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", margin: "14px 0 6px" } as const;
+const sectionTitle = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", margin: "14px 0 6px" } as const;
 
 /**
  * Move an app to another server in three steps: (1) pick the target (same team, current excluded, offline disabled) and
@@ -139,12 +140,12 @@ export function MoveAppModal({
           ) : (
             <label style={{ display: "block", marginBottom: 12 }}>
               <span style={{ display: "block", fontSize: 12, color: "var(--c-tx2)", marginBottom: 6 }}>{t("apps.movePickTarget")}</span>
-              <select aria-label={t("apps.movePickTarget")} value={targetId} onChange={(e) => pickTarget(e.target.value)} style={fieldStyle}>
+              <NativeSelect aria-label={t("apps.movePickTarget")} value={targetId} onChange={(e) => pickTarget(e.target.value)} style={fieldStyle}>
                 <option value="" disabled>{t("common.select")}</option>
                 {choices.map((c) => (
                   <option key={c.value} value={c.value} disabled={c.disabled}>{c.label}</option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
           {check.isPending && <p role="status" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.movePreflightRunning")}</p>}

@@ -8,6 +8,7 @@ import { api } from "../../../../lib/api";
 import { relativeTime } from "../../../../lib/fleet";
 import { imageUpdateChip, imageUpdateErrorKey, shortDigest } from "../../../../lib/apps";
 import type { Application, ImageUpdate } from "../../../../lib/types";
+import { CheckInput } from "@/components/native-controls";
 
 /** The small "Update available" chip for an app header / list row (null unless an update is known). */
 export function ImageUpdateBadge({ app }: { app: { imageUpdate?: ImageUpdate | null } }) {
@@ -19,8 +20,6 @@ export function ImageUpdateBadge({ app }: { app: { imageUpdate?: ImageUpdate | n
       style={{
         fontSize: 12,
         fontWeight: 700,
-        textTransform: "uppercase",
-        letterSpacing: "0.04em",
         padding: "1px 6px",
         borderRadius: "var(--r1)",
         background: "var(--c-el)",
@@ -110,13 +109,13 @@ export function ImageUpdateCard({
         <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))", gap: 10 }}>
           {iu.deployedDigest && (
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuDeployed")}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuDeployed")}</div>
               <div className="mono" style={{ fontSize: 12, color: "var(--c-tx)", wordBreak: "break-all" }}>{shortDigest(iu.deployedDigest)}</div>
             </div>
           )}
           {iu.upstreamDigest && (
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuUpstream")}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 3 }}>{t("apps.iuUpstream")}</div>
               <div className="mono" style={{ fontSize: 12, color: "var(--c-tx)", wordBreak: "break-all" }}>{shortDigest(iu.upstreamDigest)}</div>
             </div>
           )}
@@ -125,7 +124,7 @@ export function ImageUpdateCard({
       {canWrite && iu.state !== "pinned" && iu.state !== "unsupported" && (
         <div style={{ marginTop: 12 }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-            <input type="checkbox" checked={iu.enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
+            <CheckInput checked={iu.enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
             {t("apps.iuToggle")}
           </label>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.iuToggleHint")}</p>

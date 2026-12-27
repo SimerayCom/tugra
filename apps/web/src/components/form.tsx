@@ -4,6 +4,7 @@ import { Children, cloneElement, isValidElement, useEffect, useId, type CSSPrope
 import { useT } from "../i18n/provider";
 import { Btn, SectionCard } from "./ui";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
+import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 const monoStyle: CSSProperties = { fontFamily: "var(--font-mono, monospace)" };
 
@@ -117,7 +118,7 @@ export function Checkbox({
   const cid = id ?? `cb-${autoId}`;
   return (
     <label htmlFor={cid} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", cursor: disabled ? "default" : "pointer" }}>
-      <input id={cid} type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <CheckInput id={cid} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
   );
@@ -168,7 +169,7 @@ export function Select({
   }, [autoSelectFirst, value, options.length]);
 
   return (
-    <select
+    <NativeSelect
       id={id}
       aria-label={ariaLabel}
       value={value}
@@ -182,7 +183,7 @@ export function Select({
       {options.map((o) => (
         <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 

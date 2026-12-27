@@ -16,7 +16,7 @@ import { useStartRun } from "./run-actions";
 import { runHintsKey, useRunPlumbing } from "./use-run-actions";
 
 const SHOWN_SUBJECTS = 5;
-const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em" };
+const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", };
 
 /** "a, b, c +2": the subjects of an issue, cut so a long list never floods the screen. */
 function subjectsText(subjects: string[]): string {

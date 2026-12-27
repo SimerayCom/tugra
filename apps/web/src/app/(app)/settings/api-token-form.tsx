@@ -7,6 +7,7 @@ import { api } from "../../../lib/api";
 import type { ApiTokenScope } from "../../../lib/types";
 import { useT } from "../../../i18n/provider";
 import { Btn } from "../../../components/ui";
+import { CheckInput, NativeSelect, RadioInput } from "@/components/native-controls";
 
 /** Grantable scopes in display order, with the i18n key stem and whether it's owner-only. `read` is the
  *  baseline every token carries (checkbox is checked + locked). */
@@ -121,7 +122,7 @@ export function ApiTokenForm({
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: 8 }}>
           {KINDS.map((k) => (
             <label key={k.key} style={{ display: "flex", gap: 10, alignItems: "flex-start", minHeight: 44, padding: "10px 12px", cursor: "pointer", background: "var(--c-bg)", border: `1px solid ${kind === k.key ? "var(--c-tx2)" : "var(--c-bd)"}`, borderRadius: "var(--r1)" }}>
-              <input type="radio" name={`${idp}-kind`} checked={kind === k.key} onChange={() => pickKind(k.key)} aria-label={t(`settings.tokenKind${k.stem}`)} aria-describedby={`${idp}-kind-${k.key}`} style={{ marginTop: 3, width: 18, height: 18, accentColor: "var(--c-tx2)" }} />
+              <RadioInput name={`${idp}-kind`} checked={kind === k.key} onChange={() => pickKind(k.key)} aria-label={t(`settings.tokenKind${k.stem}`)} aria-describedby={`${idp}-kind-${k.key}`} style={{ marginTop: 3 }} />
               <span style={{ minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>{t(`settings.tokenKind${k.stem}`)}</span>
                 <span id={`${idp}-kind-${k.key}`} style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t(`settings.tokenKind${k.stem}Desc`)}</span>
@@ -133,7 +134,7 @@ export function ApiTokenForm({
 
       {kind === "custom" && (
         <label style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 13, cursor: "pointer" }}>
-          <input type="checkbox" role="switch" checked={limited} onChange={(e) => toggleLimit(e.target.checked)} style={{ width: 18, height: 18, accentColor: "var(--c-tx2)" }} />
+          <CheckInput role="switch" checked={limited} onChange={(e) => toggleLimit(e.target.checked)} />
           {t("settings.tokenLimit")}
         </label>
       )}
@@ -149,10 +150,10 @@ export function ApiTokenForm({
           ) : projects.isSuccess && list.length === 0 ? (
             <Link href="/projects" style={{ fontSize: 13, color: "var(--c-lapis)", minHeight: 44, display: "inline-flex", alignItems: "center" }}>{t("settings.tokenNoProjects")}</Link>
           ) : (
-            <select id={`${idp}-project`} value={chosen?.id ?? ""} disabled={!projects.isSuccess} onChange={(e) => setProjectId(e.target.value)} style={{ ...field, background: "var(--c-bg)", maxWidth: "100%" }} required>
+            <NativeSelect id={`${idp}-project`} value={chosen?.id ?? ""} disabled={!projects.isSuccess} onChange={(e) => setProjectId(e.target.value)} style={{ ...field, background: "var(--c-bg)", maxWidth: "100%" }} required>
               {!chosen && <option value="" disabled>{projects.isSuccess ? t("settings.tokenProjectChoose") : t("common.loading")}</option>}
               {list.map((p) => <option key={p.id} value={p.id}>{optionLabel(p)}</option>)}
-            </select>
+            </NativeSelect>
           )}
         </div>
       )}
@@ -160,7 +161,7 @@ export function ApiTokenForm({
       {kind === "project" && (
         <>
           <label style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44, fontSize: 13, cursor: noLogs ? "default" : "pointer", ...(noLogs ? { color: "var(--c-tx3)" } : {}) }}>
-            <input type="checkbox" role="switch" checked={logs} disabled={noLogs} aria-describedby={noLogs ? `${idp}-nologs` : undefined} onChange={() => toggleScope("read:logs")} style={{ width: 18, height: 18, accentColor: "var(--c-tx2)" }} />
+            <CheckInput role="switch" checked={logs} disabled={noLogs} aria-describedby={noLogs ? `${idp}-nologs` : undefined} onChange={() => toggleScope("read:logs")} />
             {t("settings.tokenAllowLogs")}
           </label>
           {noLogs && <p id={`${idp}-nologs`} style={{ fontSize: 12, color: "var(--c-tx2)", margin: 0 }}>{t("settings.tokenNoLogs")}</p>}
@@ -190,16 +191,15 @@ export function ApiTokenForm({
               const locked = s.key === "read" || closed;
               return (
                 <label key={s.key} style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: locked ? "default" : "pointer", fontSize: 13, minHeight: 44, padding: "6px 0", ...(closed ? { color: "var(--c-tx3)" } : {}) }}>
-                  <input
-                    type="checkbox"
+                  <CheckInput
                     checked={checked}
                     disabled={locked}
                     onChange={() => toggleScope(s.key)}
-                    style={{ marginTop: 3, width: 18, height: 18, accentColor: "var(--c-a)" }}
+                    style={{ marginTop: 3 }}
                   />
                   <span style={{ minWidth: 0 }}>
                     <span style={{ fontWeight: 600 }}>{t(`settings.scope${s.stem}`)}</span>
-                    {s.ownerOnly && <span style={{ fontSize: 12, color: "var(--c-am)", marginLeft: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>{t("settings.scopeOwnerOnly")}</span>}
+                    {s.ownerOnly && <span className="tg-cap" style={{ fontSize: 12, color: "var(--c-am)", marginLeft: 6 }}>{t("settings.scopeOwnerOnly")}</span>}
                     <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t(`settings.scope${s.stem}Desc`)}</span>
                   </span>
                 </label>
@@ -211,9 +211,9 @@ export function ApiTokenForm({
 
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <label htmlFor={`${idp}-expiry`} style={label}>{t("settings.tokenExpiryDays")}</label>
-        <select id={`${idp}-expiry`} style={{ ...field, background: "var(--c-bg)", maxWidth: 260 }} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+        <NativeSelect id={`${idp}-expiry`} style={{ ...field, background: "var(--c-bg)", maxWidth: 260 }} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
           {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{t(`settings.${c.label}`)}</option>)}
-        </select>
+        </NativeSelect>
         {expiry === "never" && <span role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("settings.tokenExpiryNeverHint")}</span>}
       </div>
 

@@ -5,6 +5,7 @@ import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
 import type { ImportConflict, ImportResolved } from "../lib/types";
 import { TextBtn } from "./choice";
+import { CheckInput } from "@/components/native-controls";
 
 const LEVEL_ICON = { error: CircleAlert, warn: TriangleAlert, info: Info } as const;
 const LEVEL_COLOR = { error: "var(--c-r)", warn: "var(--c-am)", info: "var(--c-tx3)" } as const;
@@ -81,7 +82,7 @@ export function ImportConflictsPanel({
                     <span>{t(`import.conflict.${c.code}`, c.params)}</span>
                     {c.requiresAck && c.ackKey && (
                       <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, minHeight: 32, cursor: "pointer" }}>
-                        <input type="checkbox" checked={!!c.acked} onChange={(e) => onAck(c.ackKey!, e.target.checked)} />
+                        <CheckInput checked={!!c.acked} onChange={(e) => onAck(c.ackKey!, e.target.checked)} />
                         <span>{t(`import.review.ack.${c.code}`)}</span>
                       </label>
                     )}

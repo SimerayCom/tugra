@@ -9,6 +9,7 @@ import type { ServerView } from "../lib/types";
 import { Modal } from "./modal";
 import { ProgressView, type ProgressData, type ProgressItem } from "./progress-view";
 import { Btn } from "./ui";
+import { NativeSelect } from "@/components/native-controls";
 
 /**
  * Move the selected servers to another team in one go. The hub re-checks every server (rights in both teams,
@@ -76,12 +77,12 @@ export function TeamMoveBulkModal({ servers, selectedIds, onClose }: { servers: 
         <>
           <label style={{ display: "grid", gap: 6, fontSize: 13, marginBottom: 14 }}>
             {t("servers.teamMoveSelectLabel")}
-            <select value={teamId} onChange={(e) => setTeamId(e.target.value)} style={{ fontFamily: "inherit", fontSize: 14, padding: "8px 10px", minHeight: 44, background: "var(--c-bg)", color: "var(--c-tx)", border: "1px solid var(--c-bd)", borderRadius: 8 }}>
+            <NativeSelect value={teamId} onChange={(e) => setTeamId(e.target.value)} style={{ fontFamily: "inherit", fontSize: 14, padding: "8px 10px", minHeight: 44, background: "var(--c-bg)", color: "var(--c-tx)", border: "1px solid var(--c-bd)", borderRadius: 8 }}>
               <option value="">{t("servers.teamMoveSelectPlaceholder")}</option>
               {teams.map((tm) => (
                 <option key={tm.id} value={tm.id}>{tm.name}</option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           {teamId && (
             <div role="region" aria-label={t("servers.teamMoveBulk.review")} style={{ marginBottom: 14, maxHeight: 220, overflowY: "auto" }}>

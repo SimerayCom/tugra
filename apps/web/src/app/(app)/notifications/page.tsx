@@ -24,6 +24,7 @@ import { UrlSetup } from "./url-setup";
 import { policyBadges } from "../../../lib/notification-policy";
 import { parseTopics, toggleIn, type RoutingDraft } from "../../../lib/notification-routing";
 import { PageTitle } from "../../../components/page-header";
+import { CheckInput } from "@/components/native-controls";
 
 const TYPES = [
   "smtp", "webhook", "discord", "slack", "telegram", "ntfy", "gotify", "pushover", "teams", "mattermost", "lark", "resend",
@@ -248,7 +249,7 @@ export default function NotificationsPage() {
             <div style={{ display: "flex", columnGap: 14, flexWrap: "wrap" }}>
               {EVENTS.map((e) => (
                 <label key={e} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", minHeight: 44 }}>
-                  <input type="checkbox" checked={events.includes(e)} onChange={() => toggleEvent(e)} /> {t(`notifications.${EVENT_LABEL[e] ?? e}`)}
+                  <CheckInput checked={events.includes(e)} onChange={() => toggleEvent(e)} /> {t(`notifications.${EVENT_LABEL[e] ?? e}`)}
                 </label>
               ))}
             </div>
@@ -329,7 +330,7 @@ export default function NotificationsPage() {
 
       {canCreate && (
       <Card style={{ padding: 16 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 12 }}>{t("notifications.create")}</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 12 }}>{t("notifications.create")}</div>
         <div role="group" aria-label={t("notifications.createMode")} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
           <Btn variant={mode === "form" ? "primary" : "ghost"} aria-pressed={mode === "form"} onClick={() => setMode("form")}>{t("notifications.modeForm")}</Btn>
           <Btn variant={mode === "url" ? "primary" : "ghost"} aria-pressed={mode === "url"} onClick={() => setMode("url")}>{t("notifications.modeUrl")}</Btn>
@@ -384,7 +385,7 @@ export default function NotificationsPage() {
 
           {type === "smtp" && (
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 10 }}>
-              <input type="checkbox" checked={secure} onChange={(e) => setSecure(e.target.checked)} /> {t("notifications.f_secure")}
+              <CheckInput checked={secure} onChange={(e) => setSecure(e.target.checked)} /> {t("notifications.f_secure")}
             </label>
           )}
 

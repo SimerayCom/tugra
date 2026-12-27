@@ -15,6 +15,7 @@ import { useOptionalConfirm } from "./confirm";
 import type { OobConsoleResult, OobPowerAction, OobRescueResult, OobStatus } from "../lib/types";
 import { TypedConfirmField } from "./typed-confirm-field";
 import { ServerOobExtras } from "./server-oob-extras";
+import { NativeSelect, RadioInput } from "@/components/native-controls";
 
 export const OOB_QUERY_KEY = (id: string) => ["server-oob", id] as const;
 
@@ -294,7 +295,7 @@ function SecretRequestDialog<R>({ title, body, confirmLabel, run, onClose, onRes
 function SecretField({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{label}</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 4 }}>{label}</div>
       <code className="mono" data-testid="oob-secret" style={{ display: "block", fontSize: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px", wordBreak: "break-all", userSelect: "all" }}>{value}</code>
       <div style={{ marginTop: 4 }}><CopyBtn text={value} /></div>
     </div>
@@ -377,9 +378,9 @@ function LinkDialog({ id, serverName, onClose, onDone }: { id: string; serverNam
         <>
           <label style={{ display: "block", marginBottom: 12 }}>
             <span style={{ display: "block", fontSize: 12, color: "var(--c-tx2)", marginBottom: 6 }}>{t("oob.link.credential")}</span>
-            <select value={cid} onChange={(e) => { setCredId(e.target.value); setPick(""); setHubName(null); }} style={fieldStyle} aria-label={t("oob.link.credential")}>
+            <NativeSelect value={cid} onChange={(e) => { setCredId(e.target.value); setPick(""); setHubName(null); }} style={fieldStyle} aria-label={t("oob.link.credential")}>
               {usable.map((c) => <option key={c.id} value={c.id}>{t("oob.link.credentialOption", { name: c.name, provider: providerName(c.provider) ?? c.provider })}</option>)}
-            </select>
+            </NativeSelect>
           </label>
           <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 6 }}>{t("oob.link.pick")}</div>
           {candidates.isLoading ? (
@@ -393,7 +394,7 @@ function LinkDialog({ id, serverName, onClose, onDone }: { id: string; serverNam
               {(candidates.data ?? []).map((c) => (
                 <li key={c.providerServerId}>
                   <label style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "8px 10px", border: `1px solid ${pick === c.providerServerId ? "var(--c-a)" : "var(--c-bd)"}`, borderRadius: "var(--r1)", opacity: c.taken ? 0.55 : 1, cursor: c.taken ? "not-allowed" : "pointer" }}>
-                    <input type="radio" name="oob-candidate" disabled={c.taken} checked={pick === c.providerServerId} onChange={() => { setPick(c.providerServerId); setTyped(""); setHubName(null); }} style={{ marginTop: 3 }} />
+                    <RadioInput name="oob-candidate" disabled={c.taken} checked={pick === c.providerServerId} onChange={() => { setPick(c.providerServerId); setTyped(""); setHubName(null); }} style={{ marginTop: 3 }} />
                     <span style={{ minWidth: 0, fontSize: 13, wordBreak: "break-word" }}>
                       <strong>{c.name}</strong> <span style={{ color: "var(--c-tx3)" }}>#{c.providerServerId}</span>
                       <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>

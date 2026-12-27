@@ -54,7 +54,7 @@ export default function PortalPage() {
 function Section({ title, empty, isEmpty, children }: { title: string; empty: string; isEmpty: boolean; children: React.ReactNode }) {
   return (
     <section aria-label={title} style={{ marginBottom: 20 }}>
-      <h2 style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "0 0 8px" }}>{title}</h2>
+      <h2 style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", margin: "0 0 8px" }}>{title}</h2>
       {isEmpty ? <p style={{ margin: 0, fontSize: 13, color: "var(--c-tx3)" }}>{empty}</p> : <Card style={{ padding: 0 }}><ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{children}</ul></Card>}
     </section>
   );

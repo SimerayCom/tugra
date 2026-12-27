@@ -8,6 +8,7 @@ import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
 import { Badge, Btn, Card } from "../../../components/ui";
 import { Field, TextInput } from "../../../components/form";
+import { CheckInput } from "@/components/native-controls";
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -88,7 +89,7 @@ export function BrandingCard() {
           </div>
         </Field>
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: isPro ? "pointer" : "not-allowed", fontSize: 13 }}>
-          <input type="checkbox" checked={hidePoweredBy} onChange={(e) => setHidePoweredBy(e.target.checked)} disabled={!isPro} style={{ marginTop: 2, accentColor: "var(--c-a)" }} />
+          <CheckInput checked={hidePoweredBy} onChange={(e) => setHidePoweredBy(e.target.checked)} disabled={!isPro} style={{ marginTop: 2 }} />
           <span>
             <span style={{ fontWeight: 600 }}>{t("settings.brandingHidePowered")}</span>
             <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.brandingHidePoweredHint")}</span>

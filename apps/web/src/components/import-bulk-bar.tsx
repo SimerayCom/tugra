@@ -7,6 +7,7 @@ import { Btn } from "./ui";
 import { Modal } from "./modal";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
 import type { BulkOp } from "../lib/import-mapping";
+import { NativeSelect } from "@/components/native-controls";
 
 type OpKind = "prefix" | "suffix" | "replace" | "lowercase" | "move" | "exclude" | "include" | "reset";
 const OPS: OpKind[] = ["prefix", "suffix", "replace", "lowercase", "move", "exclude", "include", "reset"];
@@ -48,11 +49,11 @@ export function ImportBulkBar({ count, onApply, label, projects = [] }: { count:
           <div style={{ fontWeight: 600, marginBottom: 4 }}>{t("import.review.bulk.title")}</div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("import.review.bulk.for", { count })}</div>
           <label htmlFor="imp-bulk-op" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("import.review.bulk.op")}</label>
-          <select id="imp-bulk-op" style={{ ...input, marginBottom: 12 }} value={kind} onChange={(e) => setKind(e.target.value as OpKind)}>
+          <NativeSelect id="imp-bulk-op" style={{ ...input, marginBottom: 12 }} value={kind} onChange={(e) => setKind(e.target.value as OpKind)}>
             {OPS.map((o) => (
               <option key={o} value={o}>{t(`import.review.bulk.${o}`)}</option>
             ))}
-          </select>
+          </NativeSelect>
           {(kind === "prefix" || kind === "suffix") && (
             <>
               <label htmlFor="imp-bulk-text" style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("import.review.bulk.text")}</label>

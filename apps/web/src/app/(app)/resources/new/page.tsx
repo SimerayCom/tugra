@@ -30,6 +30,7 @@ import { NEW_APP_HOST_PORT_LOCAL, newAppHostPortBind } from "./host-port-default
 import { DockerfileEditor, NO_REPO_PLACEHOLDER } from "../../../../components/dockerfile-editor";
 import { inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
 import { PageTitle } from "../../../../components/page-header";
+import { CheckInput } from "@/components/native-controls";
 
 const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
@@ -320,7 +321,7 @@ function Wizard() {
   );
   const lucide = (Icon: typeof Box) => <Icon size={26} color="var(--c-a)" className="size-[26px]" />;
   const grid3: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12, marginBottom: 20 };
-  const groupTitle: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "4px 0 10px" };
+  const groupTitle: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", margin: "4px 0 10px" };
   const subTitle: React.CSSProperties = { fontSize: 13, fontWeight: 600, color: "var(--c-tx)", margin: "0 0 8px" };
 
   return (
@@ -663,7 +664,7 @@ function Wizard() {
                         <TextInput type="number" value={hostPort} onChange={(e) => setHostPort(e.target.value)} />
                         {hostPort.trim() !== "" && (
                           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)", marginTop: 6 }}>
-                            <input type="checkbox" checked={hostPortLoopback} onChange={(e) => setHostPortLoopback(e.target.checked)} />
+                            <CheckInput checked={hostPortLoopback} onChange={(e) => setHostPortLoopback(e.target.checked)} />
                             {t("apps.extraPortLoopback")}
                           </label>
                         )}
@@ -678,8 +679,7 @@ function Wizard() {
                   )}
                 </div>
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, fontSize: 13, cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
+                  <CheckInput
                     checked={deployNow}
                     onChange={(e) => { setDeployNow(e.target.checked); writeDeployPref(e.target.checked); }}
                   />

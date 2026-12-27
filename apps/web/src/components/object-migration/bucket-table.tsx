@@ -7,6 +7,7 @@ import { fmtBytes } from "../../lib/fleet";
 import { parseExcludes, sortBySize } from "../../lib/object-migration";
 import type { ObjectBucketView } from "../../lib/types";
 import { formatNumber } from "../../lib/format";
+import { CheckInput } from "@/components/native-controls";
 
 export interface BucketEdit {
   selected: boolean;
@@ -70,7 +71,7 @@ export function BucketTable({
             const locked = !canEdit || b.status !== "PENDING";
             return (
               <div key={b.srcBucket} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, display: "grid", gridTemplateColumns: "auto 1fr", gap: 8, alignItems: "start" }}>
-                <input type="checkbox" aria-label={`${t("objectMigration.buckets.select")} ${b.srcBucket}`} checked={e.selected} disabled={!canEdit || b.status === "QUEUED" || b.status === "SEEDING" || b.status === "FINALIZING" || (objectLocked.has(b.srcBucket) && !e.selected)} onChange={(ev) => set(b, { selected: ev.target.checked })} style={{ marginTop: 3 }} />
+                <CheckInput aria-label={`${t("objectMigration.buckets.select")} ${b.srcBucket}`} checked={e.selected} disabled={!canEdit || b.status === "QUEUED" || b.status === "SEEDING" || b.status === "FINALIZING" || (objectLocked.has(b.srcBucket) && !e.selected)} onChange={(ev) => set(b, { selected: ev.target.checked })} style={{ marginTop: 3 }} />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline" }}>
                     <span className="mono" style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>{b.srcBucket}</span>

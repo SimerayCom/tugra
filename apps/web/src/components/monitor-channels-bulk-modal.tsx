@@ -9,6 +9,7 @@ import { useT } from "../i18n/provider";
 import type { Monitor } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
+import { CheckInput } from "@/components/native-controls";
 
 /** Set the same notification channels on many selected monitors (fleet alert op). */
 export function MonitorChannelsBulkModal({
@@ -56,7 +57,7 @@ export function MonitorChannelsBulkModal({
             <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
               {channels.map((c) => (
                 <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
-                  <input type="checkbox" checked={channelIds.includes(c.id)} onChange={() => toggle(c.id)} />
+                  <CheckInput checked={channelIds.includes(c.id)} onChange={() => toggle(c.id)} />
                   {c.name}
                   {teams.length > 1 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>· {teamLabel(teams, c.teamId)}</span>}
                 </label>

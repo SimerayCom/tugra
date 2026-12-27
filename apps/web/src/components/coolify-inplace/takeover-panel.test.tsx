@@ -467,8 +467,7 @@ describe("TakeoverPanel", () => {
     qc.clear(); // or the second mount first shows the answer the first one had
     spy.mockResolvedValue([view("TESTING", [item()], { phase: null })]);
     mount();
-    // the answer of the first mount is on the screen until the new one is read
+    expect(await screen.findByTestId("takeover-rollup")).toBeTruthy(); // the new answer is read, not just the spinner before it
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
-    expect(screen.getByTestId("takeover-rollup")).toBeTruthy();
   });
 });
