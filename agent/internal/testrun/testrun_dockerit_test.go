@@ -61,7 +61,7 @@ func start(t *testing.T, image, command string, timeoutSec int) attempt {
 	}
 	t.Cleanup(func() { a.op("test.cleanup") })
 	if out := op(t, "test.start", args); !strings.Contains(out, "TUGRA_TEST started=1 revision=none") {
-		t.Fatalf("start: %s", out)
+		t.Fatalf("start: %s\nthe engine's memory, pids and CPU quota limits: %s", out, sh(t, `docker info -f '{{.MemoryLimit}} {{.PidsLimit}} {{.CPUCfsQuota}}' 2>&1`))
 	}
 	if out := op(t, "test.start", args); !strings.Contains(out, "started=again") {
 		t.Fatalf("the same attempt again: %s", out)

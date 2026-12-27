@@ -111,7 +111,8 @@ func TestRunStatusFirstAlreadyRestored(t *testing.T) {
 	hs := &hubState{restored: map[string]bool{}, status0: "restored"} // already restored before we start
 	srv := httptest.NewServer(hs.handler(t))
 	defer srv.Close()
-	// no dump stub / no fake docker needed: status-first must SKIP the dump entirely.
+	// no dump stub: status-first must SKIP the dump entirely.
+	stubDockerOnPath(t)
 	withFakeDocker(t, []fakeContainer{}) // if discovery ran, it would ErrNotFound -> different result
 	t.Setenv("TUGRA_MIGRATION_TOKEN", "tugra_mig_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
@@ -154,6 +155,7 @@ func TestRunUsageErrors(t *testing.T) {
 }
 
 func TestRunHandshake(t *testing.T) {
+	stubDockerOnPath(t)
 	hs := &hubState{restored: map[string]bool{}}
 	srv := httptest.NewServer(hs.handler(t))
 	defer srv.Close()
@@ -171,6 +173,7 @@ func TestRunHandshake(t *testing.T) {
 }
 
 func TestRunDryRun(t *testing.T) {
+	stubDockerOnPath(t)
 	hs := &hubState{restored: map[string]bool{}, status0: "none"}
 	srv := httptest.NewServer(hs.handler(t))
 	defer srv.Close()
@@ -188,6 +191,7 @@ func TestRunDryRun(t *testing.T) {
 }
 
 func TestRunVersionSkew(t *testing.T) {
+	stubDockerOnPath(t)
 	// v=2 envelope -> exit 5, nothing dumped.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -206,6 +210,7 @@ func TestRunVersionSkew(t *testing.T) {
 }
 
 func TestRunStrictDecodeIsSkew(t *testing.T) {
+	stubDockerOnPath(t)
 	// a v=1 envelope with an unexpected extra field -> strict decode fails -> exit 5 (skew), NOT 4.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
