@@ -220,6 +220,34 @@ describe("ObserveService: keeping data", () => {
     await expect(d.svc.ingest(d.sender, "logs", false, Buffer.from([10, 200]), NOW)).rejects.toMatchObject({ status: 400 });
   });
 
+  it("answers 413 to a request with too many points or too much text, and keeps none of it", async () => {
+    const d = setup();
+    const metric = (n: number, name: string) => Buffer.from(JSON.stringify({ resourceMetrics: [{ scopeMetrics: [{ metrics: [{ name, gauge: { dataPoints: Array.from({ length: n }, () => ({ asInt: "1" })) } }] }] }] }));
+    await expect(d.svc.ingest(d.sender, "metrics", true, metric(150_001, "m"), NOW)).rejects.toMatchObject({ status: 413 });
+    const big = metric(50_000, "n".repeat(256));
+    const made = jest.spyOn(JSON, "stringify");
+    await expect(d.svc.ingest(d.sender, "metrics", true, big, NOW)).rejects.toMatchObject({ status: 413 });
+    const lines = made.mock.calls.filter(([r]) => (r as { y?: string } | null)?.y).length; // the kept records, not what tells the points apart
+    made.mockRestore();
+    expect(lines).toBeLessThan(45_000); // it stopped at the limit
+    expect((await d.svc.metrics("u1", "app1", WINDOW)).names).toEqual([]);
+    await expect(d.svc.ingest(d.sender, "metrics", true, metric(100, "m"), NOW)).resolves.toBeUndefined();
+  });
+
+  it("takes a body apart only once it knows what to hide", async () => {
+    const d = setup();
+    let answer: () => void = () => undefined;
+    d.prisma.appRunSecrets.findUnique.mockImplementationOnce(() => new Promise((r) => (answer = () => r({ valuesEnc: "enc:[]" }))));
+    const parse = jest.spyOn(JSON, "parse");
+    const done = d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+    await new Promise((r) => setImmediate(r));
+    expect(parse).not.toHaveBeenCalled();
+    answer();
+    await done;
+    expect(parse).toHaveBeenCalled();
+    parse.mockRestore();
+  });
+
   it("writes what waits when the hub stops", async () => {
     const d = setup();
     await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);

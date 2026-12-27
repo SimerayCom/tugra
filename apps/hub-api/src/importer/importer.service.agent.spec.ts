@@ -33,7 +33,7 @@ function make(over: { expired?: Array<{ id: string; agentServerId: string | null
     requireRole: jest.fn(async () => {
       if (over.roleError) throw over.roleError;
     }),
-    permissionsByTeam: jest.fn().mockResolvedValue(new Map()),
+    permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(["apps:config"])], ["t2", new Set()]])),
   };
   const audit = { log: jest.fn() };
   const reads = { read: jest.fn(over.read ?? (async () => fixtureRead())) };
@@ -209,6 +209,15 @@ describe("ImporterService.plan — agent transport matches hosts with the eviden
     expect(hosts.find((h) => h.ref === "srv-edge")).toMatchObject({ tugra: { serverId: "tugra-1", confidence: "probable" }, match: { status: "probable", linkedBy: "auto", evidence: [{ kind: "ip", equal: true }] } });
     expect(hosts.find((h) => h.ref === "srv-local")).toMatchObject({ tugra: { serverId: "srv-agent", confidence: "certain" }, match: { status: "certain" } });
     expect(JSON.stringify(hosts)).not.toContain("198.51.100"); // a verdict only: no source address
+  });
+
+  it("a server of a team where the caller may not import is not named", async () => {
+    const { svc } = make({ session: agentSession(), verdicts: [verdict({ candidates: [{ serverId: "tugra-1", name: "edge-1", teamId: "t2", evidence: [{ kind: "ip", equal: true }] }] })] });
+    const plan = await svc.plan("u1", { sourceKind: "coolify", sessionId: "sess-a" });
+    const edge = plan.preflight!.hosts!.find((h) => h.ref === "srv-edge")!;
+    expect(edge.tugra).toBeUndefined();
+    expect(edge.match).toEqual({ status: "none", linkedBy: null, evidence: [] });
+    expect(JSON.stringify(plan)).not.toContain("edge-1");
   });
 
   it("an ambiguous or unmatched host gets a verdict but no Tugra server (the owner picks)", async () => {

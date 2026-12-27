@@ -36,10 +36,11 @@ export class AppLogDrainService {
     const app = await this.requireApp(userId, appId);
     const rows = await this.prisma.logDrain.findMany({ where: { appId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
     const targets = await this.push.targetServerIds(app);
-    return rows.map((d) => this.view(d, targets));
+    return rows.map((d) => this.view(d, targets, true)); // the route needs read:secrets
   }
 
-  async create(userId: string, appId: string, dto: CreateAppLogDrainInput): Promise<LogDrainView> {
+  /** `readSecrets` (the caller's token may read secrets): without it a write answers without the stored destination and options. */
+  async create(userId: string, appId: string, dto: CreateAppLogDrainInput, readSecrets = false): Promise<LogDrainView> {
     const app = await this.requireApp(userId, appId);
     const allowPrivate = dto.allowPrivate === true;
     if (allowPrivate) await this.requireServerOps(userId, app.serverId);
@@ -78,10 +79,10 @@ export class AppLogDrainService {
     });
     await this.audit.log({ actor: userId, action: "app.logdrain.create", target: appId, meta: { drainId: d.id, type: d.type } });
     await this.push.pushForApp(app).catch(() => undefined);
-    return this.view(d, await this.push.targetServerIds(app));
+    return this.view(d, await this.push.targetServerIds(app), readSecrets);
   }
 
-  async update(userId: string, appId: string, drainId: string, dto: UpdateAppLogDrainInput): Promise<LogDrainView> {
+  async update(userId: string, appId: string, drainId: string, dto: UpdateAppLogDrainInput, readSecrets = false): Promise<LogDrainView> {
     const app = await this.requireApp(userId, appId);
     const existing = await this.requireDrain(appId, drainId);
 
@@ -156,7 +157,7 @@ export class AppLogDrainService {
     const d = await this.prisma.logDrain.update({ where: { id: drainId }, data });
     await this.audit.log({ actor: userId, action: "app.logdrain.update", target: appId, meta: { drainId, type: d.type } });
     await this.push.pushForApp(app).catch(() => undefined);
-    return this.view(d, await this.push.targetServerIds(app));
+    return this.view(d, await this.push.targetServerIds(app), readSecrets);
   }
 
   async remove(userId: string, appId: string, drainId: string): Promise<void> {
@@ -191,13 +192,13 @@ export class AppLogDrainService {
     return d;
   }
 
-  private view(d: LogDrain, targets: string[]): LogDrainView {
+  private view(d: LogDrain, targets: string[], readSecrets: boolean): LogDrainView {
     const { delivery, status } = this.push.deliveryFor(d, targets);
     return {
       id: d.id,
       name: d.name,
       type: d.type,
-      endpoint: d.endpoint,
+      endpoint: readSecrets ? d.endpoint : "",
       enabled: d.enabled,
       hasToken: !!d.authTokenEnc,
       headerNames: Object.keys(readHeaders(this.crypto, d.headersEnc) ?? {}),
@@ -205,7 +206,7 @@ export class AppLogDrainService {
       scope: "app",
       appId: d.appId,
       containers: d.containers ?? [],
-      options: (d.options as Record<string, unknown> | null) ?? null,
+      options: readSecrets ? ((d.options as Record<string, unknown> | null) ?? null) : null,
       allowPrivate: d.allowPrivate,
       delivery,
       status,

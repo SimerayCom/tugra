@@ -11,13 +11,20 @@ export type Mask = (text: string) => string;
 /** `values`: what the app was started with; null when it could not be read. `records`: what is about to be masked, all of it. */
 export function maskFor(records: readonly unknown[], values: readonly string[] | null): Mask {
   // an app can have thousands of remembered values and a request tens of thousands of strings: only the values that occur are looked for in each
-  const all = strings(records).join("\n");
+  const all = [...new Set(strings(records))].join("\n");
   const plain = plainLogText(all);
   const near = (values ?? []).filter((v) => all.includes(v.slice(0, MIN_MASKED_LENGTH)) || plain.includes(v.slice(0, MIN_MASKED_LENGTH)));
-  return (text) => {
+  const hide = (text: string): string => {
     // a text that was cut may end inside a value, which is then not recognised as a whole
     const whole = text.endsWith("…") ? maskCutValue(text.slice(0, -1), near).replace(CUT_CREDENTIAL, `$1${MASK}`) + "…" : text;
     return maskDeploymentText(whole, near);
+  };
+  // the points of a metric repeat its name, spans that of their route
+  const done = new Map<string, string>();
+  return (text) => {
+    let out = done.get(text);
+    if (out === undefined) done.set(text, (out = hide(text)));
+    return out;
   };
 }
 const CUT_CREDENTIAL = /(:\/\/[^\s:/@]*:)[^\s/@]*$/;

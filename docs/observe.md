@@ -46,6 +46,7 @@ Set `OTEL_SERVICE_NAME` when an app has more than one service. Without it the da
 
 - OTLP over HTTP, as protobuf or JSON, plain or gzip. gRPC is not supported.
 - One request can have 4 MB, and one app can send 30 MB a minute. The hub answers `429` or `503` beyond that and SDKs send again.
+- One request can hold at most 50,000 spans or log records, or 150,000 metric points; 8 MB once unpacked; and 12 MB as Tugra keeps it, which long names and many attributes reach sooner. The hub answers `413` beyond that, keeps nothing of the request, and SDKs do not send it again: export more often, or with fewer attributes per metric.
 - New data waits up to five minutes in the hub's memory before it is written. You see it at once, a normal restart writes it, a crash of the hub loses it.
 - Views of up to an hour are read again every 30 seconds, longer ones when you select **Refresh**.
 - One view covers up to 24 hours. When there is more data than a view reads, it says how far back it goes.

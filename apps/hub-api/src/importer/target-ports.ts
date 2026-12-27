@@ -44,13 +44,13 @@ const overlaps = (a: PublishedPort, b: Omit<PublishedPort, "service">): boolean 
 type Used = Omit<PublishedPort, "service"> & { name: string };
 
 /**
- * The host ports the apps and databases Tugra keeps on these servers use, by server. Only servers of the caller's teams are looked at.
+ * The host ports the apps and databases Tugra keeps on these servers use, by server. Only servers of the teams the caller may import into are looked at.
  * It knows Tugra's own records: a container started by hand on the server is not in them.
  */
-export async function portsInUse(prisma: Pick<PrismaService, "application" | "database" | "server">, serverIds: readonly string[], callerTeamIds: readonly string[]): Promise<Map<string, Used[]>> {
+export async function portsInUse(prisma: Pick<PrismaService, "application" | "database" | "server">, serverIds: readonly string[], importTeamIds: readonly string[]): Promise<Map<string, Used[]>> {
   const out = new Map<string, Used[]>();
   if (serverIds.length === 0) return out;
-  const servers = await prisma.server.findMany({ where: { id: { in: [...serverIds] }, teamId: { in: [...callerTeamIds] } }, select: { id: true } });
+  const servers = await prisma.server.findMany({ where: { id: { in: [...serverIds] }, teamId: { in: [...importTeamIds] } }, select: { id: true } });
   const ids = servers.map((s) => s.id);
   if (ids.length === 0) return out;
   const [apps, databases] = await Promise.all([

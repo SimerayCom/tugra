@@ -221,7 +221,7 @@ Every container Tugra runs for an app shares Docker networks with other apps and
 **Networks of a project (off by default).** With `PROJECT_NETWORKS=on` in the hub's `.env`, an app Tugra runs with `docker run` also joins a
 network of its own project (`tugra-scope-<project id>`) at its next deploy, and answers to its aliases there. This is a first step: the
 shared networks stay as they are, so the setting by itself separates nothing, and no connection between apps ends. Compose stacks, swarm
-apps, managed databases and apps with a hand-written `--network` do not join it yet. Each project takes one Docker network per server, and
+apps, managed databases and apps with a hand-written `--network` do not join it yet, and a preview never does. Each project takes one Docker network per server, and
 Docker's default address pools hold about 30 of them: set larger `default-address-pools` in the server's `daemon.json` first when it has
 more projects than that. When Docker cannot make the network, the deploy stops with the reason and the running version stays. Turning
 the setting off again takes effect at each app's next deploy; the empty networks are left on the server.
@@ -256,7 +256,8 @@ What to know before the trial:
 - The server needs OpenSSH 8.9 or newer, systemd, and an `sshd_config` that reads `/etc/ssh/sshd_config.d/*.conf`.
 - OpenSSH 8.9 or newer and PuTTY 0.78 or newer can connect. Older clients cannot, nor can tools whose own SSH library lacks these key
   exchanges. libssh2 up to 1.11.1 is one of those, and `curl` often uses it for `sftp://`.
-- Tugra's SFTP backups use such a client. The trial is refused while an SFTP backup destination in Tugra points at this server's sshd.
+- Tugra's SFTP backups use such a client. The trial is refused while an SFTP backup destination of the server's team points at this server's
+  sshd. Destinations of other teams do not refuse it: their number is shown before the trial, and their backups fail while the setting is on.
 - Open sessions stay open. Tugra's agent does not use SSH.
 
 The SSH connections Tugra itself opens (Git over SSH, for example) keep OpenSSH's defaults: they use a hybrid key exchange when the other side
@@ -313,7 +314,7 @@ The one-click / auto self-update runs through a deliberately minimal `tugra-upda
 command set; the hub verifies the release manifest's ed25519 signature and refuses downgrades/channel-skips
 before queueing anything. The sidecar then checks the signed release metadata again by itself and installs only the image
 digests it finds there, whatever the queued job says, and for an official release only images that this repository's release
-workflow built (their Sigstore attestation). The same verified manifest supplies the per-arch agent image digests, so with checks on
+workflow built (their Sigstore attestation). The release's compose file and scripts are held to the same proof before they replace yours. The same verified manifest supplies the per-arch agent image digests, so with checks on
 new agent installs are digest-pinned by default. The sidecar's docker-socket surface is documented in
 [SECURITY.md](../SECURITY.md); the publisher/signing side (how the signed manifest is produced) is in
 [Releasing](RELEASING.md).

@@ -94,6 +94,14 @@ describe("AppLogDrainService: create", () => {
     expect(push.pushForApp).toHaveBeenCalledWith(expect.objectContaining({ id: "app1", serverId: "s1" }));
   });
 
+  it("a write answers with the stored destination and options only when the caller may read secrets", async () => {
+    const { svc } = make({ existing: drain({ endpoint: "https://logs.example.com/in", options: { dataset: "a" } }) });
+    expect(await svc.create("u1", "app1", dto)).toMatchObject({ endpoint: "", options: null });
+    expect(await svc.update("u1", "app1", "d1", { name: "y" })).toMatchObject({ endpoint: "", options: null });
+    expect(await svc.create("u1", "app1", dto, true)).toMatchObject({ endpoint: dto.endpoint });
+    expect(await svc.update("u1", "app1", "d1", { name: "y" }, true)).toMatchObject({ endpoint: "https://logs.example.com/in", options: { dataset: "a" } });
+  });
+
   it("allowPrivate: true needs servers:ops on the team that owns the app's SERVER", async () => {
     const priv = { ...dto, endpoint: "http://10.0.0.5:3100/loki", type: "loki" as const, allowPrivate: true };
     // app writer without servers:ops -> 403, nothing created

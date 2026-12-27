@@ -1,0 +1,48 @@
+{
+  "title": "Yalnız kuantum sonrası SSH",
+  "desc": "Bugün kaydedilen bir oturum ileride açılamasın diye bu sunucunun SSH hizmeti klasik anahtar değişimlerini kabul etmeyi bırakır. Siz açana kadar kapalıdır.",
+  "check": "Bu sunucuyu denetle",
+  "offline": "Sunucunun aracısı çevrimdışı: aracı geri döndüğünde okunabilir.",
+  "state": {
+    "off": "Klasik açık",
+    "native": "Yalnız kuantum sonrası",
+    "trial": "Deneme sürüyor",
+    "on": "Yalnız kuantum sonrası"
+  },
+  "native": "Bu sunucudaki {version} zaten yalnız kuantum sonrası melez anahtar değişimlerini sunuyor. Değiştirilecek bir şey yok.",
+  "blocker": {
+    "no_sshd": "Bu sunucuda OpenSSH sunucusu yok, bu yüzden ayarlanacak bir şey de yok.",
+    "no_systemd": "Bu sunucuda systemd yok. Deneme kendiliğinden bitemeyeceği için Tugra burada deneme sunmuyor.",
+    "no_include": "Bu sunucunun sshd_config dosyası /etc/ssh/sshd_config.d klasörünü okumuyor, bu yüzden Tugra'nın ayarı koyabileceği kendine ait bir dosya yok.",
+    "unsupported": "Bu sunucudaki {version} kuantum sonrası anahtar değişimi bilmiyor. OpenSSH 8.9 ya da daha yenisi gerekiyor.",
+    "tugra_sftp": "Tugra bu sunucuya SFTP yedeği gönderiyor ve SFTP istemcisi bu anahtar değişimlerini yapamıyor: yedekler durur. Önce şu hedefleri taşıyın:"
+  },
+  "keeps": "Kalanlar:",
+  "drops": "Kaldırılanlar:",
+  "onlyThese": "Kabul edilenler:",
+  "clientsTitle": "Kimler bağlanmayı sürdürebilir",
+  "clientsOk": "OpenSSH 8.9 ve üstü ile PuTTY 0.78 ve üstü.",
+  "clientsOld": "Daha eski istemciler artık bağlanamaz. Birçok yedekleme, SFTP ve dağıtım aracı kendi SSH kütüphanesiyle gelir: bu sunucuyu kullanan her birini deneyin.",
+  "clientsCoolify": "Bu sunucuyu hâlâ SSH üzerinden bir Coolify yönetiyorsa onun da denemeden geçmesi gerekir.",
+  "logins": "Sunucu günlüğünün gösterdiği kadarıyla son 30 günde SSH ile giriş yapanlar. Denemeniz gereken makineler bunlar:",
+  "loginCount": "{count}×",
+  "loginsNone": "Sunucu günlüğünde son 30 günde SSH girişi görünmüyor.",
+  "loginsUnknown": "Sunucu günlüğü okunamadığı için Tugra SSH ile kimin giriş yaptığını söyleyemiyor.",
+  "sftpOthers": "Başka takımlara ait {count} hedef daha",
+  "sftpOutside": "Bu takımın dışında olup bu sunucuyu gösteren SFTP yedek hedefi sayısı: {count}. Ayar açıkken bunların yedekleri durur. Denemeyi yine de başlatabilirsiniz.",
+  "sftpUnknown": "Ana makine adı çözülemeyen SFTP yedek hedefi sayısı: {count}. Bunlardan biri bu sunucuysa yedekleri durur.",
+  "trialHow": "Deneme 15 dakika sürer. Sonra sunucu, bağlantınız kopsa ya da yeniden başlasa bile kendiliğinden eski haline döner. Açık oturumlar açık kalır; Tugra'nın aracısı SSH kullanmaz.",
+  "trial": "15 dakikalık deneme başlat",
+  "trialUntil": "Şu anda yalnız kuantum sonrası anahtar değişimleri kabul ediliyor. Ayarı kalıcı yapmazsanız sunucu {at} tarihinde kendiliğinden eski haline döner.",
+  "trialNoTimer": "Şu anda yalnız kuantum sonrası anahtar değişimleri kabul ediliyor. Sunucunun deneme zamanlayıcısı artık yok, bu yüzden ancak bir sonraki yeniden başlatmada eski haline döner: ayarı kalıcı yapın ya da geri alın.",
+  "trialTest": "Bu sunucuyu kullanan her makineden ve araçtan yeni bir SSH bağlantısı açın. Hepsi girebiliyorsa ayarı kalıcı yapın.",
+  "keep": "Kalıcı yap",
+  "undo": "Geri al",
+  "onHint": "Klasik anahtar değişimi kullanan yeni SSH bağlantıları reddedilir. Geri alırsanız sunucu daha önce kabul ettiklerini yeniden kabul eder.",
+  "onSftp": "Tugra'daki SFTP yedek hedefleri bu sunucunun SSH hizmetini kullanıyor. Ayar açıkken bunların yedekleri başarısız olur:",
+  "done": {
+    "trial": "Deneme başladı.",
+    "keep": "Yalnız kuantum sonrası SSH açıldı.",
+    "undo": "Sunucu daha önce kabul ettiklerini yeniden kabul ediyor."
+  }
+}

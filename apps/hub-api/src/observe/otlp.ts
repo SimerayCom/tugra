@@ -1,3 +1,5 @@
+import { OtlpTooMuchError } from "./otlp-proto";
+
 /** What an app sent over OTLP, as the short records Tugra keeps: one JSON line each, times in milliseconds. */
 export const SIGNALS = ["traces", "logs", "metrics"] as const;
 export type Signal = (typeof SIGNALS)[number];
@@ -58,8 +60,10 @@ const MAX_VALUE = 1024;
 const MAX_LONG = 8192;
 const MAX_NAME = 256;
 const MAX_EVENTS = 16;
-/** Records read from one request; an SDK sends a few hundred at a time. */
-const MAX_ITEMS = 50_000;
+/** Records taken from one request; an SDK sends a few hundred at a time. More is refused as a whole, never cut. */
+export const MAX_ITEMS = 50_000;
+/** The same for the points of metrics: smaller, and an SDK sends all it has at once. */
+export const MAX_POINTS = 150_000;
 /** A record whose own time is further off than this comes from a wrong clock (or is a replay): it is filed under the time it arrived. */
 const MAX_OLD_MS = 24 * 3_600_000;
 const MAX_AHEAD_MS = 10 * 60_000;
@@ -125,14 +129,20 @@ function serviceOf(resource: Attrs, fallback: string): string {
   return !name || name.startsWith("unknown_service") ? fallback : cut(name, MAX_NAME);
 }
 
+const POINTS = ["gauge", "sum", "histogram", "exponentialHistogram", "summary"] as const;
+const pointsOf = (metric: Obj): number => POINTS.reduce((n, kind) => n + list(obj(metric[kind]).dataPoints).length, 0);
+
 function* items(body: unknown, outer: string, inner: string, last: string): Generator<{ resource: Attrs; item: Obj }> {
-  let left = MAX_ITEMS;
+  // counted first: nothing is made of a request that is refused
+  const most = last === "metrics" ? MAX_POINTS : MAX_ITEMS;
+  let left = most;
+  for (const r of list(obj(body)[outer])) for (const s of list(obj(r)[inner])) for (const item of list(obj(s)[last])) {
+    left -= last === "metrics" ? Math.max(1, pointsOf(obj(item))) : 1;
+    if (left < 0) throw new OtlpTooMuchError(`more than ${most} records in one request`);
+  }
   for (const r of list(obj(body)[outer])) {
     const resource = attrs(obj(obj(r).resource).attributes) ?? {};
-    for (const s of list(obj(r)[inner])) for (const item of list(obj(s)[last])) {
-      if (left-- <= 0) return;
-      yield { resource, item: obj(item) };
-    }
+    for (const s of list(obj(r)[inner])) for (const item of list(obj(s)[last])) yield { resource, item: obj(item) };
   }
 }
 

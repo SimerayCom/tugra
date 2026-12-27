@@ -60,7 +60,7 @@ export class LogDrainService {
       where: { serverId, appId: null },
       orderBy: { createdAt: "asc" },
     });
-    return rows.map((d) => this.view(d));
+    return rows.map((d) => this.view(d, true)); // the route needs read:secrets
   }
 
   /** App drains whose effective targets include this server (servers:ops), minus endpoint/options/token. */
@@ -85,7 +85,8 @@ export class LogDrainService {
     }));
   }
 
-  async create(userId: string, serverId: string, dto: CreateLogDrainInput): Promise<LogDrainView> {
+  /** `readSecrets` (the caller's token may read secrets): without it a write answers without the stored destination and options. */
+  async create(userId: string, serverId: string, dto: CreateLogDrainInput, readSecrets = false): Promise<LogDrainView> {
     await this.requireWrite(userId, serverId);
     const shaped = validateDrainShape({
       type: dto.type,
@@ -114,11 +115,11 @@ export class LogDrainService {
     });
     await this.audit.log({ actor: userId, action: "server.logdrain.create", target: serverId });
     await this.pushToAgent(serverId);
-    return this.view(d);
+    return this.view(d, readSecrets);
   }
 
   /** `serverId` (the URL's :id) must own the drain: a mismatch is a 404, as is an app-scoped drain. */
-  async update(userId: string, drainId: string, dto: UpdateLogDrainInput, serverId?: string): Promise<LogDrainView> {
+  async update(userId: string, drainId: string, dto: UpdateLogDrainInput, serverId?: string, readSecrets = false): Promise<LogDrainView> {
     const existing = await this.requireServerDrain(drainId, serverId);
     await this.requireWrite(userId, existing.serverId);
 
@@ -183,7 +184,7 @@ export class LogDrainService {
     const d = await this.prisma.logDrain.update({ where: { id: drainId }, data });
     await this.audit.log({ actor: userId, action: "server.logdrain.update", target: existing.serverId });
     await this.pushToAgent(existing.serverId);
-    return this.view(d);
+    return this.view(d, readSecrets);
   }
 
   async remove(userId: string, drainId: string, serverId?: string): Promise<void> {
@@ -208,13 +209,13 @@ export class LogDrainService {
     return existing;
   }
 
-  private view(d: LogDrain): LogDrainView {
+  private view(d: LogDrain, readSecrets: boolean): LogDrainView {
     const { delivery, status } = this.push.deliveryFor(d, [d.serverId]);
     return {
       id: d.id,
       name: d.name,
       type: d.type,
-      endpoint: d.endpoint,
+      endpoint: readSecrets ? d.endpoint : "",
       enabled: d.enabled,
       hasToken: !!d.authTokenEnc,
       headerNames: Object.keys(readHeaders(this.crypto, d.headersEnc) ?? {}),
@@ -222,7 +223,7 @@ export class LogDrainService {
       scope: "server",
       appId: null,
       containers: d.containers ?? [],
-      options: (d.options as Record<string, unknown> | null) ?? null,
+      options: readSecrets ? ((d.options as Record<string, unknown> | null) ?? null) : null,
       allowPrivate: false,
       delivery,
       status,

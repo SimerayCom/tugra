@@ -51,6 +51,19 @@ describe("LogDrainService", () => {
     expect(push.pushToAgent).toHaveBeenCalledWith("s1");
   });
 
+  it("a write answers with the stored destination and options only when the caller may read secrets", async () => {
+    const stored = row({ endpoint: "https://in.example.com/key", type: "syslog", options: { proto: "udp" } });
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) }, logDrain: { create: jest.fn().mockResolvedValue(stored), findUnique: jest.fn().mockResolvedValue(stored), update: jest.fn().mockResolvedValue(stored) } } as unknown as PrismaService;
+    const { svc } = make(prisma, okAccess());
+    const dto = { name: "x", type: "http" as const, endpoint: "https://in.example.com/key" };
+    for (const view of [await svc.create("u1", "s1", dto), await svc.update("u1", "d1", { name: "y" }, "s1")]) {
+      expect(view).toMatchObject({ endpoint: "", options: null });
+    }
+    for (const view of [await svc.create("u1", "s1", dto, true), await svc.update("u1", "d1", { name: "y" }, "s1", true)]) {
+      expect(view).toMatchObject({ endpoint: "https://in.example.com/key", options: { proto: "udp" } });
+    }
+  });
+
   it("create stores the container glob filter and the normalised NET options", async () => {
     const create = jest.fn().mockResolvedValue(row({ type: "syslog", endpoint: "logs.example.com:514" }));
     const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) }, logDrain: { create } } as unknown as PrismaService;

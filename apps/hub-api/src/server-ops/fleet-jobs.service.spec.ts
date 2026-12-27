@@ -9,11 +9,17 @@ function memRedis() {
     compareAndSet: async (k: string, expected: string | null, next: string) => (m.get(k) ?? null) === expected && !!m.set(k, next),
   };
 }
+/** Every server is in team t1; `perms` is what the caller holds there now. */
+function jobsService(redis: unknown, audit?: unknown, perms: string[] = ["servers:ops"], gone: string[] = []) {
+  const prisma = { server: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter((id) => !gone.includes(id)).map((id) => ({ id, teamId: "t1" })) } };
+  const access = { permissionsByTeam: async () => new Map([["t1", new Set(perms)]]) };
+  return new FleetJobsService(redis as never, prisma as never, access as never, audit as never);
+}
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 describe("FleetJobsService", () => {
   it("answers at once with every server pending, then records each line as it ends", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const job = await svc.start({ kind: "t", userId: "u1", targets: ["a", "b", "c"], skipped: ["x"], limit: 2, run: async (id) => { if (id === "c") await gate; return { id, ok: id !== "b" }; }, failed: (r) => !r.ok });
@@ -33,7 +39,7 @@ describe("FleetJobsService", () => {
   });
 
   it("records a thrown error as that server's failed line and goes on", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     const job = await svc.start({ kind: "t", userId: "u1", targets: ["a", "b"], skipped: [], limit: 1, run: async (id) => { if (id === "a") throw new Error("boom"); return id; } });
     await tick();
     const end = await svc.get("u1", job.id);
@@ -42,16 +48,45 @@ describe("FleetJobsService", () => {
   });
 
   it("shows a job only to the user who started it", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     const job = await svc.start({ kind: "t", userId: "u1", targets: [], skipped: [], limit: 1, run: async () => 1 });
     await expect(svc.get("u2", job.id)).rejects.toBeInstanceOf(NotFoundException);
     expect((await svc.get("u1", job.id)).finishedAt).toBeDefined();
   });
 });
 
+describe("FleetJobsService reading", () => {
+  it("asks for the permission the caller holds now, on every server of the job", async () => {
+    const redis = memRedis();
+    const perms = ["servers:ops"];
+    const sets = new Set<string>();
+    const store = { ...redis, sadd: async (_k: string, v: string) => void sets.add(v), expire: async () => undefined, srem: async () => undefined, smembers: async () => [...sets] };
+    const svc = jobsService(store, undefined, perms);
+    const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async () => 1 });
+    await tick();
+    expect((await svc.get("u1", job.id)).items).toHaveLength(1);
+    expect(await svc.list("u1")).toHaveLength(1);
+    perms.length = 0;
+    await expect(svc.get("u1", job.id)).rejects.toBeInstanceOf(NotFoundException);
+    expect(await svc.list("u1")).toEqual([]);
+  });
+
+  it("leaves out the line of a server that is gone, and answers 404 when none is left", async () => {
+    const redis = memRedis();
+    const gone: string[] = [];
+    const svc = jobsService(redis, undefined, ["servers:ops"], gone);
+    const job = await svc.start({ kind: "t", userId: "u1", targets: ["a", "b"], skipped: [], limit: 2, run: async () => 1 });
+    await tick();
+    gone.push("a");
+    expect((await svc.get("u1", job.id)).items.map((i) => i.serverId)).toEqual(["b"]);
+    gone.push("b");
+    await expect(svc.get("u1", job.id)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
 describe("FleetJobsService staged runs", () => {
   it("runs stage by stage and, when a gate answers a reason, marks every later server halted and does nothing to it", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     const ran: string[] = [];
     const job = await svc.startStaged({
       kind: "t", userId: "u1", stages: [["c"], ["a", "b"], ["d"]], skipped: [],
@@ -68,7 +103,7 @@ describe("FleetJobsService staged runs", () => {
   });
 
   it("stops after a stage with a failed server without asking the gate", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     const gate = jest.fn().mockResolvedValue(null);
     const job = await svc.startStaged({ kind: "t", userId: "u1", stages: [["c"], ["d"]], skipped: [], run: async () => ({ ok: false }), failed: (r) => !r.ok, gate });
     await tick(); await tick();
@@ -93,7 +128,7 @@ describe("FleetJobsService list", () => {
   }
 
   it("lists only the caller's own jobs, without server lines or results", async () => {
-    const svc = new FleetJobsService(setRedis() as never);
+    const svc = jobsService(setRedis() as never);
     const mine = await svc.start({ kind: "patch-check", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async () => ({ secret: "x" }) });
     await svc.startStaged({ kind: "patch-apply", userId: "u2", stages: [["b"]], skipped: [], run: async () => 1, gate: async () => null });
     await tick();
@@ -106,7 +141,7 @@ describe("FleetJobsService list", () => {
 
   it("drops a job that has expired from the list", async () => {
     const redis = setRedis();
-    const svc = new FleetJobsService(redis as never);
+    const svc = jobsService(redis as never);
     await redis.sadd("fleet:jobs:user:u1", "gone");
     expect(await svc.list("u1")).toEqual([]);
     expect(await redis.smembers("fleet:jobs:user:u1")).toEqual([]);
@@ -115,7 +150,7 @@ describe("FleetJobsService list", () => {
 
 describe("FleetJobsService live log", () => {
   it("keeps what the operation printed on its server's line, with secret-looking values masked also when they arrive in two pieces", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     const job = await svc.start({
       kind: "t", userId: "u1", targets: ["a", "b"], skipped: [], limit: 1,
       run: async (id, line) => {
@@ -135,7 +170,7 @@ describe("FleetJobsService live log", () => {
   });
 
   it("shows only the end of a long output and never starts in the middle of a line", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis() as never);
     const job = await svc.start({
       kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1,
       run: async (_id, line) => { for (let i = 0; i < 3000; i++) line.log(`line ${i} end\n`); },
@@ -150,7 +185,7 @@ describe("FleetJobsService live log", () => {
   it("writes the log while the operation still runs", async () => {
     jest.useFakeTimers();
     try {
-      const svc = new FleetJobsService(memRedis() as never);
+      const svc = jobsService(memRedis() as never);
       const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async (_id, line) => { line.log("step one\n"); await new Promise(() => undefined); } });
       await jest.advanceTimersByTimeAsync(1_100);
       expect((await svc.get("u1", job.id)).items[0]).toMatchObject({ state: "running", log: "step one\n" });
@@ -169,7 +204,7 @@ describe("FleetJobsService after a hub restart", () => {
   const read = async (job: FleetJob) => {
     const redis = memRedis();
     await redis.set("fleet:job:j1", JSON.stringify(job));
-    return { job: await new FleetJobsService(redis as never).get("u1", "j1"), kept: JSON.parse((await redis.get("fleet:job:j1"))!) as FleetJob };
+    return { job: await jobsService(redis as never).get("u1", "j1"), kept: JSON.parse((await redis.get("fleet:job:j1"))!) as FleetJob };
   };
 
   it("ends a job whose beat stands still: the running server is unknown and failed, the waiting one was not touched", async () => {
@@ -184,7 +219,7 @@ describe("FleetJobsService after a hub restart", () => {
     const redis = memRedis();
     await redis.set("fleet:job:j1", JSON.stringify(stored({})));
     const log = jest.fn().mockResolvedValue(undefined);
-    const svc = new FleetJobsService(redis as never, { log } as never);
+    const svc = jobsService(redis as never, { log } as never);
     const [one, two] = await Promise.all([svc.get("u1", "j1"), svc.get("u1", "j1")]);
     expect(one).toEqual(two);
     expect(log.mock.calls.map(([e]) => e.target)).toEqual(["a", "b"]);
@@ -203,7 +238,7 @@ describe("FleetJobsService after a hub restart", () => {
   it("a long run keeps beating", async () => {
     jest.useFakeTimers();
     try {
-      const svc = new FleetJobsService(memRedis() as never);
+      const svc = jobsService(memRedis() as never);
       const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: () => new Promise(() => undefined) });
       await jest.advanceTimersByTimeAsync(JOB_STALE_MS * 3);
       expect((await svc.get("u1", job.id)).items[0].state).toBe("running");
@@ -216,7 +251,7 @@ describe("FleetJobsService after a hub restart", () => {
 describe("FleetJobsService outcome", () => {
   it("leaves one line per server in the audit log, without results or output", async () => {
     const log = jest.fn().mockResolvedValue(undefined);
-    const svc = new FleetJobsService(memRedis() as never, { log } as never);
+    const svc = jobsService(memRedis() as never, { log } as never);
     await svc.start({ kind: "cleanup", userId: "u1", targets: ["a", "b"], skipped: [], limit: 2, run: async (id, line) => { line.log("x\n"); return { ok: id === "a" }; }, failed: (r) => !r.ok });
     await tick();
     expect(log.mock.calls.map(([e]) => e)).toEqual([
@@ -226,7 +261,7 @@ describe("FleetJobsService outcome", () => {
   });
 
   it("a run is finished also when the audit log cannot be written", async () => {
-    const svc = new FleetJobsService(memRedis() as never, { log: jest.fn().mockRejectedValue(new Error("db")) } as never);
+    const svc = jobsService(memRedis() as never, { log: jest.fn().mockRejectedValue(new Error("db")) } as never);
     const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async () => 1 });
     await tick();
     expect((await svc.get("u1", job.id)).finishedAt).toBeDefined();

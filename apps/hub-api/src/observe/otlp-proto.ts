@@ -3,6 +3,8 @@
  * both. Only the fields Tugra keeps are listed; every other field is skipped. The numbers are those of the published OpenTelemetry protocol.
  */
 export class OtlpFormatError extends Error {}
+/** More in one request than is taken: the sender has to send smaller batches. */
+export class OtlpTooMuchError extends Error {}
 
 type Kind = "string" | "hex" | "bool" | "varint" | "fixed64" | "sfixed64" | "double" | "message";
 interface Field {
@@ -99,6 +101,15 @@ const REQUESTS = {
 const MAX_MESSAGES = 400_000;
 const MAX_DEPTH = 24;
 
+/** The same for JSON. Higher, because brackets inside a text count as well. */
+const MAX_BRACKETS = 1_000_000;
+
+export function parseOtlpJson(buf: Buffer): unknown {
+  let left = MAX_BRACKETS;
+  for (const b of buf) if ((b === 0x7b || b === 0x5b) && --left < 0) throw new OtlpTooMuchError("too many items in one request");
+  return JSON.parse(buf.toString("utf8"));
+}
+
 export function decodeOtlpProto(signal: keyof typeof REQUESTS, buf: Buffer): Record<string, unknown> {
   const budget = { left: MAX_MESSAGES };
   return message(buf, 0, buf.length, REQUESTS[signal], 0, budget);
@@ -106,7 +117,7 @@ export function decodeOtlpProto(signal: keyof typeof REQUESTS, buf: Buffer): Rec
 
 function message(buf: Buffer, from: number, to: number, schema: Schema, depth: number, budget: { left: number }): Record<string, unknown> {
   if (depth > MAX_DEPTH) throw new OtlpFormatError("nested too deeply");
-  if (--budget.left < 0) throw new OtlpFormatError("too many items in one request");
+  if (--budget.left < 0) throw new OtlpTooMuchError("too many items in one request");
   const out: Record<string, unknown> = {};
   let at = from;
 

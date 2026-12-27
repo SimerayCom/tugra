@@ -93,6 +93,7 @@ export function ServerSshKexCard({ id, canWrite, online = true }: { id: string; 
             <li>{t("sshKex.clientsCoolify")}</li>
           </ul>
           <Logins v={v} />
+          {v.sftpDestinations.others > 0 && <p role="note" style={{ ...text, color: "var(--c-am)" }}>{t("sshKex.sftpOutside", { count: v.sftpDestinations.others })}</p>}
           {v.sftpDestinations.unknown > 0 && <p style={{ ...text, color: "var(--c-am)" }}>{t("sshKex.sftpUnknown", { count: v.sftpDestinations.unknown })}</p>}
           <p style={text}>{t("sshKex.trialHow")}</p>
           <Btn icon={FlaskConical} loading={trial.isPending} disabled={off} onClick={() => start(trial)}>{t("sshKex.trial")}</Btn>
