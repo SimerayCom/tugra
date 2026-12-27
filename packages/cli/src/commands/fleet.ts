@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { ApiError, type AgentFleetShape, type CleanupPreviewShape, type FleetAppRow, type FleetJobRow, type FleetServerRow, type RolloutShape, type Row } from "../client";
-import { formatTable, printJson, printLine } from "../output";
+import { formatTable, printJson, printLine, printNote, printRow } from "../output";
 import { activeClient } from "../session";
 import { confirmed } from "./confirm";
 import { parseMinutes } from "./deploy-wait";
@@ -15,7 +15,7 @@ const names = (servers: FleetServerRow[]): NameOf => {
 };
 const leftOut = (left: LeftOut[]): string[] => (left.length ? [`left out: ${left.map((l) => `${l.name} (${l.why})`).join(", ")}`] : []);
 /** With `--json` on stderr, so that what was left out is never silent. */
-const tellLeft = (left: LeftOut[], json?: boolean): void => leftOut(left).forEach((l) => (json ? process.stderr : process.stdout).write(`${l}\n`));
+const tellLeft = (left: LeftOut[], json?: boolean): void => leftOut(left).forEach((l) => (json ? printNote(l) : printRow(l)));
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const count = (rows: { status: string }[], status: string): number => rows.filter((r) => r.status === status).length;
 
@@ -170,7 +170,7 @@ export function register(program: Command): void {
       if (first.status === "rejected" && ends[1].status === "rejected") throw first.reason; // neither servers nor apps: there is nothing to sum up
       const s = summarize(got as unknown as FleetParts, unavailable, opts.team);
       if (opts.json) printJson(s);
-      else for (const l of formatStatus(s)) printLine(l);
+      else for (const l of formatStatus(s)) printRow(l);
     });
 
   rollout
@@ -302,7 +302,7 @@ export function register(program: Command): void {
           jobs.push(await client.startCleanup(l.server.id));
         } catch (e) {
           refused = true;
-          process.stderr.write(`${l.server.name}: the cleanup was not started: ${message(e)}\n`);
+          printNote(`${l.server.name}: the cleanup was not started: ${message(e)}`);
         }
       }
       if (jobs.length === 0) throw new Error("no cleanup was started");
@@ -346,7 +346,7 @@ export function register(program: Command): void {
       const { picked, left } = pickServers(needed?.due ?? servers, refs, { all: opts.all || opts.needed, team: opts.team, touches: "unless-alone" });
       const { order, plan } = planReboots(await Promise.all(picked.map(async (server) => ({ server, preview: await client.getServerRebootPreview(server.id) }))));
       await confirmed([...plan, ...leftOut([...(needed?.left ?? []), ...left])], opts);
-      const say = (l: string) => (opts.json ? undefined : printLine(l));
+      const say = (l: string) => (opts.json ? undefined : printRow(l));
       endRound(await stoppable((stop) => runRound(order, (id, name) => rebootOne(client, id, name, opts.timeout * 60_000, say), stop, say)), opts.json);
     });
 
@@ -361,7 +361,7 @@ export function register(program: Command): void {
       const { picked, left } = pickApps(apps, servers, refs, filter);
       const { apps: running, plan } = planRestarts(picked, names(servers));
       await confirmed([...plan, ...leftOut(left)], opts);
-      const say = (l: string) => (json ? undefined : printLine(l));
+      const say = (l: string) => (json ? undefined : printRow(l));
       endRound(await stoppable((stop) => runRound(running, (id) => restartOne(client, id), stop, say)), json);
     });
 

@@ -62,6 +62,16 @@ describe("runReboot", () => {
     expect(r).toBe(view);
   });
 
+  it("shows a name without control characters, and takes it as shown", async () => {
+    const name = "web\u001b[2K\rdb\n1";
+    const { deps, client, ask } = make({ ask: jest.fn().mockResolvedValue("web db 1") });
+    client.getServer.mockResolvedValue({ id: "s1", name });
+    await runReboot(deps, "s1", {});
+    expect(deps.ask).toHaveBeenCalledWith("Type the server name (web db 1) to confirm the reboot: ");
+    expect(ask).not.toHaveBeenCalled();
+    expect(client.requestServerReboot).toHaveBeenCalledWith("s1", { mode: "now", confirmName: name });
+  });
+
   it("a wrong typed name reboots nothing", async () => {
     const { deps, client } = make({ ask: jest.fn().mockResolvedValue("prod") });
     await expect(runReboot(deps, "s1", {})).rejects.toThrow(/did not match/);

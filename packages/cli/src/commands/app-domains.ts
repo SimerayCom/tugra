@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import * as readline from "node:readline";
 import type { Command } from "commander";
 import { activeClient } from "../session";
-import { printJson, printLine, printTable } from "../output";
+import { oneLine, printJson, printLine, printTable } from "../output";
+import { typedName } from "./confirm";
 import type { ServiceDomainRow, TugraClient } from "../client";
 
 /** The hub stores hostnames lowercased without a trailing dot; compare them the same way. */
@@ -40,8 +41,8 @@ export async function runCertRemove(deps: CertRemoveDeps, id: string, opts: { ye
   if (!app.hasCustomCert && app.certType !== "custom") return false;
   if (!opts.yes) {
     if (!deps.interactive) throw new Error("refusing to remove the certificate without confirmation: run this in a terminal, or pass --yes");
-    const typed = (await deps.ask(`Type the app name (${app.name}) to confirm removing its certificate: `)).trim();
-    if (typed !== app.name) throw new Error("confirmation did not match the app name — nothing was sent");
+    const typed = await deps.ask(`Type the app name (${oneLine(String(app.name))}) to confirm removing its certificate: `);
+    if (!typedName(typed, String(app.name))) throw new Error("confirmation did not match the app name — nothing was sent");
   }
   await deps.client.clearAppCert(id);
   return true;

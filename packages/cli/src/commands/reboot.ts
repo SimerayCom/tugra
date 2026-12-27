@@ -1,7 +1,8 @@
 import * as readline from "node:readline";
 import type { Command } from "commander";
 import { activeClient } from "../session";
-import { printJson, printLine } from "../output";
+import { oneLine, printJson, printLine, printRow } from "../output";
+import { typedName } from "./confirm";
 import type { RebootStatusShape, RebootViewShape, TugraClient } from "../client";
 
 const MIN_LEAD_MS = 60_000;
@@ -66,8 +67,8 @@ export async function runReboot(deps: RebootDeps, id: string, opts: RebootOption
   if (!opts.json) for (const l of impactLines(preview)) deps.out(l);
   if (!opts.yes) {
     if (!deps.interactive) throw new Error("refusing to reboot without confirmation: run this in a terminal, or pass --yes");
-    const typed = (await deps.ask(`Type the server name (${name}) to confirm the reboot: `)).trim();
-    if (typed !== name) throw new Error("confirmation did not match the server name — nothing was rebooted");
+    const typed = await deps.ask(`Type the server name (${oneLine(name)}) to confirm the reboot: `);
+    if (!typedName(typed, name)) throw new Error("confirmation did not match the server name — nothing was rebooted");
   }
   return at
     ? deps.client.requestServerReboot(id, { mode: "scheduled", at, confirmName: name })
@@ -145,7 +146,7 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { json?: boolean }) => {
       const status = await activeClient().client.getServerReboot(id);
       if (opts.json) printJson(status);
-      else for (const l of formatRebootStatus(status)) printLine(l);
+      else for (const l of formatRebootStatus(status)) printRow(l);
     });
 
   servers

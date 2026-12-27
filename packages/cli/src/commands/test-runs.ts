@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import type { Row, TestPlanShape, TestRunShape, TestWorkerShape } from "../client";
-import { formatTable, printError, printJson, printLine } from "../output";
+import { formatTable, printError, printJson, printLine, printNote, printRow, printText } from "../output";
 import { activeClient } from "../session";
 import { follow, parseMinutes, type Clock } from "./deploy-wait";
 
@@ -54,9 +54,9 @@ export function followRun(get: () => Promise<TestRunShape>, first: TestRunShape,
 export async function verdictOf(start: () => Promise<TestRunShape>, get: (id: string) => Promise<TestRunShape>, opts: { timeout?: number; json?: boolean }, clock?: Clock): Promise<number> {
   try {
     const first = await start();
-    const r = await followRun(() => get(first.id), first, opts.timeout === undefined ? Infinity : opts.timeout * 60_000, (x) => (opts.json ? undefined : printLine(formatRun(x))), clock);
+    const r = await followRun(() => get(first.id), first, opts.timeout === undefined ? Infinity : opts.timeout * 60_000, (x) => (opts.json ? undefined : printRow(formatRun(x))), clock);
     if (opts.json) printJson(r);
-    if (!r.result) process.stderr.write(`run ${r.id} has no verdict yet; it goes on, only the wait ended\n`);
+    if (!r.result) printNote(`run ${r.id} has no verdict yet; it goes on, only the wait ended`);
     return exitCodeOf(r);
   } catch (e) {
     printError(e);
@@ -108,7 +108,7 @@ export function register(program: Command): void {
     .action(async (profileId: string, opts: Inputs & { json?: boolean }) => {
       const p = await activeClient().client.planTestRun({ profileId, commit: opts.commit, digest: opts.digest });
       if (opts.json) printJson(p);
-      else for (const l of formatPlan(p)) printLine(l);
+      else for (const l of formatPlan(p)) printRow(l);
     });
 
   test
@@ -129,7 +129,7 @@ export function register(program: Command): void {
       }
       const sent = await submit();
       if (opts.json) printJson(sent);
-      else printLine(formatRun(sent) + (sent.duplicate ? "  (already submitted)" : ""));
+      else printRow(formatRun(sent) + (sent.duplicate ? "  (already submitted)" : ""));
     });
 
   test
@@ -149,8 +149,8 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { json?: boolean }) => {
       const r = await activeClient().client.getTestRun(id);
       if (opts.json) return printJson(r);
-      printLine(formatRun(r));
-      for (const l of formatUsage(r)) printLine(`  ${l}`);
+      printRow(formatRun(r));
+      for (const l of formatUsage(r)) printRow(`  ${l}`);
     });
 
   test
@@ -160,7 +160,7 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { json?: boolean }) => {
       const r = await activeClient().client.getTestRunResults(id);
       if (opts.json) return printJson(r);
-      if (r.output) printLine(r.output);
+      if (r.output) printText(r.output);
       printLine(`${r.result ?? "no result yet"}${r.exitCode === null ? "" : ` (exit ${r.exitCode})`}`);
     });
 
@@ -177,7 +177,7 @@ export function register(program: Command): void {
       const page = await activeClient().client.listTestRuns({ state: opts.state, profileId: opts.profile, teamId: opts.team, limit: opts.limit, cursor: opts.cursor });
       if (opts.json) return printJson(page);
       if (!page.enabled) printLine("test runs are turned off on this hub, so no new one starts");
-      for (const r of page.runs) printLine(formatRun(r));
+      for (const r of page.runs) printRow(formatRun(r));
       if (page.nextCursor) printLine(`more: --cursor ${page.nextCursor}`);
     });
 
@@ -189,6 +189,6 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { reason?: string; json?: boolean }) => {
       const r = await activeClient().client.cancelTestRun(id, opts.reason);
       if (opts.json) printJson(r);
-      else printLine(formatRun(r));
+      else printRow(formatRun(r));
     });
 }

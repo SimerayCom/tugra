@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { activeClient } from "../session";
-import { printJson, printLine, printTable } from "../output";
+import { printJson, printLine, printTable, printText } from "../output";
 import type { Column } from "../output";
 import type { ImportVolumesView, Row } from "../client";
 import { deployAndWait, parseMinutes } from "./deploy-wait";
@@ -184,7 +184,7 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { tail?: number; json?: boolean }) => {
       const logs = await activeClient().client.appLogs(id, opts.tail);
       if (opts.json) printJson(logs);
-      else if (typeof logs === "string") printLine(logs);
+      else if (typeof logs === "string") printText(logs);
       else printJson(logs);
     });
 

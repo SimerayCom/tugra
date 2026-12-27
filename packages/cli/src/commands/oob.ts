@@ -1,7 +1,8 @@
 import * as readline from "node:readline";
 import type { Command } from "commander";
 import { activeClient } from "../session";
-import { formatTable, printJson, printLine } from "../output";
+import { formatTable, oneLine, printJson, printLine, printRow } from "../output";
+import { typedName } from "./confirm";
 import type { OobActionShape, OobCandidateShape, OobPowerAction, OobStatusShape, TugraClient } from "../client";
 
 /** The word a person types for each power action. `reboot` is a HARD reset (power cut and started again). */
@@ -42,8 +43,8 @@ export async function runOobPower(deps: OobDeps, id: string, word: string, opts:
   if (!opts.yes) {
     if (!deps.interactive) throw new Error(`refusing to ${word} without confirmation: run this in a terminal, or pass --yes`);
     const what = action === "reboot" ? "a hard reset" : action === "power_off" ? "a hard power off" : "a shutdown";
-    const typed = (await deps.ask(`Type the server name (${name}) to confirm ${what}: `)).trim();
-    if (typed !== name) throw new Error("confirmation did not match the server name — nothing was sent");
+    const typed = await deps.ask(`Type the server name (${oneLine(name)}) to confirm ${what}: `);
+    if (!typedName(typed, name)) throw new Error("confirmation did not match the server name — nothing was sent");
   }
   return deps.client.oobPower(id, { action, confirmName: name });
 }
@@ -100,7 +101,7 @@ export function register(program: Command): void {
     .action(async (id: string, opts: { json?: boolean }) => {
       const s = await activeClient().client.getServerOob(id);
       if (opts.json) printJson(s);
-      else for (const l of formatOobStatus(s)) printLine(l);
+      else for (const l of formatOobStatus(s)) printRow(l);
     });
 
   servers
@@ -173,7 +174,7 @@ export function register(program: Command): void {
         ...(opts.confirmName ? { confirmProviderName: opts.confirmName } : {}),
       });
       if (opts.json) printJson(res);
-      else for (const l of formatOobStatus(res)) printLine(l);
+      else for (const l of formatOobStatus(res)) printRow(l);
     });
 
   servers
