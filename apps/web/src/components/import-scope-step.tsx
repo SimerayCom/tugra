@@ -369,13 +369,13 @@ export function ImportScopeStep({
                       {mappedTeam && !servers.some((s) => s.teamId === mappedTeam) && (
                         <p role="status" style={{ ...note, color: "var(--c-am)" }}>
                           {t("import.teamMap.noServers", { team: teamName(mappedTeam) })}{" "}
-                          <a href={addServerHref(name, mappedTeam)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.teamMap.addServer", { team: teamName(mappedTeam) })}</a>
+                          <a href={addServerHref(name, mappedTeam)} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.teamMap.addServer", { team: teamName(mappedTeam) })}</a>
                         </p>
                       )}
                       {mappedTeam && m && matched && matched.teamId !== mappedTeam && (
                         <p role="status" style={{ ...note, color: "var(--c-am)" }}>
                           {t("import.teamMap.matchedElsewhere", { server: m.name, team: teamName(mappedTeam) })}{" "}
-                          <a href={`/servers/${encodeURIComponent(m.serverId)}?tab=maintenance`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.teamMap.moveServer", { team: teamName(mappedTeam) })}</a>
+                          <a href={`/servers/${encodeURIComponent(m.serverId)}?tab=maintenance`} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.teamMap.moveServer", { team: teamName(mappedTeam) })}</a>
                         </p>
                       )}
                       {confirmed && <p style={{ ...note, color: "var(--c-g)" }}>{t("import.scope.confirmedMachine")}</p>}
@@ -395,7 +395,7 @@ export function ImportScopeStep({
                       {!m && (
                         <p style={note}>
                           {ownerSaidNotSame(plan, h.ref) ? t("import.scope.match.notSameByYou") : t("import.scope.match.none")}{" · "}
-                          <a href={addServerHref(name)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.scope.addServer")}</a>
+                          <a href={addServerHref(name)} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.scope.addServer")}</a>
                         </p>
                       )}
                     </div>

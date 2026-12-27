@@ -596,12 +596,12 @@ export function ImportWizard() {
       <MoreInfo label={t("import.needsMore")} style={{ margin: "0 0 14px" }}>
         {tokenPageUrl(kind, baseUrl) && (
           <p style={{ margin: "0 0 6px" }}>
-            <a href={tokenPageUrl(kind, baseUrl) ?? undefined} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t(kind === "coolify" ? "import.tokenPageCoolify" : kind === "portainer" ? "import.tokenPagePortainer" : "import.tokenPageDokploy")}</a>
+            <a href={tokenPageUrl(kind, baseUrl) ?? undefined} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t(kind === "coolify" ? "import.tokenPageCoolify" : kind === "portainer" ? "import.tokenPagePortainer" : "import.tokenPageDokploy")}</a>
           </p>
         )}
         {kind === "coolify" && (
           <p style={{ margin: 0 }}>
-            {t("import.readFirst")} <Link href="/import/coolify-host" style={{ color: "var(--c-lapis)" }}>{t("coolifyTakeover.title")}</Link>
+            {t("import.readFirst")} <Link href="/import/coolify-host" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("coolifyTakeover.title")}</Link>
           </p>
         )}
       </MoreInfo>
@@ -681,25 +681,25 @@ export function ImportWizard() {
               <li>{t("import.tokenMore.pace")}</li>
             </ul>
             <p style={{ margin: 0 }}>
-              <a href={guideUrl("move-from-coolify")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
+              <a href={guideUrl("move-from-coolify")} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
               {" · "}
-              <a href={guideUrl("move-from-coolify-same-server")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.sameServer")}</a>
+              <a href={guideUrl("move-from-coolify-same-server")} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.sameServer")}</a>
             </p>
           </>
         ) : kind === "caprover" ? (
           <p style={{ margin: 0 }}>
             {t("import.tokenMoreCaprover")}{" "}
-            <a href={guideUrl("move-from-caprover")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
+            <a href={guideUrl("move-from-caprover")} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
           </p>
         ) : kind === "portainer" ? (
           <p style={{ margin: 0 }}>
             {t("import.tokenMorePortainer")}{" "}
-            <a href={guideUrl("move-from-portainer")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
+            <a href={guideUrl("move-from-portainer")} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
           </p>
         ) : (
           <p style={{ margin: 0 }}>
             {t("import.tokenMoreDokploy")}{" "}
-            <a href={guideUrl("move-from-dokploy")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
+            <a href={guideUrl("move-from-dokploy")} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
           </p>
         )}
       </MoreInfo>
@@ -725,7 +725,7 @@ export function ImportWizard() {
       )}
 
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "16px 0 0" }}>
-        {t("import.localDockerHint")} <Link href="/servers" style={{ color: "var(--c-lapis)" }}>{t("import.localDockerLink")}</Link>
+        {t("import.localDockerHint")} <Link href="/servers" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("import.localDockerLink")}</Link>
       </p>
     </SectionCard>
   );

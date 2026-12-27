@@ -19,7 +19,7 @@ export function ChannelChecks({ channels, retry, value, onChange }: { /** Undefi
         </div>
       ) : (
         <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-          {t("monitors.channelsEmpty")} <Link href="/notifications" style={{ color: "var(--c-lapis)" }}>{t("monitors.createChannel")}</Link>
+          {t("monitors.channelsEmpty")} <Link href="/notifications" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("monitors.createChannel")}</Link>
         </div>
       )}
     </fieldset>

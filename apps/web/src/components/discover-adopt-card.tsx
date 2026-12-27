@@ -72,7 +72,7 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
                 <div data-testid="stack-refusal" style={{ whiteSpace: "normal", fontSize: 12, color: "var(--c-am)", marginTop: 2 }}>
                   {t(`servers.stackRefusal.${stack.reason ?? "no_config"}`)}
                   {stack.reason === "managed" && stack.managedBy && (
-                    <> <Link href="/import" onClick={() => openImport(stack.managedBy as "coolify" | "dokploy")} style={{ color: "var(--c-lapis)" }}>{t("servers.cta.openImport")}</Link></>
+                    <> <Link href="/import" onClick={() => openImport(stack.managedBy as "coolify" | "dokploy")} className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.openImport")}</Link></>
                   )}
                 </div>
               )}

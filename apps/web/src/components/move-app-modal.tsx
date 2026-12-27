@@ -134,7 +134,7 @@ export function MoveAppModal({
             <Working text={t("apps.moveLoadingTargets")} />
           ) : choices.length === 0 ? (
             <p role="status" style={{ fontSize: 13, color: "var(--c-am)" }}>
-              {t("apps.moveNoTargets")} <Link href="/servers/new" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.addServer")}</Link>
+              {t("apps.moveNoTargets")} <Link href="/servers/new" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.addServer")}</Link>
             </p>
           ) : (
             <label style={{ display: "block", marginBottom: 12 }}>

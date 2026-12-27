@@ -68,7 +68,7 @@ function ResetPasswordInner() {
         </form>
       )}
       <div style={{ marginTop: 14, fontSize: 13, color: "var(--c-tx3)", textAlign: "center" }}>
-        <Link href="/login" style={{ color: "var(--c-a)" }}>{t("auth.backToLogin")}</Link>
+        <Link href="/login" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("auth.backToLogin")}</Link>
       </div>
     </Card>
   );

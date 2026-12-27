@@ -230,7 +230,7 @@ export function VerifyReportCard({ run }: { run: MigrationRunView }) {
         )}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           {links.map((p) => (
-            <a key={p.host} href={p.url as string} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-ac)", fontSize: 13, minHeight: 44, display: "inline-flex", alignItems: "center" }}>
+            <a key={p.host} href={p.url as string} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)", fontSize: 13, minHeight: 44, display: "inline-flex", alignItems: "center" }}>
               {t("migrationRun.verifyReport.preview")}: {p.host}
             </a>
           ))}

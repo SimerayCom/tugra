@@ -243,7 +243,7 @@ export default function MonitorsPage() {
         </form>
         {noServer && (
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 10 }}>
-            {t("monitors.needServer")} <Link href="/servers/new" style={{ color: "var(--c-a)" }}>{t("monitors.addServer")}</Link>
+            {t("monitors.needServer")} <Link href="/servers/new" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("monitors.addServer")}</Link>
           </div>
         )}
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}

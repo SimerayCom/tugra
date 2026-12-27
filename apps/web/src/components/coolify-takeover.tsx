@@ -126,7 +126,7 @@ export function CoolifyTakeover() {
         </Field>
         {pickedBlock && <BlockedNote block={pickedBlock} serverId={serverId} style={{ display: "block", marginTop: 6 }} />}
         <p style={{ margin: "8px 0 0", fontSize: 12 }}>
-          <Link href="/servers/new" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.addServer")}</Link>
+          <Link href="/servers/new" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.addServer")}</Link>
         </p>
       </Card>
 

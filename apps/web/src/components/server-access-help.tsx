@@ -20,7 +20,7 @@ export function ServerAccessHelp() {
         <li>{t("servers.access.cloudInit")}</li>
       </ul>
       <p style={{ margin: "0 0 6px" }}>{t("servers.access.outbound")}</p>
-      <a href={guideUrl("add-a-server")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("servers.access.guide")}</a>
+      <a href={guideUrl("add-a-server")} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.access.guide")}</a>
     </MoreInfo>
   );
 }

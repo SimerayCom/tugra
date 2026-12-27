@@ -44,7 +44,7 @@ export function BlockedNote({ block, serverId, style }: { block: CtaBlock; serve
       {block.code === "capability" && (
         <>
           {" "}
-          <Link href={capabilitiesHref(serverId)} style={{ color: "var(--c-lapis)" }}>{t("servers.cta.turnOn")}</Link>
+          <Link href={capabilitiesHref(serverId)} className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.turnOn")}</Link>
         </>
       )}
     </span>

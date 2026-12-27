@@ -198,4 +198,29 @@ describe("Menu — link items and labelled trigger", () => {
     expect(d.className).not.toContain("tg-btn");
     expect(d.textContent).toBe("");
   });
+
+  it("a list that would leave the page area is moved back into it", () => {
+    const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 0, width: right - left, height: 0, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+    let list = rect(-140, 71); // the "…" button stands at the left edge of a phone
+    const spy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.getAttribute("role") === "menu" ? list : rect(0, 390);
+    });
+    const wide = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375); // 15px of the 390 are the scrollbar
+    const moved = () => {
+      render(<main className="tg-main"><Menu items={items()} label="More actions" /></main>);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      const by = screen.getByRole("menu").style.getPropertyValue("translate") || (screen.getByRole("menu").style as CSSStyleDeclaration).translate;
+      cleanup();
+      return by || "";
+    };
+    expect(moved()).toBe("148px 0");
+    list = rect(250, 420);
+    expect(moved()).toBe("-53px 0");
+    list = rect(-20, 420);
+    expect(moved()).toBe("28px 0"); // wider than the page: the start of the list wins
+    list = rect(100, 300);
+    expect(moved()).toBe("");
+    spy.mockRestore();
+    wide.mockRestore();
+  });
 });

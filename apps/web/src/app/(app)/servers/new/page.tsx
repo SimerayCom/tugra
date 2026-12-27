@@ -214,7 +214,7 @@ function CloudForm() {
       </Field>
       {teamCreds.length === 0 ? (
         <div style={{ fontSize: 13, color: "var(--c-tx3)" }}>
-          {t("servers.noCloudCredential")} <a href="/cloud-credentials" style={{ color: "var(--c-lapis)" }}>{t("servers.addCloudCredential")}</a>
+          {t("servers.noCloudCredential")} <a href="/cloud-credentials" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.addCloudCredential")}</a>
         </div>
       ) : (
         <>

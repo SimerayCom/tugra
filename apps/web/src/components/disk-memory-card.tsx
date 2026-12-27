@@ -65,7 +65,7 @@ function EventRow({ e }: { e: ServerEvent }) {
         {e.kind === "cleanup" ? (
           t(cleanupResultKey(e), { size: e.reclaimed })
         ) : (
-          <Link href={`/apps/${e.appId}/deployments/${e.deploymentId}`} style={{ color: "var(--c-lapis)" }}>
+          <Link href={`/apps/${e.appId}/deployments/${e.deploymentId}`} className="tg-textlink" style={{ color: "var(--c-lapis)" }}>
             {t(`servers.room.event_${e.shortage}${e.proven ? "" : "_maybe"}`, { app: e.appName })}
           </Link>
         )}
@@ -229,7 +229,7 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
           <fieldset disabled={!canAlert || !monitors.isSuccess} style={{ border: 0, margin: 0, padding: 0, display: "grid", gap: 14, minWidth: 0 }}>
             <legend style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)", padding: 0, marginBottom: 10 }}>{t("servers.room.alerts")}</legend>
             {monitors.isSuccess && !monitor && <p style={note}>{t("servers.room.noAlert")}</p>}
-            {monitor && !monitor.enabled && <p style={note}>{t("servers.room.paused")} <Link href={`/monitors/${monitor.id}`} style={{ color: "var(--c-lapis)" }}>{t("servers.room.openMonitor")}</Link></p>}
+            {monitor && !monitor.enabled && <p style={note}>{t("servers.room.paused")} <Link href={`/monitors/${monitor.id}`} className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.room.openMonitor")}</Link></p>}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
               <Field label={t("servers.room.warnAt")} hint={t("servers.room.warnHint")} error={problem === "warnRange" || problem === "warnBelow" ? t(`servers.room.err_${problem}`) : undefined}>
                 <NumberInput min={1} max={99} value={draft.warn} onChange={(e) => set({ warn: e.target.value })} />

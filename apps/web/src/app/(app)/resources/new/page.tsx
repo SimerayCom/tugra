@@ -471,7 +471,7 @@ function Wizard() {
               <div style={groupTitle}>{t("resources.selectServer")}</div>
               {serverPool.length === 0 ? (
                 <div style={{ fontSize: 13, color: "var(--c-tx3)" }}>
-                  {t("resources.needServer")} <Link href="/servers/new" style={{ color: "var(--c-a)" }}>{t("resources.addServer")}</Link>
+                  {t("resources.needServer")} <Link href="/servers/new" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("resources.addServer")}</Link>
                 </div>
               ) : (
                 <div style={grid3}>
@@ -689,7 +689,7 @@ function Wizard() {
                 <div style={{ marginTop: 14 }}>
                   {noServer ? (
                     <div style={{ fontSize: 13, color: "var(--c-tx3)" }}>
-                      {t("resources.needServer")} <Link href="/servers/new" style={{ color: "var(--c-a)" }}>{t("resources.addServer")}</Link>
+                      {t("resources.needServer")} <Link href="/servers/new" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("resources.addServer")}</Link>
                     </div>
                   ) : (
                     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>

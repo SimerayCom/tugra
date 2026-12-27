@@ -141,7 +141,7 @@ export function DnsAutoSetup({
 
       {serverId && (
         <p style={{ fontSize: 12, margin: "0 0 10px" }}>
-          <Link href={`/servers/${serverId}?tab=maintenance#wildcard`} style={{ color: "var(--c-ac)" }}>
+          <Link href={`/servers/${serverId}?tab=maintenance#wildcard`} className="tg-textlink" style={{ color: "var(--c-lapis)" }}>
             {t("apps.dnsAutoWildcardLink")}
           </Link>
         </p>

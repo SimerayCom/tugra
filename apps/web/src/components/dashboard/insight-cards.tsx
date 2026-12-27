@@ -295,7 +295,7 @@ export function MigrationsCard({ teamId }: { teamId: string | null }) {
       <CardBody q={q}>
         {lines.length === 0 ? (
           <CardNote>
-            {t("dashboard.migrationsEmpty")} <Link href="/import" style={{ color: "var(--c-lapis)" }}>{t("dashboard.migrationsStart")}</Link>
+            {t("dashboard.migrationsEmpty")} <Link href="/import" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("dashboard.migrationsStart")}</Link>
           </CardNote>
         ) : (
           <ListCard>

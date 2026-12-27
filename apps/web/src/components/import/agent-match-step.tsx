@@ -246,7 +246,7 @@ export function AgentMatchStep({
         <p style={{ margin: "12px 0 0", fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>
           {t("hostMatch.installHint")}{" "}
           {/* a new tab, so the wizard (its session, team mapping and answers) stays where it is; the page installs per the session's team mapping */}
-          <Link href={`/import/coolify-host?session=${encodeURIComponent(sessionId)}`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("coolifyTakeover.title")}</Link>
+          <Link href={`/import/coolify-host?session=${encodeURIComponent(sessionId)}`} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("coolifyTakeover.title")}</Link>
         </p>
       </SectionCard>
 

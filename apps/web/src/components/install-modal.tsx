@@ -149,7 +149,7 @@ export function InstallModal({ template, onClose }: { template: Template; onClos
         <div style={{ fontSize: 13, color: "var(--c-tx3)", lineHeight: 1.5 }}>
           {t("home.noServer")}{" "}
           {/* Home-allowed path to add a server: the onboarding add-server step (fleet /servers/new would bounce). */}
-          <Link href="/welcome?step=add-first-server" style={{ color: "var(--c-lapis)" }}>{t("home.connectServer")}</Link>
+          <Link href="/welcome?step=add-first-server" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("home.connectServer")}</Link>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

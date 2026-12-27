@@ -41,9 +41,9 @@ function VerifyEmailInner() {
         {/* Only offer the dashboard when there's actually a session — a cross-device / logged-out
             verify has no session, so the guarded dashboard would just bounce them to sign-in. */}
         {status === "success" && user ? (
-          <Link href="/dashboard" style={{ color: "var(--c-a)" }}>{t("auth.verifyGoDashboard")}</Link>
+          <Link href="/dashboard" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("auth.verifyGoDashboard")}</Link>
         ) : (
-          <Link href="/login" style={{ color: "var(--c-a)" }}>{t("auth.backToLogin")}</Link>
+          <Link href="/login" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("auth.backToLogin")}</Link>
         )}
       </div>
     </Card>

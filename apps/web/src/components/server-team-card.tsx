@@ -28,7 +28,7 @@ function BlockerList({ blockers }: { blockers: TransferBlocker[] }) {
               const href = blockerHref(b.kind, it.id);
               return (
                 <li key={it.id} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                  {href ? <Link href={href} style={{ color: "var(--c-a)" }}>{it.name}</Link> : <span style={{ color: "var(--c-tx2)" }}>{it.name}</span>}
+                  {href ? <Link href={href} className="tg-textlink" style={{ color: "var(--c-a)" }}>{it.name}</Link> : <span style={{ color: "var(--c-tx2)" }}>{it.name}</span>}
                 </li>
               );
             })}

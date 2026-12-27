@@ -127,7 +127,7 @@ export default function RegisterPage() {
         </>
       )}
       <div style={{ marginTop: 14, fontSize: 13, color: "var(--c-tx3)", textAlign: "center" }}>
-        {t("auth.haveAccount")} <Link href="/login" style={{ color: "var(--c-a)" }}>{t("auth.login")}</Link>
+        {t("auth.haveAccount")} <Link href="/login" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("auth.login")}</Link>
       </div>
     </Card>
   );

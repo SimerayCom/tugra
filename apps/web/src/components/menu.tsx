@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type FocusEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type FocusEvent } from "react";
 import { ChevronDown, Ellipsis, type LucideIcon } from "lucide-react";
 import { safeExternalUrl } from "../lib/external-link";
 import { useDismiss } from "../lib/use-dismiss";
@@ -55,6 +55,7 @@ export function Menu({
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLElement | null>>([]);
   // Latest items/length read without making the open-effect depend on the (new-every-render) array.
@@ -70,6 +71,18 @@ export function Menu({
     setOpen(false);
     if (returnFocus) triggerRef.current?.focus();
   };
+
+  // A trigger can wrap to the other side of a phone, so the list is moved back into the page area when it would leave it.
+  useLayoutEffect(() => {
+    const pop = popRef.current;
+    if (!open || !pop) return;
+    const page = wrapRef.current?.closest(".tg-main") ?? document.documentElement;
+    const left = page.getBoundingClientRect().left + 8;
+    const right = left + page.clientWidth - 16; // without the scrollbar
+    const box = pop.getBoundingClientRect();
+    const dx = Math.max(left - box.left, Math.min(0, right - box.right)); // too wide for the page: the start stays visible
+    if (dx) pop.style.translate = `${dx}px 0`;
+  }, [open]);
 
   // On open, move focus to the first (or last, for ArrowUp) item.
   useEffect(() => {
@@ -159,11 +172,12 @@ export function Menu({
       </Button>
       {open && (
         <div
+          ref={popRef}
           id={menuId}
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}
-          className={cn("absolute top-[calc(100%+4px)] z-20 flex min-w-45 flex-col gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md", align === "end" ? "right-0" : "left-0")}
+          className={cn("absolute top-[calc(100%+4px)] z-20 flex w-max max-w-[calc(100vw-16px)] min-w-45 flex-col gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md", align === "end" ? "right-0" : "left-0")}
         >
           {items.map((it, i) => {
             const href = safeExternalUrl(it.href);

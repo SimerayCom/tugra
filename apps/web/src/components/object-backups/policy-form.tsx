@@ -120,7 +120,7 @@ export function PolicyForm({ initial, busy, onSubmit }: { initial?: ObkPolicyVie
         </div>
         {choices.length === 0 && (
           <p style={{ margin: "8px 0 0", fontSize: 12 }}>
-            <Link href="/destinations" style={{ color: "var(--c-lapis)" }}>{t("objectBackups.form.addDestination")}</Link>
+            <Link href="/destinations" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("objectBackups.form.addDestination")}</Link>
           </p>
         )}
       </SectionCard>

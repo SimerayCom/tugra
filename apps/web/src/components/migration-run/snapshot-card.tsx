@@ -46,7 +46,7 @@ function Chooser({ view, run, onDone }: { view: SnapshotView; run: MigrationRunV
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <Btn onClick={() => plan.mutate(false)} disabled={plan.isPending} loading={plan.isPending && plan.variables === false}>{t("migrationRun.snapshot.start")}</Btn>
         <Btn variant="ghost" onClick={() => plan.mutate(true)} disabled={plan.isPending} loading={plan.isPending && plan.variables === true}>{t("migrationRun.snapshot.skip")}</Btn>
-        <Link href="/destinations" style={{ color: "var(--c-ac)", fontSize: 13, minHeight: 44, display: "inline-flex", alignItems: "center" }}>{t("migrationRun.snapshot.addDestination")}</Link>
+        <Link href="/destinations" style={{ color: "var(--c-lapis)", fontSize: 13, minHeight: 44, display: "inline-flex", alignItems: "center" }}>{t("migrationRun.snapshot.addDestination")}</Link>
       </div>
     </div>
   );

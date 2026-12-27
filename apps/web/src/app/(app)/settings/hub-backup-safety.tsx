@@ -20,7 +20,7 @@ export function OffBoxNudge() {
   return (
     <div role="note" style={{ fontSize: 12, color: "var(--c-tx2)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "9px 11px", marginTop: 12, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
       <span style={{ flex: "1 1 240px" }}>{t("settings.hubBackup_offBoxNudge")}</span>
-      <Link href="/destinations" style={{ color: "var(--c-ac)", whiteSpace: "nowrap" }}>{t("settings.hubBackup_addDestination")}</Link>
+      <Link href="/destinations" style={{ color: "var(--c-lapis)", whiteSpace: "nowrap" }}>{t("settings.hubBackup_addDestination")}</Link>
     </div>
   );
 }

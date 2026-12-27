@@ -1191,6 +1191,11 @@ a.log-divider:hover {
 .tg-link:active {
   color: var(--c-a);
 }
+/* A link inside or after a sentence: colour alone does not tell it apart, so it is underlined. */
+.tg-textlink {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .tg-link[aria-current="page"] {
   color: var(--c-tx2);
 }

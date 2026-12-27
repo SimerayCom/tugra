@@ -1077,7 +1077,7 @@ function DbServerCard({ id, teamId, serverId, status, provisioning }: { id: stri
         <Select value={target} onChange={setTarget} options={options} ariaLabel={t("databases.moveServerTitle")} disabled={!movable || move.isPending} />
         <Btn onClick={() => move.mutate()} disabled={!movable || move.isPending || target === serverId}>{t("databases.moveServerAction")}</Btn>
       </div>
-      {servers.length <= 1 && <p style={{ fontSize: 12, color: "var(--c-am)", margin: "8px 0 0" }}>{t("servers.cta.noOtherServer")} <Link href="/servers/new" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.addServer")}</Link></p>}
+      {servers.length <= 1 && <p style={{ fontSize: 12, color: "var(--c-am)", margin: "8px 0 0" }}>{t("servers.cta.noOtherServer")} <Link href="/servers/new" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.cta.addServer")}</Link></p>}
       {targetBlock && <BlockedNote block={targetBlock} serverId={target} style={{ display: "block", marginTop: 8 }} />}
       {move.isError && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{move.error instanceof Error && move.error.message ? move.error.message : t("databases.actionFailed")}</div>}
       {move.isSuccess && <div role="status" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("databases.moveServerDone")}</div>}

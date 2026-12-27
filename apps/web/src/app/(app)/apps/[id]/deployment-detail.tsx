@@ -194,7 +194,7 @@ export function DeploymentDetailView({
       {d.rollout === "unverified" && d.status === "SUCCESS" && (
         <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" }}>
           {t("apps.depUnverified.text")}{" "}
-          {app.canWrite && <Link href={`/apps/${app.id}?section=health-resources`} style={{ color: "var(--c-lapis)" }}>{t("apps.depUnverified.action")}</Link>}
+          {app.canWrite && <Link href={`/apps/${app.id}?section=health-resources`} className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("apps.depUnverified.action")}</Link>}
         </div>
       )}
 

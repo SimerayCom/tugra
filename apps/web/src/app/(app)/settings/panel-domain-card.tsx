@@ -157,7 +157,7 @@ export function PanelDomainCard() {
           {job.phase === "switching" && target && (
             <div style={{ marginTop: 8 }}>
               <div>{t("settings.panelDomain_switchingNote", { url: target })}</div>
-              <a href={target} style={{ color: "var(--c-ac, var(--c-tx))", fontWeight: 600 }}>
+              <a href={target} className="tg-textlink" style={{ color: "var(--c-lapis)", fontWeight: 600 }}>
                 {t("settings.panelDomain_open", { url: target })}
               </a>
             </div>
@@ -168,7 +168,7 @@ export function PanelDomainCard() {
       {job?.phase === "done" && job.action === "set" && job.domain && (
         <div role="status" style={box}>
           <div>{t("settings.panelDomain_doneNote", { url: `https://${job.domain}` })}</div>
-          <a href={`https://${job.domain}`} style={{ color: "var(--c-ac, var(--c-tx))", fontWeight: 600 }}>
+          <a href={`https://${job.domain}`} className="tg-textlink" style={{ color: "var(--c-lapis)", fontWeight: 600 }}>
             {t("settings.panelDomain_open", { url: `https://${job.domain}` })}
           </a>
         </div>

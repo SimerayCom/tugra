@@ -110,7 +110,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
       {canWrite && (
         eligible.length === 0 && ready && isPro ? (
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "12px 0 0", lineHeight: 1.5 }}>
-            {t("apps.secretRefsNoProviders")} <Link href="/secret-providers" style={{ color: "var(--c-a)" }}>{t("apps.secretRefsManageProviders")}</Link>
+            {t("apps.secretRefsNoProviders")} <Link href="/secret-providers" className="tg-textlink" style={{ color: "var(--c-a)" }}>{t("apps.secretRefsManageProviders")}</Link>
           </p>
         ) : (
           <fieldset disabled={gate} style={{ border: "none", padding: 0, margin: "12px 0 0", opacity: isPro ? 1 : 0.55 }}>
