@@ -302,8 +302,12 @@ body {
     position: absolute;
     inset: -14px;
   }
+  /* Its own line answers the finger, so a frame would only reach into the next line (!important: some carry a height inline). */
   label:has(> .tg-check) {
-    min-height: 44px;
+    min-height: 44px !important;
+  }
+  label > .tg-check::after {
+    content: none;
   }
   td:has(> .tg-check) {
     height: 44px;
@@ -355,6 +359,12 @@ body {
   }
   .tg-check::before {
     display: none;
+  }
+}
+/* The column of the box that selects a row is as wide as the box; the free width goes to the others. */
+@media (min-width: 768px) {
+  .tg-dt td.tg-dt-pick {
+    width: 1%;
   }
 }
 /* A word that comes in small letters ("rollback") standing on its own. */
@@ -648,6 +658,11 @@ a.log-divider:hover {
     height: auto;
     padding: 0;
     border: 0;
+  }
+  /* Room for a finger between the box that selects all and the first sort control. */
+  .tg-dt[data-phone="stack"] thead th:has(.tg-check) {
+    min-height: 44px;
+    padding-right: 12px;
   }
   /* A name without a control is only read out, and so is a whole header without one. */
   .tg-dt[data-phone="stack"] thead:not(:has(button, input)),

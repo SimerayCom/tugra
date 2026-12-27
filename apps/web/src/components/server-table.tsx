@@ -349,6 +349,7 @@ export function ServerTable({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("servers.searchPlaceholder")}
             aria-label={t("servers.searchPlaceholder")}
+            className="max-md:max-w-none!" // a line of its own on a phone
             style={{ maxWidth: 240, marginLeft: "auto", padding: "4px 11px", fontSize: 12 }}
           />
         )}
