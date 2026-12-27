@@ -179,7 +179,7 @@ describe("the restore test queue", () => {
     const q = hub.queues.get("restore-tests")! as unknown as { repeatables: unknown[]; removedKeys: string[]; added: Array<{ name: string; opts: { repeat: unknown } }> };
     const row = (id: string, o: object = {}) => ({ id, engine: "POSTGRES", restoreTestMode: null, verifyEnabled: false, verifyIntervalHours: null, verifyCron: null, team: { restoreTestEnabled: true, restoreTestCron: "0 3 * * 1" }, ...o });
     (svc as unknown as { prisma: { database: { findMany: jest.Mock } } }).prisma.database.findMany.mockResolvedValue([
-      row("new"), row("right"), row("moved", { verifyCron: "0 5 * * 2" }), row("off", { restoreTestMode: "off" }), row("hours", { restoreTestMode: "on", verifyIntervalHours: 24 }),
+      row("new"), row("right"), row("moved", { restoreTestMode: "on", verifyCron: "0 5 * * 2" }), row("off", { restoreTestMode: "off" }), row("hours", { restoreTestMode: "on", verifyIntervalHours: 24 }),
     ]);
     q.repeatables = [
       { name: "verify:right", key: "k-right", pattern: "0 3 * * 1", every: null },
