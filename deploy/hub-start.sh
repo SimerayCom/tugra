@@ -34,15 +34,15 @@ if [ -n "$stopping" ]; then
 fi
 
 step prisma migrate deploy
-rc=$?
-if [ "$rc" -ne 0 ]; then
+migrated=$? # not `rc`: the next step sets that one
+if [ "$migrated" -ne 0 ]; then
   # another hub may be at the migrations, which makes this one fail: it is not stopped
   [ -n "$stopping" ] || step node dist/prisma/settle-migration.js
   # told to stop: 10 seconds in all, so what is left of the own migration is ended at once (in the foreground, so that nothing cuts this short)
   [ -z "$stopping" ] || node dist/prisma/settle-migration.js --now
 fi
 [ -z "$stopping" ] || exit 143
-[ "$rc" -eq 0 ] || exit "$rc"
+[ "$migrated" -eq 0 ] || exit "$migrated"
 
 # `exec` makes node process 1, so a stop reaches the hub and it flushes what it holds.
 trap - TERM INT
