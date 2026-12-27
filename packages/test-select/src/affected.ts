@@ -1,7 +1,9 @@
+import type { Suite } from "./config";
 import { describeProject, type Others } from "./detect";
 import type { Decision } from "./plan";
 import { costs, prepare } from "./shadow";
 import { Tree } from "./tree";
+import { matches } from "./util";
 
 export interface SuiteAnswer {
   suite: string;
@@ -18,9 +20,20 @@ export interface SuiteAnswer {
 }
 export interface Answer {
   suites: SuiteAnswer[];
-  /** Tests this tool does not look at: nothing is known about them, so they run as always. */
+  /** Tests this answer does not speak for, those of a suite that was not asked for among them: they run as always. */
   others: Others[];
+  /** Whether the test files under `run` are all test files of the project. When not, a green run of them is not a green run of all tests. */
+  complete: boolean;
+  /** What a green run of the selection does not say, in sentences; never empty as long as there are tests. */
+  notes: string[];
 }
+
+/** The suites that were left aside because only another one was asked for. */
+const aside = (suites: readonly Suite[], only: string, tree: Tree): Others[] =>
+  suites.flatMap((s) => {
+    const l = [...tree.files.keys()].filter((f) => matches(f, s.tests)).sort();
+    return s.id === only || !l.length ? [] : [{ dir: s.dir, tests: l.length, example: l[0], why: `the suite "${s.id}" was not asked for` }];
+  });
 
 /** Says for every suite which test files the present state of the project can turn red, and why. Runs nothing but Jest's own search for test files. */
 export function affected(root: string, memory: string, only?: string): Answer {
@@ -28,7 +41,7 @@ export function affected(root: string, memory: string, only?: string): Answer {
   const { config, others } = describeProject(root, tree);
   const suites = config.suites.filter((s) => !only || s.id === only);
   if (only && !suites.length) throw new Error(`there is no suite "${only}"; there is ${config.suites.map((s) => s.id).join(", ") || "none"}`);
-  return {
+  const answer = {
     suites: suites.map((s) => {
       const { decisions, store } = prepare(root, config, s, memory, tree);
       const run = decisions.filter((d) => d.run).map(({ test, why }) => ({ test, why }));
@@ -45,15 +58,32 @@ export function affected(root: string, memory: string, only?: string): Answer {
         types: s.types ?? null,
       };
     }),
-    others: only ? [] : others,
+    others: only ? [...aside(config.suites, only, tree), ...others] : others,
   };
+  return { ...answer, complete: !answer.others.length && !leftOut(answer.suites), notes: [...cautions(answer.suites), ...rest(answer.others)] };
 }
 
 const files = (n: number): string => `${n} test file${n === 1 ? "" : "s"}`;
+const leftOut = (suites: readonly SuiteAnswer[]): number => suites.reduce((n, s) => n + s.tests - s.run.length, 0);
+
+/** What a green run of the tests to run does not say. */
+function cautions(suites: readonly SuiteAnswer[]): string[] {
+  const out: string[] = [];
+  const left = leftOut(suites);
+  if (left) out.push(`These are not all tests: ${left} of ${files(suites.reduce((n, s) => n + s.tests, 0))} ${left === 1 ? "is" : "are"} left out. When the others pass, the affected tests passed, not all tests.`);
+  for (const s of suites)
+    out.push(
+      s.types
+        ? `The type check of ${s.suite} is not one of the tests, and a type error does not show in them. Run it as well, in ${s.types.dir}: ${s.types.run}`
+        : `No type check is described for ${s.suite}. If the project has one, such as tsc, run it as well.`,
+    );
+  return out;
+}
+const rest = (others: readonly Others[]): string[] => (others.length ? [`Other tests of the project are not looked at here and have to run as always: ${others.map((o) => `${o.dir} (${o.tests ? files(o.tests) : "Jest"}; ${o.why})`).join(", ")}`] : []);
 const FEW = 10;
 
 /** The answer for a person: what to run, grouped by the reason, the one that concerns most tests first. */
-export function render({ suites, others }: Answer, { full = false, command = "test-select" } = {}): string {
+export function render({ suites, others }: Pick<Answer, "suites" | "others">, { full = false, command = "test-select" } = {}): string {
   const out: string[] = [];
   for (const s of suites) {
     if (out.length) out.push("");
@@ -77,9 +107,11 @@ export function render({ suites, others }: Answer, { full = false, command = "te
   }
   if (others.length) {
     if (out.length) out.push("");
-    out.push("Nothing is known about these tests, so run them as you always do:");
+    out.push("These tests are not looked at here, so run them as you always do:");
     for (const o of others) out.push(`  ${o.dir}: ${o.tests ? `${files(o.tests)}, such as ${o.example}` : "Jest"} (${o.why})`);
   }
+  const notes = cautions(suites);
+  if (notes.length) out.push("", ...notes);
   if (!out.length) out.push("No test files were found in this project.");
   return out.join("\n");
 }

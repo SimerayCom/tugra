@@ -66,7 +66,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("affected", () => {
   it("finds the suites by itself, runs everything before the first recorded run, and names the tests it does not know", () => {
-    const { suites, others } = ask();
+    const { suites, others, complete } = ask();
+    expect(complete).toBe(false); // there are tests nobody looked at
     const never = "it has no recorded run yet";
     expect(suites.map((s) => [s.suite, s.tests, s.run.length, s.all, s.last])).toEqual([["packages-c-db", 1, 1, never, null], ["packages-d-database", 1, 1, never, null], ["packages-a", 3, 3, never, null]]);
     expect(others.map((o) => [o.dir, o.tests, o.why])).toEqual([
@@ -83,6 +84,21 @@ describe("affected", () => {
     // the settings of a suite rest on a file of another folder
     expect(after("jest.shared.js", FILES["jest.shared.js"] + "\n")).toEqual({ "packages-a": [], "packages-c-db": ["jest.shared.js changed, and every test depends on it"], "packages-d-database": [] });
   }, 120_000);
+
+  it("says with one suite asked for as well that others are left and that types are checked elsewhere", () => {
+    const { suites, others, complete, notes } = JSON.parse(run(["affected", "--json", "--suite", "packages-a"]).stdout) as Answer;
+    expect(suites.map((s) => [s.suite, s.run])).toEqual([["packages-a", []]]);
+    expect(others.map((o) => [o.dir, o.tests])).toEqual([["packages/c", 1], ["packages/d", 1], ["agent", 1], ["odd", 1], ["web", 2]]);
+    expect(complete).toBe(false);
+    expect(notes).toEqual([
+      expect.stringMatching(/^These are not all tests: 3 of 3 test files are left out/),
+      expect.stringMatching(/^No type check is described for packages-a/),
+      expect.stringMatching(/^Other tests of the project .*packages\/c .*was not asked for.*web .*Vitest/),
+    ]);
+    const text = run(["affected", "--suite", "packages-a"]).stdout;
+    expect(text).toContain("These are not all tests");
+    expect(text).toContain("web: 2 test files");
+  }, 60_000);
 
   it("a source that was changed and not built again selects the tests that used or only listed what was built from it", () => {
     expect(after("packages/b/src/index.js", "exports.b = 2;\n")).toEqual({ "packages-a": ["packages/b changed", "packages/b changed"], "packages-c-db": [], "packages-d-database": [] });
@@ -123,6 +139,9 @@ describe("render", () => {
       "    z.spec.ts",
       "  and always, in apps/api: tsc",
       "  compared with the full run of 2026-01-02 03:04 UTC at aaaaaaaaa",
+      "",
+      "These are not all tests: 17 of 30 test files are left out. When the others pass, the affected tests passed, not all tests.",
+      "The type check of api is not one of the tests, and a type error does not show in them. Run it as well, in apps/api: tsc",
     ]);
     expect(render({ suites: [suite({ run })], others: [] }, { full: true })).toContain("t11.spec.ts");
   });
@@ -130,7 +149,8 @@ describe("render", () => {
     const text = render({ suites: [suite({ tests: 1, run: [{ test: "t.spec.ts", why: "it has no recorded run yet" }], all: "it has no recorded run yet", last: null })], others: [{ dir: "web", tests: 2, example: "web/a.test.ts", why: "Vitest is not recorded yet" }] });
     expect(text).toBe(
       'api (apps/api): run all 1 test file\n  because it has no recorded run yet\n  Run "test-select shadow" once: it runs every test and remembers, on this machine only, what each one used.\n\n' +
-        "Nothing is known about these tests, so run them as you always do:\n  web: 2 test files, such as web/a.test.ts (Vitest is not recorded yet)",
+        "These tests are not looked at here, so run them as you always do:\n  web: 2 test files, such as web/a.test.ts (Vitest is not recorded yet)\n\n" +
+        "No type check is described for api. If the project has one, such as tsc, run it as well.",
     );
   });
   it("says so when nothing is affected, and when there is nothing", () => {

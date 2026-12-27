@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import { CONFIG_FILE, loadConfig, type Config, type Suite } from "./config";
 import { configFiles, listTests } from "./jest";
+import { textOf } from "./packages";
 import { firstLine } from "./shadow";
 import type { Tree } from "./tree";
 import { matches } from "./util";
@@ -49,11 +50,26 @@ const manifest = (tree: Tree, dir: string | null): Manifest => {
 };
 const uses = (m: Manifest, name: string): boolean => !!(m.dependencies?.[name] ?? m.devDependencies?.[name]);
 
-/** Variables the project's code asks for by name. The tests are given these and no others, so none can matter without being compared. */
-export function variables(tree: Tree): string[] {
+/** What a shell keeps for itself: it differs from one folder and window to the next. Only counts when code reads it by name. */
+const SHELL = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
+const SCRIPT = /(?:\.(?:[cm]?[jt]sx?|prisma|sh|bash|zsh|py|rb|go|ya?ml)|(?:^|\/)(?:Dockerfile|Makefile)[^/]*|(?:^|\/)\.env[^/]*)$/;
+/**
+ * Variables the project's code asks for by name, and those of `env` whose name it mentions in any way: read through a function, from a list,
+ * or put together from a beginning or an ending. The tests are given these and no others, so none can matter without being compared.
+ */
+export function variables(tree: Tree, env: NodeJS.ProcessEnv = process.env): string[] {
   const out = new Set<string>();
+  const open = new Set(Object.keys(env).filter((n) => /^[A-Za-z_]\w+$/.test(n) && env[n] !== undefined && !SHELL.has(n)));
   for (const f of tree.files.keys()) {
-    const text = CODE.test(f) || f.endsWith(".prisma") ? tree.text(f) : "";
+    if (!SCRIPT.test(f) || f.startsWith(".github/")) continue; // what runs on a build server is told by the variables of that server
+    const text = textOf(tree, f);
+    for (const n of open) if (text.includes(n) && new RegExp(`(?<!\\w)${n}(?!\\w)`).test(text)) open.delete(n), out.add(n);
+    if (!CODE.test(f) || !open.size || !text.includes("env")) continue;
+    for (const [, start, end] of text.matchAll(/["'`]([A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*)(?:["'`]|\$\{)|(?:["'`]|\})((?:_[A-Z0-9]+)+)["'`]/g))
+      for (const n of open) if (start ? n.startsWith(start) : n.endsWith(end)) open.delete(n), out.add(n);
+  }
+  for (const f of tree.files.keys()) {
+    const text = CODE.test(f) || f.endsWith(".prisma") ? textOf(tree, f) : "";
     if (!text.includes("env")) continue;
     for (const m of text.matchAll(/process\.env(?:\?\.|\.)([A-Za-z_]\w*)|process\.env\[\s*["'`]([^"'`$]+)["'`]\s*\]|\benv\(\s*["']([A-Za-z_]\w*)["']/g)) out.add(m[1] ?? m[2] ?? m[3]);
     for (const m of text.matchAll(/\{([^{}]*)\}\s*=\s*process\.env\b/g)) for (const n of m[1].split(",")) if (/^\s*[A-Za-z_]\w*/.test(n)) out.add(/[A-Za-z_]\w*/.exec(n)![0]);
@@ -134,6 +150,9 @@ function othersOf(tree: Tree, suites: readonly Suite[], described: boolean, prob
 export function describeProject(root: string, tree: Tree): Project {
   if (existsSync(join(root, CONFIG_FILE))) {
     const config = loadConfig(root);
+    // a variable the description forgets would be kept from the recorded runs and nobody would notice it was set later
+    const named = variables(tree);
+    for (const s of config.suites) s.env = [...new Set([...s.env, ...named])].sort();
     return { described: true, config, others: othersOf(tree, config.suites, true, new Map()) };
   }
   const { suites, problems, loose } = find(root, tree);

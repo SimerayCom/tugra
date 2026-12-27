@@ -6,7 +6,8 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "test-select": "./dist/cli.js"
+    "test-select": "./dist/cli.js",
+    "test-shard": "./dist/shard.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

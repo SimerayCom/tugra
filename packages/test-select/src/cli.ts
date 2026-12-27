@@ -16,13 +16,14 @@ const HELP = `test-select <command> [options]
   shadow     run every test, remember what each one used, and say what the selection would have missed
   report     sum up the shadow runs so far
 
-  --suite <id>       only this suite
+  --suite <id>       only this suite; the tests of the others are still named, as they have to run too
   --memory <folder>  where the records are kept
   --workers <n>      Jest workers for shadow
   --full             list every test file, however many there are
   --json             the answer for a program
 
 Whatever cannot be told for sure counts as affected. There is no option that changes this.
+The answer is a selection: a green run of it is not a green run of all tests, and the type check has to run besides it.
 Nothing leaves this machine. No command leaves a test out: which ones to run is up to you.
 `;
 const COMMANDS = ["affected", "shadow", "report"];

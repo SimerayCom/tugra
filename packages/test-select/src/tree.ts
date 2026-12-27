@@ -70,6 +70,13 @@ export class Tree {
     return !st ? null : st.isDirectory() ? "dir" : st.isFile() ? sha(readFileSync(at)) : "other";
   }
 
+  /** The files right in a folder that Git does not list. */
+  ignoredIn(path: string): string[] {
+    const at = this.disk === undefined ? undefined : join(this.disk, path);
+    if (at === undefined || !statSync(at, { throwIfNoEntry: false })?.isDirectory()) return [];
+    return readdirSync(at, { withFileTypes: true }).filter((e) => !e.isDirectory() && e.name !== ".DS_Store").map((e) => (path ? `${path}/${e.name}` : e.name)).filter((p) => !this.has(p)).sort();
+  }
+
   /** The names in a folder as a test that lists it sees them, with those Git ignores; null when there is no folder. */
   private listing(path: string): string | null {
     const known = this.children.get(path);
@@ -88,6 +95,7 @@ export class Tree {
    *  e:path  whether there is a file, a folder or nothing
    *  d:path  the names in a folder
    *  s:path  names and contents of everything below a folder
+   *  i:path  names and contents of the files right in a folder that Git ignores
    *  y:path  the types a source file has for others
    *  b:path  the names an import of `path` could find, whatever the extension
    */
@@ -107,6 +115,8 @@ export class Tree {
         return this.listing(path);
       case "s":
         return this.isDir(path) ? sha(this.under(path).map((f) => `${f} ${this.files.get(f)}`).sort().join("\n")) : (this.files.get(path) ?? null);
+      case "i":
+        return sha(this.ignoredIn(path).map((f) => `${f} ${this.ignored(f)}`).join("\n"));
       case "y":
         return this.has(path) ? sha(typesOf(this.text(path), path)) : null;
       case "b": {

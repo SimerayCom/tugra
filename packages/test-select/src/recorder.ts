@@ -2,7 +2,8 @@
  * Loaded into a test process. Notes what the running test file loads, reads, probes and lists in the project, and the programs it starts.
  *
  * What a started program reads itself is not seen. The project files its command line, input and environment name count, each with the
- * whole folder around it; a program that finds its files on its own (git, a package manager) counts as using the whole project.
+ * whole folder around it and with what a script among them names in turn (see scripts.ts); a program that finds its files on its own
+ * (git, a package manager) counts as using the whole project.
  */
 // default imports: the notes go into the modules themselves, not into a copy of them
 import cp from "node:child_process";
@@ -88,6 +89,11 @@ export class Recorder {
     let abs = this.toPath(p);
     if (abs && !this.inside(abs) && kind !== "e" && kind !== "v" && kind !== "x" && abs.startsWith(this.tmp + "/")) abs = this.real(abs); // a project folder linked into a temporary one
     if (abs && this.inside(abs)) this.current.add(kind + relative(this.root, abs));
+    else if (abs && kind === "m" && this.foreign(abs)) this.opaque ??= `the module ${basename(abs)} lies outside the project`;
+  }
+  /** Neither of the project, nor installed, nor made by the test itself in a temporary folder. */
+  private foreign(p: string): boolean {
+    return !/[\\/]node_modules[\\/]/.test(p) && !p.startsWith(this.tmp + "/") && !p.startsWith(resolve(tmpdir()) + "/");
   }
   private real(p: string): string | null {
     try {
@@ -118,9 +124,9 @@ export class Recorder {
     return !!caller && TOOL.test(caller);
   }
 
-  /** Every project path that a text names: a command line, a script, a variable. */
-  private named(text: string, cwd: string): string[] {
-    const out: string[] = [];
+  /** Every project path that a text names: a command line, a script, a variable. One where nothing lies yet matters as soon as something does. */
+  private named(text: string, cwd: string): { path: string; there: boolean }[] {
+    const out: { path: string; there: boolean }[] = [];
     for (const word of new Set(text.split(/[\s"'`;|&<>()=,:]+/))) {
       if (!word || word.length > 1024 || word === "." || word === ".." || word === "/") continue;
       const abs = isAbsolute(word) ? normalize(word) : this.inside(cwd) ? resolve(cwd, word) : null;
@@ -132,7 +138,7 @@ export class Recorder {
       } catch {
         continue; // too long or with a zero byte in it: data, not a name
       }
-      if (st && (/[./]/.test(word) || st.isFile())) out.push(abs);
+      if (st ? /[./]/.test(word) || st.isFile() : /^[\w@.+~/-]+$/.test(word) && /\/|\w\.\w+$/.test(word)) out.push({ path: abs, there: !!st });
     }
     return out;
   }
@@ -149,7 +155,7 @@ export class Recorder {
     const folder = searched(program, [...more, ...list], cwd);
     if (folder && this.inside(folder)) this.current.add("t" + relative(this.root, WHOLE.test(program) ? this.root : folder));
     if (opt.cwd && this.inside(cwd) && cwd !== this.root) this.current.add("t" + relative(this.root, cwd));
-    for (const t of texts) for (const p of this.named(t, cwd)) if (!p.includes("/node_modules/")) this.current.add("c" + relative(this.root, p));
+    for (const t of texts) for (const { path, there } of this.named(t, cwd)) if (!path.includes("/node_modules/")) this.current.add((there ? "c" : "e") + relative(this.root, path));
   }
 
   private wrap(target: object, name: string, before: (a: readonly unknown[]) => void): void {

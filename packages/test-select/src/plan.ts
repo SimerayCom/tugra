@@ -3,29 +3,17 @@ import * as ts from "typescript";
 import { CONFIG_FILE, isCareful, type Config, type Suite } from "./config";
 import { compare, type Difference } from "./functions";
 import { hasFunctions, type Sources } from "./jest";
+import { packages } from "./packages";
+import { standing } from "./standing";
 import { Store, type TestRecord } from "./store";
 import type { Tree } from "./tree";
 import { matches, sha } from "./util";
-
-export const RECORD_VERSION = "1";
+import { toolVersion } from "./version";
 
 const LOCKS = ["pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "bun.lock", "bun.lockb"];
 const SETTINGS = /^(?:package\.json|tsconfig[^/]*\.json|pnpm-workspace\.yaml|\.npmrc|\.yarnrc(?:\.yml)?|\.pnp\.c?js|\.nvmrc|\.node-version|\.tool-versions|\.swcrc|\.babelrc[^/]*|babel\.config\.[^/]+)$/;
 const foldersOf = (dir: string): string[] => (dir === "." ? [""] : [dir, ...foldersOf(dirname(dir))]);
 const inFolder = (tree: Tree, dir: string): string[] => tree.names(dir).filter((f) => tree.has(f));
-
-/** The folder of a package that is part of the project itself. */
-function packageDir(tree: Tree, name: string): string | null {
-  for (const f of tree.files.keys()) {
-    if (posix.basename(f) !== "package.json") continue;
-    try {
-      if ((JSON.parse(tree.text(f)) as { name?: string }).name === name) return posix.dirname(f);
-    } catch {
-      /* not a manifest */
-    }
-  }
-  return null;
-}
 
 /** Files every test of a suite depends on in any project, whether its settings name them or not. */
 export function basics(suite: Pick<Suite, "dir">, tree: Tree): string[] {
@@ -38,7 +26,8 @@ export function basics(suite: Pick<Suite, "dir">, tree: Tree): string[] {
     const base = (ts.parseConfigFileTextToJson(f, tree.text(f)).config as { extends?: string | string[] } | undefined)?.extends;
     for (const b of [base ?? []].flat()) {
       const [, name, rest] = /^((?:@[^/]+\/)?[^/]+)\/?(.*)$/.exec(b) ?? [];
-      const dir = /^\./.test(b) ? posix.join(posix.dirname(f), b) : name && packageDir(tree, name) !== null ? posix.join(packageDir(tree, name)!, rest || "tsconfig.json") : null;
+      const own = name ? packages(tree).get(name) : undefined;
+      const dir = /^\./.test(b) ? posix.join(posix.dirname(f), b) : own !== undefined ? posix.join(own, rest || "tsconfig.json") : null;
       if (dir !== null) for (const end of ["", ".json"]) follow(dir + end, true);
     }
   };
@@ -55,16 +44,17 @@ export function doubt(suite: Pick<Suite, "dir">, tree: Tree): string | null {
 
 /** Values every test of a suite depends on, whatever it loads. A difference in one of them runs the whole suite. */
 export function sharedInputs({ suite, tree, salt, extra = [], env = process.env }: { suite: Suite; tree: Tree; salt: string; extra?: string[]; env?: NodeJS.ProcessEnv }): Record<string, string | null> {
-  const out: Record<string, string | null> = { recorder: RECORD_VERSION, node: process.version, platform: `${process.platform}-${process.arch}`, transform: suite.types ? "types once" : "own" };
+  const out: Record<string, string | null> = { recorder: toolVersion(), node: process.version, platform: `${process.platform}-${process.arch}`, transform: suite.types ? "types once" : "own" };
   for (const g of suite.everything) {
     const l = [...tree.files.keys()].filter((f) => matches(f, [g]));
     if (!l.length) throw new Error(`"${g}" in "everything" of suite "${suite.id}" matches no file`);
     for (const f of l) out[`file ${f}`] = tree.files.get(f)!;
   }
   for (const f of basics(suite, tree)) out[`file ${f}`] = tree.files.get(f)!;
+  Object.assign(out, standing(tree, foldersOf(suite.dir), (f) => matches(f, suite.tests)));
   for (const k of extra) out[`file ${k.slice(2)}`] = tree.value(k);
   // a value is never written down, only a salted hash that tells whether it is the same
-  for (const n of [...suite.env, "TZ", "LANG", "LC_ALL"]) out[`env ${n}`] = env[n] === undefined ? null : sha(`${salt}\n${env[n]}`);
+  for (const n of [...suite.env, "TZ", "LANG", "LC_ALL"]) if (env[n] !== undefined) out[`env ${n}`] = sha(`${salt}\n${env[n]}`);
   return out;
 }
 
@@ -80,7 +70,9 @@ const said = (k: string): string => {
   const [kind, ...name] = k.split(" ");
   if (kind === "file") return `${name.join(" ")} changed, and every test depends on it`;
   if (kind === "env") return `the variable ${name.join(" ")} has another value`;
-  return { node: "another version of Node.js", platform: "another kind of machine", recorder: "the records are of an earlier version of this tool" }[kind] ?? "the tests are compiled another way";
+  if (kind === "database") return `${name.join(" ")} changed, and a test can depend on the database without opening it`;
+  if (kind === "installed") return "other packages are installed now";
+  return { node: "another version of Node.js", platform: "another kind of machine", recorder: "the records were made by another version of this tool", mocks: "a file in a __mocks__ folder was added or removed, and Jest uses those without being asked" }[kind] ?? "the tests are compiled another way";
 };
 
 export interface PlanInput {
@@ -116,7 +108,7 @@ export function plan({ config, suite, tree, sources, store, shared, doubt: why =
       // without the one type check, ts-jest turns a test red for a type error in a function the test never runs
       const ran = key.startsWith("m:") && suite.types && !isCareful(test, suite) ? r.ran.get(path) : undefined;
       const d = ran && differenceOf(path, was);
-      if (!d) return key.startsWith("y:") ? `the types of ${path} changed` : `${path} changed`;
+      if (!d) return key.startsWith("y:") ? `the types of ${path} changed` : key.startsWith("i:") ? `a file in ${path} that Git ignores changed` : `${path || "something in the project"} changed`;
       if (d.load) return `${path} changed: ${d.load}`;
       const hit = [...d.functions].find((k) => ran!.has(k));
       if (hit) return `${path} changed in ${hit.slice(1)}`;
