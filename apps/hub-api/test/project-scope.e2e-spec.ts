@@ -7,7 +7,7 @@ import { PROJECT_ROLE_PERMISSIONS } from "@tugra/shared";
 import type { CryptoService as Crypto } from "../src/crypto/crypto.service";
 import type { PrismaService as Prisma } from "../src/prisma/prisma.service";
 import { composeWith, gistOf, hubRoutes, sendAs, type Reply, type Route } from "./helpers/hub-routes";
-import { GUARDED_ROUTES, OPEN_BY_SECRET, UNPROVEN_ROUTES } from "./helpers/tenant-unproven";
+import { GUARDED_ROUTES, OPEN_BY_SECRET, SERVER_AWAY_ROUTES, UNPROVEN_ROUTES } from "./helpers/tenant-unproven";
 import { kindOf, meant, nobody, seedWorld, type Customer, type World } from "./helpers/tenant-world";
 import { variants } from "./helpers/zod-fill";
 
@@ -20,7 +20,7 @@ import { variants } from "./helpers/zod-fill";
  * The owner sends every read first: an answer the hub keeps for a moment must not be handed on to someone who may see less.
  */
 const OWN = "ownproject";
-const OTHER = "otherproject"; // not as long as the other mark: one id of the seeded world is made of its length
+const OTHER = "otherproj"; // short, so that the seeded ids are no longer than real ones, and not as long as the other mark: one id of the seeded world is made of its length
 /** What lives in a project, or tells about something that does. */
 const IN_PROJECT = [
   "project", "environment", "app", "movedApp", "database", "deployment", "domain", "task", "monitor", "secretRef", "databaseLink", "volumeBackup", "restoreTest", "backup", "baseBackup", "archived",
@@ -176,8 +176,13 @@ describe("a member who was given one project of the team (e2e)", () => {
     const found = (note: string): Found => ({ who, route, at: a.at, status: reply.status, note: note.slice(0, 240) });
     const names = told(reply.text, c.sent);
     if (names) return void open.push(found(names));
-    if (reply.status >= 500) return void broken.push(found(reply.text));
     const read = r.method === "get" || r.method === "head";
+    // A read of the team's server went through to the server, which is away in this test: what it would tell needs a reason too.
+    if (read && !a.ofProject && reply.status === 503 && reply.text.includes("The agent is offline")) {
+      if (!(`${route} ${a.at}` in SERVER_AWAY_ROUTES)) unproven.set(`${route} ${a.at}`, "THE SERVER IS AWAY");
+      return;
+    }
+    if (reply.status >= 500) return void broken.push(found(reply.text));
     if (!read && done(reply)) await settle();
     if (!a.ofProject) {
       // Of the team and of no project: they read it, and that is all.

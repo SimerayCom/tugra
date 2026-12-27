@@ -219,7 +219,7 @@ describe("git compose up script with hooks", () => {
   it("carries the override file and env-file (even though ps only does with a prefix) on every hook call", () => {
     const e: AppSpec = { ...app, env: { A: "1" }, serviceDomains: [{ service: "api", hostname: "a.example.com", port: 80 } as never] };
     const t = buildComposeGitUpScript(e, SHA, true, plan);
-    const hookCalls = t.split("\n").filter((l) => /docker compose (?:--progress plain )?-p /.test(l) && / build .*--build-arg |run --rm|ps -q|exec -T/.test(l));
+    const hookCalls = t.split("\n").filter((l) => /docker compose/.test(l) && / build .*--build-arg |run --rm -T|ps -q|exec -T/.test(l)); // the render, in a container of its own, is no hook call
     expect(hookCalls.length).toBe(4);
     for (const l of hookCalls) {
       expect(l).toContain("-f /etc/tugra/compose-git/abc/override.yml");

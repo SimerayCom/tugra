@@ -167,7 +167,7 @@ describe("Job pings (e2e)", () => {
     const mail = `job-scoped-${stamp}@tugra.test`;
     const reg = await request(srv()).post("/api/v1/auth/register").send({ email: mail, password: "supersecret123", name: "S" }).expect(201);
     try {
-      const role = await prisma.teamRole.create({ data: { teamId, name: `watch-${stamp}`, permissions: ["monitors"] } });
+      const role = await prisma.teamRole.create({ data: { teamId, name: `watch-${stamp}`, permissions: [], projectScoped: true, projectPermissions: ["apps:deploy"] } });
       await prisma.membership.create({ data: { userId: reg.body.user.id, teamId, role: "VIEWER", teamRoleId: role.id, restrictedAccess: true } });
       for (const call of [request(srv()).get(`/api/v1/monitors/${id}`), request(srv()).get(`/api/v1/monitors/${id}/ping-url`), request(srv()).post(`/api/v1/monitors/${id}/ping-url`)]) {
         await call.set(as(reg.body.tokens.accessToken)).expect(403);

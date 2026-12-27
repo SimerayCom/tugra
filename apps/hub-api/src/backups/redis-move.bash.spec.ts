@@ -240,7 +240,8 @@ describe("KeyDB restore path (row 26): the Redis restore, with keydb-cli and key
     lab.write("conf/appendonly", "yes");
     backup("KEYDB");
     const r = restore("KEYDB");
-    expect(r.status).toBe(0);
+    // a failure shows what the script said
+    expect([r.status, r.status === 0 ? "" : r.stderr]).toEqual([0, ""]);
     const calls = lab.dockerCalls();
     expect(calls).toMatch(/run -d --name tugra_db_dst1-tugra-load --network none --volumes-from tugra_db_dst1 eqalpha\/keydb:latest keydb-server --dir \/data --dbfilename dump\.rdb --appendonly no --save/);
     expect(lab.read("cli.log")).toContain("keydb-cli CONFIG SET appendonly yes");

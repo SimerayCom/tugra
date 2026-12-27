@@ -2,6 +2,7 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import type { PrismaService as Prisma } from "../src/prisma/prisma.service";
+import type { RedisService as Redis } from "../src/redis/redis.service";
 import { seedWorld, type Customer, type World } from "./helpers/tenant-world";
 
 /**
@@ -15,7 +16,7 @@ const LOG_TOOLS = ["get_app_logs", "get_deployment_log", "list_deployments", "se
 const REFUSED = "project_token_not_allowed";
 /** Marks: every name of the token's own project carries MINE, every other project's THEIRS, every secret SECRET. */
 const MINE = "minepublic";
-const THEIRS = "otherproject";
+const THEIRS = "otherproj"; // short, so that the seeded ids are no longer than real ones
 const SECRET = "s3cretvalue";
 
 type Layer = { route?: { path: string | string[]; methods: Record<string, boolean> } };
@@ -30,6 +31,7 @@ describe("a token limited to one project (e2e)", () => {
   let theirs: World;
   let readToken = "";
   let logToken = "";
+  let redis: Redis;
   const routes: string[] = [];
 
   const http = () => app.getHttpServer();
@@ -41,7 +43,10 @@ describe("a token limited to one project (e2e)", () => {
   };
   const own = (route: string, w: World = mine) => route.split(" ")[1].replace("/projects/:id", `/projects/${w.project}`).replace("/apps/:id", `/apps/${w.app}`).replace("/databases/:id", `/databases/${w.database}`).replace(":depId", w.deployment);
   const mint = async (body: object, status = 201) => (await request(http()).post("/api-tokens").set("Authorization", `Bearer ${owner.token}`).send({ name: "one project", ...body }).expect(status)).body;
-  const rpc = async (token: string, method: string, params: object = {}) => (await request(http()).post("/mcp").set("Authorization", `Bearer ${token}`).send({ jsonrpc: "2.0", id: 1, method, params }).expect(200)).body;
+  const rpc = async (token: string, method: string, params: object = {}) => {
+    await redis.del(`mcp:burst:${owner.id}`); // the limit of calls per moment has its own tests
+    return (await request(http()).post("/mcp").set("Authorization", `Bearer ${token}`).send({ jsonrpc: "2.0", id: 1, method, params }).expect(200)).body;
+  };
   const toolArgs = (name: string, w: World) => (name.startsWith("list_") && name !== "list_deployments" ? {} : name === "get_database" ? { id: w.database } : name === "get_deployment_log" ? { id: w.app, deploymentId: w.deployment } : { id: w.app });
 
   beforeAll(async () => {
@@ -49,13 +54,17 @@ describe("a token limited to one project (e2e)", () => {
     const { AppModule } = await import("../src/app.module");
     const { PrismaService } = await import("../src/prisma/prisma.service");
     const { CryptoService } = await import("../src/crypto/crypto.service");
+    const { RedisService } = await import("../src/redis/redis.service");
     const { AgentWsServer } = await import("../src/agent-gateway/agent-ws.server");
+    const { AppSecretRefsService } = await import("../src/applications/app-secret-refs.service");
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();
     prisma = app.get(PrismaService);
+    redis = app.get(RedisService);
     await app.init();
-    // the server answers a log request with a line that holds the app's secret
-    jest.spyOn(app.get(AgentWsServer), "sendCommand").mockResolvedValue({ exitCode: 0, output: `started with ${SECRET}-env` } as never);
+    // the secret store the app reads a value from, and a server that answers a log request with a line that holds the app's secrets
+    jest.spyOn(app.get(AppSecretRefsService), "resolveSecretEnv").mockResolvedValue({ REF: `${SECRET}-store` });
+    jest.spyOn(app.get(AgentWsServer), "sendCommand").mockResolvedValue({ exitCode: 0, output: `started with ${SECRET}-env and ${SECRET}-store` } as never);
 
     const reg = await request(http()).post("/auth/register").send({ email: `prj-${run}@tugra.test`, password: "supersecret123", name: "Owner" }).expect(201);
     const teamId = (await prisma.membership.findFirstOrThrow({ where: { userId: reg.body.user.id } })).teamId;
@@ -76,7 +85,7 @@ describe("a token limited to one project (e2e)", () => {
           containerCommand: [hidden("command")],
           composeFile: `# ${hidden("compose")}`,
           webhookToken: `${hidden("webhook")}${w.app}`,
-          webhookSecret: hidden("hook"),
+          webhookSecret: app.get(CryptoService).encrypt(hidden("hook")),
           customLabels: { "x.key": hidden("label") },
           hostMounts: [{ hostPath: `/data/${hidden("mount")}`, containerPath: "/d", readOnly: true }],
           basicAuthUsers: [{ user: "u", hash: hidden("hash") }],
@@ -86,10 +95,12 @@ describe("a token limited to one project (e2e)", () => {
     }
 
     const stack = (app.getHttpAdapter().getInstance() as { router: { stack: Layer[] } }).router.stack;
+    const all = new Set<string>(); // a middleware of one route is there a second time, with a slash at its end
     for (const l of stack) {
       if (!l.route) continue;
-      for (const path of [l.route.path].flat().map(String)) for (const method of Object.keys(l.route.methods)) if (method !== "_all") routes.push(`${method.toUpperCase()} ${path}`);
+      for (const path of [l.route.path].flat().map(String)) for (const method of Object.keys(l.route.methods)) if (method !== "_all") all.add(`${method.toUpperCase()} ${path.replace(/(.)\/$/, "$1")}`);
     }
+    routes.push(...all);
     readToken = (await mint({ projectId: mine.project })).token;
     logToken = (await mint({ projectId: mine.project, scopes: ["read", "read:logs"] })).token;
   }, 900_000);
@@ -201,7 +212,7 @@ describe("a token limited to one project (e2e)", () => {
       expect(view).toMatchObject({ project: { id: mine.project, name: `${MINE}-project` }, scopes: ["read", "read:logs"] });
       const list = await request(http()).get("/api-tokens").set("Authorization", `Bearer ${owner.token}`).expect(200);
       expect(list.body.find((t: { id: string }) => t.id === view.id).project).toEqual({ id: mine.project, name: `${MINE}-project` });
-      const next = (await request(http()).post(`/api-tokens/${view.id}/rotate`).set("Authorization", `Bearer ${owner.token}`).expect(201)).body.token;
+      const next = (await request(http()).post(`/api-tokens/${view.id}/rotate`).set("Authorization", `Bearer ${owner.token}`).expect(200)).body.token;
       await call("GET /projects", token).expect(401);
       expect((await call("GET /projects", next).expect(200)).body).toHaveLength(1);
       expect((await call("GET /servers", next).expect(403)).body.code).toBe(REFUSED);

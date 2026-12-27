@@ -25,7 +25,7 @@ const MUST_BE_SENSITIVE: Array<[string, string, string]> = [
   ["swarm join and rotate scripts (the tokens)", "clusters/swarm.service.ts", '"swarm", timeoutMs'],
   ["the S3 destination test (MC_HOST_*)", "destinations/destinations.service.ts", "buildDestinationTestScript("],
   ["the encryption check (the key)", "destinations/destinations.service.ts", "buildEncryptionCheckScript("],
-  ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", 'db.serverId, command, "backup", timeoutMs'],
+  ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", '"backup", timeoutMs, undefined'],
   ["a database backup, journaled or not", "backups/backup-runner.service.ts", "...(journaled ? { reqId, durable: true }"],
   ["the Cloudflare connector token", "tunnel/tunnel.service.ts", "buildTunnelSetupScript("],
   ["the TLS private keys written to acme.json", "cutover/cutover-cert.service.ts", "buildAcmeWriteScript("],
@@ -53,11 +53,11 @@ describe("dispatches that carry secrets say so", () => {
     });
   }
 
-  it("a restore that is followed across a restart is sensitive too: the flag is handed over and goes out with both of its dispatches", () => {
-    expect(src("backups/backup-runner.service.ts")).toMatch(/this\.commands\.run\(\{[^;]*\}, command, timeoutMs, true\)/);
-    const sends = src("backups/restore-commands.service.ts").match(/agentWs\.sendCommand\([^;]*;/g) ?? [];
-    expect(sends).toHaveLength(2);
-    for (const s of sends) expect(s).toMatch(/\{[^;]*\bsensitive\b[^;:]*[,}]/);
+  it("a restore that is followed across a dropped connection says it too, journaled or not", () => {
+    expect(src("backups/backup-runner.service.ts")).toMatch(/this\.commands\.run\([^\n]*, command, timeoutMs, true\)/);
+    const calls = src("backups/restore-commands.service.ts").match(/this\.agentWs\.sendCommand\(serverId, command, "backup", [^\n]*?\{[^}]*\}\)/g) ?? [];
+    expect(calls).toHaveLength(2);
+    for (const c of calls) expect(c).toMatch(/[{,] sensitive[, ]/);
   });
 
   it("a compose start and restart are sensitive (they render the app's environment); a bare docker start/restart is explicitly not, so any agent can run it", () => {

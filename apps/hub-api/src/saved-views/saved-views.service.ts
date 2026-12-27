@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { SavedView } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { isScoped, TeamAccessService } from "../common/team-access.service";
 import { filterByQuery } from "../common/query-filter";
 import type { CreateSavedViewInput } from "./dto";
 
@@ -35,8 +35,9 @@ export class SavedViewsService {
 
   async create(userId: string, dto: CreateSavedViewInput): Promise<SavedViewView> {
     if (dto.teamId) {
-      const teams = await this.access.teamIds(userId);
-      if (!teams.includes(dto.teamId)) throw new ForbiddenException("not a member of that team");
+      const member = await this.access.membershipAccess(userId, dto.teamId);
+      if (!member) throw new ForbiddenException("not a member of that team");
+      if (isScoped(member)) throw new ForbiddenException("a member with chosen projects can save a view only for themselves");
     }
     const v = await this.prisma.savedView.create({
       data: { userId, teamId: dto.teamId ?? null, name: dto.name, status: dto.status ?? null, tags: dto.tags ?? [] },

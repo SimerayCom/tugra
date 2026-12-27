@@ -5,8 +5,7 @@
 -- Down: ALTER TABLE "Database" DROP COLUMN "restoreTestMode", DROP COLUMN "temporary"; ALTER TABLE "Team" DROP COLUMN "restoreTestEnabled", DROP COLUMN "restoreTestCron", DROP COLUMN "restoreTestNotice";
 ALTER TABLE "Database" ADD COLUMN "restoreTestMode" TEXT,
                        ADD COLUMN "temporary" BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE "Team" ADD COLUMN "restoreTestEnabled" BOOLEAN NOT NULL DEFAULT false,
+ALTER TABLE "Team" ADD COLUMN "restoreTestEnabled" BOOLEAN NOT NULL DEFAULT true,
                    ADD COLUMN "restoreTestCron" TEXT,
-                   ADD COLUMN "restoreTestNotice" BOOLEAN NOT NULL DEFAULT true;
-ALTER TABLE "Team" ALTER COLUMN "restoreTestEnabled" SET DEFAULT true,
-                   ALTER COLUMN "restoreTestNotice" SET DEFAULT false;
+                   ADD COLUMN "restoreTestNotice" BOOLEAN NOT NULL DEFAULT false;
+UPDATE "Team" SET "restoreTestEnabled" = false, "restoreTestNotice" = true;

@@ -135,6 +135,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /migration-runs/:id/snapshot/restore body.itemId": "SnapshotService.restore takes the item from the snapshot of the run, and the run must be the caller's.",
   "POST /migration-runs/:id/steps/:key/attach body.resourceId": "MigrationRunsService.attach: a report is read by the run, and an object migration must be of the run's team.",
   "GET /apps/:id/moves/:moveId :moveId": "AppMovesService reads a move by its id and the app together, after the access to the app.",
+  "GET /apps/:id/logs/history/context :id": "A request that names neither a time nor a line is refused as malformed, for every app alike. With one, ApplicationsService.storedLogContext and deploymentLogTexts ask for the caller's permission on the app first.",
   "POST /apps/:id/moves/:moveId/cancel :moveId": "AppMovesService reads a move by its id and the app together, after the access to the app.",
   "POST /apps/:id/moves/:moveId/purge-source :moveId": "AppMovesService reads a move by its id and the app together, after the access to the app.",
   "POST /apps/:id/rollback/:deploymentId :deploymentId": "ApplicationsService.rollback reads a deployment by its id and the app together.",
@@ -186,6 +187,15 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /projects/empty-defaults/remove body.ids[]": "ProjectsService.removeEmptyDefaults removes only what the caller's own list of empty defaults holds.",
   "POST /servers/bulk/team body.serverIds[]": "ServerTeamTransferService.transferBulk moves each server through the same checks as one alone; a refusal and an unknown id both read denied.",
 };
+/**
+ * Reads of a server of the caller's own team that went through to the server, which is away in these tests, and why what it would tell names
+ * nothing of a project. Only for members of that team: for anybody else such an answer is a failure.
+ */
+export const SERVER_AWAY_ROUTES: Record<string, string> = {
+  "GET /servers/:id/disk-usage :id": "CleanupService.diskUsage asks for a member of the server's team, then answers with four totals of docker and the size of the logs: parseDiskUsage keeps no name.",
+  "GET /servers/:id/proxy :id": "ProxyOpsService.status asks for a member of the server's team, then answers with one word, the state of the proxy.",
+};
+
 export const UNPROVEN_TOOLS: Record<string, string> = {
   "add_swarm_manager serverId": MEMBERS,
   "form_swarm managerServerId": MEMBERS,
