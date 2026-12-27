@@ -227,6 +227,13 @@ Notes:
   `pkg-containers.githubusercontent.com`, where that registry sends downloads, not only Docker.
   `TUGRA_PROVENANCE_CHECK=0` in `.env` turns off this second check only. Releases of your own publisher key
   (`UPDATE_PUBLISHER_KEY`) are not asked for an attestation.
+- The **compose file and scripts** of an official release are checked the same way: before any of them is replaced, their signed list
+  must carry the attestation of the release workflow for that version. It is published next to the list
+  (`host/<version>/HOSTFILES.sigstore.json`), so it needs no other address. A missing or bad one refuses the update, with nothing
+  changed. A release that changes none of these files is not asked for it. The updater of the release you **have** makes this check:
+  an updater from before it existed installs the next release as it always did, and the check applies from the update after that.
+  One exception: an install so old that the hub fetches these files once after the update has them checked right away, so a mirror needs
+  the attestation from this release on.
 - The updater image needs `curl` and `openssl` to verify files; it has them from the release that introduced this
   feature. An older updater image refuses a release that changes compose/scripts ("run `git pull && ./scripts/install.sh`
   once to refresh it") instead of applying anything unverified.
@@ -234,7 +241,7 @@ Notes:
   `--build`), a release that needs a brand-new `.env` setting, and a release whose compose file changes or adds a service
   other than `hub-api`, `web`, `agent` and `tugra-updater`.
 - A custom `UPDATE_MANIFEST_URL` mirror must be https and must also host `host/<version>/` (the `HOSTFILES`,
-  `HOSTFILES.sig` and the files) and `releases/<version>/` next to `versions.json`, i.e. copy the whole `gh-pages` tree, not
+  `HOSTFILES.sig`, `HOSTFILES.sigstore.json` and the files) and `releases/<version>/` next to `versions.json`, i.e. copy the whole `gh-pages` tree, not
   only the manifest. The **updater container** downloads them, so it needs outbound access to that address, not only the hub.
   When a release carries `hostFilesDigest` and that location cannot be fetched, the update is refused with nothing
   changed; it is never silently reduced to an images-only update.
@@ -287,7 +294,7 @@ OAuth app to that address, or set `GITHUB_OAUTH_CALLBACK_URL` to the URL you alr
 | `UPDATE_MANIFEST_URL` | URL of the signed `versions.json` (the `.sig` is fetched alongside it). Official builds: `https://simeraycom.github.io/tugra/versions.json`. |
 | `UPDATE_PUBLISHER_KEY` | The publisher's ed25519 public key (base64), used to verify the manifest. Official builds: `MCowBQYDK2VwAyEA4+vvlIQS9SWHEKc0Fo1UD2ZW+DSl0AJA9hOK5NeiXBE=`. |
 | `TUGRA_RELEASE_CHECK` | `0` makes the updater install what the queued job names without checking it against the signed release metadata. Unset or `1` = checked. |
-| `TUGRA_PROVENANCE_CHECK` | `0` makes the updater skip the build attestation of an official release's images (who built them); the signature check stays. Unset or `1` = checked. |
+| `TUGRA_PROVENANCE_CHECK` | `0` makes the updater skip the build attestations of an official release (who built its images, and who made its compose file and scripts); the signature check stays. Unset or `1` = checked. |
 | `UPDATE_CHECK_INTERVAL_MIN` | Minutes between background version checks (default 60 = hourly). Opening the panel also triggers a check when the last one is stale. |
 | `UPDATE_CHANGELOG_URL` | Optional changelog URL surfaced next to an available update. |
 

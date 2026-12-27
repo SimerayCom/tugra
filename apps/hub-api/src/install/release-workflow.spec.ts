@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { HOST_TOP_LEVEL_FILES, buildHostFilesManifest } from "../update/host-files";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
 const WORKFLOW = join(REPO_ROOT, ".github", "workflows", "release.yml");
@@ -173,10 +174,13 @@ _pv_check_agent_platforms() { echo "platforms $*"; }
     expect(capture).toContain("attestation-manifest");
   });
 
-  it("grants merge id-token + attestations write for Sigstore signing, and only merge", () => {
+  it("grants the Sigstore signing permissions to merge and attest-host-files, and to no other job", () => {
     // The Sigstore signed provenance (actions/attest-build-provenance) needs id-token:write (keyless OIDC)
-    // and attestations:write — granted ONLY on merge, keeping packages:write + contents:read. These do
+    // and attestations:write — granted ONLY on merge (with packages:write) and on attest-host-files (which writes no package). These do
     // NOT move to the top level and are NOT given to ci/guard/build, so unvetted test code never holds them.
+    const signing = Object.entries(doc.jobs as Record<string, { permissions?: Record<string, string> }>).filter(([, j]) => j.permissions?.["id-token"] || j.permissions?.attestations);
+    expect(signing.map(([n]) => n).sort()).toEqual(["attest-host-files", "merge"]);
+    expect(doc.jobs["attest-host-files"].permissions).toEqual({ contents: "read", "id-token": "write", attestations: "write" });
     expect(doc.jobs["merge"].permissions?.["id-token"]).toBe("write");
     expect(doc.jobs["merge"].permissions?.attestations).toBe("write");
     expect(doc.jobs["merge"].permissions?.packages).toBe("write");
@@ -207,6 +211,105 @@ _pv_check_agent_platforms() { echo "platforms $*"; }
     expect(attest.with?.["push-to-registry"]).toBe(true);
     expect(String(attest.with?.["subject-digest"])).toContain("steps.index.outputs.digest");
     expect(String(attest.with?.["subject-name"])).toContain("matrix.image");
+  });
+
+  describe("the attestation of the compose file and scripts", () => {
+    type Step = { id?: string; name?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> };
+    const attestSteps = () => doc.jobs["attest-host-files"].steps as Step[];
+    const publishSteps = () => doc.jobs["publish-manifest"].steps as Step[];
+    const dirs: string[] = [];
+    const tmp = () => {
+      const d = mkdtempSync(join(tmpdir(), "host-att-"));
+      dirs.push(d);
+      return d;
+    };
+    afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+    it("scripts/host-files-list.sh prints, byte for byte, the list the release signs", () => {
+      const libs = readdirSync(join(REPO_ROOT, "scripts", "lib")).filter((n) => n.endsWith(".sh")).map((n) => `scripts/lib/${n}`);
+      const files = Object.fromEntries([...HOST_TOP_LEVEL_FILES, ...libs].map((p) => [p, readFileSync(join(REPO_ROOT, p))]));
+      const list = (v: string) => spawnSync("bash", [join(REPO_ROOT, "scripts", "host-files-list.sh"), v], { cwd: tmp(), encoding: "utf8" });
+      expect(list("1.2.3-beta.4").stdout).toBe(buildHostFilesManifest("1.2.3-beta.4", files));
+      for (const bad of ["", "../x", "1 2"]) expect(list(bad)).toMatchObject({ status: 1, stdout: "" });
+    });
+
+    it("the job attests that list under the name the updater asks for, and runs nothing but the checkout and that script", () => {
+      const steps = attestSteps();
+      expect(steps.filter((s) => s.uses).map((s) => s.uses!.split("@")[0])).toEqual(["actions/checkout", "actions/attest-build-provenance", "actions/upload-artifact"]);
+      expect(steps.some((s) => /pnpm|npm |npx|node /.test(s.run ?? ""))).toBe(false);
+      const list = steps.find((s) => s.id === "list")!;
+      expect(list.run).toContain('bash scripts/host-files-list.sh "$VERSION" > HOSTFILES');
+      const attest = steps.find((s) => s.id === "attest")!;
+      expect(attest.uses).toMatch(/@v\d+\.\d+\.\d+$/);
+      expect(attest.with).toEqual({ "subject-name": "tugra-host-files${{ github.event.inputs.dry_run == 'true' && '-dry-run' || '' }}/${{ needs.meta.outputs.version }}", "subject-digest": "${{ steps.list.outputs.digest }}" });
+      expect(readFileSync(join(REPO_ROOT, "scripts", "lib", "provenance.sh"), "utf8")).toContain('PV_HOST_FILES="tugra-host-files"');
+    });
+
+    it("the release checks it as the updater does, on the list it signed, before anything is published; a list that is not the attested one stops it", () => {
+      const steps = publishSteps();
+      const at = steps.findIndex((s) => s.run?.includes("pv_check_host_files"));
+      expect(at).toBeGreaterThan(steps.findIndex((s) => s.run?.includes("scripts/sign-host-files.mjs")));
+      expect(at).toBeLessThan(steps.findIndex((s) => s.name === "Publish to gh-pages"));
+      const exec = (answer: 0 | 1) => {
+        const dir = tmp();
+        for (const d of ["scripts/lib", "out/host/1.2.3", "attestation"]) mkdirSync(join(dir, d), { recursive: true });
+        copyFileSync(join(REPO_ROOT, "scripts", "lib", "hostfiles.sh"), join(dir, "scripts", "lib", "hostfiles.sh"));
+        writeFileSync(join(dir, "scripts", "lib", "provenance.sh"), `pv_check_host_files() { echo "asked $*"; PV_ERROR="not the list"; return ${answer}; }\n`);
+        writeFileSync(join(dir, "out", "host", "1.2.3", "HOSTFILES"), "list\n");
+        writeFileSync(join(dir, "attestation", "HOSTFILES.sigstore.json"), "bundle\n");
+        const r = spawnSync("bash", ["-c", steps[at].run!], { cwd: dir, encoding: "utf8", env: { ...process.env, VERSION: "1.2.3" } });
+        return { ...r, published: existsSync(join(dir, "out", "host", "1.2.3", "HOSTFILES.sigstore.json")) };
+      };
+      expect(exec(0)).toMatchObject({ status: 0, stdout: "asked out/host/1.2.3/HOSTFILES attestation/HOSTFILES.sigstore.json 1.2.3\n", published: true });
+      expect(exec(1)).toMatchObject({ status: 1, published: false, stderr: expect.stringContaining("::error::not the list") });
+    });
+
+    it("publishing the same version again keeps a good published attestation, replaces a bad one, adds a missing one, and still refuses other content", () => {
+      const run = publishSteps().find((s) => s.name === "Publish to gh-pages")!.run!;
+      const root = tmp();
+      const git = (cwd: string, ...args: string[]) => {
+        const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+        if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`);
+        return r.stdout;
+      };
+      const origin = join(root, "origin.git");
+      git(root, "init", "-q", "--bare", "-b", "main", origin);
+      const seed = join(root, "seed");
+      git(root, "init", "-q", "-b", "main", seed);
+      const who = ["-c", "user.name=Ömer AYDINOĞLU", "-c", "user.email=o.aydinoglu@simeray.com", "-c", "commit.gpgsign=false"];
+      mkdirSync(join(seed, "scripts", "lib"), { recursive: true });
+      copyFileSync(join(REPO_ROOT, "scripts", "lib", "hostfiles.sh"), join(seed, "scripts", "lib", "hostfiles.sh"));
+      writeFileSync(join(seed, "scripts", "lib", "provenance.sh"), `pv_check_host_files() { [ "$1 $3" = "host/1.2.3/HOSTFILES 1.2.3" ] && ! grep -q broken "$2"; }\n`);
+      git(seed, "add", ".");
+      git(seed, ...who, "commit", "-q", "-m", "init");
+      git(seed, "push", "-q", `file://${origin}`, "main");
+      let n = 0;
+      const publish = (compose: string, att: string | null) => {
+        const dir = join(root, `run-${++n}`);
+        git(root, "clone", "-q", `file://${origin}`, dir);
+        const host = join(dir, "out", "host", "1.2.3");
+        mkdirSync(join(host, "deploy"), { recursive: true });
+        mkdirSync(join(dir, "out", "releases", "1.2.3"), { recursive: true });
+        writeFileSync(join(dir, "out", "releases", "1.2.3", "RELEASE.json"), "{}\n");
+        writeFileSync(join(dir, "out", "versions.json"), `{"run":${n}}\n`);
+        writeFileSync(join(dir, "out", "versions.json.sig"), "sig\n");
+        writeFileSync(join(host, "deploy", "docker-compose.yml"), compose);
+        if (att !== null) writeFileSync(join(host, "HOSTFILES.sigstore.json"), att);
+        return spawnSync("bash", ["-c", run], { cwd: dir, encoding: "utf8", env: { ...process.env, VERSION: "1.2.3", CHANNEL: "stable" } });
+      };
+      const live = (f: string) => git(origin, "show", `gh-pages:host/1.2.3/${f}`);
+      expect(publish("a\n", null).status).toBe(0);
+      expect(publish("a\n", "broken\n").status).toBe(0);
+      expect(live("HOSTFILES.sigstore.json")).toBe("broken\n");
+      expect(publish("a\n", "first\n").status).toBe(0);
+      expect(live("HOSTFILES.sigstore.json")).toBe("first\n");
+      expect(publish("a\n", "second\n").status).toBe(0);
+      expect(live("HOSTFILES.sigstore.json")).toBe("first\n");
+      const other = publish("b\n", "third\n");
+      expect(other.status).toBe(1);
+      expect(other.stderr).toContain("already published with different content");
+      expect(live("deploy/docker-compose.yml")).toBe("a\n");
+    });
   });
 
   it("stamps the OCI image.version label on every image build", () => {
@@ -276,7 +379,7 @@ _pv_check_agent_platforms() { echo "platforms $*"; }
   it("has a publish-manifest job that signs + publishes to gh-pages after the images build", () => {
     const job = doc.jobs["publish-manifest"];
     expect(job).toBeTruthy();
-    expect(job.needs).toBe("build-push");
+    expect(job.needs).toEqual(["build-push", "attest-host-files"]);
     expect(job.permissions?.contents).toBe("write"); // needs to push gh-pages
     const steps = job.steps as Array<{ run?: string; uses?: string; env?: Record<string, string> }>;
     const runs = steps.map((s) => s.run ?? "").join("\n");
@@ -334,7 +437,8 @@ describe("release gate (CI must pass + the commit must be on main)", () => {
   });
 
   it("every publishing job stays transitively behind the gate", () => {
-    expect(relDoc.jobs["publish-manifest"].needs).toBe("build-push");
+    expect(relDoc.jobs["publish-manifest"].needs).toEqual(["build-push", "attest-host-files"]);
+    expect(relDoc.jobs["attest-host-files"].needs).toEqual(["meta", "build-push"]);
     const ghr = relDoc.jobs["github-release"].needs;
     const arr = Array.isArray(ghr) ? ghr : [ghr];
     expect(arr).toContain("build-push");
@@ -342,7 +446,7 @@ describe("release gate (CI must pass + the commit must be on main)", () => {
   });
 
   it("builds/signs/releases the vetted SHA, not a possibly-moved tag ref", () => {
-    for (const job of ["meta", "build", "publish-manifest", "github-release", "guard"]) {
+    for (const job of ["meta", "build", "attest-host-files", "publish-manifest", "github-release", "guard"]) {
       const checkout = (relDoc.jobs[job].steps as Array<{ uses?: string; with?: { ref?: string } }>).find((s) =>
         s.uses?.startsWith("actions/checkout"),
       );
