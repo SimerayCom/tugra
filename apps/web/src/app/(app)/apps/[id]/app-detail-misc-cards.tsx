@@ -430,7 +430,7 @@ export function ComposeEditorCard({ id, composeFile, canWrite, onDeploy }: { id:
   if (!canWrite) {
     return (
       <SectionCard title={t("apps.compose")}>
-        <pre className="mono" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", whiteSpace: "pre-wrap", maxHeight: 360, overflowY: "auto" }}>{composeFile}</pre>
+        <pre className="mono" tabIndex={0} style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", whiteSpace: "pre-wrap", maxHeight: 360, overflowY: "auto" }}>{composeFile}</pre>
       </SectionCard>
     );
   }

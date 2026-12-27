@@ -321,7 +321,7 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
             aria-busy={busy || undefined}
             title={t("projects.deleteEnvironment")}
             aria-label={t("projects.deleteEnvironment")}
-            className="cursor-pointer text-(--c-tx3) disabled:cursor-default"
+            className="cursor-pointer text-(--c-tx2) disabled:cursor-default"
           >
             {busy ? <ActivitySpinner /> : "×"}
           </Button>

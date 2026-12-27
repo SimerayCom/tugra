@@ -1119,7 +1119,7 @@ function PatchCard({
       )}
 
       {logText && (
-        <pre ref={logRef} className="mono" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logText}</pre>
+        <pre ref={logRef} className="mono" tabIndex={0} style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logText}</pre>
       )}
     </SectionCard>
   );
@@ -1685,7 +1685,7 @@ function ProxyCard({ id, canWrite, online = true }: { id: string; canWrite: bool
       </Btn>
       <Button variant="ghost" size="icon-sm" onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} className="tg-hint ml-2 cursor-pointer align-middle text-(--c-tx3)" data-tip={t("servers.proxyRefresh")}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></Button>
       {logs && (
-        <pre className="mono" style={{ margin: "10px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logs}</pre>
+        <pre className="mono" tabIndex={0} style={{ margin: "10px 0 0", fontSize: 12, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logs}</pre>
       )}
     </SectionCard>
   );

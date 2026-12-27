@@ -134,6 +134,9 @@ export function LiveLogsCard({
           <div
             ref={ref}
             className="mono"
+            tabIndex={0}
+            role="region"
+            aria-label={title ?? t("apps.liveLogs")}
             // Resizable (height + resize:vertical): a sensible default the user can drag taller or shorter —
             // the fixed-height panel was the "logs area isn't resizable" complaint.
             style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", whiteSpace: wrap ? "pre-wrap" : "pre", wordBreak: wrap ? "break-word" : undefined, height: 380, minHeight: 160, maxHeight: "80vh", resize: "vertical", overflowY: "auto", overflowX: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}

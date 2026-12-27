@@ -91,6 +91,7 @@ export function BackupRunModal({
           {run.errorTail ? (
             <pre
               className="mono"
+              tabIndex={0}
               style={{ margin: 0, maxHeight: 220, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px", color: "var(--c-tx2)" }}
             >
               {run.errorTail}

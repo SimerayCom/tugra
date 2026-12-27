@@ -291,7 +291,7 @@ export default function NotificationsPage() {
                       onClick={() => toggle.mutate({ id: c.id, enabled: !c.enabled })}
                       disabled={toggle.isPending}
                       title={c.enabled ? t("notifications.disable") : t("notifications.enable")}
-                      className={cn("cursor-pointer rounded-full font-bold", c.enabled ? "bg-(--c-ad) text-(--c-g) dark:bg-(--c-ad)" : "text-(--c-tx3)")}
+                      className={cn("cursor-pointer rounded-full font-bold", c.enabled ? "bg-(--c-ad) text-(--c-g) dark:bg-(--c-ad)" : "text-(--c-tx2)")}
                     >
                       {c.enabled ? t("notifications.on") : t("notifications.off")}
                     </Button>

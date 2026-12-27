@@ -71,7 +71,7 @@ export function LogHistoryCard({ id, appName = "", quiet = false }: { id: string
 
   const chip = (key: "run" | "build", other: "run" | "build") => (
     // one source always stays on: a search in nothing finds nothing
-    <Btn type="button" variant="ghost" aria-pressed={draft[key]} onClick={() => set(draft[key] ? (draft[other] ? { [key]: false } : {}) : { [key]: true })} style={draft[key] ? { borderColor: "var(--c-lapis)", color: "var(--c-tx)" } : { color: "var(--c-tx3)" }}>
+    <Btn type="button" variant="ghost" aria-pressed={draft[key]} onClick={() => set(draft[key] ? (draft[other] ? { [key]: false } : {}) : { [key]: true })} style={draft[key] ? { borderColor: "var(--c-lapis)", color: "var(--c-tx)" } : { color: "var(--c-tx2)" }}>
       {t(`apps.logFinder.source_${key}`)}
     </Btn>
   );

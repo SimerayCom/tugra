@@ -186,6 +186,8 @@
   "apps.logFinder.window_24": "50cddc9fed",
   "apps.logFinder.window_6": "9897ba7001",
   "apps.logFinder.window_72": "8f513c0d74",
+  "apps.logSince": "14e27debc6",
+  "apps.logTail": "d7cf3affed",
   "apps.redeploy": "607568d6c2",
   "apps.regLogin.byHand": "cf2bcf1dd5",
   "apps.regLogin.change": "7573686273",
