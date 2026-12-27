@@ -304,6 +304,7 @@ body {
   }
   /* Its own line answers the finger, so a frame would only reach into the next line (!important: some carry a height inline). */
   label:has(> .tg-check) {
+    min-width: 44px;
     min-height: 44px !important;
   }
   label > .tg-check::after {
@@ -325,6 +326,10 @@ body {
   }
   .tg-chip-slim[aria-pressed="true"] {
     box-shadow: none;
+  }
+  /* Two lines of tags stand far enough apart for both to have their 44px. */
+  :has(> .tg-chip-slim) {
+    row-gap: 20px !important;
   }
 }
 /* The panel's select: the browser's own list behind the panel's field. !important: most fields set their background and padding inline. */
@@ -359,6 +364,12 @@ body {
   }
   .tg-check::before {
     display: none;
+  }
+  /* A transparent border is painted here and a drawn line is not: the tag is a plain button again. */
+  .tg-chip-slim[data-slot="button"] {
+    margin-block: 0;
+    border: 1px solid;
+    border-radius: 12px;
   }
 }
 /* The column of the box that selects a row is as wide as the box; the free width goes to the others. */
@@ -1412,6 +1423,10 @@ a.log-divider:hover {
     font-size: 12px;
     text-align: left;
     flex-shrink: 0;
+  }
+  /* The box stands at the edge of the row: its touch frame ends with the row, or the table would scroll sideways. */
+  .tg-cutover-table .tg-check::after {
+    right: -10px;
   }
 }
 

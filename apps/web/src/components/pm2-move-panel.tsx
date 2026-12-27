@@ -289,7 +289,8 @@ function PlanRow({
   const nodeOptions = [...new Set([...NODE_CHOICES, ...(p.nodeMajor ? [p.nodeMajor] : [])])].sort((a, b) => a - b);
   return (
     <div style={rowStyle}>
-      <div style={lineStyle}>
+      {/* The box takes 44px of a finger: a button that wraps under it keeps clear. */}
+      <div style={{ ...lineStyle, gap: "14px 10px" }}>
         <CheckInput
           checked={checked}
           disabled={p.status !== "ready"}
