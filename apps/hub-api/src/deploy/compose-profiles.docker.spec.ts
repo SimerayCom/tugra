@@ -63,7 +63,7 @@ d("COMPOSE_PROFILES (real Docker)", () => {
     mkdirSync(join(work, "bin"));
     mkdirSync(join(work, "stack"));
     writeFileSync(join(work, "stack", "stack.yml"), STACK);
-    writeFileSync(join(work, "bin", "git"), `#!/bin/sh\n[ "$1" = clone ] || exit 0\nfor dest; do :; done\ncp -R '${join(work, "stack")}' "$dest"\n`);
+    writeFileSync(join(work, "bin", "git"), `#!/bin/sh\n[ "$1" = clone ] || exit 0\nfor dest; do :; done\ncp -R '${join(work, "stack")}/.' "$dest"\n`);
     chmodSync(join(work, "bin", "git"), 0o755);
     // The stack is rendered in a container without any capability, from this folder. A daemon on another machine, or one that maps root to another
     // user, cannot read it: say that instead of failing later without a reason.

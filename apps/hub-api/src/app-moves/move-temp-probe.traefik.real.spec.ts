@@ -11,6 +11,8 @@ import { buildTempProbeScript, parseTempProbe, tempProbeOk } from "./move-temp-p
 const RUN = `p${process.pid}${Math.floor(Math.random() * 1e6)}`;
 /** busybox's own httpd stands in for the app (Alpine's busybox has no httpd applet). */
 const WEB = "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+// where the daemon's own host has its socket: a rootless docker keeps it elsewhere (/run/user/<uid>/docker.sock)
+const SOCKET = process.env.TUGRA_TEST_DOCKER_SOCKET || "/var/run/docker.sock";
 const PROXY = `tugra-test-probe-traefik-${RUN}`;
 const names = { ok: `tugra-test-probe-ok-${RUN}`, own404: `tugra-test-probe-own404-${RUN}`, sick: `tugra-test-probe-sick-${RUN}` };
 
@@ -40,7 +42,9 @@ const bash = (script: string): Promise<string> =>
       if (await ok()) return;
       await new Promise((res) => setTimeout(res, 1000));
     }
-    throw new Error(`timed out waiting for ${what}`);
+    // no router at all usually means this Traefik cannot read the daemon's socket: its own log says so
+    const log = docker(null, ["logs", "--tail", "20", PROXY]);
+    throw new Error(`timed out waiting for ${what}\n${log.stdout}${log.stderr}`);
   };
 
   beforeAll(async () => {
@@ -48,7 +52,7 @@ const bash = (script: string): Promise<string> =>
       if (docker(null, ["image", "inspect", img]).status !== 0 && docker(null, ["pull", "-q", img]).status !== 0) throw new Error(`cannot pull ${img}`);
     }
     const r = docker(null, [
-      "run", "-d", "--name", PROXY, "-l", `tugra.test.run=${RUN}`, "-p", "127.0.0.1::80", "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", PROXY_IMAGE,
+      "run", "-d", "--name", PROXY, "-l", `tugra.test.run=${RUN}`, "-p", "127.0.0.1::80", "-v", `${SOCKET}:/var/run/docker.sock:ro`, PROXY_IMAGE,
       "--entrypoints.web.address=:80", "--providers.docker=true", "--providers.docker.exposedbydefault=false",
       `--providers.docker.constraints=Label(\`tugra.test.run\`,\`${RUN}\`)`,
     ]);

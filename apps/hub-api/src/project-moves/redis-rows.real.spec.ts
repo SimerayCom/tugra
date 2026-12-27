@@ -108,8 +108,9 @@ describe("row R1 / rollback: why a matching Redis copy is still not discarded (d
       rl.addServer("src1");
       rl.run("src1", "SET", "k", "v");
       rl.run("src1", "SAVE"); // a stale snapshot exists
-      mkdirSync(join(rl.lab.dir, "readonly"), { mode: 0o500 });
-      rl.run("src1", "CONFIG", "SET", "dir", join(rl.lab.dir, "readonly")); // SAVE cannot write there any more
+      // SAVE cannot write any more: a folder stands where it writes its temporary file (this holds when the tests run as root, too)
+      const pid = /process_id:(\d+)/.exec(rl.run("src1", "INFO", "server"))![1];
+      mkdirSync(join(rl.dirOf("src1"), `temp-${pid}.rdb`));
       const b = backup("src1");
       expect(b.status).not.toBe(0);
       expect(b.stderr).toContain("SAVE failed");
