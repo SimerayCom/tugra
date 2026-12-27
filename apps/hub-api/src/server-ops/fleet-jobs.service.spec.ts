@@ -277,7 +277,7 @@ describe("FleetJobsService stop", () => {
 
   it("leaves out the servers that have not started and lets the running one finish", async () => {
     const log = jest.fn().mockResolvedValue(undefined);
-    const svc = new FleetJobsService(memRedis() as never, { log } as never);
+    const svc = jobsService(memRedis(), { log });
     const { until, release } = held();
     const ran: string[] = [];
     const job = await svc.start({ kind: "t", userId: "u1", targets: ["a", "b", "c"], skipped: [], limit: 1, run: async (id) => { ran.push(id); await until; return id; } });
@@ -297,7 +297,7 @@ describe("FleetJobsService stop", () => {
 
   it("asked for twice, or for a job that is over, answers the job and records nothing more", async () => {
     const log = jest.fn().mockResolvedValue(undefined);
-    const svc = new FleetJobsService(memRedis() as never, { log } as never);
+    const svc = jobsService(memRedis(), { log });
     const { until, release } = held();
     const job = await svc.start({ kind: "t", userId: "u1", targets: ["a", "b"], skipped: [], limit: 1, run: () => until });
     await tick();
@@ -312,7 +312,7 @@ describe("FleetJobsService stop", () => {
   });
 
   it("a staged run starts no later stage, and still checks the one that ran", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis());
     const { until, release } = held();
     const gate = jest.fn().mockResolvedValue(null);
     const job = await svc.startStaged({ kind: "t", userId: "u1", stages: [["c"], ["a", "b"]], skipped: [], run: () => until, gate });
@@ -327,7 +327,7 @@ describe("FleetJobsService stop", () => {
   });
 
   it("is only for the one who started the job", async () => {
-    const svc = new FleetJobsService(memRedis() as never);
+    const svc = jobsService(memRedis());
     const { until, release } = held();
     const job = await svc.start({ kind: "t", userId: "u1", targets: ["a", "b"], skipped: [], limit: 1, run: () => until });
     await tick();
@@ -341,7 +341,7 @@ describe("FleetJobsService stop", () => {
     const redis = memRedis();
     const beatAt = new Date().toISOString();
     await redis.set("fleet:job:j1", JSON.stringify({ id: "j1", kind: "t", userId: "u1", createdAt: beatAt, beatAt, total: 2, done: 0, failed: 0, skipped: [], items: [{ serverId: "a", state: "running" }, { serverId: "b", state: "pending" }] }));
-    await new FleetJobsService(redis as never).stop("u1", "j1");
+    await jobsService(redis).stop("u1", "j1");
     const kept = JSON.parse((await redis.get("fleet:job:j1"))!) as FleetJob;
     expect(kept.items.map((i) => i.state)).toEqual(["running", "halted"]);
     expect(kept.stoppedAt).toBeDefined();
