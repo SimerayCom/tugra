@@ -117,8 +117,8 @@ export default function ProjectsPage() {
             </div>
           )}
           <Btn type="submit" disabled={create.isPending || !target} className="min-h-11">
-              {create.isPending ? "…" : t("projects.create")}
-            </Btn>
+            {create.isPending ? "…" : t("projects.create")}
+          </Btn>
         </form>
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
       </Card>}
@@ -186,9 +186,10 @@ export default function ProjectsPage() {
                 {rows.map((p, i) => {
                   return (
                     // Whole row navigates on click; the name link below is the keyboard path, so no extra tab stop.
-                    <ListRow key={p.id} index={i} onClick={() => push(`/projects/${p.id}`)} tabbable={false}>
+                    <ListRow key={p.id} index={i} onClick={() => push(`/projects/${p.id}`)} tabbable={false} style={{ flexWrap: "wrap" }}>
                       <EntityTile color={p.color} size={36} iconUrl={projectIconUrl(p.id, p.iconUpdatedAt)} fallback={<FolderTree size={18} color="currentColor" aria-hidden />} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                      {/* On a phone the two links move under the name instead of squeezing it. */}
+                      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                         <Link href={`/projects/${p.id}`} style={{ fontWeight: 600, fontSize: 14, color: "var(--c-tx)", textDecoration: "none" }}>{p.name}</Link>
                         <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
                           <Badge>{t("projects.envCount", { n: p.environments.length })}</Badge>

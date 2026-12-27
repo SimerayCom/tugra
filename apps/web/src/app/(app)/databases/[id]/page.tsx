@@ -1144,7 +1144,7 @@ function DatabaseIconCard({ id, iconUpdatedAt, iconKey, image, engine, canWrite,
             fallback={<DatabaseIcon size={22} color="var(--c-tx3)" />}
           />
         </span>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ flex: "1 1 200px", minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{t("databases.iconTitle")}</div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.iconHint")}</div>
         </div>

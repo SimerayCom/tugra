@@ -132,6 +132,7 @@ html:has(.tg-shell) body {
   overflow: hidden;
 }
 .tg-main {
+  position: relative; /* holds the hidden screen-reader texts, which would otherwise stretch the document */
   min-height: 0;
   overscroll-behavior-y: contain;
 }
@@ -225,12 +226,19 @@ body {
 .tg-btn:not(:disabled, [data-slot="button"]):active {
   transform: translateY(1px);
 }
-/* A finger needs 44px whatever the density of the screen is. */
+/* A finger needs 44px whatever the density of the screen is (!important: some controls carry a smaller height inline). */
 @media (pointer: coarse) {
   .tg-btn,
   [data-slot="button"] {
     min-width: 44px;
-    min-height: 44px;
+    min-height: 44px !important;
+  }
+  select {
+    min-height: 44px !important;
+  }
+  .tg-dt input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
   }
 }
 /* The in-progress spinner stands still for people who ask for less motion (it sets its animation inline, hence !important). */

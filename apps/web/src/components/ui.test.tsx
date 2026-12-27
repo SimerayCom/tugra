@@ -132,6 +132,24 @@ describe("Btn looks", () => {
     expect(cls("New")).toContain("bg-primary");
   });
 
+  it("gives every quiet button a readable label: the ink of the gold default stays on the gold", () => {
+    render(
+      <>
+        <Btn>Save</Btn>
+        <Btn variant="ghost">Cancel</Btn>
+        <Btn variant="danger">Delete</Btn>
+        <Btn variant="dangerGhost">Remove</Btn>
+        <LinkBtn href="/x" variant="ghost">Open</LinkBtn>
+      </>,
+    );
+    const ink = (name: string) => screen.getByText(name).className.split(" ").filter((c) => /^text-(primary-foreground|foreground|destructive|\(--c-on-danger\))$/.test(c));
+    expect(ink("Save")).toEqual(["text-primary-foreground"]);
+    expect(ink("Cancel")).toEqual(["text-foreground"]);
+    expect(ink("Open")).toEqual(["text-foreground"]);
+    expect(ink("Delete")).toEqual(["text-(--c-on-danger)"]);
+    expect(ink("Remove")).toEqual(["text-destructive"]);
+  });
+
   it("keeps the reason of a disabled button reachable for the pointer", () => {
     render(<Btn disabled title="The app is being moved">Roll back</Btn>);
     const own = screen.getByRole("button").className.split(" ").filter((c) => !c.startsWith("[&_svg]")); // its icons may let the pointer through

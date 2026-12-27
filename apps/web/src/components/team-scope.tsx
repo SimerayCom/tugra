@@ -55,6 +55,7 @@ export function TeamScopeSelect() {
 
   return (
     <Select
+      ariaLabel={t("common.team")}
       value={value}
       onChange={(v) => setTeamId(v === ALL ? null : v)}
       options={[{ value: ALL, label: t("nav.allTeams") }, ...teams.map((tm) => ({ value: tm.id, label: tm.name }))]}

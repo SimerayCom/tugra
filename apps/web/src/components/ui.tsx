@@ -31,7 +31,8 @@ type BtnVariant = "primary" | "ghost" | "danger" | "dangerGhost";
 const BTN_VARIANT = { primary: "default", ghost: "outline", danger: "default", dangerGhost: "destructive" } as const;
 const BTN_EXTRA: Record<BtnVariant, string> = {
   primary: "",
-  ghost: "bg-(--c-el) dark:bg-(--c-el) border-border dark:border-border",
+  // The outline names no text colour of its own: without one the label would keep the dark ink of the gold default.
+  ghost: "bg-(--c-el) text-foreground dark:bg-(--c-el) border-border dark:border-border",
   danger: "bg-(--c-danger-fill) text-(--c-on-danger) not-disabled:hover:bg-(--c-danger-fill)/85",
   dangerGhost: "",
 };

@@ -67,7 +67,7 @@ export function SavedViewsBar({
           <TextBtn onClick={() => { setSaving(false); setName(""); setTarget(""); }} className="text-xs text-(--c-tx3)">{t("bulk.close")}</TextBtn>
         </form>
       ) : (
-        <Button variant="outline" size="xs" onClick={() => setSaving(true)} className="cursor-pointer rounded-full border-dashed px-3 text-(--c-tx3)">+ {t("servers.saveView")}</Button>
+        <Button variant="outline" size="xs" onClick={() => setSaving(true)} className="cursor-pointer rounded-full border-dashed px-3 text-muted-foreground dark:bg-(--c-el) pointer-coarse:rounded-xl">+ {t("servers.saveView")}</Button>
       )}
     </div>
   );

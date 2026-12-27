@@ -18,11 +18,11 @@ export function MiniUsageBars({ row, cpuLabel, memLabel, cpuShort, memShort, noD
   return (
     <div style={{ display: "grid", gap: 4, minWidth: 120 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <span aria-hidden="true" style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", width: 26 }}>{cpuShort}</span>
+        <span aria-hidden="true" style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", width: 28, whiteSpace: "nowrap" }}>{cpuShort}</span>
         <MeterBar value={p.cpu} tone={metricTone(p.cpu)} text={pctText(p.cpu)} label={cpuLabel} width={52} />
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <span aria-hidden="true" style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", width: 26 }}>{memShort}</span>
+        <span aria-hidden="true" style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx3)", width: 28, whiteSpace: "nowrap" }}>{memShort}</span>
         <MeterBar value={p.mem} tone={metricTone(p.mem)} text={pctText(p.mem)} label={memLabel} width={52} />
       </div>
     </div>

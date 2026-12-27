@@ -126,7 +126,7 @@ export function ServerContainersCard({ id, canWrite = false, online = true }: { 
         rows={list}
         rowKey={(r) => r.name}
         minWidth={820}
-        rowStyle={(r) => (isStopped(r) ? { opacity: 0.8 } : undefined)}
+        rowStyle={(r) => (isStopped(r) ? { opacity: 0.92 } : undefined)}
         footer={!showSystem && systemCount > 0 && (
           <span className="inline-flex items-center gap-1.5">
             <KindIcon kind="system" />

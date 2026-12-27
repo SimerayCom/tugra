@@ -57,7 +57,7 @@ export function ConfigLayout({
                   }}
                   className="cfg-nav-item h-auto justify-start whitespace-normal"
                   aria-current={on ? "page" : undefined}
-                  aria-controls={`cfg-panel-${g.key}`}
+                  aria-controls={visited.has(g.key) ? `cfg-panel-${g.key}` : undefined}
                   onClick={() => onChange(g.key)}
                 >
                   {g.icon && <g.icon size={15} aria-hidden style={{ flexShrink: 0 }} />}

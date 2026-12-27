@@ -24,12 +24,13 @@ const tile: CSSProperties = { width: 30, height: 30, borderRadius: 8, background
 
 function Fact({ id, icon, label, children }: { id: string; icon: ReactNode; label: string; children: ReactNode }) {
   return (
-    <div data-testid={`fact-${id}`} style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
-      <span aria-hidden style={tile}>{icon}</span>
-      <div style={{ minWidth: 0 }}>
-        <dt style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 3 }}>{label}</dt>
-        <dd style={{ margin: 0, fontSize: 14, fontWeight: 600, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, overflowWrap: "anywhere" }}>{children}</dd>
-      </div>
+    <div data-testid={`fact-${id}`} style={{ position: "relative", paddingLeft: 40, minHeight: 30, minWidth: 0 }}>
+      {/* A list of terms may hold only the term and its value: the icon sits in the term. */}
+      <dt style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 3 }}>
+        <span aria-hidden style={{ ...tile, position: "absolute", left: 0, top: 0 }}>{icon}</span>
+        {label}
+      </dt>
+      <dd style={{ margin: 0, fontSize: 14, fontWeight: 600, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, overflowWrap: "anywhere" }}>{children}</dd>
     </div>
   );
 }

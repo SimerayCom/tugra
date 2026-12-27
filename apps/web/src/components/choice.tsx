@@ -13,7 +13,7 @@ export function Chip({ on, className, ...props }: Omit<ButtonProps, "variant" | 
       variant={on ? "default" : "outline"}
       size="xs"
       aria-pressed={on}
-      className={cn("h-auto min-h-7 cursor-pointer rounded-full px-2.5 whitespace-normal", !on && "bg-(--c-el) text-muted-foreground dark:bg-(--c-el)", className)}
+      className={cn("h-auto min-h-7 cursor-pointer rounded-full px-2.5 whitespace-normal pointer-coarse:rounded-xl", !on && "bg-(--c-el) text-muted-foreground dark:bg-(--c-el)", className)}
       {...props}
     />
   );
