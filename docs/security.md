@@ -303,7 +303,7 @@ secrets, server names, IPs or personal data unless noted.
 | ACME / Let's Encrypt (issue TLS certs) | Only when you enable SSL for a domain | per-app/domain | `dns/`, `deploy/` |
 | App favicon for the resource icon → the app's own configured domain | Only when the panel shows an app with a domain; cached 7 days | public addresses only, 100 KB cap, 3 s timeout; the browser never contacts the site | `applications/favicon-fetcher.ts` |
 | Remote template catalog | Off — opt-in, signature-verified | `CATALOG_SOURCE_URL` + `CATALOG_PUBLISHER_KEY` | `catalog/` |
-| AI deploy-log analysis → Anthropic | Off — opt-in | `ANTHROPIC_API_KEY` | `deploy/` |
+| AI deploy-log analysis → Anthropic (the end of one deployment log, with the app's known secret values and secret-looking assignments hidden) | Off — opt-in, and only when somebody presses *Analyze with AI* | `ANTHROPIC_API_KEY` | `deploy/` |
 | Notifications / registries / git / monitors | Only what you configure; SSRF-guarded | per-resource; `NOTIFY_ALLOW_PRIVATE_TARGETS` for LAN | `notifications/`, `registries/`, `git-sources/`, `monitors/` |
 | Checks from several places → the monitor's own address, from the servers you chose | Off until a server has the permission `probe` and a monitor names it | per-server and per-monitor; public addresses only | `monitors/points/`, agent `internal/probe/` |
 

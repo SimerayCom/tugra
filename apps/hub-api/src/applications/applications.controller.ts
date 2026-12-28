@@ -264,13 +264,13 @@ export class ApplicationsController {
 
   @Post(":id/deployments/:depId/analyze")
   @HttpCode(200)
-  @RequireScopes("write", "read:secrets") // the AI summary is derived from the raw log, which may contain secrets
+  @RequireScopes("write", "read:secrets") // the log is masked before it is sent, but the summary can still name what a mask does not know
   analyzeDeployment(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
     @Param("depId") depId: string,
   ) {
-    return this.apps.analyzeDeployment(user.userId, id, depId);
+    return this.deploymentLogs.analyze(user.userId, id, depId);
   }
 
   @Get(":id/containers")

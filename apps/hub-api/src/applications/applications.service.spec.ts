@@ -2892,9 +2892,21 @@ describe("ApplicationsService", () => {
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const ai = { analyze: jest.fn().mockResolvedValue("fix it") };
-    const out = await make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1");
-    expect(ai.analyze).toHaveBeenCalledWith("boom", expect.objectContaining({ status: "FAILED", exitCode: 1 }));
+    const out = await make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1", async (log) => `masked ${log}`);
+    expect(ai.analyze).toHaveBeenCalledWith("masked boom", expect.objectContaining({ status: "FAILED", exitCode: 1 }));
     expect(out.analysis).toBe("fix it");
+  });
+
+  it("analyzeDeployment sends nothing when the log cannot be masked", async () => {
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(app) },
+      deployment: { findUnique: jest.fn().mockResolvedValue({ id: "d1", appId: "app1", status: "FAILED", exitCode: 1, logs: "boom" }) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const ai = { analyze: jest.fn() };
+    const mask = () => Promise.reject(new Error("no values"));
+    await expect(make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1", mask)).rejects.toThrow("no values");
+    expect(ai.analyze).not.toHaveBeenCalled();
   });
 
   it("analyzeDeployment 404s for a deployment of another app", async () => {
@@ -2903,7 +2915,11 @@ describe("ApplicationsService", () => {
       deployment: { findUnique: jest.fn().mockResolvedValue({ id: "d1", appId: "other", logs: "x" }) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    await expect(make(prisma, access, {} as AgentWsServer).analyzeDeployment("u1", "app1", "d1")).rejects.toThrow(/not found/);
+    const ai = { analyze: jest.fn() };
+    const mask = jest.fn();
+    await expect(make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1", mask)).rejects.toThrow(/not found/);
+    expect(mask).not.toHaveBeenCalled();
+    expect(ai.analyze).not.toHaveBeenCalled();
   });
 
   it("renames an app for a writer", async () => {

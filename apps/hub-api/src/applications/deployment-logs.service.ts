@@ -65,6 +65,18 @@ export class DeploymentLogsService {
   }
 
   /**
+   * The AI diagnosis of a deployment. Whatever the caller may read, the service outside gets the masked log: all of it is masked here, before
+   * the analysis takes its end, so a cut never separates a value from the name it is recognised by. Values that cannot be loaded: nothing is sent.
+   */
+  async analyze(userId: string, id: string, depId: string): Promise<{ analysis: string }> {
+    return this.apps.analyzeDeployment(userId, id, depId, async (log) => {
+      const values = await this.secretValues(id).catch(() => null);
+      if (!values) throw new ServiceUnavailableException("could not load the values to hide in this log, so it was not sent for analysis; try again");
+      return maskDeploymentText(readable(log), values);
+    });
+  }
+
+  /**
    * The deployment row a deploy, rollback or cancel answers with. The action is done by then, so values that cannot be loaded do not make it
    * an error: the free text is left out instead.
    */

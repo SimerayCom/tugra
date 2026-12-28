@@ -4815,13 +4815,16 @@ export class ApplicationsService {
     return { row: d, serving, ...rollbackChoice(earlier.map((e) => trustedRow(app.source, e)), serving, { isCompose: app.source === "COMPOSE", serverId: app.serverId, hasRegistry: !!app.registryId }) };
   }
 
-  /** AI-powered diagnosis of a deployment's logs (opt-in; writer-only). */
-  async analyzeDeployment(userId: string, appId: string, depId: string): Promise<{ analysis: string }> {
+  /**
+   * AI-powered diagnosis of a deployment's logs (opt-in; writer-only). The log leaves the hub, so what is sent is `mask`'s answer, never the
+   * stored text (DeploymentLogsService.analyze); when it throws, nothing is sent.
+   */
+  async analyzeDeployment(userId: string, appId: string, depId: string, mask: (log: string) => Promise<string>): Promise<{ analysis: string }> {
     const app = await this.requireWrite(userId, appId, "apps:deploy");
     const dep = await this.prisma.deployment.findUnique({ where: { id: depId } });
     if (!dep || dep.appId !== appId) throw new NotFoundException("deployment not found");
     if (!dep.logs) throw new BadRequestException("deployment has no logs to analyze");
-    const analysis = await this.ai.analyze(dep.logs, {
+    const analysis = await this.ai.analyze(await mask(dep.logs), {
       appName: app.name,
       status: dep.status,
       exitCode: dep.exitCode,
