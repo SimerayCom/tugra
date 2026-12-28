@@ -1,5 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
+import { requestClientIp } from "../common/observed-ip";
+import { noteDenied, routeOf } from "../secret-safety/denied-attempts";
 import { REQUIRE_SCOPES } from "./require-scopes.decorator";
 import { methodDefaultScope, scopeSatisfies, type Scope } from "./scopes";
 
@@ -22,7 +24,12 @@ export class ScopesGuard implements CanActivate {
     const required: Scope[] =
       this.reflector.getAllAndOverride<Scope[]>(REQUIRE_SCOPES, [ctx.getHandler(), ctx.getClass()]) ??
       [methodDefaultScope(String(req.method))];
-    assertScopes(scopes, required);
+    try {
+      assertScopes(scopes, required);
+    } catch (e) {
+      noteDenied({ userId: req.user.userId, tokenId: req.user.tokenId, surface: "api", reason: "scope", what: routeOf(req), needs: required, ip: requestClientIp(req) });
+      throw e;
+    }
     return true;
   }
 }

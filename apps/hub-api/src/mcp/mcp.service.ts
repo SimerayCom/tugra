@@ -26,6 +26,7 @@ import { TestRunsService } from "../test-runs/test-runs.service";
 import { MCP_TOOLS, type McpDeps, type McpTool } from "./mcp-tools";
 import { MCP_PROMPTS, type McpPrompt } from "./mcp-prompts";
 import { sanitizeToolResult } from "./tool-result-sanitizer";
+import { noteDenied } from "../secret-safety/denied-attempts";
 
 const PROTOCOL_VERSION = "2025-06-18";
 
@@ -36,6 +37,8 @@ export interface McpAuthCtx {
   tokenId?: string;
   /** The token is limited to one project: only the tools opened to it exist. */
   projectToken?: boolean;
+  /** Where the request came from, for the record of a refused call. */
+  ip?: string | null;
 }
 
 /** Whether the tool exists for this caller: a project token has only the ones opened to it, and the log tools only with its log permission. */
@@ -125,9 +128,14 @@ export class McpService {
       case "tools/call": {
         const name = params?.name;
         const tool = this.tools.find((t) => t.name === name);
-        if (!tool || !usable(ctx, tool)) return this.error(id, -32602, `Unknown tool: ${name}`);
+        if (!tool || !usable(ctx, tool)) {
+          // A tool that exists but is closed to this token is a refused attempt; a name the hub does not know is only a mistake, and is not kept.
+          if (tool) noteDenied({ userId: ctx.userId, tokenId: ctx.tokenId, surface: "mcp", reason: "project_limit", what: tool.name, ip: ctx.ip });
+          return this.error(id, -32602, `Unknown tool: ${name}`);
+        }
         // Enforce the tool's scope even if the client called it without it appearing in tools/list.
         if (!scopeSatisfies(ctx.scopes, tool.scope)) {
+          noteDenied({ userId: ctx.userId, tokenId: ctx.tokenId, surface: "mcp", reason: "scope", what: tool.name, needs: [tool.scope], ip: ctx.ip });
           return this.error(id, -32001, `Insufficient scope for tool: ${name} (requires ${tool.scope})`);
         }
         const args = params?.arguments && typeof params.arguments === "object" ? (params.arguments as Record<string, unknown>) : {};

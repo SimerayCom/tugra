@@ -292,6 +292,11 @@ describe("fs2 protocol", () => {
     expect(AGENT_CAPABILITIES.indexOf("tests")).toBe(AGENT_CAPABILITIES.indexOf("coolify_cleanup") + 1);
   });
 
+  it("ships probe as an opt-in capability, once, appended after every one before it", () => {
+    expect(AGENT_CAPABILITIES.filter((c) => c === "probe")).toHaveLength(1);
+    expect(AGENT_CAPABILITIES.indexOf("probe")).toBe(AGENT_CAPABILITIES.indexOf("tests") + 1);
+  });
+
   it("ships migrate as an opt-in capability that is unique and stays where it was (new ones are appended after it, never reordered)", () => {
     expect(AGENT_CAPABILITIES).toContain("migrate");
     expect(AGENT_CAPABILITIES.filter((c) => c === "migrate")).toHaveLength(1);

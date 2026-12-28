@@ -174,6 +174,7 @@ export const DESTS: CommandDest[] = NAV.flatMap((g) =>
   // Not in the sidebar but still ⌘K-reachable.
   { labelKey: "nav.addServer", href: "/servers/new" },
   { labelKey: "nav.statusPage", href: "/monitors/status" },
+  { labelKey: "nav.maintenance", href: "/monitors/maintenance" },
   { labelKey: "nav.portal", href: "/portal" },
 ]);
 

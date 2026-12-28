@@ -30,6 +30,7 @@ import { NotificationsModule } from "./notifications/notifications.module";
 import { PushModule } from "./push/push.module";
 import { MonitorsModule } from "./monitors/monitors.module";
 import { StatusPageModule } from "./status-page/status-page.module";
+import { MaintenanceModule } from "./maintenance/maintenance.module";
 import { KumaImportModule } from "./monitors/kuma/kuma-import.module";
 import { CoolifyTakeoverModule } from "./coolify-takeover/coolify-takeover.module";
 import { CoolifyInPlaceModule } from "./coolify-inplace/coolify-inplace.module";
@@ -59,6 +60,11 @@ import { MigratorModule } from "./migrator/migrator.module";
 import { Pm2MoveModule } from "./pm2-move/pm2-move.module";
 import { ImporterModule } from "./importer/importer.module";
 import { BeszelImportModule } from "./beszel-import/beszel-import.module";
+import { BlueprintApplyModule } from "./blueprint/apply/apply.module";
+import { BlueprintExportModule } from "./blueprint/export/export.module";
+import { DeployGatesModule } from "./deploy-gates/deploy-gates.module";
+import { CommitStatusModule } from "./git-sources/commit-status/commit-status.module";
+import { PlatformFileModule } from "./importer/sources/platform-file/platform-file.module";
 import { MigrationRunsModule } from "./migration-runs/migration-runs.module";
 import { MigrationSafetyModule } from "./migration-safety/migration-safety.module";
 import { CutoverModule } from "./cutover/cutover.module";
@@ -72,6 +78,7 @@ import { SecretProvidersModule } from "./secret-providers/secret-providers.modul
 import { ApiTokensModule } from "./api-tokens/api-tokens.module";
 import { SavedViewsModule } from "./saved-views/saved-views.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
+import { SecretSafetyModule } from "./secret-safety/secret-safety.module";
 import { SharedVariablesModule } from "./shared-variables/shared-variables.module";
 import { GitSourcesModule } from "./git-sources/git-sources.module";
 import { RegistriesModule } from "./registries/registries.module";
@@ -129,6 +136,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     NotificationsModule,
     PushModule,
     MonitorsModule,
+    MaintenanceModule, // planned maintenance: alerts wait for its end
     StatusPageModule, // public per-team status pages + RSS/email subscribe
     KumaImportModule,
     CoolifyTakeoverModule,
@@ -159,6 +167,11 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     Pm2MoveModule,
     ImporterModule, // fleet importer (Coolify / local Docker)
     BeszelImportModule, // Beszel hub import (systems, alert rules, channels, history)
+    BlueprintExportModule, // a project's settings as one file
+    BlueprintApplyModule, // and from one
+    DeployGatesModule, // what a deployment has to pass before it starts
+    CommitStatusModule, // a deploy's result on its commit and pull request
+    PlatformFileModule, // apps and databases from the project file of another platform
     CutoverModule, // SSL/DNS cutover of imported apps
     MigrationRunsModule, // one-click migration orchestrator (P7)
     MigrationSafetyModule, // verification report + pre-migration snapshot (92, 93)
@@ -172,6 +185,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     SavedViewsModule,
     DashboardModule,
     SharedVariablesModule,
+    SecretSafetyModule,
     GitSourcesModule,
     RegistriesModule,
     ProjectsModule,

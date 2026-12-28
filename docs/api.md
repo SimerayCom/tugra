@@ -7,7 +7,7 @@ can drive directly from scripts or your own tools.
 
 - Base path: **`/api/v1`** (a stable contract; the OpenAPI `info.version` is `1.0.0`, independent of the
   build version).
-- ~250 endpoints covering servers, applications (incl. one-click domain DNS setup), databases, backups,
+- More than 800 endpoints covering servers, applications (incl. one-click domain DNS setup), databases, backups,
   deployments, monitors, notification channels, registries, Git sources, cloud & DNS credentials, teams,
   the audit log, saved views, projects, the Coolify import (connect · plan · services preview · apply · migration token),
   the app-store template catalog and instance settings.
@@ -252,6 +252,17 @@ before it is saved, stored encrypted, and never returned by any response.
 | `DELETE /apps/:id/domain/dns?hostname=` | `deploy` | Remove the records Tugra created for the domain (only records it created; never a pre-existing one). |
 
 The same flow is available from the CLI (`tugra apps domain`) and from the `setup_app_domain` / `verify_app_domain` MCP tools.
+
+## App variables
+
+| Method & path | Scope | What it does |
+|---|---|---|
+| `GET /apps/:id/env` | `read:secrets` | The app's variables with their values. A write-only variable is missing here; `env-flags` names it. The read is recorded in the audit log. |
+| `PUT /apps/:id/env` | `write` | Replace them. Body: `env` (every variable you can read), optional `flags`, optional `writeOnly` (names from now on write-only; left out, the marks stay) and optional `remove` (write-only variables to delete). A write-only variable that is in neither `env` nor `remove` keeps its value, so a client that reads, changes and writes back deletes nothing it did not see. |
+| `GET /apps/:id/env-flags` | `read:secrets` | The flags of each variable, the names of the write-only ones (`writeOnly`), and when each value was set and last read (`history`; `null` when that is not known). |
+| `GET /variable-rotation?teamId=` | `read:secrets` | Every variable you may set in the team, of apps and shared ones, with the age of its value and its last read, the oldest first. Names only. |
+
+`POST /shared-variables` takes `writeOnly` too. Such a variable has `value: null` in every answer.
 
 ## Database links
 

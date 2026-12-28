@@ -8,6 +8,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { LogStreamService } from "../agent-gateway/log-stream.service";
 import { ContainerMetricsService } from "../metrics/container-metrics.service";
+import type { CryptoService } from "../crypto/crypto.service";
+import { firstValueFrom, of, toArray } from "rxjs";
 
 const audit = { log: jest.fn() } as unknown as AuditService;
 const server = { id: "s1", teamId: "t1" };
@@ -33,10 +35,15 @@ function make(over: {
   features?: string[];
   stateFindMany?: jest.Mock;
   apps?: unknown[];
+  app?: unknown;
 } = {}) {
   const prisma = {
     server: { findUnique: jest.fn().mockResolvedValue(server) },
-    application: { findMany: jest.fn().mockResolvedValue(over.apps ?? []) },
+    application: { findMany: jest.fn().mockResolvedValue(over.apps ?? []), findUnique: jest.fn().mockResolvedValue(over.app ?? null) },
+    sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    projectVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    environmentVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    appRunSecrets: { findUnique: jest.fn().mockResolvedValue(null) },
     database: { findMany: jest.fn().mockResolvedValue([]) },
     // list() joins ContainerState for crash/health badges; default empty so existing list() tests stay bare.
     containerState: { findMany: over.stateFindMany ?? jest.fn().mockResolvedValue([]) },
@@ -61,7 +68,8 @@ function make(over: {
         ],
       }),
   } as unknown as ContainerMetricsService;
-  return new ContainerOpsService(prisma, access, audit, agentWs, logStream, containerMetrics);
+  const crypto = { decrypt: (v: string) => v, encrypt: (v: string) => v } as unknown as CryptoService;
+  return new ContainerOpsService(prisma, access, audit, agentWs, logStream, containerMetrics, crypto);
 }
 
 describe("ContainerOpsService", () => {
@@ -72,6 +80,15 @@ describe("ContainerOpsService", () => {
     await svc.streamLogs("u1", "s1", "nginx", { tail: 100 });
     expect(stream).toHaveBeenCalledWith("s1", "nginx", expect.objectContaining({ follow: true }));
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.container.logs.stream" }));
+  });
+
+  it("hides the write-only values of the app a container belongs to, live and in the download", async () => {
+    const forServer = jest.fn().mockResolvedValue({ containers: [{ name: "tugra_a1", kind: "app", resourceId: "a1" }] });
+    const app = { id: "a1", teamId: "t1", environmentId: "e1", envEnc: JSON.stringify({ PW: "nobody-reads-this" }), writeOnlyEnv: ["PW"] };
+    const svc = make({ forServer, app, stream: jest.fn(() => of({ chunk: "pw nobody-reads-this" })) });
+    const live = await firstValueFrom((await svc.streamLogs("u1", "s1", "tugra_a1", {})).pipe(toArray()));
+    const file = await firstValueFrom((await svc.downloadLogs("u1", "s1", "tugra_a1", {})).stream.pipe(toArray()));
+    expect([live, file]).toEqual([[{ chunk: "pw ••••" }], [{ chunk: "pw ••••" }]]);
   });
 
   it("rejects a container that is NOT in the host inventory (no arbitrary target)", async () => {

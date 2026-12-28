@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { filterAudit, auditToCsv } from "./audit";
+import { auditDetail, filterAudit, auditToCsv } from "./audit";
 import type { AuditEntry } from "./types";
 
 const e = (over: Partial<AuditEntry>): AuditEntry => ({
@@ -31,7 +31,7 @@ describe("auditToCsv", () => {
   it("emits a header row plus one row per entry", () => {
     const csv = auditToCsv(rows);
     const lines = csv.split("\n");
-    expect(lines[0]).toBe("Time,Actor,Action,Target");
+    expect(lines[0]).toBe("Time,Actor,Action,Target,Count,Last time");
     expect(lines).toHaveLength(4);
     expect(lines[1]).toContain("ada@x.io");
   });
@@ -41,6 +41,24 @@ describe("auditToCsv", () => {
   });
   it("renders a null target as an empty cell", () => {
     const csv = auditToCsv([e({ id: "x", target: null, actor: "a", action: "act" })]);
-    expect(csv.split("\n")[1].endsWith(",")).toBe(true);
+    expect(csv.split("\n")[1].endsWith(",a,act,,1,")).toBe(true);
+  });
+  it("says how often and when last for an entry that counts", () => {
+    const csv = auditToCsv([e({ count: 12, lastAt: "2026-06-29T10:59:00Z" })]);
+    expect(csv.split("\n")[1].endsWith(",12,2026-06-29T10:59:00Z")).toBe(true);
+  });
+});
+
+describe("auditDetail", () => {
+  it("names the token and lists what was refused, the most frequent first", () => {
+    const meta = { via: "pat", tokenId: "t", tokenName: "ci", tokenPrefix: "tugra_pat_ab", attempts: { "mcp a · scope": 2, "api b · address": 9 } };
+    expect(auditDetail(e({ action: "api_token.denied", meta }))).toEqual({ token: "ci · tugra_pat_ab…", names: null, attempts: [{ what: "api b · address", count: 9 }, { what: "mcp a · scope", count: 2 }] });
+  });
+  it("says how many values a read returned", () => {
+    expect(auditDetail(e({ action: "secret.read.app.env", meta: { names: 4, via: "session" } }))).toEqual({ token: null, names: 4, attempts: [] });
+  });
+  it("is null for other entries and survives a meta of another shape", () => {
+    expect(auditDetail(e({ action: "app.deploy", meta: { names: 4 } }))).toBeNull();
+    for (const meta of [null, "x", { attempts: "x", names: "4" }, { attempts: { a: "b" } }]) expect(auditDetail(e({ action: "api_token.denied", meta }))).toEqual({ token: null, names: null, attempts: [] });
   });
 });

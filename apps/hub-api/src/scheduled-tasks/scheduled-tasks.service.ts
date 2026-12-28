@@ -6,6 +6,9 @@ import {
 import { z } from "zod";
 import { Application, ScheduledTask, ScheduledTaskRun } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { CryptoService } from "../crypto/crypto.service";
+import { maskLogText } from "../applications/log-mask";
+import { writeOnlyLogValues } from "../secret-safety/app-write-only";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { loadProjectCtx } from "../common/resource-project";
@@ -52,6 +55,7 @@ export class ScheduledTasksService {
     private readonly audit: AuditService,
     private readonly runner: ScheduledTaskRunnerService,
     private readonly catalog: TemplateCatalogService,
+    private readonly crypto: CryptoService,
   ) {}
 
   async list(userId: string, appId: string): Promise<TaskView[]> {
@@ -135,15 +139,16 @@ export class ScheduledTasksService {
   /** Execution history for a task (newest first). Gated to writers (apps:config) + read:secrets at the
    *  controller, because a run's `output` is an arbitrary command's stdout and can carry app secrets. */
   async listRuns(userId: string, appId: string, taskId: string): Promise<TaskRunView[]> {
-    await this.requireWrite(userId, appId);
+    const app = await this.requireWrite(userId, appId);
     const task = await this.prisma.scheduledTask.findFirst({ where: { id: taskId, appId } });
     if (!task) throw new NotFoundException("task not found");
+    const hide = await writeOnlyLogValues(this.prisma, this.crypto, app);
     const runs = await this.prisma.scheduledTaskRun.findMany({
       where: { taskId },
       orderBy: { startedAt: "desc" },
       take: 50,
     });
-    return runs.map(runView);
+    return runs.map((r) => runView(hide && r.output ? { ...r, output: maskLogText(r.output, hide) } : r));
   }
 
   // ── helpers ──

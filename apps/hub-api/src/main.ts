@@ -38,6 +38,10 @@ async function createHub(solo: boolean) {
   app.use(securityHeadersMiddleware);
   // A monitoring backup can be a few hundred kB: allow 4 MB of JSON for the Uptime Kuma import routes only.
   app.use(largeJsonBody("/api/v1/monitors/import/kuma/", 4 * 1024 * 1024));
+  // The project files of another platform (a template with its texts can pass 100 kB).
+  app.use(largeJsonBody("/api/v1/import/platform-file/", 2 * 1024 * 1024));
+  // A project's settings as a file, with the texts in it.
+  app.use(largeJsonBody("/api/v1/project-file/", 2 * 1024 * 1024));
   (app.getHttpAdapter().getInstance() as { disable(k: string): void }).disable("x-powered-by");
   // Behind the Next proxy / a reverse proxy the TCP peer is the proxy, so per-IP throttling would bucket every
   // browser user together. Only when the operator declares a proxy (HUB_TRUSTED_PROXY=true) trust exactly ONE

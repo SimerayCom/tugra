@@ -1,3 +1,4 @@
+import { NOT_AT_GATE } from "../deploy-gates/claim";
 import { Injectable } from "@nestjs/common";
 import type { VolumeTransferState } from "@prisma/client";
 import { APP_MOVE_ACTIVE_PHASES } from "@tugra/shared";
@@ -156,7 +157,7 @@ export class InFlightService {
         select: { id: true, meta: true, createdAt: true, tasks: { where: { status: { in: [...IMPORT_TASK_ACTIVE] } }, select: { serverId: true } } },
       }),
       p.deployment.findMany({
-        where: { status: { in: [...DEPLOYMENT_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.deployment) } },
+        where: { status: { in: [...DEPLOYMENT_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.deployment) }, ...NOT_AT_GATE },
         select: { id: true, runServerId: true, startedAt: true, createdAt: true, application: { select: { name: true, serverId: true, buildServerId: true, teamId: true } } },
       }),
       p.backup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, databaseId: true, createdAt: true, database: { select: { name: true, serverId: true, teamId: true } } } }),

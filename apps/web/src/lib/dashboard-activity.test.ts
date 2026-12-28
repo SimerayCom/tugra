@@ -12,6 +12,8 @@ describe("quietGroup", () => {
     expect(quietGroup("mcp.tools_call")).toBe("mcp");
     expect(quietGroup("server.gpus.refresh")).toBe("system");
     expect(quietGroup("auth.profile.update")).toBe("system");
+    expect(quietGroup("secret.read.app.env")).toBe("system");
+    expect(quietGroup("api_token.denied")).toBeNull();
     expect(quietGroup("app.deploy")).toBeNull();
     expect(quietGroup("auth.login.failed")).toBeNull(); // security-relevant: never hidden
     expect(quietGroup("auth.refresh.reuse_detected")).toBeNull();

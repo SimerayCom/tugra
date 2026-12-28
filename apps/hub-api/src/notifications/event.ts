@@ -115,6 +115,8 @@ const REGISTRY: Record<string, EventTemplate> = {
   deploy_success: deployTemplate,
   deploy_failed: deployTemplate,
   deploy_rolled_back: deployTemplate,
+  deploy_waiting: deployTemplate,
+  deploy_stopped: deployTemplate,
   backup_failed: backupFailedTemplate,
   backup_success: backupSucceededTemplate,
   backup_missing: backupMissingTemplate,

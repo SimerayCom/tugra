@@ -12,7 +12,7 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import { Observable } from "rxjs";
+import { concat, from, type Observable } from "rxjs";
 import { createHash, randomBytes } from "node:crypto";
 import * as bcrypt from "bcryptjs";
 import { ModuleRef } from "@nestjs/core";
@@ -198,6 +198,11 @@ import { observeEnv, secretValuesOf } from "../observe/observe-env";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets, rememberedValues } from "./run-secrets";
 import { storedDeploymentText } from "./deployment-log-mask";
+import { hideInDeployStream, hideInLogStream } from "../secret-safety/log-hide";
+import { noteSecretRead, type SecretKind } from "../secret-safety/secret-reads";
+import { recordValueChanges, recordValueReads } from "../secret-safety/variable-history";
+import { EnvWriteError, mergeEnvWrite, visibleEnv, type EnvWrite } from "../secret-safety/write-only";
+import { readableEnv, writeOnlyLogValues, writeOnlyNames } from "../secret-safety/app-write-only";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
 import { AiService } from "./ai.service";
@@ -223,6 +228,8 @@ import { imageMeasureOf, isMarkNonce, parseBuildPeak, parseFailureInfo, parseIma
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
+import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, scanRuleFor, STOP_LOGS, storedWait } from "../deploy-gates/claim";
+import { ScanGateService, type ScanOutcome } from "../deploy-gates/scan/scan-gate.service";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -624,6 +631,8 @@ export type InterruptedGuard = { ownerId: string | null; agentReqId: string | nu
 
 /** Which variables of a resolved spec came from a secret store: a short or all-digit value of those is a secret all the same. */
 const storeKeys = new WeakMap<AppSpec, ReadonlySet<string>>();
+/** The write-only values of a resolved spec, from the same read that built it. */
+const hiddenValues = new WeakMap<AppSpec, readonly string[]>();
 
 @Injectable()
 export class ApplicationsService {
@@ -1022,6 +1031,7 @@ export class ApplicationsService {
     // Grant-on-create: the creator keeps access to what they made even if later restricted.
     await this.access.grantResourceAccess(userId, teamId, app.id);
     await this.audit.log({ actor: userId, action: "app.create", target: app.id });
+    await this.noteEnvChange(app.id, {}, this.appEnv(app));
     // Auto-track uptime for a domained app (best-effort; never blocks creation).
     await this.monitors.createForApp(app).catch(() => undefined);
     if (deploy) {
@@ -1158,6 +1168,7 @@ export class ApplicationsService {
           watchPaths: src.watchPaths, // keep the clone's monorepo deploy-trigger globs
           autoDeploy: src.autoDeploy,
           deployAfterChecks: src.deployAfterChecks,
+          ...(src.deployGate ? { deployGate: src.deployGate as Prisma.InputJsonValue } : {}),
           imageUpdateCheck: src.imageUpdateCheck, // the opt-out is config; the probe state stays at its defaults
           composeFile: src.composeFile,
           templateComposeHashes: src.templateComposeHashes ?? [], // the same bytes keep the same provenance
@@ -1217,6 +1228,7 @@ export class ApplicationsService {
           env: {} as Prisma.InputJsonValue,
           envEnc: src.envEnc,
           envMetaEnc: src.envMetaEnc,
+          writeOnlyEnv: src.writeOnlyEnv ?? [], // the copy must not show what its source hides
           buildArgsEnc: src.buildArgsEnc,
           buildSecretsEnc: src.buildSecretsEnc,
           // The clone resets to non-privileged (allowPrivilegedDockerOptions defaults false), so NEVER copy
@@ -1573,7 +1585,8 @@ export class ApplicationsService {
     return (d?.configSnapshot as ConfigSnapshot | null | undefined)?.composeFileUsed;
   }
 
-  async deploy(userId: string, id: string, opts?: { noCache?: boolean; detach?: boolean }, idempotencyKey?: string) {
+  /** `internal` is for the hub's own callers, never from a request: `pastGate` starts again what the hub stopped itself, which must not wait for an approval. */
+  async deploy(userId: string, id: string, opts?: { noCache?: boolean; detach?: boolean }, idempotencyKey?: string, internal: { pastGate?: boolean } = {}) {
     const app = await this.requireWrite(userId, id, "apps:deploy");
     // No 409 on a busy app any more: submitDeploy queues it and runs it when the current deploy finishes.
     // idempotencyKey (the client's Idempotency-Key header) is the DURABLE at-most-once enqueue backstop; it is
@@ -1581,9 +1594,10 @@ export class ApplicationsService {
     // The `rollout:` namespace is reserved for the fleet rollout engine's dispatch keys (same (appId, key) index).
     if (idempotencyKey?.trim().startsWith("rollout:")) throw new BadRequestException("Idempotency-Key values starting with 'rollout:' are reserved");
     if (idempotencyKey?.trim().startsWith("checks:")) throw new BadRequestException("Idempotency-Key values starting with 'checks:' are reserved");
+    if (idempotencyKey?.trim().startsWith(GATE_KEY_PREFIX)) throw new BadRequestException(`Idempotency-Key values starting with '${GATE_KEY_PREFIX}' are reserved`);
     // `move:` is the app-move runner's own dispatch namespace (move:<moveId> = the deploy a move runs on the target).
     if (idempotencyKey?.trim().startsWith("move:")) throw new BadRequestException("Idempotency-Key values starting with 'move:' are reserved");
-    return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null, { detach: opts?.detach === true });
+    return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null, { detach: opts?.detach === true, pastGate: internal.pastGate === true });
   }
 
   /**
@@ -1677,6 +1691,13 @@ export class ApplicationsService {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
     await this.submitDeploy(app, "webhook", false, key, { detach: true, trigger: "checks", pin });
+  }
+
+  /** Start again what the gate stopped (deploy-gates/), past the gate and on the same commit. `key` makes it at most one per stopped deployment. */
+  async deployPastGate(appId: string, actor: string, key: string, noCache: boolean, commit: string | null): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    if (!app) throw new NotFoundException("application not found");
+    await this.submitDeploy(app, actor, noCache, key, { detach: true, pastGate: true, pin: commit ? { sha: commit, message: null } : null });
   }
 
   /** The team registry an app pushes its built image to, or null: the ONE lookup the deploy and the push-skip comparison both use. */
@@ -2045,6 +2066,7 @@ export class ApplicationsService {
           env: {} as Prisma.InputJsonValue,
           envEnc: previewEnvEnc,
           envMetaEnc: previewEnvMetaEnc,
+          writeOnlyEnv: parent.writeOnlyEnv ?? [],
           containerPort: parent.containerPort,
           domain: nameTaken ? `pr${prNumber}-${parent.id.slice(-8)}.${parentBase}` : previewDomain,
           https: parent.https,
@@ -2437,7 +2459,7 @@ export class ApplicationsService {
     // pin: an app move deploys the commit the app runs now - carried on the row (commitSha/commitMessage) so a deploy
     // that waits in the queue keeps it; executeDeploy overrides the spec's commit with it for THIS deploy only.
     // onQueued: called once the row is written, before the deploy starts.
-    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null; onQueued?: () => void } = {},
+    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null; pastGate?: boolean; onQueued?: () => void } = {},
   ) {
     this.assertNotConverting(app);
     const QUEUE_CAP = 10; // max QUEUED deploys per app (Coolify caps per server at 25)
@@ -2506,7 +2528,8 @@ export class ApplicationsService {
               requestedBy: actor,
               noCache,
               idempotencyKey: key,
-              ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message } : {}),
+              ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message, ...(opts.pastGate ? { commitPinned: true } : {}) } : {}),
+              ...(opts.pastGate ? { pastGate: true } : {}),
             },
           });
           if (supersedes) {
@@ -2709,10 +2732,10 @@ export class ApplicationsService {
 
   /** The per-deploy build override of an app move's deploy (pinned commit + the pre-built image of the FORWARD deploy
    *  `move:<id>`; the rollback's `move:<id>:rb` deploy is pinned but builds), and of a push that passed its checks (the commit that
-   *  passed). Null for every other deploy. */
+   *  passed), and of a deploy the gate judged by its commit (that one, also when the app is pinned to a tag). Null for every other deploy. */
   private moveBuildOverride(dep: Deployment, app: Application): { sha: string; message: string | null; prebuiltVersion: string | null } | null {
-    if ((dep.trigger !== "move" && dep.trigger !== "checks") || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
-    if (dep.trigger === "checks" && app.gitCommit) return null; // pinned while it waited in the queue: the app's own pin wins
+    if ((dep.trigger !== "move" && dep.trigger !== "checks" && !dep.commitPinned) || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
+    if (dep.trigger === "checks" && !dep.commitPinned && app.gitCommit) return null; // pinned while it waited in the queue: the app's own pin wins
     const moveId = moveForwardKeyId(dep.idempotencyKey);
     return { sha: dep.commitSha, message: dep.commitMessage ?? null, prebuiltVersion: moveId && movePrebuildEligible(app) ? movePrebuildVersion(moveId) : null };
   }
@@ -2834,7 +2857,7 @@ export class ApplicationsService {
    */
   private async claimNext(appId: string): Promise<Deployment | null> {
     return this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ composeAdoptConvertingAt?: Date | null }>>`SELECT id, "composeAdoptConvertingAt" FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+      const locked = await tx.$queryRaw<Array<{ composeAdoptConvertingAt?: Date | null; deployGate?: unknown }>>`SELECT id, "composeAdoptConvertingAt", "deployGate" FROM "Application" WHERE id = ${appId} FOR UPDATE`;
       // a stack between its adopted and its converted copy: nothing starts on its volumes until the conversion says which one runs
       if (locked?.[0]?.composeAdoptConvertingAt) return null;
       if (await tx.deployment.count({ where: { appId, status: "RUNNING" } })) return null;
@@ -2846,13 +2869,27 @@ export class ApplicationsService {
       const moveFilter: Prisma.DeploymentWhereInput = mv
         ? { idempotencyKey: { in: [`move:${mv.id}`, `move:${mv.id}:rb`] } }
         : { OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] };
-      const tried: string[] = []; // rows whose CAS lost to a cancel — skip them so the loop always terminates
+      const tried: string[] = []; // rows whose CAS lost to a cancel, and those the gate holds — skip them so the loop always terminates
+      const held: string[] = []; // wait at the gate: they do not keep a newer one from starting, and are replaced when it does
       for (;;) {
         const next = await tx.deployment.findFirst({
           where: { appId, status: "QUEUED", id: { notIn: tried }, ...moveFilter },
           orderBy: { createdAt: "asc" },
         });
         if (!next) return null;
+        // The app's gate (deploy-gates/): it may hold this deploy, or stop it for good. A rollback is no part of the queue and never gets here.
+        const gate = await checkGate(tx, appId, next, locked?.[0]?.deployGate);
+        if (gate && gate.decision.verdict !== "pass") {
+          tried.push(next.id);
+          if (gate.decision.verdict === "stop") {
+            await tx.deployment.updateMany({ where: { id: next.id, status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1, logs: STOP_LOGS[gate.decision.code] } });
+          } else {
+            held.push(next.id);
+            const wait = storedWait(gate.decision);
+            if (JSON.stringify(asGateWait(next.waitReason)) !== JSON.stringify(wait)) await tx.deployment.updateMany({ where: { id: next.id, status: "QUEUED" }, data: { waitReason: wait as unknown as Prisma.InputJsonValue } });
+          }
+          continue;
+        }
         // Build slots: a deploy that builds an image waits QUEUED while its build host already runs as many builds as it has
         // slots (build-slots.ts). The host's row lock serialises claims of DIFFERENT apps on one host, as the app's lock does
         // for one app. Re-driven when a build on that host ends (drainAfter).
@@ -2870,12 +2907,40 @@ export class ApplicationsService {
           where: { id: next.id, status: "QUEUED" },
           // The lease stamp: THIS process owns the row from here (DeployLeaseService.bootId). A restarted hub has
           // a different bootId, so it can tell its own live rows from a dead process's orphans.
-          data: { status: "RUNNING", startedAt: new Date(), ownerId: this.lease.bootId, heartbeatAt: new Date(), phase: "CLAIMED", ...(next.waitReason != null ? { waitReason: Prisma.DbNull } : {}) },
+          data: { status: "RUNNING", startedAt: new Date(), ownerId: this.lease.bootId, heartbeatAt: new Date(), phase: "CLAIMED", ...(next.waitReason != null ? { waitReason: Prisma.DbNull } : {}), ...(gate?.commit ? { commitSha: gate.commit, commitPinned: true } : {}) },
         });
-        if (count === 1) return tx.deployment.findUnique({ where: { id: next.id } });
+        if (count === 1) {
+          if (held.length) await tx.deployment.updateMany({ where: { id: { in: held }, status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1, logs: REPLACED_LOG } });
+          return tx.deployment.findUnique({ where: { id: next.id } });
+        }
         tried.push(next.id); // count 0 → a cancel won the race for this row; try the next-oldest QUEUED row
       }
     });
+  }
+
+  /** The app's gate and the image of this deployment (deploy-gates/scan/); null when nobody asks for a look. */
+  private async scanBeforeStart(app: Application, dep: Deployment, spec: AppSpec, noCache: boolean): Promise<ScanOutcome | null> {
+    const rule = scanRuleFor(dep, app);
+    if (!rule) return null;
+    try {
+      return await this.moduleRef.get(ScanGateService, { strict: false }).look({
+        app, dep, spec, rule, noCache,
+        timeoutMs: this.deployTimeoutMs(app),
+        say: (chunk) => this.deployLogs.push(app.id, chunk),
+        started: (serverId, reqId) => this.activeDeployCommands.set(dep.id, { serverId, reqId }),
+        cancelled: () => this.cancelRequested.has(dep.id),
+      });
+    } finally {
+      this.activeDeployCommands.delete(dep.id); // the main command registers its own: a cancel between the two must not be promised
+    }
+  }
+
+  /** Its image did not pass: the deployment ends as every other one the gate stops. Nothing was started, so the app stays as it is. */
+  private async stopAtScan(app: Application, dep: Deployment, out: ScanOutcome): Promise<Deployment | null> {
+    const stored = await this.logForStorage(app.id);
+    await this.moduleRef.get(ScanGateService, { strict: false }).stop(app, dep, out, { logs: stored(this.failedLog(app.id, false, out.log)), ...this.stageData(app.id), ...this.finishStamp(dep) });
+    this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
+    return this.prisma.deployment.findUnique({ where: { id: dep.id } });
   }
 
   /**
@@ -3289,6 +3354,7 @@ export class ApplicationsService {
     // The agent the durable main command went to: app.serverId for the classic paths, the cluster MANAGER for a swarm
     // deploy (set by the swarm dispatch hook) — the lease-released hook must wake the adopter of THAT agent.
     let dispatchServerId = app.serverId;
+    let looked: AppSpec["checked"] = null; // its image passed the gate and is kept under a tag of its own until it starts
     try {
       // Fail-closed: re-validate the STORED dockerOptions against the app's CURRENT privileged flag on every
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
@@ -3342,6 +3408,10 @@ export class ApplicationsService {
         where: { id: dep.id },
         data: { configSnapshot: configSnapshot as object, ...(noCache !== noCacheRequested ? { noCache } : {}) },
       });
+      // The app's gate asks for a look into the image: it is made now, read without being started, and only what passes goes on (deploy-gates/scan/).
+      const scanned = await this.scanBeforeStart(app, dep, spec, noCache);
+      if (scanned?.stopped) return await this.stopAtScan(app, dep, scanned);
+      looked = spec.checked;
       // ── Swarm service deploy: the app targets a cluster's swarm, not a single server. Delegate
       // the command build + dispatch (to the manager) + async-rollout classification to SwarmDeployService,
       // then apply the SAME exit-code contract (0 converged / 3 auto-rolled-back / other failed). ──
@@ -3453,11 +3523,12 @@ export class ApplicationsService {
       const prev = recreate ? await this.fallbackDeployment(app, dep.id) : null;
       // Separate build server: build + push the image on it, then have the deploy server PULL
       // + run it (via registryPull). Registry is mandatory (the deploy server never builds).
-      let buildLog = "";
+      let buildLog = scanned?.log ?? "";
       if (!isCompose && app.buildServerId && app.buildServerId !== app.serverId && !spec.registryPush) {
         // A build server without a registry: build there, carry the image to the run server through the hub (as an app move
         // does), and deploy it there as a pre-built image. The run server never builds.
-        buildLog = await this.buildAndCarry(app, spec, dep, noCache);
+        const carried = await this.buildAndCarry(app, spec, dep, noCache);
+        buildLog = buildLog ? `${buildLog}\n${carried}` : carried;
       } else if (!isCompose && app.buildServerId) {
         if (!spec.registryPush) {
           throw new Error("a build server is set but no registry is configured — assign a registry to deploy");
@@ -3472,7 +3543,7 @@ export class ApplicationsService {
           undefined,
           { sensitive: true },
         );
-        buildLog = br.output;
+        buildLog = buildLog ? `${buildLog}\n${br.output}` : br.output;
         // Surface the real build error in the persisted record, not just a generic message.
         if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
         // The deploy server only pulls (no clone there), so hand it the built SHA for the runtime SOURCE_COMMIT env.
@@ -3766,6 +3837,7 @@ export class ApplicationsService {
           return this.prisma.deployment.findUnique({ where: { id: dep.id } });
         }
       }
+      if (looked) void this.moduleRef.get(ScanGateService, { strict: false }).forget(app, dep);
       // Best-effort: a build-server / git-compose failure throws with output that may still carry the commit
       // marker. Only an app with a repository, so a pasted IMAGE/COMPOSE/Dockerfile failure message can't forge one.
       const cc = isGitSourced(app) && e instanceof Error ? parseCommit(e.message) : null;
@@ -4647,10 +4719,10 @@ export class ApplicationsService {
 
   /** The build log of one kept source deployment (writer-only, like Tugra's own deployment logs). 404 for one of another app or without a log. */
   async archivedDeploymentLog(userId: string, id: string, depId: string): Promise<{ log: string; logCut: boolean }> {
-    await this.requireWrite(userId, id);
+    const app = await this.requireWrite(userId, id);
     const d = await this.prisma.archivedDeployment.findFirst({ where: { id: depId, appId: id }, select: { log: true, logCut: true } });
     if (!d || d.log === null) throw new NotFoundException("no build log was kept for this deployment");
-    return { log: d.log, logCut: d.logCut };
+    return { log: masked(d.log, await this.writeOnlyLogValues(app)), logCut: d.logCut };
   }
 
   /**
@@ -4789,7 +4861,7 @@ export class ApplicationsService {
   async appLogs(userId: string, id: string, tail?: number, opts: { mask?: boolean } = {}): Promise<{ output: string }> {
     const app = await this.requireWrite(userId, id);
     // Masked for a token without read:secrets: the values to hide are loaded first, so a failure refuses before any log is read.
-    const hide = opts.mask ? await this.logSecretValues(app) : null;
+    const hide = opts.mask ? await this.logSecretValues(app) : await this.writeOnlyLogValues(app);
     // Swarm app: aggregate logs across replicas from the manager (`docker service logs`).
     if (app.clusterId) {
       const r = await this.swarmDeploy.logs(app, clampTail(tail));
@@ -4847,7 +4919,7 @@ export class ApplicationsService {
   async storedLogs(userId: string, id: string, query: LogHistoryQuery, opts: { mask?: boolean } = {}): Promise<LogHistoryAnswer> {
     const app = await this.requireWrite(userId, id);
     if (query.container && !isStoredContainer(query.container)) throw new BadRequestException("bad container name");
-    const hide = opts.mask ? await this.logSecretValues(app) : null;
+    const hide = opts.mask ? await this.logSecretValues(app) : await this.writeOnlyLogValues(app);
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
     // A masked caller's text filter must see what the caller sees. The agent still narrows the window by `q` on the RAW lines (so the
     // 64 KiB output cap of a command never hides newer matches behind a long run of other lines), but the hub keeps only the lines whose
@@ -4898,7 +4970,7 @@ export class ApplicationsService {
   async storedLogContext(userId: string, id: string, at: string, container: string | undefined, opts: { mask?: boolean } = {}): Promise<{ lines: string[]; match: number | null }> {
     const app = await this.requireWrite(userId, id);
     if (container && !isStoredContainer(container)) throw new BadRequestException("bad container name");
-    const hide = opts.mask ? await this.logSecretValues(app) : null;
+    const hide = opts.mask ? await this.logSecretValues(app) : await this.writeOnlyLogValues(app);
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
     const r = await this.agentWs.sendCommand(app.serverId, buildLogContextScript(app.id, at, container), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
@@ -5032,7 +5104,7 @@ export class ApplicationsService {
    * may still start right after the check, which only shrinks the window from minutes to milliseconds.
    */
   async assertNoActiveDeploy(appId: string): Promise<void> {
-    const active = await this.prisma.deployment.findFirst({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    const active = await this.prisma.deployment.findFirst({ where: { appId, status: { in: ["QUEUED", "RUNNING"] }, ...NOT_AT_GATE }, select: { id: true } });
     if (active) throw new ConflictException({ statusCode: 409, message: "a deploy is in progress — file changes are paused until it finishes", code: "deploy_in_progress" });
     await assertNoActiveMove(this.prisma, appId); // a move is copying the volumes: file changes would be lost or torn
   }
@@ -5051,7 +5123,7 @@ export class ApplicationsService {
     const app = await this.requireWrite(userId, id);
     const perms = await this.access.membershipPermissions(userId, app.teamId);
     const volumeServerId = app.clusterId ? app.constraintServerId : app.serverId;
-    const active = await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    const active = await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] }, ...NOT_AT_GATE }, select: { id: true } });
     return {
       app,
       canTerminal: !!perms?.has("terminal"),
@@ -5077,11 +5149,12 @@ export class ApplicationsService {
     const tail = clampTail(opts.tail);
     const since = await this.resolveLogSince(app.id, opts.since);
     const search = normalizeSearch(opts.search);
+    const hide = await this.writeOnlyLogValues(app);
     // Swarm app: live-follow the aggregated service logs from the manager (`docker service logs --follow`).
     if (app.clusterId) {
       const managerId = await this.swarmDeploy.resolveManager(app.clusterId); // throws if swarm not ACTIVE/manager offline
       await this.audit.log({ actor: userId, action: "app.logs.stream", target: id });
-      return this.logStream.stream(managerId, serviceName(app), { tail, follow: opts.follow ?? true, since, search, service: true });
+      return hideInLogStream(this.logStream.stream(managerId, serviceName(app), { tail, follow: opts.follow ?? true, since, search, service: true }), hide, search);
     }
     const target = await this.resolveLogTarget(app, opts.container);
     if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
@@ -5089,7 +5162,7 @@ export class ApplicationsService {
     // agent — normalize a malformed value to a safe default here so the signature verifies and no
     // bad value hits the shell-less docker/grep argv.
     await this.audit.log({ actor: userId, action: "app.logs.stream", target: id });
-    return this.logStream.stream(app.serverId, target, { tail, follow: opts.follow ?? true, since, search });
+    return hideInLogStream(this.logStream.stream(app.serverId, target, { tail, follow: opts.follow ?? true, since, search }), hide, search);
   }
 
   /**
@@ -5125,15 +5198,16 @@ export class ApplicationsService {
     const app = await this.requireWrite(userId, id);
     this.assertHasContainerLogs(app);
     const since = await this.resolveLogSince(app.id, opts.since);
+    const hide = await this.writeOnlyLogValues(app);
     if (app.clusterId) {
       const managerId = await this.swarmDeploy.resolveManager(app.clusterId);
       await this.audit.log({ actor: userId, action: "app.logs.download", target: id });
-      return { stream: this.logStream.stream(managerId, serviceName(app), { tail: LOG_TAIL_ALL, follow: false, since, search: "", service: true }), name: logFileName(app.name) };
+      return { stream: hideInLogStream(this.logStream.stream(managerId, serviceName(app), { tail: LOG_TAIL_ALL, follow: false, since, search: "", service: true }), hide), name: logFileName(app.name) };
     }
     const target = await this.resolveLogTarget(app, opts.container);
     if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
     await this.audit.log({ actor: userId, action: "app.logs.download", target: id });
-    return { stream: this.logStream.stream(app.serverId, target, { tail: LOG_TAIL_ALL, follow: false, since, search: "" }), name: logFileName(opts.container || app.name) };
+    return { stream: hideInLogStream(this.logStream.stream(app.serverId, target, { tail: LOG_TAIL_ALL, follow: false, since, search: "" }), hide), name: logFileName(opts.container || app.name) };
   }
 
   /** A log `since`: "deploy" is the start of the app's last successful deploy (none yet → everything); anything else is normalized. */
@@ -5314,11 +5388,75 @@ export class ApplicationsService {
   async streamLogs(userId: string, id: string) {
     // Writer-only: build/deploy logs can echo secrets (env values printed during a build), and the REST
     // `deployments()` / persisted-log path is already writer-gated — a viewer must not read them over SSE.
-    await this.requireWrite(userId, id);
-    return this.deployLogs.subscribe(id);
+    const app = await this.requireWrite(userId, id);
+    const sub = this.deployLogs.subscribe(id);
+    if (!sub) return sub;
+    const hide = await this.writeOnlyLogValues(app);
+    return hide ? { replay: [], live: hideInDeployStream(concat(from(sub.replay), sub.live), hide) } : sub;
   }
 
-  /** Environment variables — sensitive, so writer-only. */
+  /** What a caller from outside gets of the env: the write-only variables are left out (getEnvFlags names them), and the read is recorded. */
+  async readEnv(userId: string, id: string): Promise<Record<string, string>> {
+    const app = await this.requireWrite(userId, id);
+    const { env } = visibleEnv(this.appEnv(app), await writeOnlyNames(this.prisma, app));
+    const names = Object.keys(env);
+    if (names.length) {
+      noteSecretRead({ userId, kind: "app.env", target: id, teamId: app.teamId, names: names.length });
+      await recordValueReads(this.prisma, id, names).catch((e: unknown) => this.logger.warn(`app ${id}: the read of its variables was not dated (${e instanceof Error ? e.name : "error"})`));
+    }
+    return env;
+  }
+
+  /**
+   * A full write from outside. The caller may not know of the write-only variables, so one it does not send keeps its value (and its flags)
+   * unless `remove` names it: see mergeEnvWrite.
+   */
+  async writeEnv(userId: string, id: string, w: EnvWrite, flags?: Record<string, FlagInput>): Promise<void> {
+    const app = await this.requireMutate(userId, id);
+    const names = await writeOnlyNames(this.prisma, app);
+    const stored = readableEnv(this.crypto, app);
+    if (!stored) {
+      const lost = names.filter((k) => !Object.prototype.hasOwnProperty.call(w.env, k) && !w.remove?.includes(k));
+      if (lost.length) throw new ConflictException(`the stored variables are unreadable: send or remove the write-only ones too (${lost.join(", ")})`);
+      // the merge below knows only what it can read; a variable sent anew by a caller that says nothing about marks keeps its mark
+      if (!w.writeOnly) w = { ...w, writeOnly: names.filter((k) => Object.prototype.hasOwnProperty.call(w.env, k)) };
+    }
+    let next: ReturnType<typeof mergeEnvWrite>;
+    try {
+      next = mergeEnvWrite({ env: stored ?? {}, writeOnly: names }, w);
+    } catch (e) {
+      if (e instanceof EnvWriteError) throw new BadRequestException(e.message);
+      throw e;
+    }
+    let all = flags;
+    if (flags !== undefined && next.kept.length) {
+      const old = this.metaOrNull(app);
+      all = { ...flags };
+      // Unreadable flags: this write is what repairs them, and a kept value needs at least the one it cannot be stored without.
+      for (const k of next.kept) {
+        const kept = old ? old[k] : /[\r\n]/.test(next.env[k]) ? { multiline: true } : undefined;
+        if (kept) all[k] = kept;
+      }
+    }
+    await this.setEnv(userId, id, next.env, all, { writeOnly: next.writeOnly });
+  }
+
+  /** What logs hide even from a caller who may read secrets (app-write-only.ts). */
+  private writeOnlyLogValues(app: Application): Promise<string[] | null> {
+    return writeOnlyLogValues(this.prisma, this.crypto, app);
+  }
+
+  /** Date the values a write changed. Never stops the write it follows. */
+  private async noteEnvChange(appId: string, before: Record<string, string>, after: Record<string, string>): Promise<void> {
+    await recordValueChanges(this.prisma, appId, before, after).catch((e: unknown) =>
+      this.logger.warn(`app ${appId}: the change of its variables was not dated (${e instanceof Error ? e.name : "error"})`),
+    );
+  }
+
+  /**
+   * The whole stored env, write-only values included, for the hub's own read-change-write steps (writer-only). Never return it: what leaves
+   * the hub is {@link readEnv}.
+   */
   async getEnv(userId: string, id: string): Promise<Record<string, string>> {
     const app = await this.requireWrite(userId, id);
     return this.appEnv(app);
@@ -5329,8 +5467,10 @@ export class ApplicationsService {
    * so an old client that only knows `env` never loses them); PRESENT is an authoritative replace (`{}` clears).
    * Both columns are written in ONE update so they can never drift. The line-break / NUL / flag invariants are
    * enforced here (not just in zod) so MCP, the importer and every other writer get them too.
+   * `env` is the whole stored set (from getEnv), so a variable missing from it is deleted, write-only or not; a write from outside goes
+   * through writeEnv. A write-only variable stays write-only unless `opts.writeOnly` says otherwise.
    */
-  async setEnv(userId: string, id: string, env: Record<string, string>, flags?: Record<string, FlagInput>): Promise<void> {
+  async setEnv(userId: string, id: string, env: Record<string, string>, flags?: Record<string, FlagInput>, opts: { writeOnly?: string[] } = {}): Promise<void> {
     const app = await this.requireMutate(userId, id);
     if (Object.keys(env).length) this.assertNotAdopted(app, "environment variables");
     const keys = Object.keys(env);
@@ -5349,17 +5489,25 @@ export class ApplicationsService {
     }
     const issues = validateEnvFlags(env, meta, { source: app.source, buildSecretKeys: new Set(Object.keys(this.appBuildSecrets(app))), mode: "write" });
     if (issues.length) throw new BadRequestException(issues[0].message);
+    const before = readableEnv(this.crypto, app) ?? {};
+    const hidden = new Set(opts.writeOnly ?? (app.writeOnlyEnv ?? []).filter((k) => Object.prototype.hasOwnProperty.call(before, k)));
+    const writeOnlyEnv = keys.filter((k) => hidden.has(k)).sort();
     await this.prisma.application.update({
       where: { id },
-      data: { envEnc: this.crypto.encrypt(JSON.stringify(env)), envMetaEnc: this.encryptMeta(meta) },
+      data: {
+        envEnc: this.crypto.encrypt(JSON.stringify(env)),
+        envMetaEnc: this.encryptMeta(meta),
+        ...(writeOnlyEnv.length || app.writeOnlyEnv?.length ? { writeOnlyEnv } : {}),
+      },
     });
+    await this.noteEnvChange(id, before, env);
     const hadFlags = !!oldMeta && Object.keys(oldMeta).length > 0;
     const hasFlags = Object.keys(meta).length > 0;
     await this.audit.log({
       actor: userId,
       action: "app.env.update",
       target: id,
-      ...(hadFlags || hasFlags ? { meta: { keys: keys.length, flagged: Object.keys(meta).length } } : {}), // COUNTS ONLY: no names, no values
+      ...(hadFlags || hasFlags || writeOnlyEnv.length ? { meta: { keys: keys.length, flagged: Object.keys(meta).length, ...(writeOnlyEnv.length ? { writeOnly: writeOnlyEnv.length } : {}) } } : {}), // COUNTS ONLY: no names, no values
     });
   }
 
@@ -5372,8 +5520,13 @@ export class ApplicationsService {
       const f = meta[k];
       flags[k] = { buildTime: f.buildTime === true, runtime: f.runtime !== false, literal: f.literal === true, multiline: f.multiline === true };
     }
+    const env = this.appEnv(app);
+    const hidden = new Set(await writeOnlyNames(this.prisma, app));
+    const dated = await this.prisma.appVariableHistory?.findMany({ where: { appId: id } }).catch(() => []);
     return {
       flags,
+      writeOnly: Object.keys(env).filter((k) => hidden.has(k)).sort(),
+      history: Object.fromEntries((dated ?? []).filter((h) => Object.prototype.hasOwnProperty.call(env, h.key)).map((h) => [h.key, { valueChangedAt: h.valueChangedAt, lastReadAt: h.lastReadAt }])),
       applicable: { buildTime: app.source === "GIT", literal: app.source === "COMPOSE" },
       limits: { multilineValueBytes: ML_VALUE_MAX_BYTES, multilineKeys: ML_KEYS_MAX, multilineTotalBytes: ML_TOTAL_MAX_BYTES, buildTotalBytes: BUILD_FLAG_TOTAL_MAX_BYTES },
     };
@@ -5410,7 +5563,7 @@ export class ApplicationsService {
   /** Build-time variables (injected during image build, separate from runtime env). */
   async getBuildArgs(userId: string, id: string): Promise<Record<string, string>> {
     const app = await this.requireWrite(userId, id);
-    return this.appBuildArgs(app);
+    return this.returnSecrets(userId, app, "app.build_args", this.appBuildArgs(app));
   }
 
   async setBuildArgs(userId: string, id: string, buildArgs: Record<string, string>): Promise<void> {
@@ -5425,7 +5578,13 @@ export class ApplicationsService {
   /** Build-time SECRETS (BuildKit --secret mounts). Writer-only like the raw env/build args. */
   async getBuildSecrets(userId: string, id: string): Promise<Record<string, string>> {
     const app = await this.requireWrite(userId, id);
-    return this.appBuildSecrets(app);
+    return this.returnSecrets(userId, app, "app.build_secrets", this.appBuildSecrets(app));
+  }
+
+  private returnSecrets(userId: string, app: Application, kind: SecretKind, values: Record<string, string>): Record<string, string> {
+    const names = Object.keys(values).length;
+    if (names) noteSecretRead({ userId, kind, target: app.id, teamId: app.teamId, names });
+    return values;
   }
 
   /** Only a DOCKERFILE build can consume a secret mount (`RUN --mount=type=secret`); refuse elsewhere so a value
@@ -7700,7 +7859,7 @@ export class ApplicationsService {
    * (the explicit value wins); any other unresolvable link fails the deploy loudly. Computed fresh so a
    * changed DB host/credential propagates on the next deploy without re-saving env.
    */
-  private async resolveEnvLayers(app: Application): Promise<{ merged: Record<string, string>; appEnv: Record<string, string>; secretRefKeys: Set<string> }> {
+  private async resolveEnvLayers(app: Application): Promise<{ merged: Record<string, string>; appEnv: Record<string, string>; secretRefKeys: Set<string>; writeOnly: string[] }> {
     const layers = await loadVariableLayers(this.prisma, app);
     const merged: Record<string, string> = {};
     for (const v of layers.team) {
@@ -7720,7 +7879,9 @@ export class ApplicationsService {
         }
       }
     }
+    const writeOnly = allVariableRows(layers).filter((v) => v.writeOnly && merged[v.key] !== undefined).map((v) => merged[v.key]);
     const appEnv = this.appEnv(app);
+    for (const k of await writeOnlyNames(this.prisma, app)) if (appEnv[k] !== undefined) writeOnly.push(appEnv[k]);
     const linked = await this.dbLinks.resolveLinkedEnv(app, new Set(Object.keys(appEnv)));
     // External secret-store refs are fetched fresh and take the HIGHEST precedence: a managed secret wins
     // over a possibly-stale literal left in the app's plain env. A ref that can't be fetched fails the deploy.
@@ -7728,7 +7889,7 @@ export class ApplicationsService {
     const own = { ...merged, ...linked, ...appEnv, ...secrets };
     // Where to send OpenTelemetry data, when the app's data is collected and nothing else was set.
     const observe = await observeEnv(this.prisma, this.crypto, app.id, own);
-    return { merged: { ...observe, ...own }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // team < project < environment < linked DB < app-env < external secret
+    return { merged: { ...observe, ...own }, appEnv, secretRefKeys: new Set(Object.keys(secrets)), writeOnly }; // team < project < environment < linked DB < app-env < external secret
   }
 
   /**
@@ -7738,7 +7899,7 @@ export class ApplicationsService {
    * A corrupt/unreadable flag blob FAILS CLOSED: defaulting could expose a build-only variable at runtime.
    */
   private async attachResolvedEnv(app: Application, spec: AppSpec, opts: { withBuild: boolean }): Promise<{ autoMultiline: string[] }> {
-    const { merged, appEnv, secretRefKeys } = await this.resolveEnvLayers(app);
+    const { merged, appEnv, secretRefKeys, writeOnly } = await this.resolveEnvLayers(app);
     let meta: EnvMeta;
     try {
       meta = pruneMeta(this.loadMeta(app), Object.keys(appEnv)); // DB is never trusted: re-normalised on every read
@@ -7752,6 +7913,7 @@ export class ApplicationsService {
     if (legacy.issue) throw new Error(legacy.issue.message);
     meta = legacy.meta;
     storeKeys.set(spec, secretRefKeys);
+    hiddenValues.set(spec, writeOnly);
     const buildSecretKeys = new Set(Object.keys(this.appBuildSecrets(app)));
     // Validate the app's own values plus any auto-flagged shared/linked/secret value, so the multiline count and
     // total budgets cover every value that will actually ride the multiline transport.
@@ -7796,7 +7958,7 @@ export class ApplicationsService {
   private async rememberRunSecrets(app: Application, spec: AppSpec): Promise<void> {
     const values = [...secretValuesOf(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token, spec.registryPush?.auth.token];
     const stored = Object.fromEntries(Object.entries(spec.env ?? {}).filter(([k]) => storeKeys.get(spec)?.has(k)));
-    await recordRunSecrets(this.prisma, this.crypto, app, values, [...knownSecrets(stored), ...urlPasswords(values)]).catch((e: unknown) =>
+    await recordRunSecrets(this.prisma, this.crypto, app, values, [...knownSecrets(stored), ...urlPasswords(values), ...(hiddenValues.get(spec) ?? [])]).catch((e: unknown) =>
       this.logger.warn(`app ${app.id}: the values to hide in its logs could not be recorded (${e instanceof Error ? e.name : "error"})`),
     );
   }
@@ -7813,16 +7975,22 @@ export class ApplicationsService {
     for (const k of keys) this.deployLogs.push(appId, `TUGRA: auto multiline: ${k}\n`);
   }
 
+  private metaOrNull(app: Application): EnvMeta | null {
+    try {
+      return this.loadMeta(app);
+    } catch {
+      return null;
+    }
+  }
+
   /** Decrypt + parse the stored flag blob. Throws EnvMetaCorruptError on any decrypt/parse failure (fail closed). */
   private loadMeta(app: Application): EnvMeta {
     if (!app.envMetaEnc) return parseEnvMeta(null);
-    let plain: string;
     try {
-      plain = this.crypto.decrypt(app.envMetaEnc);
+      return parseEnvMeta(this.crypto.decrypt(app.envMetaEnc));
     } catch {
       throw new EnvMetaCorruptError();
     }
-    return parseEnvMeta(plain);
   }
 
   private loadMetaOrConflict(app: Application): EnvMeta {

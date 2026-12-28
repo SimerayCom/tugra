@@ -23,15 +23,19 @@ const mons = [
   { id: "m3", name: "Other", teamId: "t9" },
 ] as unknown as Monitor[];
 
-function setup(manage: StatusPageManage) {
+function setup(manage: StatusPageManage, more: { id: string; title: string }[] = []) {
   vi.spyOn(api, "listTeams").mockResolvedValue(teams);
   vi.spyOn(api, "listMonitors").mockResolvedValue(mons);
-  vi.spyOn(api, "getStatusPage").mockResolvedValue(manage);
-  const save = vi.spyOn(api, "saveStatusPage").mockImplementation(async () => manage);
+  const pages = [...(manage.page ? [manage.page] : []), ...more].map((p) => ({ id: p.id, slug: p.id, title: p.title, enabled: true, url: "" }));
+  vi.spyOn(api, "listStatusPages").mockResolvedValue({ pages, emailAvailable: manage.emailAvailable });
+  vi.spyOn(api, "getStatusPage").mockImplementation(async (_team, id) => (manage.page && id !== manage.page.id ? { ...manage, page: { ...manage.page, ...more.find((p) => p.id === id)! } } : manage));
+  const save = vi.spyOn(api, "createStatusPage").mockImplementation(async () => manage);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={qc}><I18nProvider><ConfirmProvider><StatusPageSettingsPage /></ConfirmProvider></I18nProvider></QueryClientProvider>);
   return { save };
 }
+
+const acme = (over: object = {}) => ({ id: "p1", slug: "acme", title: "Acme", description: null, enabled: true, monitors: [], maintenance: [], subscribers: { confirmed: 0, pending: 0 }, url: "https://panel.example.com/status/acme", rssUrl: "https://panel.example.com/api/v1/public/status/acme/rss", ...over });
 
 describe("status page settings", () => {
   it("offers only the team's own monitors, defaults the address from the team name and saves the chosen ones with their public names", async () => {
@@ -66,11 +70,34 @@ describe("status page settings", () => {
 
   it("shows the links and an honest note when email is not set up", async () => {
     setup({
-      page: { slug: "acme", title: "Acme", description: null, enabled: true, monitors: [], maintenance: [], subscribers: { confirmed: 0, pending: 0 }, url: "https://panel.example.com/status/acme", rssUrl: "https://panel.example.com/api/v1/public/status/acme/rss" },
+      page: acme(),
       emailAvailable: false,
     });
     await screen.findByText("Email updates turn on once mail is set up. RSS works already.");
     expect(screen.getByRole("button", { name: "Copy RSS link" })).toBeTruthy();
     expect(screen.getByText("Nothing planned.")).toBeTruthy();
+  });
+
+  it("a team with several pages picks one, saves that one, and can add another", async () => {
+    const { save } = setup({ page: acme(), emailAvailable: false }, [{ id: "p2", title: "Partners" }]);
+    const update = vi.spyOn(api, "saveStatusPage").mockResolvedValue({ page: acme({ id: "p2", title: "Partners" }), emailAvailable: false });
+    fireEvent.change(await screen.findByLabelText("Page"), { target: { value: "p2" } });
+    await waitFor(() => expect((screen.getByLabelText("Page title") as HTMLInputElement).value).toBe("Partners"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("t1", "p2", expect.objectContaining({ title: "Partners" })));
+    fireEvent.click(screen.getByRole("button", { name: "Add another page" }));
+    expect((screen.getByLabelText("Address") as HTMLInputElement).value).toBe(""); // the team's own address is taken by the first page
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("a maintenance notice holds the alerts of the page back unless that is turned off", async () => {
+    setup({ page: acme(), emailAvailable: false });
+    const add = vi.spyOn(api, "addStatusMaintenance").mockResolvedValue({ page: acme(), emailAvailable: false });
+    fireEvent.change(await screen.findByLabelText("What's happening"), { target: { value: "Upgrade" } });
+    fireEvent.change(screen.getByLabelText("Starts"), { target: { value: "2026-12-30T10:00" } });
+    fireEvent.change(screen.getByLabelText("Ends"), { target: { value: "2026-12-30T11:00" } });
+    expect((screen.getByLabelText("Hold back alerts of the monitors on this page while it lasts") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Announce" }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith("t1", "p1", expect.objectContaining({ title: "Upgrade", silence: true })));
   });
 });

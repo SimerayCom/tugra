@@ -17,6 +17,9 @@ import { RecoveryChecksField } from "../../../../components/recovery-checks-fiel
 import { useToast } from "../../../../components/toast";
 import { JobMonitorDetail } from "../../../../components/job-monitor";
 import { MonitorFavicon } from "../../../../components/monitor-favicon";
+import { OutageBar } from "../../../../components/outage-bar";
+import { PointChecks, PointResults, pointsErrorKey, takesPoints } from "../../../../components/monitor-points";
+import { EscalationSteps, stepDrafts, stepInput } from "../../../../components/escalation-steps";
 import { CheckInput } from "@/components/native-controls";
 
 export default function MonitorDetailPage() {
@@ -79,6 +82,7 @@ export default function MonitorDetailPage() {
       >
         <p className="mono" style={{ color: "var(--c-tx3)", fontSize: 13, margin: 0 }}>{m.type} · {m.target}</p>
       </PageHeader>
+      <OutageBar monitor={m} />
 
       <div style={{ display: "flex", gap: 14, marginBottom: 18, flexWrap: "wrap" }}>
         <Card style={{ padding: 16, flex: 1 }}>
@@ -86,6 +90,8 @@ export default function MonitorDetailPage() {
           <div style={{ fontSize: 22, fontWeight: 700 }}>{uptime ? uptimeText(uptime.percent) : "—"}</div>
         </Card>
       </div>
+
+      <PointResults points={m.points ?? []} />
 
       <Card style={{ padding: 16 }}>
         <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 10 }}>{t("monitors.lastChecks")}</div>
@@ -138,10 +144,18 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
   const [limit, setLimit] = useState(lim ? String(lim.value) : "");
   const [enabled, setEnabled] = useState(monitor.enabled);
   const [channelIds, setChannelIds] = useState<string[]>(monitor.channelIds);
+  const [steps, setSteps] = useState(() => stepDrafts(monitor.escalation));
   // the app's own monitor follows the app; a metric monitor watches its server and has no address
   const followsApp = monitor.auto && !!monitor.appId;
   const addressEditable = monitor.type !== "METRIC" && !followsApp;
   const [target, setTarget] = useState(monitor.target);
+  const chosen = (monitor.points ?? []).map((p) => p.serverId);
+  const [picked, setPointIds] = useState<string[] | null>(null); // null = as saved, also when somebody else changes them meanwhile
+  const pointIds = picked ?? chosen;
+  // an older hub does not know them, and a member with limited access is not told
+  const withPoints = monitor.points != null && (takesPoints(monitor) || pointIds.length > 0);
+  const servers = useQuery({ queryKey: ["servers"], queryFn: () => api.listServers(), enabled: withPoints });
+  const pointsChanged = picked !== null && (picked.length !== chosen.length || picked.some((x) => !chosen.includes(x)));
 
   const save = useMutation({
     mutationFn: () =>
@@ -153,11 +167,17 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
         ...(lim && limit.trim() ? limitFields(lim.metric, limit) : {}),
         enabled,
         channelIds,
+        escalation: stepInput(steps),
+        ...(pointsChanged ? { probeServerIds: pointIds } : {}),
         ...(addressEditable && target.trim() && target.trim() !== monitor.target ? { target: target.trim() } : {}),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["monitor", monitor.id] }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["monitor", monitor.id] });
+      setPointIds(null);
+    },
     meta: { successMessage: t("monitors.saved") },
   });
+  const refused = pointsErrorKey(save.error);
   const toggleChannel = (cid: string) =>
     setChannelIds((cur) => (cur.includes(cid) ? cur.filter((x) => x !== cid) : [...cur, cid]));
 
@@ -213,8 +233,14 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
           </div>
         )}
       </div>
-      <Btn onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "…" : t("monitors.save")}</Btn>
-      {save.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(save.error as Error).message}</div>}
+      {(teamChannels.length > 0 || steps.length > 0) && <div style={{ marginBottom: 16 }}><EscalationSteps channels={teamChannels} value={steps} onChange={setSteps} /></div>}
+      {withPoints && (
+        <div style={{ marginBottom: 16 }}>
+          <PointChecks servers={servers.data && scopeByTeam(servers.data, monitor.teamId)} retry={servers.isError ? () => void servers.refetch() : undefined} value={pointIds} onChange={setPointIds} />
+        </div>
+      )}
+      <Btn variant={monitor.outage && !monitor.outage.acknowledgedAt ? "ghost" : "primary"} onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "…" : t("monitors.save")}</Btn>
+      {save.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{refused ? t(refused) : (save.error as Error).message}</div>}
     </Card>
   );
 }

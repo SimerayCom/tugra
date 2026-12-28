@@ -66,6 +66,9 @@ import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-sto
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
 import { AppImageScanCard } from "../../../../components/image-scan-card";
 import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
+import { GitReport } from "../../../../components/git-report";
+import { DeployGateBox } from "../../../../components/deploy-gate-box";
+import { DeployGateCard } from "../../../../components/deploy-gate-card";
 import { DeployChecks } from "../../../../components/deploy-checks";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, HealthSilentNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
@@ -408,6 +411,7 @@ export default function AppDetailPage() {
           </label>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
           <DeployChecks id={id} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onDeploy={() => onDeploy()} />
+          <GitReport id={id} canWrite={appData.canWrite} />
           {appData.source === "GIT" && appData.skipUnchangedPushAvailable && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>
@@ -424,6 +428,7 @@ export default function AppDetailPage() {
           </div>
         </SectionCard>
       ) : null,
+    deployGate: () => <DeployGateCard id={id} />,
     watchPaths: () => <WatchPathsCard id={id} watchPaths={appData.watchPaths} />,
     basicAuth: () => <BasicAuthCard id={id} usernames={appData.basicAuthUsers} />,
     redirects: () => <RedirectsCard id={id} redirects={appData.redirects} />,
@@ -458,6 +463,8 @@ export default function AppDetailPage() {
   // Room under the content for the fixed phone action bar (3 x 44px buttons + padding), so nothing hides behind it.
   // Deploying, starting, stopping and rolling back need their own permission: a role can have it without the configuration.
   const canShip = appData.canWrite || appData.canDeploy;
+  // The page has one primary button: that of the box that asks for something, else the header's.
+  const boxLeads = !!failedDep || (canShip && !moveLocked && deployments.some((d) => d.status === "QUEUED" && !!d.gate?.some((w) => w.code === "approval") && !d.gate.some((w) => w.code === "commit")));
   const quickBar = isMobile && (canShip || tab !== "logs");
   return (
     <div style={{ padding: "var(--page-pad)", paddingBottom: quickBar ? "calc(84px + env(safe-area-inset-bottom, 0px))" : undefined }}>
@@ -475,8 +482,8 @@ export default function AppDetailPage() {
               <div role="group" aria-label={t("apps.actionsDeploy")} style={actionGroup}>
                 <Btn
                   icon={appData.status === "NEW" ? Rocket : CloudUpload}
-                  variant={primary === "deploy" && !failedDep ? "primary" : "ghost"}
-                  iconTone={primary === "deploy" && !failedDep ? undefined : "success"}
+                  variant={primary === "deploy" && !boxLeads ? "primary" : "ghost"}
+                  iconTone={primary === "deploy" && !boxLeads ? undefined : "success"}
                   loading={deploy.isPending}
                   disabled={moveLocked}
                   title={moveLocked ? lockTitle : appData.status === "NEW" ? undefined : t("apps.redeployHint")}
@@ -487,10 +494,10 @@ export default function AppDetailPage() {
               </div>
               <div role="group" aria-label={t("apps.actionsLifecycle")} className="tg-action-sep" style={actionGroup}>
                 {primary === "restart" && (
-                  <Btn icon={RotateCw} variant={failedDep ? "ghost" : "primary"} iconTone="warn" loading={restart.isPending} disabled={moveLocked} title={moveLocked ? lockTitle : t("apps.restartHint")} onClick={() => restart.mutate()}>{restart.isPending ? t("apps.restarting") : t("apps.restart")}</Btn>
+                  <Btn icon={RotateCw} variant={boxLeads ? "ghost" : "primary"} iconTone="warn" loading={restart.isPending} disabled={moveLocked} title={moveLocked ? lockTitle : t("apps.restartHint")} onClick={() => restart.mutate()}>{restart.isPending ? t("apps.restarting") : t("apps.restart")}</Btn>
                 )}
                 {primary === "start" && (
-                  <Btn icon={Play} variant={failedDep ? "ghost" : "primary"} iconTone="success" loading={start.isPending} disabled={moveLocked} title={lockTitle} onClick={() => start.mutate()}>{start.isPending ? t("apps.starting") : t("apps.start")}</Btn>
+                  <Btn icon={Play} variant={boxLeads ? "ghost" : "primary"} iconTone="success" loading={start.isPending} disabled={moveLocked} title={lockTitle} onClick={() => start.mutate()}>{start.isPending ? t("apps.starting") : t("apps.start")}</Btn>
                 )}
                 <Btn icon={Square} variant="dangerGhost" loading={stop.isPending} disabled={!isRunning || moveLocked} title={lockTitle} onClick={async () => { if (await confirm({ body: t("apps.stopConfirm"), danger: true })) stop.mutate(); }}>{t("apps.stop")}</Btn>
               </div>
@@ -593,6 +600,8 @@ export default function AppDetailPage() {
 
       <Tabs active={tab} onChange={setTab} tabs={tabDefs} />
 
+      {!appData.isPreview && <DeployGateBox appId={id} canDeploy={canShip} canConfigure={appData.canWrite} locked={moveLocked} />}
+
       {appData.status === "NEW" && !deployingNow && (
         <div style={{ margin: "14px 0", padding: "12px 14px", border: "1px solid var(--c-bd)", borderLeft: "3px solid var(--c-am)", borderRadius: "var(--r1)", background: "var(--c-sb)", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div style={{ flex: 1, minWidth: 220 }}>
@@ -603,7 +612,7 @@ export default function AppDetailPage() {
             <Btn variant="ghost" icon={Settings2} onClick={() => goToSection("general")}>{t("apps.tabConfiguration")}</Btn>
           )}
           {canShip && (
-            <Btn variant={failedDep ? "ghost" : "primary"} onClick={() => onDeploy()} disabled={deploy.isPending || moveLocked} title={lockTitle}>{t("apps.deploy")}</Btn>
+            <Btn variant={boxLeads ? "ghost" : "primary"} onClick={() => onDeploy()} disabled={deploy.isPending || moveLocked} title={lockTitle}>{t("apps.deploy")}</Btn>
           )}
         </div>
       )}

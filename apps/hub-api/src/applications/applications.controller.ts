@@ -492,7 +492,7 @@ export class ApplicationsController {
   @Get(":id/env")
   @RequireScopes("read:secrets")
   getEnv(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.apps.getEnv(user.userId, id);
+    return this.apps.readEnv(user.userId, id);
   }
 
   @Put(":id/env")
@@ -503,7 +503,7 @@ export class ApplicationsController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(SetEnvSchema)) body: SetEnvInput,
   ) {
-    await this.apps.setEnv(user.userId, id, body.env, body.flags);
+    await this.apps.writeEnv(user.userId, id, { env: body.env, writeOnly: body.writeOnly, remove: body.remove }, body.flags);
     return { ok: true };
   }
 

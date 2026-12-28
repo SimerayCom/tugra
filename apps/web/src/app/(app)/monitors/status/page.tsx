@@ -5,12 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
 import { copyText } from "../../../../lib/clipboard";
 import { suggestSlug, validSlug } from "../../../../lib/status-page";
-import type { StatusPageManage, StatusPageSettings, Team } from "../../../../lib/types";
+import type { StatusPageList, StatusPageManage, StatusPageSettings, Team } from "../../../../lib/types";
 import { useT } from "../../../../i18n/provider";
 import { useToast } from "../../../../components/toast";
 import { useConfirm } from "../../../../components/confirm";
 import { Badge, Btn, Card, EmptyState, SectionCard, Spinner } from "../../../../components/ui";
-import { Checkbox, Field, TextInput, Textarea } from "../../../../components/form";
+import { Checkbox, Field, Select, TextInput, Textarea } from "../../../../components/form";
 import { TeamPicker } from "../../../../components/team-picker";
 import { PageTitle } from "../../../../components/page-header";
 import { formatDateTime } from "../../../../lib/format-time";
@@ -29,8 +29,8 @@ export default function StatusPageSettingsPage() {
   const team = teams.find((tm) => tm.id === teamId);
 
   const { data, isLoading: pageLoading, isError, error } = useQuery({
-    queryKey: ["statusPage", teamId],
-    queryFn: () => api.getStatusPage(teamId),
+    queryKey: ["statusPages", teamId],
+    queryFn: () => api.listStatusPages(teamId),
     enabled: !!teamId,
     retry: false,
   });
@@ -54,8 +54,7 @@ export default function StatusPageSettingsPage() {
           ) : isError ? (
             <p role="alert" style={{ color: "var(--c-r)", fontSize: 13 }}>{(error as Error).message}</p>
           ) : (
-            // Keyed by team so switching team resets the form instead of carrying the old values over.
-            <StatusPageEditor key={team.id} team={team} data={data!} />
+            <TeamPages key={team.id} team={team} list={data!} />
           )}
         </>
       )}
@@ -63,7 +62,45 @@ export default function StatusPageSettingsPage() {
   );
 }
 
-function StatusPageEditor({ team, data }: { team: Team; data: StatusPageManage }) {
+const NEW = "new";
+
+/** The team's pages, one shown at a time. A team with none starts at the form of its first one. */
+function TeamPages({ team, list }: { team: Team; list: StatusPageList }) {
+  const t = useT();
+  const [picked, setPicked] = useState("");
+  const pageId = picked === NEW || list.pages.some((p) => p.id === picked) ? picked : (list.pages[0]?.id ?? NEW);
+  const { data, isError, error } = useQuery({ queryKey: ["statusPage", team.id, pageId], queryFn: () => api.getStatusPage(team.id, pageId), enabled: pageId !== NEW, retry: false });
+  return (
+    <>
+      {list.pages.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end", marginBottom: 16 }}>
+          {list.pages.length > 1 && (
+            <Field label={t("statusPage.pages.pick")} style={{ flex: "1 1 220px", maxWidth: 360 }}>
+              <Select value={pageId} onChange={setPicked} options={[...list.pages.map((p) => ({ value: p.id, label: p.title })), ...(pageId === NEW ? [{ value: NEW, label: t("statusPage.pages.new") }] : [])]} />
+            </Field>
+          )}
+          {pageId === NEW ? (
+            <Btn variant="ghost" onClick={() => setPicked("")}>{t("common.cancel")}</Btn>
+          ) : (
+            <Btn variant="ghost" onClick={() => setPicked(NEW)}>{t("statusPage.pages.add")}</Btn>
+          )}
+        </div>
+      )}
+      {/* Keyed so that another page or team starts its form anew instead of carrying the old values over. */}
+      {pageId === NEW ? (
+        <StatusPageEditor key={NEW} team={team} data={{ page: null, emailAvailable: list.emailAvailable }} count={list.pages.length} onPage={setPicked} />
+      ) : isError ? (
+        <p role="alert" style={{ color: "var(--c-r)", fontSize: 13 }}>{(error as Error).message}</p>
+      ) : !data ? (
+        <Spinner />
+      ) : (
+        <StatusPageEditor key={pageId} team={team} data={data} count={list.pages.length} onPage={setPicked} />
+      )}
+    </>
+  );
+}
+
+function StatusPageEditor({ team, data, count, onPage }: { team: Team; data: StatusPageManage; /** How many pages the team has. */ count: number; /** Show this page; "" for the first one. */ onPage: (id: string) => void }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -72,8 +109,8 @@ function StatusPageEditor({ team, data }: { team: Team; data: StatusPageManage }
   const { data: allMonitors = [] } = useQuery({ queryKey: ["monitors"], queryFn: () => api.listMonitors() });
   const monitors = allMonitors.filter((m) => m.teamId === team.id);
 
-  const [slug, setSlug] = useState(page?.slug ?? suggestSlug(team.name));
-  const [title, setTitle] = useState(page?.title ?? team.name);
+  const [slug, setSlug] = useState(page?.slug ?? (count ? "" : suggestSlug(team.name)));
+  const [title, setTitle] = useState(page?.title ?? (count ? "" : team.name));
   const [description, setDescription] = useState(page?.description ?? "");
   const [enabled, setEnabled] = useState(page?.enabled ?? true);
   const [labels, setLabels] = useState<Record<string, string>>(() => Object.fromEntries((page?.monitors ?? []).map((m) => [m.monitorId, m.label ?? ""])));
@@ -81,22 +118,32 @@ function StatusPageEditor({ team, data }: { team: Team; data: StatusPageManage }
   const toggle = (id: string) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
 
   const done = (next: StatusPageManage) => {
-    qc.setQueryData(["statusPage", team.id], next);
+    if (next.page) qc.setQueryData(["statusPage", team.id, next.page.id], next);
+    qc.invalidateQueries({ queryKey: ["statusPages", team.id] });
   };
   const save = useMutation({
-    mutationFn: () =>
-      api.saveStatusPage(team.id, {
+    mutationFn: () => {
+      const input = {
         slug,
         title: title.trim(),
         description: description.trim() || null,
         enabled,
         monitors: chosen.map((id) => ({ monitorId: id, label: labels[id]?.trim() || null })),
-      }),
-    onSuccess: (next) => { done(next); toast(t("statusPage.settings.saved"), "success"); },
+      };
+      return page ? api.saveStatusPage(team.id, page.id, input) : api.createStatusPage(team.id, input);
+    },
+    onSuccess: async (next) => {
+      done(next);
+      if (!page && next.page) {
+        await qc.refetchQueries({ queryKey: ["statusPages", team.id] }); // the new one is in the list before it is chosen
+        onPage(next.page.id);
+      }
+      toast(t("statusPage.settings.saved"), "success");
+    },
   });
   const remove = useMutation({
-    mutationFn: () => api.deleteStatusPage(team.id),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["statusPage", team.id] }); toast(t("statusPage.settings.deleted"), "success"); },
+    mutationFn: () => api.deleteStatusPage(team.id, page!.id),
+    onSuccess: () => { onPage(""); qc.invalidateQueries({ queryKey: ["statusPages", team.id] }); toast(t("statusPage.settings.deleted"), "success"); },
   });
 
   const slugOk = validSlug(slug);
@@ -211,11 +258,12 @@ function Maintenance({ teamId, page, onChanged }: { teamId: string; page: Status
   const [body, setBody] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
+  const [silence, setSilence] = useState(true);
   const add = useMutation({
-    mutationFn: () => api.addStatusMaintenance(teamId, { title: title.trim(), body: body.trim() || null, startsAt: toIso(startsAt), endsAt: toIso(endsAt) }),
+    mutationFn: () => api.addStatusMaintenance(teamId, page.id, { title: title.trim(), body: body.trim() || null, startsAt: toIso(startsAt), endsAt: toIso(endsAt), silence }),
     onSuccess: (next) => { onChanged(next); setTitle(""); setBody(""); setStartsAt(""); setEndsAt(""); toast(t("statusPage.settings.maintAdded"), "success"); },
   });
-  const del = useMutation({ mutationFn: (id: string) => api.removeStatusMaintenance(teamId, id), onSuccess: onChanged });
+  const del = useMutation({ mutationFn: (id: string) => api.removeStatusMaintenance(teamId, page.id, id), onSuccess: onChanged });
   const ready = title.trim() && startsAt && endsAt && new Date(endsAt) > new Date(startsAt);
   const stateKey = { scheduled: "statusPage.maintScheduled", active: "statusPage.maintActive", completed: "statusPage.maintCompleted" } as const;
 
@@ -231,6 +279,7 @@ function Maintenance({ teamId, page, onChanged }: { teamId: string; page: Status
                 <strong>{m.title}</strong>
                 <span style={{ color: "var(--c-tx3)", marginLeft: 8, fontSize: 12 }}>{formatDateTime(m.startsAt)} – {formatDateTime(m.endsAt)}</span>
               </span>
+              {m.silence && m.state !== "completed" && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("statusPage.settings.maintSilent")}</span>}
               <Badge tone={m.state === "active" ? "warn" : "muted"}>{t(stateKey[m.state])}</Badge>
               <Btn variant="ghost" onClick={() => del.mutate(m.id)} disabled={del.isPending}>{t("statusPage.settings.maintRemove")}</Btn>
             </li>
@@ -242,6 +291,7 @@ function Maintenance({ teamId, page, onChanged }: { teamId: string; page: Status
         <Field label={t("statusPage.settings.maintStarts")} hint={t("common.inTimeZone", { zone })}><TextInput type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></Field>
         <Field label={t("statusPage.settings.maintEnds")} hint={t("common.inTimeZone", { zone })}><TextInput type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} required /></Field>
         <Field label={t("statusPage.settings.maintDetails")} style={{ gridColumn: "1 / -1" }}><Textarea rows={2} value={body} maxLength={1000} onChange={(e) => setBody(e.target.value)} /></Field>
+        <div style={{ gridColumn: "1 / -1" }}><Checkbox checked={silence} onChange={setSilence} label={t("statusPage.settings.maintSilence")} /></div>
         <div><Btn type="submit" loading={add.isPending} disabled={!ready}>{t("statusPage.settings.maintAdd")}</Btn></div>
       </form>
       {add.isError && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{(add.error as Error).message}</span>}

@@ -99,6 +99,7 @@
   "previewWaves": { "one": "{n} wave: {sizes}", "other": "{n} waves: {sizes}" },
   "blocked": "{n} can't join",
   "blocked_swarm_unsupported": "Swarm apps aren't supported yet",
+  "blocked_deploy_gate": "Its deployments wait for an approval, tests or freeze hours: deploy it on its own",
   "blocked_ungated": "No health gate with auto-rollback (compose, or auto-rollback off)",
   "blocked_in_other_rollout": "Already in a live rollout",
   "allowUngated": "Include apps without a health gate (their failures can take the previous version down)",

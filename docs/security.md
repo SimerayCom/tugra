@@ -34,6 +34,16 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
 - **API access control.** Personal access tokens are scoped; secret values are gated behind `read:secrets`.
   The instance owner can disable PAT access entirely (`apiEnabled`) or restrict it to an IP allowlist
   (`apiAllowedIps`). Details in the [API docs](api.md).
+- **Write-only variables.** An app's or a shared variable can be marked *Write-only*: deploys use the value, and the hub no
+  longer returns it to anybody, `read:secrets` and `admin` included. Its name stays visible, and the app's logs show `••••`
+  in its place. What it does not cover: a value shorter than four characters is not recognised in a log, whoever may open a
+  shell in the container or read its files can still see its environment, a log drain sends lines on as the app
+  printed them, and a hub rolled back to a version before this one returns the value again.
+- **Who read a secret.** Every answer that carries a secret value (variables, build arguments and secrets, a database's
+  credentials, variables and config file) is recorded in the audit log, with who got it and how many values, never the values.
+  A token that is refused (scope, project limit, address, API switched off) is recorded too, with what it tried. Repeats
+  within an hour are one entry with a count and the last time. *Shared Variables → Age of the values* lists every variable
+  with the age of its value and its last read.
 - **Source IP trust (`HUB_TRUSTED_PROXY`).** Off by default: the raw TCP peer is the source IP and cannot be
   forged. With `HUB_TRUSTED_PROXY=true` the hub reads the rightmost `X-Forwarded-For` entry **only when the TCP peer
   is a loopback / private (RFC1918, Docker bridge, CGNAT, ULA) address**, so a direct hit from the public internet
@@ -155,6 +165,11 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
 - **SSRF protection.** Outbound targets (notifications, registries, git sources, monitors, update checks)
   block private/loopback/link-local addresses by default; LAN targets require an explicit opt-in
   (`NOTIFY_ALLOW_PRIVATE_TARGETS`).
+- **Checks from your servers.** A server looks at an address for a monitor only with the permission `probe`, which is off by
+  default. Public addresses alone are looked at, over HTTP (GET or HEAD) or at a TCP port: the hub refuses private addresses and
+  internal names, and the agent resolves the name itself, connects to the address it has checked, does the same on every
+  redirect, and refuses the addresses its own server is known by. It answers with a status and a time, never with content, and limits how many checks it does at once and per
+  minute. There is no opt-in for private networks. See [alerts](alerting.md#checks-from-several-places).
 - **Registration gating.** After the first owner is created, sign-ups are closed unless the owner enables
   them or issues an invite.
 
@@ -278,6 +293,7 @@ secrets, server names, IPs or personal data unless noted.
 | Remote template catalog | Off — opt-in, signature-verified | `CATALOG_SOURCE_URL` + `CATALOG_PUBLISHER_KEY` | `catalog/` |
 | AI deploy-log analysis → Anthropic | Off — opt-in | `ANTHROPIC_API_KEY` | `deploy/` |
 | Notifications / registries / git / monitors | Only what you configure; SSRF-guarded | per-resource; `NOTIFY_ALLOW_PRIVATE_TARGETS` for LAN | `notifications/`, `registries/`, `git-sources/`, `monitors/` |
+| Checks from several places → the monitor's own address, from the servers you chose | Off until a server has the permission `probe` and a monitor names it | per-server and per-monitor; public addresses only | `monitors/points/`, agent `internal/probe/` |
 
 ### What the usage stats send
 

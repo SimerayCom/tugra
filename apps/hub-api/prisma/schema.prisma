@@ -295,7 +295,8 @@ model Team {
   secretProviders    SecretProvider[]
   savedViews         SavedView[]
   customRoles        TeamRole[]
-  statusPage         StatusPage?
+  statusPages        StatusPage[]
+  maintenanceWindows MaintenanceWindow[]
   clusters           Cluster[]
   objectMigrations   ObjectMigration[]
   objBackupPolicies  ObjectBackupPolicy[]
@@ -439,6 +440,10 @@ model SharedVariable {
   key       String
   valueEnc  String
   createdAt DateTime @default(now())
+  // The value is used by deploys and never returned; unset only together with a new value.
+  writeOnly      Boolean   @default(false)
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime? // when the value was last returned to somebody
 
   @@unique([teamId, key])
   @@index([teamId])
@@ -453,6 +458,10 @@ model ProjectVariable {
   key       String
   valueEnc  String
   createdAt DateTime @default(now())
+  // The value is used by deploys and never returned; unset only together with a new value.
+  writeOnly      Boolean   @default(false)
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime? // when the value was last returned to somebody
 
   @@unique([projectId, key])
 }
@@ -465,6 +474,10 @@ model EnvironmentVariable {
   key           String
   valueEnc      String
   createdAt     DateTime    @default(now())
+  // The value is used by deploys and never returned; unset only together with a new value.
+  writeOnly      Boolean   @default(false)
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime? // when the value was last returned to somebody
 
   @@unique([environmentId, key])
 }
@@ -548,6 +561,7 @@ model Server {
   cleanupVolumes           Boolean                   @default(false)
   lastCleanupAt            DateTime?
   lastSeenAt               DateTime?
+  offlineHeldAt            DateTime? // it went offline during planned maintenance: the alert waits for the end
   // Hub endpoint list (agents advertising hub_endpoints_v1): what the agent last reported. `hubEndpointActive` is the URL
   // its session is on right now, `hubEndpointPrimary` the primary of the list it holds, `hubEndpointRev` that list's
   // revision, `hubEndpointError` why it refused the last pushed list (null = accepted). "Moved" = active == the hub's
@@ -623,6 +637,7 @@ model Server {
   tunnel                   ServerTunnel?
   cost                     ServerCost?
   rescales                 ServerRescale[]
+  monitorPoints            MonitorPoint[]
   testWorker               TestWorker?
   // Cloud provider the host's own metadata service / DMI vendor says it runs on (agent-reported, allow-listed slug).
   // A hint for price estimates only; `provider` (above) is the provider an operator linked or Tugra provisioned.
@@ -1123,8 +1138,12 @@ model AuditLog {
   target    String?
   teamId    String? // the team it happened at, recorded when written; no relation, so the entry outlives the team
   meta      Json?
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) // of a counted entry: the first time
+  bucket    String? // a counted entry (secret reads, refused attempts): what is counted together; one row per bucket
+  count     Int      @default(1) // how many times it happened within the bucket
+  lastAt    DateTime? // a counted entry: the last time
 
+  // UNIQUE (bucket) WHERE bucket IS NOT NULL is a partial index, kept in its migration only (20261228080000_secret_safety)
   @@index([createdAt])
   // (teamId, createdAt) WHERE teamId IS NOT NULL is a partial index, kept in its migration only (20261222100000_audit_team), as Prisma cannot declare one
   @@index([target, createdAt]) // per-resource audit (GET /apps|servers|databases/:id/audit) filters by target
@@ -1197,9 +1216,75 @@ model Monitor {
   channels       MonitorChannel[]
   statusPages    StatusPageMonitor[]
   jobPing        JobPing?
+  escalations    MonitorEscalation[]
+  outage         MonitorOutage?
+  points         MonitorPoint[]
   createdAt      DateTime            @default(now())
 
   @@index([appId])
+}
+
+/// Who else is told, and when, while an outage of the monitor is acknowledged by nobody.
+model MonitorEscalation {
+  monitor   Monitor             @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId String
+  channel   NotificationChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  channelId String
+  afterMin  Int // minutes after the outage was first announced
+
+  @@id([monitorId, channelId])
+}
+
+/// A server the monitor is also checked from, and what it saw last.
+model MonitorPoint {
+  monitor   Monitor   @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId String
+  server    Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  serverId  String
+  state     String    @default("unknown") // up | down | unknown
+  reason    String? // why it is unknown (monitors/points/target.ts)
+  ms        Int       @default(0)
+  msg       String?
+  checkedAt DateTime?
+
+  @@id([monitorId, serverId])
+  @@index([serverId])
+}
+
+/// The outage a monitor is in now: made when it goes down, gone when it recovers. History is in Heartbeat and in the audit log.
+model MonitorOutage {
+  monitor     Monitor   @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId   String    @id
+  startedAt   DateTime  @default(now())
+  announcedAt DateTime? // when its alert went out; null while planned maintenance holds it back
+  ackedAt     DateTime? // somebody has taken it: no reminder and no escalation any more
+  ackedBy     String? // user id
+  told        String[]  @default([]) // channels it was escalated to; they hear of the recovery too
+  nextAt      DateTime? // when to look whether it is time for the next step; null = nothing left to do
+
+  @@index([nextAt])
+}
+
+/// A planned time in which the alerts of some monitors and servers wait. `weekdays` empty: once, from startsAt to endsAt. Otherwise every
+/// week on those days (1 = Monday) from startTime for durationMin, read in `timezone`, from startsAt on and, when set, until endsAt.
+model MaintenanceWindow {
+  id          String    @id @default(cuid())
+  team        Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamId      String
+  title       String
+  everything  Boolean   @default(false) // every monitor and server of the team
+  monitorIds  String[]  @default([])
+  serverIds   String[]  @default([]) // the server's offline alert and the monitors of it and of its apps
+  startsAt    DateTime
+  endsAt      DateTime?
+  weekdays    Int[]     @default([])
+  startTime   String? // "HH:MM"
+  durationMin Int?
+  timezone    String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+
+  @@index([teamId])
 }
 
 /// A monitor that waits for a ping from a scheduled job (monitors/job-ping.ts). Its Monitor row is METRIC with metric "HEARTBEAT" and no
@@ -1254,6 +1339,7 @@ model NotificationChannel {
   // Delivery policy: { quietHours?: {from,to,tz,allowCritical}, rateLimitPerMin?, dedupeWindowSec? } (null = defaults).
   policy      Json?
   monitors    MonitorChannel[]
+  escalations MonitorEscalation[]
   deliveries  NotificationDelivery[]
   digests     TeamDigest[]
   createdAt   DateTime               @default(now())
@@ -1792,6 +1878,9 @@ model Application {
   autoDeploy                   Boolean              @default(true)
   skipUnchangedPush            Boolean              @default(false) // opt-in: a verified GitHub push of the same git tree and the same deploy inputs as the serving deployment is not rebuilt (ApplicationsService.pushMatchesRunning)
   deployAfterChecks            Boolean              @default(false) // opt-in: a push waits (AppChecksWait) until every GitHub check of its commit passed, then that commit is deployed (webhooks/deploy-checks.service.ts)
+  deployGate                   Json? // opt-in: what a deployment has to pass before it starts (deploy-gates/settings.ts); null = nothing
+  gitReportSince               DateTime? // opt-in: deployments created after this moment are reported to the repository's host as a commit status, previews also as a comment on the pull request (git-sources/commit-status); null = off
+  gitReportProvider            String? // "gitlab" | "gitea": what a self-hosted repository server speaks, when its address does not say; null = known from the address or the git source
   checkedCommit                String? // "<owner/repo> <ref> <sha>" of the last commit deployed because its checks passed: an older push that GitHub delivers again is not deployed
   servingDeploymentId          String? // the deployment that is serving, set under the app lock in the same transaction that finalizes its deploy or rollback; retention never deletes it
   // Env var names dropped from a PR preview's copied env (so prod secrets never leak into an ephemeral
@@ -1887,6 +1976,10 @@ model Application {
   /// AES-GCM(JSON {"v":1,"flags":{"KEY":{"buildTime":true,"runtime":false,"literal":true,"multiline":true}}}).
   /// Sparse: only non-default flags. null = no flags (every variable runtime, single-line, default interpolation).
   envMetaEnc                   String?
+  // Names of the app's own variables whose value is used by deploys and never returned. A column of its own, not a flag in envMetaEnc: an
+  // earlier hub refuses a flag it does not know. Written in the same update as envEnc.
+  writeOnlyEnv                 String[]             @default([])
+  variableHistory              AppVariableHistory[]
   buildArgsEnc                 String?
   // Build-time SECRETS (encrypted JSON): mounted into `docker build` as BuildKit secrets (`--secret id=K,src=…`,
   // read in the Dockerfile via `RUN --mount=type=secret,id=K`), so unlike build args they never enter image
@@ -2032,6 +2125,7 @@ model Application {
   icon                         AppIcon?
   runSecrets                   AppRunSecrets?
   checksWait                   AppChecksWait[]
+  previewComments              PreviewComment[]
   favicon                      AppFavicon?
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
@@ -2291,6 +2385,10 @@ model Deployment {
   deadlineAt     DateTime? // dispatch + agent timeout + soak + slack: past it an unrecovered row settles as interrupted
   dispatchPlan   Json? // frozen outcome plan at dispatch (strategy, prev-image existence, tags) so adoption judges the EXACT command sent
   createdAt      DateTime         @default(now())
+  report         DeploymentReport?
+  commitPinned   Boolean          @default(false) // commitSha was fixed before the build (what the gate judged), and exactly that commit is built
+  pastGate       Boolean          @default(false) // started past the gate: by a person ("deploy anyway"), or by the hub, which starts again what it stopped itself
+  gate           DeploymentGate?
 
   // NOTE: a partial unique index `deployment_one_running_per_app ON Deployment(appId) WHERE status='RUNNING'`
   // enforces one RUNNING deploy per app at the DB level (Prisma can't model partial indexes — see the
@@ -2305,6 +2403,76 @@ model Deployment {
   @@index([appId, status])
   @@index([status, phase])
   @@index([agentServerId])
+}
+
+/// A deployment at the gate of its app (deploy-gates/). No row: it had nothing to wait for.
+model DeploymentGate {
+  deploymentId String     @id
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  appId        String
+  target       String // a fingerprint of what the app deployed when it was looked at; another one makes an approval void
+  commitSha    String?
+  commitState  String // none | looking | known | unknown
+  lookups      Int        @default(0)
+  lookAt       DateTime?
+  approvedBy   String?
+  approvedAt   DateTime?
+  forcedBy     String? // "deploy anyway"
+  forcedAt     DateTime?
+  stopped      String? // tests_failed | no_test_result | commit_unknown | approval_expired | vulnerable | not_scanned
+  scan         Json? // stopped by the look into its image: what was found (deploy-gates/scan/rule.ts StoredScan)
+  toldAt       DateTime? // the team was told that it waits for an approval, or was stopped
+  createdAt    DateTime   @default(now()) // when it came to the gate
+
+  @@index([toldAt])
+}
+
+/// What the repository's host was last told about a deployment (its commit status). No row: nothing yet.
+model DeploymentReport {
+  id           String      @id @default(cuid())
+  deploymentId String?     @unique // null: it was deleted with its preview; a commit that was left pending is still closed
+  deployment   Deployment? @relation(fields: [deploymentId], references: [id], onDelete: SetNull)
+  appId        String // the app whose setting asks for it: a preview's parent
+  sha          String?
+  context      String? // the name of the status, which a later rename of the app must not change
+  state        String? // the last state the host accepted: pending | success | failure | cancelled
+  problem      String? // why the last try failed: no_permission | not_found | rate_limited | refused | unreachable
+  attempts     Int         @default(0)
+  nextAt       DateTime?
+  settledAt    DateTime? // nothing more is sent: the final state is there, or it was given up
+  updatedAt    DateTime    @updatedAt
+
+  @@index([appId, updatedAt])
+  @@index([state, settledAt])
+}
+
+/// The one comment Tugra keeps on a pull request for the preview of an app.
+model PreviewComment {
+  id        String      @id @default(cuid()) // also the hidden mark in the comment, by which it is found again after an interrupted first post
+  app       Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId     String // the preview's parent
+  prNumber  Int
+  commentId String? // the comment on the host; null while the first post is under way
+  bodyHash  String? // the text that was last sent (or refused)
+  closed    Boolean     @default(false) // the preview is gone and the comment says so
+  problem   String?
+  attempts  Int         @default(0)
+  nextAt    DateTime?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([appId, prNumber])
+}
+
+// When the value of one of an app's own variables was last changed and last returned to somebody. Names and times only.
+model AppVariableHistory {
+  app            Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId          String
+  key            String
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime?
+
+  @@id([appId, key])
 }
 
 model Database {
@@ -3432,12 +3600,12 @@ model CoolifyInventory {
   @@index([teamId])
 }
 
-// A team's public status page, served unauthenticated at /status/<slug>. Only the chosen monitors' public label and
+// One of a team's public status pages, served unauthenticated at /status/<slug>. Only the chosen monitors' public label and
 // state, the incident history derived from their state changes and the maintenance notices ever leave the hub.
 model StatusPage {
   id          String              @id @default(cuid())
   team        Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  teamId      String              @unique
+  teamId      String
   slug        String              @unique
   title       String
   description String?
@@ -3447,6 +3615,8 @@ model StatusPage {
   subscribers StatusSubscriber[]
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
+
+  @@index([teamId])
 }
 
 model StatusPageMonitor {
@@ -3468,6 +3638,7 @@ model StatusMaintenance {
   body      String?
   startsAt  DateTime
   endsAt    DateTime
+  silence   Boolean    @default(false) // the alerts of the page's monitors wait while it lasts
   createdAt DateTime   @default(now())
 
   @@index([pageId, startsAt])

@@ -3,6 +3,7 @@ import { guardedRecord } from "../common/zod-record";
 import { isValidCron } from "../common/cron";
 import { isPctMetric, validResolver } from "./checkers";
 import { MAX_JOB_SECONDS, MIN_EVERY_SEC, MIN_GRACE_SEC, isTimeZone } from "./job-ping";
+import { MAX_POINTS } from "./points/target";
 
 export const METRIC_KINDS = ["DISK", "CPU", "MEM", "LOAD1", "LOAD5", "LOAD15", "TEMP", "NET"] as const;
 
@@ -37,7 +38,15 @@ const optionsShape = {
   dnsRecordType: z.enum(DNS_RECORD_TYPES).optional(),
   dnsServer: z.string().max(128).refine(validResolver, "use an IP address, optionally with a port").optional(),
   dnsExpect: z.string().min(1).max(512).optional(),
+  /** HTTP and TCP: servers of the team the address is also checked from. It is down when more than half of the places that can look say so. */
+  probeServerIds: z.array(z.string().min(1)).max(MAX_POINTS).optional(),
 };
+
+/** Who else is told while nobody acknowledges an outage: each channel once, `afterMin` minutes after the first alert. */
+const escalation = z
+  .array(z.object({ channelId: z.string().min(1), afterMin: z.number().int().min(1).max(7 * 24 * 60) }))
+  .max(5)
+  .refine((l) => new Set(l.map((s) => s.channelId)).size === l.length, "a channel can only be listed once");
 
 /** When a scheduled job (type HEARTBEAT) is expected to ping. */
 const jobShape = {
@@ -76,6 +85,7 @@ export const CreateMonitorSchema = z
     timeoutMs: z.number().int().min(1000).optional(),
     resendEvery: z.number().int().min(0).optional(),
     channelIds: z.array(z.string()).optional(),
+    escalation: escalation.optional(),
     enabled: z.boolean().optional(),
     ...optionsShape,
     ...jobShape,
@@ -112,6 +122,7 @@ export const UpdateMonitorSchema = z.object({
   thresholdValue: z.number().positive().max(100_000).optional(),
   enabled: z.boolean().optional(),
   channelIds: z.array(z.string()).optional(),
+  escalation: escalation.optional(),
   ...optionsShape,
   ...jobShape,
 });

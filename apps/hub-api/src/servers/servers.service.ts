@@ -20,6 +20,7 @@ import { AGENT_CAPABILITIES, COOLIFY_RUN_CAPABILITIES, type HostIdentityFacts } 
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { MaintenanceService } from "../maintenance/maintenance.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService, isScoped } from "../common/team-access.service";
 import type { ContainerLimit } from "../metrics/container-metrics.service";
@@ -238,6 +239,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     private readonly crypto: CryptoService,
     private readonly access: TeamAccessService,
     @Optional() @Inject(SERVER_ADMISSION) private readonly admission?: ServerAdmission,
+    @Optional() private readonly maintenance?: MaintenanceService,
   ) {}
 
   /**
@@ -1000,13 +1002,15 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     // one "server online" per authentication. enroll writes ONLINE via its own update (never markOnline),
     // so a first enrollment is not reported as a recovery. A concurrent double-auth racing the same edge
     // is a cosmetic best-effort dup, not correctness.
-    const prev = await this.prisma.server.findUnique({ where: { id: serverId }, select: { status: true } });
+    const prev = await this.prisma.server.findUnique({ where: { id: serverId }, select: { status: true, offlineHeldAt: true } });
     const s = await this.prisma.server.update({
       where: { id: serverId },
       data: { status: ServerStatus.ONLINE, lastSeenAt: new Date(), ...extra },
     });
     this.noteSeen(serverId, s.lastSeenAt?.getTime() ?? Date.now(), false);
     this.confirmedOnline.set(serverId, Date.now());
+    // Its offline alert was held back by planned maintenance and never sent: neither is the recovery.
+    if (prev?.offlineHeldAt) await this.prisma.server.updateMany({ where: { id: serverId, offlineHeldAt: prev.offlineHeldAt }, data: { offlineHeldAt: null } }).catch(() => undefined);
     // Back within the grace: the offline alert was never sent, so neither is the recovery.
     const pending = this.offlineAlerts.get(serverId);
     if (pending) {
@@ -1014,7 +1018,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       this.offlineAlerts.delete(serverId);
       return;
     }
-    if (prev?.status === ServerStatus.OFFLINE) {
+    if (prev?.status === ServerStatus.OFFLINE && !prev.offlineHeldAt) {
       this.notifications
         .fireForEvent(s.teamId, "server_online", {
           serverId: s.id,
@@ -1060,6 +1064,10 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   private async sendOfflineAlert(serverId: string): Promise<void> {
     const s = await this.prisma.server.findUnique({ where: { id: serverId } }).catch(() => null);
     if (!s || s.status !== ServerStatus.OFFLINE) return;
+    if (await this.maintenance?.ofServer(s)) {
+      const held = await this.prisma.server.updateMany({ where: { id: serverId, status: ServerStatus.OFFLINE }, data: { offlineHeldAt: new Date() } }).catch(() => null);
+      if (held) return; // releaseHeldOffline() sends it later; when that could not be noted it goes out now
+    }
     await this.notifications
       .fireForEvent(s.teamId, "server_offline", {
         serverId: s.id,
@@ -1069,6 +1077,20 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         publicIp: s.publicIp ?? "",
       })
       .catch(() => {});
+  }
+
+  /** Sends the offline alerts that waited for the end of planned maintenance, for the servers that are still offline. Returns how many. */
+  async releaseHeldOffline(): Promise<number> {
+    const held = await this.prisma.server.findMany({ where: { offlineHeldAt: { not: null } }, select: { id: true, teamId: true, status: true, offlineHeldAt: true } });
+    let sent = 0;
+    for (const s of held) {
+      if (s.status === ServerStatus.OFFLINE && (await this.maintenance?.ofServer(s))) continue;
+      const { count } = await this.prisma.server.updateMany({ where: { id: s.id, offlineHeldAt: s.offlineHeldAt }, data: { offlineHeldAt: null } });
+      if (!count || s.status !== ServerStatus.OFFLINE) continue;
+      await this.sendOfflineAlert(s.id);
+      sent++;
+    }
+    return sent;
   }
 
   /**

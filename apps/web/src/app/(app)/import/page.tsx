@@ -24,6 +24,9 @@ export default function ImportPage() {
         <TeamCampaignReportList />
       </div>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "16px 0 0" }}>
+        <Link href="/import/file">{t("platformFile.title")}</Link> - {t("platformFile.linkHint")}
+      </p>
+      <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>
         <Link href="/import/coolify-host">{t("coolifyTakeover.title")}</Link> - {t("coolifyTakeover.linkHint")}
       </p>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "8px 0 0" }}>

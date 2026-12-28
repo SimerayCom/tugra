@@ -34,6 +34,10 @@ Short, in-order guides with the steps, what each one changes, how to undo it and
 - [Errors](errors.md) — the errors of your apps in groups, from OpenTelemetry data: what makes two the same, what is kept, limits.
 - [Test runs](test-runs.md) — run a project's tests in throwaway containers on a server you choose, from the panel, the API, the CLI or MCP; limits, queueing and what is verified afterwards.
 - [Traffic Analytics geo](traffic-analytics.md) — built-in country geolocation (DB-IP Lite), optional city database, and how to refresh it.
+- [Before a deployment starts](deploy-gate.md) — approval, passed tests, an image without known vulnerabilities and freeze hours, and how to get past them.
+- [Export and apply the settings of a project](export-settings.md) — one YAML file per project: what is in it, how to bring a project to it, and its format.
+- [Alerts](alerting.md) — checks from several places, planned maintenance, taking an outage, escalation and several status pages.
+- [Import from a file](import-from-a-file.md) — make apps and databases from render.yaml, fly.toml, app.json and Procfile, railway.json, a Zeabur template or the apps of a Dokku server; preview first.
 - [Importing from Uptime Kuma](uptime-kuma-import.md) — bring monitors and alert links over from a Kuma backup file or straight from its database; preview first.
 - [Migrating from Coolify](coolify-migration.md) — the reference (start with [Move off Coolify](move-off-coolify.md)): the API token, one-command database-data migration (Postgres/MySQL/MariaDB/MongoDB/ClickHouse/Redis/KeyDB/Dragonfly) plus the manual runbook for apps, volumes and the other engines.
 

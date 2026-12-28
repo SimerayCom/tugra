@@ -1,0 +1,6 @@
+{
+  "export": "Ayarları dışa aktar",
+  "exportHint": "Bütün uygulama ve veritabanlarının ayarları tek dosyada; değişkenlerin ve diğer sırların değerleri yok",
+  "applyFile": "Ayar dosyasını uygula",
+  "exported": "Ayarlar gizli değerler olmadan dışa aktarıldı. Paylaşmadan önce dosyayı okuyun."
+}

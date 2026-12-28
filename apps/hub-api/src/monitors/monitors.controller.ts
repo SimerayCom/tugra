@@ -119,6 +119,21 @@ export class MonitorsController {
     return this.monitors.check(user.userId, id);
   }
 
+  /** Take the outage: reminders and escalation stop until the monitor is up again. */
+  @Post(":id/acknowledge")
+  @HttpCode(200)
+  @ApiZodResponse(MonitorViewSchema)
+  acknowledge(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.monitors.acknowledge(user.userId, id);
+  }
+
+  @Post(":id/unacknowledge")
+  @HttpCode(200)
+  @ApiZodResponse(MonitorViewSchema)
+  unacknowledge(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.monitors.unacknowledge(user.userId, id);
+  }
+
   @Delete(":id")
   @RequireScopes("delete") // a resource delete a delete-scoped token may do (admin still passes); other deletes need admin
   @HttpCode(200)

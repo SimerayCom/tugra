@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { asBuildWait } from "./build-slots";
+import { asGateWait } from "../deploy-gates/claim";
 import type { Deployment } from "@prisma/client";
 import { diffSnapshots, type ConfigSnapshot } from "../deploy/config-snapshot";
 import { asStageTimings } from "../deploy/stage-timings";
@@ -168,6 +169,7 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     failureReason: d.failureReason ?? null,
     failureEvidence: d.failureEvidence ?? null,
     waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
+    gate: d.status === "QUEUED" ? (asGateWait((d as { waitReason?: unknown }).waitReason)?.waits ?? null) : null,
   };
   if (opts.slim) row.logs = null;
   return row;
@@ -248,6 +250,8 @@ export const DeploymentRowSchema = z.object({
   waitReason: z
     .object({ code: z.enum(["ram", "cap", "unknown"]), needBytes: z.number(), freeBytes: z.number().nullable(), running: z.number(), limit: z.number().nullable() })
     .nullable(),
+  /** QUEUED only: what it waits for at the app's gate, and until when (null: nobody knows). */
+  gate: z.array(z.object({ code: z.enum(["commit", "tests", "approval", "freeze"]), until: z.string().nullable() })).nullable(),
 });
 
 export const DeploymentDetailSchema = DeploymentRowSchema.extend({

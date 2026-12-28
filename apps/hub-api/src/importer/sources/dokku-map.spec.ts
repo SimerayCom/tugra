@@ -47,6 +47,13 @@ describe("Dokku CLI output (real 0.38.34 text)", () => {
     expect(mapDokkuApp("shop", { domains: report("shop.example.com", "false") }).domains).toBeUndefined();
   });
 
+  it("a report line is read up to its first colon, and a line of nothing but spaces takes no time", () => {
+    expect(parseReport("       Ports map:   http:80:5000 \n   :no name\nnot a line: 1\n")).toEqual({ "ports map": "http:80:5000" });
+    const begin = Date.now();
+    parseReport(`${" ".repeat(400_000)}\n`);
+    expect(Date.now() - begin).toBeLessThan(1000);
+  });
+
   it("a web process scaled to 0 is reported, not carried as zero replicas; every variable name is kept", () => {
     const app = mapDokkuApp("shop", { scale: "proctype: qty\n--------: ---\nweb:  0\n", configKeys: "DOKKU_APP_TYPE\nGIT_REV\nAPI_URL\n" });
     expect(app.replicas).toBe(1);

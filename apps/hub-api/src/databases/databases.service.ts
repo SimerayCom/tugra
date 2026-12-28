@@ -13,6 +13,7 @@ import { z } from "zod";
 import { Database, DbStatus, Prisma, Role } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
+import { noteSecretRead } from "../secret-safety/secret-reads";
 import { TeamAccessService, canAccessResource, resolvePermissions } from "../common/team-access.service";
 import { loadProjectCtx, loadProjectCtxMany, type ResourceProjectCtx } from "../common/resource-project";
 import { filterByQuery } from "../common/query-filter";
@@ -1246,7 +1247,9 @@ export class DatabasesService {
   /** A database's custom config file text (writer-only; it can hold secrets, so the route needs read:secrets). Null when none is set. */
   async getConfigFile(userId: string, id: string): Promise<{ supported: boolean; content: string | null }> {
     const db = await this.requireWrite(userId, id);
-    return { supported: supportsConfigFile(db.engine as DbEngine), content: this.dbConfigFile(db) };
+    const content = this.dbConfigFile(db);
+    if (content) noteSecretRead({ userId, kind: "database.config_file", target: id, teamId: db.teamId });
+    return { supported: supportsConfigFile(db.engine as DbEngine), content };
   }
 
   /**
@@ -1293,7 +1296,10 @@ export class DatabasesService {
   /** A database's user-set env vars. Sensitive (values may be secrets), so writer-only. */
   async getEnv(userId: string, id: string): Promise<Record<string, string>> {
     const db = await this.requireWrite(userId, id);
-    return this.dbEnv(db);
+    const env = this.dbEnv(db);
+    const names = Object.keys(env).length;
+    if (names) noteSecretRead({ userId, kind: "database.env", target: id, teamId: db.teamId, names });
+    return env;
   }
 
   async setEnv(userId: string, id: string, env: Record<string, string>): Promise<void> {

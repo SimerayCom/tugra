@@ -17,9 +17,9 @@ import { FEEDS, LIBRARY_FEED, OS_FEEDS, countFindings, ecosystemOf, matchPackage
 import { buildPackageListScript, parsePackageList, type OsPackage } from "./packages";
 import { updatesOf, type LibraryFinding, type LibraryUpdate } from "./updates";
 
-const LIST_TIMEOUT_MS = 4 * 60_000;
+export const LIST_TIMEOUT_MS = 4 * 60_000;
 /** Reading the libraries streams the container's whole filesystem on its server. */
-const LIBRARIES_TIMEOUT_MS = 11 * 60_000; // the script may read the container's files twice, 5 minutes each
+export const LIBRARIES_TIMEOUT_MS = 11 * 60_000; // the script may read the container's files twice, 5 minutes each
 /** The packages of a container do not change; one that installs something at run time is read again after this. */
 const REREAD_MS = 7 * 24 * 3_600_000;
 const RETRY_FAILED_MS = 6 * 3_600_000;
@@ -30,9 +30,9 @@ const SERVERS_AT_ONCE = 3;
 const MAX_FINDINGS = 500;
 const MAX_UPDATES = 100;
 /** The lists are asked for every day. One this old misses what was published since: "no issues" in it is not said as such. */
-const STALE_LIST_MS = 3 * 24 * 3_600_000;
+export const STALE_LIST_MS = 3 * 24 * 3_600_000;
 const NO_COUNTS: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, unknown: 0, fixable: 0 };
-const LIBRARY_KINDS: readonly LibraryKind[] = ["npm", "pypi"];
+export const LIBRARY_KINDS: readonly LibraryKind[] = ["npm", "pypi"];
 const MANUAL_THROTTLE_MS = 60_000;
 /** ContainerState is written every minute or so; an older row says nothing about what runs now. */
 const STATE_MAX_AGE_MS = 10 * 60_000;
@@ -397,7 +397,7 @@ export class ImageScanService {
     for (const kind of waiting.length ? LIBRARY_KINDS : due) {
       const used = names.get(kind)!;
       const feed = LIBRARY_FEED[kind];
-      if (used.size && (await this.feeds.refresh(feed, [feed], new Date(), used))) changed = true;
+      if (used.size && (await this.feeds.alone(feed, () => this.feeds.refresh(feed, [feed], new Date(), used)))) changed = true;
     }
     return changed;
   }
@@ -453,7 +453,7 @@ export class ImageScanService {
     let changed = false;
     for (const feed of OS_FEEDS) {
       const wanted = rows.map((r) => ecosystemOf({ ...r, kind: kindOf(r.distro) })).filter((e) => e?.feed === feed).map((e) => e!.ecosystem);
-      if (await this.feeds.refresh(feed, wanted)) changed = true;
+      if (await this.feeds.alone(feed, () => this.feeds.refresh(feed, wanted))) changed = true;
     }
     return changed;
   }

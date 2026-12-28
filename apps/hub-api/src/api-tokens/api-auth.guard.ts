@@ -16,6 +16,7 @@ import { describeApiUse } from "./api-token-usage";
 import { hubBaseUrl, publicUrlFrom } from "../common/hub-url";
 import { normalizeApiPath } from "../common/portal-surface";
 import { isOAuthAccessToken, wwwAuthenticate } from "../mcp-oauth/oauth.util";
+import { noteDenied, routeOf, type DeniedAttempt } from "../secret-safety/denied-attempts";
 import type { McpOAuthService } from "../mcp-oauth/oauth.service";
 
 /**
@@ -54,16 +55,25 @@ export class ApiAuthGuard extends JwtAuthGuard {
   }
 
   /** Instance-level API gating for token callers: the kill-switch and the IP allowlist. */
-  private async gateApi(req: { headers?: unknown }): Promise<string | undefined> {
+  private async gateApi(req: { headers?: unknown }, user: { userId: string; tokenId?: string }): Promise<string | undefined> {
     const settings = await this.instance.get();
-    if (!settings.apiEnabled) throw new ForbiddenException("api access is disabled");
     const ip = requestClientIp(req as never);
+    if (!settings.apiEnabled) {
+      this.denied(req, user, "api_off", ip);
+      throw new ForbiddenException("api access is disabled");
+    }
     if (settings.apiAllowedIps.length > 0) {
       if (!ip || !ipMatchesAllowlist(ip, settings.apiAllowedIps)) {
+        this.denied(req, user, "address", ip);
         throw new ForbiddenException("api access from this address is not allowed");
       }
     }
     return ip ?? undefined;
+  }
+
+  /** A working token that was turned away: kept for the owner of the token. */
+  private denied(req: object, user: { userId: string; tokenId?: string }, reason: DeniedAttempt["reason"], ip: string | null | undefined, teamId?: string): void {
+    noteDenied({ userId: user.userId, tokenId: user.tokenId, surface: isMcpRoute(req) ? "mcp" : "api", reason, what: routeOf(req), ip, teamId });
   }
 
   private async authenticate(ctx: ExecutionContext): Promise<boolean> {
@@ -75,7 +85,7 @@ export class ApiAuthGuard extends JwtAuthGuard {
       if (!isMcpRoute(req)) throw new ForbiddenException("this token can only be used with the MCP endpoint");
       const user = await this.oauth.validateAccessToken(raw);
       if (!user) throw new UnauthorizedException("invalid or expired access token");
-      await this.gateApi(req);
+      await this.gateApi(req, user);
       req.user = user;
       return true;
     }
@@ -84,9 +94,10 @@ export class ApiAuthGuard extends JwtAuthGuard {
       if (!user) throw new UnauthorizedException("invalid or expired api token");
       // PAT-only gating: a killed API or an off-allowlist source blocks the token, never the web session
       // (which takes the branch below). get() is read-only in steady state, so this is per-request safe.
-      const ip = await this.gateApi(req);
+      const ip = await this.gateApi(req, user);
       // A token limited to one project opens only the routes marked for it: a route nobody decided about is closed.
       if (user.project && !openToProjectToken(ctx, user.project.logs)) {
+        this.denied(req, user, "project_limit", ip, user.project.teamId);
         throw new ForbiddenException({ statusCode: 403, error: "Forbidden", message: "this token is limited to one project and cannot be used here", code: "project_token_not_allowed" });
       }
       req.user = user;

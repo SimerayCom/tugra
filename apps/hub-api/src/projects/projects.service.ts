@@ -64,6 +64,9 @@ export const EnvironmentViewSchema = z.object({
 });
 export type EnvironmentView = z.infer<typeof EnvironmentViewSchema>;
 
+/** Exporting a project shows what the configuration pages of its apps and databases show. */
+const mayExport = (perms: ReadonlySet<string> | undefined): boolean => !!perms?.has("apps:config") && perms.has("databases");
+
 export const ProjectViewSchema = z.object({
   id: z.string(),
   teamId: z.string(),
@@ -73,6 +76,7 @@ export const ProjectViewSchema = z.object({
   variableCount: z.number().optional(), // the project's own shared variables, its environments' not included (detail view only)
   role: z.nativeEnum(Role),
   canWrite: z.boolean(),
+  canExport: z.boolean(), // the caller may export its settings (blueprint/export)
   canReadLogs: z.boolean(), // the caller may read the logs of the apps in it (the API token form asks)
   iconUpdatedAt: z.date().nullable(), // set when a custom icon was uploaded (list-view cache-bust marker)
   color: z.string().nullable(), // chosen accent colour (#rrggbb), null = default
@@ -143,6 +147,7 @@ export class ProjectsService {
       isDefault: p.isDefault,
       role: access.get(p.teamId)!.role,
       canWrite: perms.get(p.teamId)?.has("projects") ?? false,
+      canExport: mayExport(perms.get(p.teamId)),
       canReadLogs: perms.get(p.teamId)?.has("apps:config") ?? false,
       iconUpdatedAt: p.iconUpdatedAt,
       color: p.color,
@@ -200,6 +205,7 @@ export class ProjectsService {
       isDefault: project.isDefault,
       role,
       canWrite,
+      canExport: mayExport(perms.get(project.teamId)),
       canReadLogs: perms.get(project.teamId)?.has("apps:config") ?? false,
       iconUpdatedAt: project.iconUpdatedAt,
       color: project.color,
@@ -514,7 +520,7 @@ export class ProjectsService {
     const base = env.name.length > 80 - suffix.length ? env.name.slice(0, 80 - suffix.length) : env.name;
     const name = (opts.name?.trim() || `${base}${suffix}`).slice(0, 80);
     // The environment's variables come along (ciphertext as it is): the cloned apps would otherwise start without them.
-    const variables = await this.prisma.environmentVariable.findMany({ where: { environmentId: envId }, select: { key: true, valueEnc: true } });
+    const variables = await this.prisma.environmentVariable.findMany({ where: { environmentId: envId }, select: { key: true, valueEnc: true, writeOnly: true, valueChangedAt: true } });
     const newEnv = await this.prisma.environment.create({ data: { projectId: env.projectId, name, ...(variables.length ? { variables: { create: variables } } : {}) } });
 
     // Keep a source-id → clone-id map per kind so we can re-wire the app→managed-DB links afterwards.

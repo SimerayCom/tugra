@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, Database, Layers, Plus, Pencil, Copy, FolderTree } from "lucide-react";
 import { api, projectIconUrl } from "../../../../lib/api";
+import { downloadTextFile } from "../../../../lib/recovery-codes-file";
 import { useToast } from "../../../../components/toast";
 import { ErrorState } from "../../../../components/error-state";
 import { RenameModal } from "../../../../components/rename-modal";
@@ -75,6 +76,11 @@ export default function ProjectDetailPage() {
     onSuccess: () => { setRenaming(false); invalidate(); qc.invalidateQueries({ queryKey: ["projects"] }); },
   });
 
+  const exportSettings = useMutation({
+    mutationFn: () => api.exportProject(id),
+    onSuccess: (f) => { downloadTextFile(f.fileName, f.yaml); toast(t("projects.exported"), "success"); },
+  });
+
   const [moving, setMoving] = useState(false);
   const [moveTeam, setMoveTeam] = useState("");
   const { teams, crumb } = useTeamContext();
@@ -95,6 +101,7 @@ export default function ProjectDetailPage() {
   if (isError && !project) return <div style={{ padding: "var(--page-pad)" }}><ErrorState onRetry={() => refetch()} /></div>;
   if (isLoading || !project) return <ProjectDetailSkeleton />;
   const empty = project.environments.every((e) => e.appCount + e.dbCount === 0);
+  const canExport = !!project.canExport && !empty;
   // Moving to another team is only offered when it is safe (nothing runs in the project) and the user manages both teams.
   const targets = project.canWrite && empty ? moveTargets(teams, project.teamId) : [];
 
@@ -106,10 +113,12 @@ export default function ProjectDetailPage() {
         accent={project.color}
         badge={<ScopedTeamBadge teamId={project.teamId} />}
         actions={
-          project.canWrite ? (
+          project.canWrite || project.canExport ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <Btn variant="ghost" onClick={() => { setRname(project.name); setRenaming(true); setMoving(false); }}>{t("projects.rename")}</Btn>
-              <Btn variant="ghost" aria-expanded={styling} onClick={() => setStyling((v) => !v)}>{t("projects.iconAndColor")}</Btn>
+              {project.canWrite && <Btn variant="ghost" onClick={() => { setRname(project.name); setRenaming(true); setMoving(false); }}>{t("projects.rename")}</Btn>}
+              {project.canWrite && <Btn variant="ghost" aria-expanded={styling} onClick={() => setStyling((v) => !v)}>{t("projects.iconAndColor")}</Btn>}
+              {canExport && <Btn variant="ghost" title={t("projects.exportHint")} loading={exportSettings.isPending} onClick={() => exportSettings.mutate()}>{t("projects.export")}</Btn>}
+              {project.canExport && <Btn variant="ghost" onClick={() => router.push(`/projects/${id}/apply`)}>{t("projects.applyFile")}</Btn>}
               {targets.length > 0 && (
                 <Btn variant="ghost" onClick={() => { setMoving(true); setRenaming(false); setMoveTeam(targets[0].id); }}>{t("projects.moveToTeam")}</Btn>
               )}

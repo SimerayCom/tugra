@@ -49,13 +49,13 @@ export interface TransferBlocker {
   items: { id: string; name: string }[];
 }
 
-export type TransferDetachKind = "cloud_credential" | "dns_credential" | "dns_secret" | "alert_channels";
+export type TransferDetachKind = "cloud_credential" | "dns_credential" | "dns_secret" | "alert_channels" | "monitor_points";
 
 export interface TransferDetach {
   kind: TransferDetachKind;
-  /** Display name of the credential (absent for alert channels). */
+  /** Display name of the credential (absent for links). */
   name?: string;
-  /** Number of links dropped (alert channels only). */
+  /** Number of links dropped (alert channels, monitors checked from the server). */
   count?: number;
 }
 
@@ -277,11 +277,16 @@ export class ServerTeamTransferService {
             },
           });
           if (res.count !== 1) throw new ConflictException("the server changed while it was being moved — try again");
+          // The old team's monitors are not checked from it any more.
+          await tx.monitorPoint.deleteMany({ where: { serverId } });
           // The auto disk monitor follows its server. The old team's alert channels cannot follow it, and its status page shows it no more.
           const autos = await tx.monitor.findMany({ where: { serverId, auto: true }, select: { id: true } });
           if (autos.length) {
             await tx.monitorChannel.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
+            await tx.monitorEscalation.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
             await tx.statusPageMonitor.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
+            // nobody of the new team has taken an outage that is going on
+            await tx.monitorOutage.updateMany({ where: { monitorId: { in: autos.map((m) => m.id) } }, data: { ackedAt: null, ackedBy: null, told: [], nextAt: null } });
             await tx.monitor.updateMany({ where: { serverId, auto: true }, data: { teamId: toTeamId } });
           }
         },
@@ -518,6 +523,8 @@ export class ServerTeamTransferService {
     if (server.dnsCredsEnc || server.certMode === "le-dns") out.push({ kind: "dns_secret" });
     const channelLinks = await this.prisma.monitorChannel.count({ where: { monitor: { serverId: server.id, auto: true } } });
     if (channelLinks > 0) out.push({ kind: "alert_channels", count: channelLinks });
+    const points = await this.prisma.monitorPoint.count({ where: { serverId: server.id } });
+    if (points > 0) out.push({ kind: "monitor_points", count: points });
     return out;
   }
 }

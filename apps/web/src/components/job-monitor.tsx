@@ -18,6 +18,8 @@ import { ErrorState } from "./error-state";
 import { Checkbox, Field, TextInput } from "./form";
 import { JobPingFields, jobDraft, jobInput } from "./job-ping-fields";
 import { JobPingStatus } from "./job-ping-status";
+import { EscalationSteps, stepDrafts, stepInput } from "./escalation-steps";
+import { OutageBar } from "./outage-bar";
 import { PageHeader } from "./page-header";
 import { Tabs } from "./tabs-nav";
 import { Btn, SectionCard, Spinner } from "./ui";
@@ -27,7 +29,7 @@ const HISTORY = "job-history";
 const dim: React.CSSProperties = { fontSize: 13, lineHeight: 1.5, color: "var(--c-tx2)", margin: 0 };
 
 /**
- * The page of a monitor that waits for a scheduled job to ping it. One gold button: copy the address while the job has not pinged yet, look
+ * The page of a monitor that waits for a scheduled job to ping it. One gold button: take an outage nobody has taken, copy the address while the job has not pinged yet, look
  * at the missed pings while they do not come, else Save.
  */
 export function JobMonitorDetail({ monitor: m, beats, retryBeats }: { monitor: Monitor; /** Undefined until they are read. */ beats?: Heartbeat[]; /** Set when they could not be read. */ retryBeats?: () => void }) {
@@ -39,6 +41,7 @@ export function JobMonitorDetail({ monitor: m, beats, retryBeats }: { monitor: M
       <PageHeader breadcrumb={[{ label: t("nav.uptime"), href: "/monitors" }, { label: m.name }]} title={m.name} badge={<JobPingStatus status={status} />}>
         <p style={dim}>{scheduleSentence(job, t)}</p>
       </PageHeader>
+      <OutageBar monitor={m} />
       <Now monitor={m} last={beats?.at(-1)} />
       {m.canWrite ? <PingAddress monitor={m} next={status === "waiting"} /> : <SectionCard title={t("monitors.job.address")}><p style={dim}>{t("monitors.job.addressHidden")}</p></SectionCard>}
       <History beats={beats} retry={retryBeats} />
@@ -82,7 +85,7 @@ function Now({ monitor: m, last }: { monitor: Monitor; last?: Heartbeat }) {
       )}
       {status === "down" && (
         <div style={{ marginTop: 14 }}>
-          <Btn className="phone-wide" onClick={() => document.getElementById(HISTORY)?.scrollIntoView?.({ behavior: "smooth", block: "start" })}>{t("monitors.job.viewMissed")}</Btn>
+          <Btn className="phone-wide" variant={m.canWrite && m.outage && !m.outage.acknowledgedAt ? "ghost" : "primary"} onClick={() => document.getElementById(HISTORY)?.scrollIntoView?.({ behavior: "smooth", block: "start" })}>{t("monitors.job.viewMissed")}</Btn>
         </div>
       )}
     </SectionCard>
@@ -191,9 +194,10 @@ function JobSettings({ monitor: m }: { monitor: Monitor }) {
   const [name, setName] = useState(m.name);
   const [draft, setDraft] = useState(() => jobDraft(m.job));
   const [channelIds, setChannelIds] = useState(m.channelIds);
+  const [steps, setSteps] = useState(() => stepDrafts(m.escalation));
   const [enabled, setEnabled] = useState(m.enabled);
   const save = useMutation({
-    mutationFn: () => api.updateMonitor(m.id, { name: name.trim() || m.name, ...jobInput(draft), channelIds, enabled }),
+    mutationFn: () => api.updateMonitor(m.id, { name: name.trim() || m.name, ...jobInput(draft), channelIds, escalation: stepInput(steps), enabled }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["monitor", m.id] });
       qc.invalidateQueries({ queryKey: ["monitors"] });
@@ -208,8 +212,9 @@ function JobSettings({ monitor: m }: { monitor: Monitor }) {
         </Field>
         <JobPingFields value={draft} onChange={setDraft} />
         <ChannelChecks channels={channels.data && scopeByTeam(channels.data, m.teamId)} retry={channels.isError ? () => void channels.refetch() : undefined} value={channelIds} onChange={setChannelIds} />
+        {channels.data && (scopeByTeam(channels.data, m.teamId).length > 0 || steps.length > 0) && <EscalationSteps channels={scopeByTeam(channels.data, m.teamId)} value={steps} onChange={setSteps} />}
         <Checkbox checked={enabled} onChange={setEnabled} label={t("monitors.enabled")} />
-        <div><Btn type="submit" className="phone-wide" variant={status === "waiting" || status === "down" ? "ghost" : "primary"} loading={save.isPending}>{t("monitors.save")}</Btn></div>
+        <div><Btn type="submit" className="phone-wide" variant={status === "waiting" || status === "down" || (m.outage && !m.outage.acknowledgedAt) ? "ghost" : "primary"} loading={save.isPending}>{t("monitors.save")}</Btn></div>
         {save.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12 }}>{(save.error as Error).message}</div>}
       </form>
     </SectionCard>

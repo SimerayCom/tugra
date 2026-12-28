@@ -166,7 +166,7 @@ export class AdoptConversionService {
       let failure: unknown = null;
       try {
         // the deploy runs to its end here (a queued one is accepted as it is: it runs after the one in progress)
-        const d = (await this.apps.deploy(userId, appId)) as { id?: string; status?: string } | null | undefined;
+        const d = (await this.apps.deploy(userId, appId, undefined, undefined, { pastGate: true })) as { id?: string; status?: string } | null | undefined;
         deploymentId = d?.id ?? null;
         if (d?.status === "FAILED" || d?.status === "CANCELLED") failure = new BadGatewayException({ statusCode: 502, code: "conversion_deploy_failed", message: "the converted app did not start; the project runs again from its own files", deploymentId });
       } catch (e) {

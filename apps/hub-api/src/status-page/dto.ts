@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_ONCE_MS } from "../maintenance/window";
 
 const oneLine = /^[^\r\n]+$/;
 
@@ -26,8 +27,11 @@ export const CreateMaintenanceSchema = z
     body: z.string().trim().max(1000).nullable().optional(),
     startsAt: z.string().datetime(),
     endsAt: z.string().datetime(),
+    /** The alerts of the page's monitors wait while it lasts. */
+    silence: z.boolean().optional(),
   })
-  .refine((v) => new Date(v.endsAt) > new Date(v.startsAt), "the window must end after it starts");
+  .refine((v) => new Date(v.endsAt) > new Date(v.startsAt), "the window must end after it starts")
+  .refine((v) => !v.silence || new Date(v.endsAt).getTime() - new Date(v.startsAt).getTime() <= MAX_ONCE_MS, "alerts can wait 31 days at most: a longer time would hide a real outage");
 export type CreateMaintenanceInput = z.infer<typeof CreateMaintenanceSchema>;
 
 export const SubscribeSchema = z.object({ email: z.string().trim().toLowerCase().email().max(254) });

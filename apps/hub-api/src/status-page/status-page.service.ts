@@ -26,14 +26,16 @@ const INCIDENT_WINDOW_DAYS = 90;
 const MAX_INCIDENTS = 50;
 const CACHE_TTL_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_PAGES = 20;
 
 export interface StatusPageView {
+  id: string;
   slug: string;
   title: string;
   description: string | null;
   enabled: boolean;
   monitors: { monitorId: string; label: string | null }[];
-  maintenance: { id: string; title: string; body: string | null; startsAt: string; endsAt: string; state: MaintenanceState }[];
+  maintenance: { id: string; title: string; body: string | null; startsAt: string; endsAt: string; silence: boolean; state: MaintenanceState }[];
   subscribers: { confirmed: number; pending: number };
   url: string;
   rssUrl: string;
@@ -41,6 +43,11 @@ export interface StatusPageView {
 
 export interface StatusPageManageView {
   page: StatusPageView | null;
+  emailAvailable: boolean;
+}
+
+export interface StatusPageListView {
+  pages: { id: string; slug: string; title: string; enabled: boolean; url: string }[];
   emailAvailable: boolean;
 }
 
@@ -108,17 +115,30 @@ export class StatusPageService {
     return `${webBaseUrl(this.config)}/status/${slug}`;
   }
 
-  async get(userId: string, teamId: string): Promise<StatusPageManageView> {
+  /** Without a page id: the team's first page, which is the only one the addresses from before there could be more know of. */
+  private which(teamId: string, pageId?: string) {
+    return { where: { teamId, ...(pageId === undefined ? {} : { id: pageId }) }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] as Prisma.StatusPageOrderByWithRelationInput[] };
+  }
+
+  async list(userId: string, teamId: string): Promise<StatusPageListView> {
+    await this.requireMember(userId, teamId);
+    const pages = await this.prisma.statusPage.findMany({ ...this.which(teamId), select: { id: true, slug: true, title: true, enabled: true } });
+    return { pages: pages.map((p) => ({ ...p, url: this.pageUrl(p.slug) })), emailAvailable: this.subscribers.emailAvailable() };
+  }
+
+  async get(userId: string, teamId: string, pageId?: string): Promise<StatusPageManageView> {
     const member = await this.requireMember(userId, teamId);
-    const page = await this.prisma.statusPage.findUnique({
-      where: { teamId },
+    const page = await this.prisma.statusPage.findFirst({
+      ...this.which(teamId, pageId),
       include: { monitors: { where: { monitor: { teamId } }, orderBy: { position: "asc" }, include: { monitor: { select: { appId: true } } } }, maintenance: { orderBy: { startsAt: "desc" }, take: 50 } },
     });
+    if (!page && pageId !== undefined) throw new NotFoundException("status page not found");
     if (!page) return { page: null, emailAvailable: this.subscribers.emailAvailable() };
     const now = new Date();
     return {
       emailAvailable: this.subscribers.emailAvailable(),
       page: {
+        id: page.id,
         slug: page.slug,
         title: page.title,
         description: page.description,
@@ -130,6 +150,7 @@ export class StatusPageService {
           body: m.body,
           startsAt: m.startsAt.toISOString(),
           endsAt: m.endsAt.toISOString(),
+          silence: m.silence,
           state: maintenanceState(m, now),
         })),
         subscribers: await this.subscribers.counts(page.id),
@@ -139,16 +160,28 @@ export class StatusPageService {
     };
   }
 
-  async update(userId: string, teamId: string, input: UpdateStatusPageInput): Promise<StatusPageManageView> {
+  async create(userId: string, teamId: string, input: UpdateStatusPageInput): Promise<StatusPageManageView> {
     await this.requireEditor(userId, teamId);
+    if ((await this.prisma.statusPage.count({ where: { teamId } })) >= MAX_PAGES) throw new BadRequestException(`a team can have ${MAX_PAGES} status pages at most`);
+    return this.save(userId, teamId, input, null);
+  }
+
+  async update(userId: string, teamId: string, input: UpdateStatusPageInput, pageId?: string): Promise<StatusPageManageView> {
+    await this.requireEditor(userId, teamId);
+    const existing = await this.prisma.statusPage.findFirst({ ...this.which(teamId, pageId), select: { id: true } });
+    if (!existing && pageId !== undefined) throw new NotFoundException("status page not found");
+    return this.save(userId, teamId, input, existing);
+  }
+
+  private async save(userId: string, teamId: string, input: UpdateStatusPageInput, existing: { id: string } | null): Promise<StatusPageManageView> {
     const ids = input.monitors.map((m) => m.monitorId);
     if (ids.length) {
       const owned = await this.prisma.monitor.count({ where: { id: { in: ids }, teamId } });
       if (owned !== ids.length) throw new BadRequestException("a chosen monitor does not belong to this team");
     }
-    const existing = await this.prisma.statusPage.findUnique({ where: { teamId }, select: { id: true, slug: true } });
     const data = { slug: input.slug, title: input.title, description: input.description ?? null, enabled: input.enabled };
     const monitors = input.monitors.map((m, position) => ({ monitorId: m.monitorId, label: m.label ?? null, position }));
+    let id = existing?.id;
     try {
       await this.prisma.$transaction(async (tx) => {
         if (existing) {
@@ -156,7 +189,7 @@ export class StatusPageService {
           await tx.statusPageMonitor.deleteMany({ where: { pageId: existing.id } });
           if (monitors.length) await tx.statusPageMonitor.createMany({ data: monitors.map((m) => ({ ...m, pageId: existing.id })) });
         } else {
-          await tx.statusPage.create({ data: { ...data, teamId, monitors: { create: monitors } } });
+          id = (await tx.statusPage.create({ data: { ...data, teamId, monitors: { create: monitors } } })).id;
         }
       });
     } catch (e) {
@@ -165,37 +198,42 @@ export class StatusPageService {
     }
     this.cache.clear();
     await this.audit.log({ actor: userId, action: "status_page.update", target: teamId, meta: { slug: input.slug, enabled: input.enabled, monitors: ids.length } });
-    return this.get(userId, teamId);
+    return this.get(userId, teamId, id);
   }
 
-  async remove(userId: string, teamId: string): Promise<void> {
+  async remove(userId: string, teamId: string, pageId?: string): Promise<void> {
     await this.requireEditor(userId, teamId);
-    await this.prisma.statusPage.deleteMany({ where: { teamId } });
+    const page = await this.prisma.statusPage.findFirst({ ...this.which(teamId, pageId), select: { id: true, slug: true } });
+    if (!page) {
+      if (pageId !== undefined) throw new NotFoundException("status page not found");
+      return;
+    }
+    await this.prisma.statusPage.deleteMany({ where: { id: page.id, teamId } });
     this.cache.clear();
-    await this.audit.log({ actor: userId, action: "status_page.delete", target: teamId });
+    await this.audit.log({ actor: userId, action: "status_page.delete", target: teamId, meta: { slug: page.slug } });
   }
 
-  async addMaintenance(userId: string, teamId: string, input: CreateMaintenanceInput): Promise<StatusPageManageView> {
+  async addMaintenance(userId: string, teamId: string, input: CreateMaintenanceInput, pageId?: string): Promise<StatusPageManageView> {
     await this.requireEditor(userId, teamId);
-    const page = await this.prisma.statusPage.findUnique({ where: { teamId }, select: { id: true, slug: true, title: true, enabled: true } });
-    if (!page) throw new NotFoundException("create the status page first");
+    const page = await this.prisma.statusPage.findFirst({ ...this.which(teamId, pageId), select: { id: true, slug: true, title: true, enabled: true } });
+    if (!page) throw new NotFoundException(pageId === undefined ? "create the status page first" : "status page not found");
     const m = await this.prisma.statusMaintenance.create({
-      data: { pageId: page.id, title: input.title, body: input.body ?? null, startsAt: new Date(input.startsAt), endsAt: new Date(input.endsAt) },
+      data: { pageId: page.id, title: input.title, body: input.body ?? null, startsAt: new Date(input.startsAt), endsAt: new Date(input.endsAt), silence: input.silence ?? false },
     });
     this.cache.clear();
-    await this.audit.log({ actor: userId, action: "status_page.maintenance.create", target: teamId, meta: { id: m.id } });
+    await this.audit.log({ actor: userId, action: "status_page.maintenance.create", target: teamId, meta: { id: m.id, silence: input.silence ?? false } });
     if (page.enabled && m.endsAt > new Date()) {
       void this.subscribers.notifyMaintenance(page, { title: m.title, body: m.body, startsAt: m.startsAt, endsAt: m.endsAt }).catch(() => undefined);
     }
-    return this.get(userId, teamId);
+    return this.get(userId, teamId, pageId);
   }
 
-  async removeMaintenance(userId: string, teamId: string, id: string): Promise<StatusPageManageView> {
+  async removeMaintenance(userId: string, teamId: string, id: string, pageId?: string): Promise<StatusPageManageView> {
     await this.requireEditor(userId, teamId);
-    await this.prisma.statusMaintenance.deleteMany({ where: { id, page: { teamId } } });
+    await this.prisma.statusMaintenance.deleteMany({ where: { id, page: { teamId, ...(pageId === undefined ? {} : { id: pageId }) } } });
     this.cache.clear();
     await this.audit.log({ actor: userId, action: "status_page.maintenance.delete", target: teamId, meta: { id } });
-    return this.get(userId, teamId);
+    return this.get(userId, teamId, pageId);
   }
 
   // ---- public ----------------------------------------------------------------------------------------------------

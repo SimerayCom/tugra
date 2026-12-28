@@ -8,6 +8,7 @@ import { filled, pickApps, type AppFilter } from "./fleet-select";
 
 const BLOCKED: Record<string, string> = {
   swarm_unsupported: "it runs on a swarm, which a rollout cannot follow",
+  deploy_gate: "its deployments wait for an approval, tests or freeze hours; deploy it on its own",
   ungated: "a failed deploy could take its running version down (--allow-ungated takes it anyway)",
   in_other_rollout: "it is in another live rollout",
 };

@@ -65,6 +65,7 @@ export type ConfigCardId =
   | "scheduledTasks"
   | "deployHooks"
   | "webhooks"
+  | "deployGate"
   | "watchPaths"
   | "preview"
   | "danger";
@@ -204,6 +205,8 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   // in a chosen service. Single-server, non-preview apps only — hide the card where execution is not wired.
   { id: "deployHooks", group: "automation", visible: (a) => (notCompose(a) || a.source === "COMPOSE") && !a.clusterId && !a.isPreview },
   { id: "webhooks", group: "automation", visible: (a) => !!a.webhookToken },
+  // What a deployment has to pass before it starts; a preview follows its pull request.
+  { id: "deployGate", group: "automation", visible: (a) => !a.isPreview && a.canWrite },
   // Watch paths gate which pushes deploy — git-sourced apps only (a GIT build or a compose-from-git app).
   { id: "watchPaths", group: "automation", visible: (a) => (hasRepo(a) || isGitCompose(a)) && a.canWrite && !a.isPreview },
   { id: "preview", group: "automation", visible: (a) => !a.isPreview && hasRepo(a) },

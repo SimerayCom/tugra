@@ -1455,6 +1455,14 @@ export interface Monitor {
   role: Role;
   canWrite: boolean;
   createdAt: string;
+  /** Who else is told while nobody takes an outage. These three are absent from an older hub. */
+  escalation?: { channelId: string; afterMin: number }[];
+  /** The outage it is in now. */
+  outage?: { startedAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null; escalated: number } | null;
+  /** Its alerts wait for the end of this maintenance. */
+  silence?: { until: string; title: string } | null;
+  /** The servers it is also checked from. Absent from an older hub, empty for members whose access is limited. */
+  points?: MonitorPoint[] | null;
   /** HEARTBEAT only: when the scheduled job is expected to ping, and what its pings say now. */
   job?: {
     everySec: number | null;
@@ -1466,6 +1474,17 @@ export interface Monitor {
     state: "waiting" | "up" | "late" | "down";
     failed: boolean;
   } | null;
+}
+
+/** A server a monitor is also checked from, and what it saw last. `unknown`: it could not look, and has no vote. */
+export interface MonitorPoint {
+  serverId: string;
+  name: string;
+  state: "up" | "down" | "unknown";
+  reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+  ms: number;
+  msg: string | null;
+  checkedAt: string | null;
 }
 
 export interface Heartbeat {
@@ -1661,6 +1680,9 @@ export interface AuditEntry {
   target: string | null;
   meta: unknown;
   createdAt: string;
+  /** More than one: the same thing repeated within the hour, the last time at `lastAt`. An older hub sends neither. */
+  count?: number;
+  lastAt?: string | null;
 }
 
 export interface AuditPage {
@@ -2406,6 +2428,8 @@ export interface Project {
   variableCount?: number;
   role: Role;
   canWrite: boolean;
+  /** The caller may export its settings; absent from a hub of an earlier version. */
+  canExport?: boolean;
   /** The caller may read the logs of the apps in it; absent from a hub of an earlier version. */
   canReadLogs?: boolean;
   iconUpdatedAt: string | null;
@@ -2854,6 +2878,8 @@ export interface Deployment {
   noCache?: boolean;
   /** QUEUED only: why the build waits (null = it does not, or an older hub). */
   waitReason?: BuildWait | null;
+  /** QUEUED only: what it waits for at the app's gate (null or missing = nothing, or an older hub). */
+  gate?: GateWait[] | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
   /** Unpacked size of the built image, bytes; without an imageEngine its meaning depended on the server's Docker. */
@@ -2952,6 +2978,70 @@ export type DbStatus = "NEW" | "PROVISIONING" | "RUNNING" | "STOPPED" | "FAILED"
 
 /** One app secret-ref as returned by GET /apps/:id/secret-refs — the locator only, never a secret value. */
 /** "Deploy only when the checks pass" of one app, and the push that waits for its checks now. */
+/** Whether deployments are shown on their commits and pull requests (GET /apps/:id/git-report). */
+export interface GitReportView {
+  available: boolean;
+  reason: "not_git" | "preview" | "no_credential" | "choose_provider" | null;
+  enabled: boolean;
+  kind: "github" | "gitlab" | "gitea" | null;
+  provider: "gitlab" | "gitea" | null;
+  problem: "no_permission" | "not_found" | "rate_limited" | "refused" | "unreachable" | null;
+  permissionsUrl: string | null;
+}
+
+/** What a deployment waits for before it starts; `until` is null when nobody knows. */
+export interface GateWait {
+  code: "commit" | "tests" | "approval" | "freeze";
+  until: string | null;
+}
+
+export type DeployFreeze =
+  | { repeat: "once"; startsAt: string; endsAt: string }
+  | { repeat: "weekly"; weekdays: number[]; startTime: string; durationMin: number; timezone: string };
+
+export type ScanLevel = "critical" | "high" | "medium" | "low";
+/** Known vulnerabilities in its image: what stops a deployment. `ignore`: these stop nothing until then. */
+export interface DeployScanRule {
+  from: ScanLevel;
+  onlyFixable: boolean;
+  whenUnknown: "stop" | "pass";
+  ignore: { id: string; until: string }[];
+}
+
+export interface DeployGateSettings {
+  approval: boolean;
+  testProfileId: string | null;
+  testWaitMin: number;
+  whenUnknown: "stop" | "pass";
+  freezes: DeployFreeze[];
+  scan: DeployScanRule | null;
+}
+
+export interface GatedDeployment {
+  deploymentId: string;
+  state: "waiting" | "stopped";
+  since: string;
+  commit: string | null;
+  target: string;
+  commitState: "none" | "looking" | "known" | "unknown";
+  waits: GateWait[];
+  stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | "vulnerable" | "not_scanned" | null;
+  /** What was found in the image it was stopped for: how many, and the worst of them. `gaps`: what could not be judged. */
+  scan: { total: number; findings: { id: string; severity: ScanLevel | "unknown"; pkg: string; version: string; fixed: string | null }[]; gaps: string[] } | null;
+  approved: boolean;
+  run: { id: string; state: string; result: string | null } | null;
+}
+
+export interface DeployGateView {
+  available: boolean;
+  testsAvailable: boolean;
+  /** Why the image cannot be looked at: scanning is off here, or the app has no single image on one server. */
+  scanUnavailable: "off" | "kind" | null;
+  settings: DeployGateSettings;
+  profiles: { id: string; name: string }[];
+  deployments: GatedDeployment[];
+}
+
 export interface DeployChecksView {
   available: boolean;
   reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
@@ -3104,8 +3194,28 @@ export interface SharedVariable {
   environmentId: string | null;
   key: string;
   value: string | null;
+  /** Deploys use the value and nobody gets it back. An older hub sends none of these three. */
+  writeOnly?: boolean;
+  valueChangedAt?: string | null;
+  lastReadAt?: string | null;
   canWrite: boolean;
   createdAt: string;
+}
+
+/** One variable of a team, for deciding what to renew. Never a value. */
+export interface VariableAge {
+  scope: "app" | "environment" | "project" | "team";
+  id: string;
+  name: string;
+  projectName: string | null;
+  key: string;
+  writeOnly: boolean;
+  valueChangedAt: string | null;
+  lastReadAt: string | null;
+}
+export interface VariableRotation {
+  items: VariableAge[];
+  unread: string[];
 }
 
 export type DestType = "LOCAL" | "S3" | "SFTP";
@@ -4451,6 +4561,27 @@ export interface SnapshotView {
   destinations: Array<{ id: string; name: string; type: DestType }>;
 }
 
+// ── Planned maintenance: alerts wait for its end ────────────────────────────────────────────────────
+export interface MaintenanceWindow {
+  id: string;
+  title: string;
+  everything: boolean;
+  monitorIds: string[];
+  serverIds: string[];
+  repeat: "once" | "weekly";
+  weekdays: number[];
+  startTime: string | null;
+  durationMin: number | null;
+  timezone: string | null;
+  state: "scheduled" | "active" | "completed";
+  startsAt: string | null;
+  endsAt: string | null;
+}
+type MaintenanceTarget = { teamId: string; title: string; everything: boolean; monitorIds: string[]; serverIds: string[] };
+export type MaintenanceInput =
+  | (MaintenanceTarget & { repeat: "once"; startsAt: string; endsAt: string })
+  | (MaintenanceTarget & { repeat: "weekly"; weekdays: number[]; startTime: string; durationMin: number; timezone: string });
+
 // ── Public status page ──────────────────────────────────────────────────────────────────────────────
 export type StatusOverall = "operational" | "partial" | "outage" | "maintenance" | "unknown";
 export type StatusMonitorState = "up" | "down" | "checking" | "waiting" | "paused";
@@ -4479,18 +4610,23 @@ export interface PublicStatus {
 
 /** A team's status page settings (owner side). */
 export interface StatusPageSettings {
+  id: string;
   slug: string;
   title: string;
   description: string | null;
   enabled: boolean;
   monitors: { monitorId: string; label: string | null }[];
-  maintenance: StatusMaintenanceView[];
+  maintenance: (StatusMaintenanceView & { silence: boolean })[];
   subscribers: { confirmed: number; pending: number };
   url: string;
   rssUrl: string;
 }
 export interface StatusPageManage {
   page: StatusPageSettings | null;
+  emailAvailable: boolean;
+}
+export interface StatusPageList {
+  pages: { id: string; slug: string; title: string; enabled: boolean; url: string }[];
   emailAvailable: boolean;
 }
 export interface StatusPageInput {

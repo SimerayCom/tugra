@@ -34,6 +34,12 @@ describe("Import page entry points", () => {
     expect(screen.getByRole("link", { name: "Read this Coolify" }).getAttribute("href")).toBe("/import/coolify-host");
   });
 
+  it("offers to read the project file of another platform", () => {
+    coolify.here = false;
+    show();
+    expect(screen.getByRole("link", { name: "Import from a file" }).getAttribute("href")).toBe("/import/file");
+  });
+
   it("lists the campaign reports under the wizard, each row a link to the campaign by its id", async () => {
     show();
     const list = await screen.findByTestId("campaign-list");

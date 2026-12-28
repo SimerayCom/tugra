@@ -9,10 +9,10 @@ import { Btn, SectionCard } from "./ui";
 import { CheckInput } from "@/components/native-controls";
 
 /** Every capability a server can be granted, in display order. `files_write` is only meaningful on top of `files`. */
-export const CAPABILITIES = ["deploy", "database", "backup", "cleanup", "bulk", "terminal", "schedule", "patch", "logs", "files", "files_write", "tests", "swarm"];
+export const CAPABILITIES = ["deploy", "database", "backup", "cleanup", "bulk", "terminal", "schedule", "patch", "logs", "files", "files_write", "tests", "probe", "swarm"];
 
 /** Capabilities that carry a one-line explanation under their label (they widen what the agent can touch). */
-const WITH_DESC = new Set(["files", "files_write", "tests"]);
+const WITH_DESC = new Set(["files", "files_write", "tests", "probe"]);
 
 /**
  * Toggle one capability in a set. Unchecking `files` also unchecks `files_write` (write without read is not a

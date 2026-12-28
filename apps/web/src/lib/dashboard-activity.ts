@@ -30,7 +30,7 @@ export type QuietGroup = "mcp" | "system";
 /** null = a normal event that always shows. */
 export function quietGroup(action: string): QuietGroup | null {
   if (action.startsWith("mcp.")) return "mcp";
-  return QUIET_ACTIONS.has(action) ? "system" : null;
+  return QUIET_ACTIONS.has(action) || action.startsWith("secret.read.") ? "system" : null;
 }
 
 export type ActivityLine =

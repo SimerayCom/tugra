@@ -11,6 +11,7 @@ import { parseHttpsGitUrl } from "../deploy/git-url";
 import type { CreateGitSourceInput, CreateGithubAppSourceInput, CreateTokenSourceInput, UpsertGitSourceForImportInput } from "./dto";
 import { GiteaClient, apiUrlHost, isTokenKind, normalizeApiUrl, parseRepoFullName, type GitKind, type TokenGitKind } from "./gitea-client";
 import { setBounded } from "../common/bounded-map";
+import { STATUS_PREFIX } from "./commit-status/git-reporter";
 import type { CheckSuite, CommitChecks, CommitOrder } from "../webhooks/deploy-checks";
 
 const GH_API = "https://api.github.com";
@@ -588,7 +589,8 @@ export class GitSourcesService {
         const app = x.app as { name?: unknown; slug?: unknown } | null | undefined;
         return { name: str(app?.name) || str(app?.slug) || "checks", status: str(x.status), conclusion: typeof x.conclusion === "string" ? x.conclusion : null, runs: typeof x.latest_check_runs_count === "number" ? x.latest_check_runs_count : 1, actions: app?.slug === "github-actions" };
       }),
-      statuses: statuses.map((x) => ({ context: str(x.context) || "status", state: str(x.state) })),
+      // what this hub reports about its own deploys (commit-status) is not a check: it would wait for itself
+      statuses: statuses.map((x) => ({ context: str(x.context) || "status", state: str(x.state) })).filter((x) => !x.context.startsWith(STATUS_PREFIX)),
     };
   }
 
@@ -604,7 +606,7 @@ export class GitSourcesService {
   }
 
   /** A github.com repository's API address, and a token of the App installation that covers it. */
-  private async githubRepo(sourceId: string, gitUrl: string): Promise<{ url: string; token: string }> {
+  async githubRepo(sourceId: string, gitUrl: string): Promise<{ url: string; token: string }> {
     const s = await this.prisma.gitSource.findUnique({ where: { id: sourceId }, include: { installations: true } });
     if (!s) throw new NotFoundException("git source not found");
     const m = /github\.com[/:]+([^/]+)\/([^/]+?)(?:\.git)?\/*$/i.exec(gitUrl.trim());

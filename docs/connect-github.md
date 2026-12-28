@@ -67,9 +67,21 @@ Open the app, **Webhooks**, and turn on **Deploy only when the checks pass**. A 
 - Tugra asks GitHub once a minute. To deploy the moment the checks finish, also tick **Check suite** and **Status** under **Subscribe to events**.
 - Previews do not wait for checks.
 
+### 6. Show deployments on commits and pull requests (optional)
+
+Open the app, **Webhooks**, and turn on **Show deployments on commits and pull requests**.
+
+- Each new deployment sets a status on its commit, named `tugra/<environment>/<app>`: waiting or deploying (when the commit is known before the build), deployed, failed or cancelled. A rollback sets none.
+- A preview keeps **one** comment on its pull request, with its state, its address and a link to the deployment. The comment is edited when something changes, and says so when the preview is removed.
+- Everybody who can see the repository sees them. They hold the names of the app and the environment, the address of the preview and a link to your panel; no log, no error text and no variable.
+- The App needs **Commit statuses** and **Pull requests** *Read and write*. Apps that Tugra created have both. Without the permission deploys go on as before, and the app shows that the last report was refused.
+- A deployment never waits for a report. When the server does not answer or asks to slow down, Tugra tries again for a few hours.
+
+It works the same with a Gitea, Forgejo or Codeberg source whose token may write to the repository, and with an app that has its own access token for GitHub, GitLab (scope `api`), Gitea or Forgejo. For a server of your own, choose what it is; it has to be reachable over https. A repository that is cloned with a deploy key cannot be written to.
+
 ## Does it affect the source?
 
-Your repositories are only **read**. Tugra clones them with short-lived tokens it asks GitHub for. It does not write to your repositories, create branches or change settings. The webhook only tells Tugra that something was pushed.
+Tugra clones your repositories with short-lived tokens it asks GitHub for. It does not push to them, create branches or change settings. It writes commit statuses and preview comments only for an app where you turned that on (step 6). The webhook only tells Tugra that something was pushed.
 
 ## Roll back
 

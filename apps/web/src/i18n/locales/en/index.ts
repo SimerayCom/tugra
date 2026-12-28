@@ -26,6 +26,7 @@ import dashboard from "./dashboard.json";
 import databases from "./databases.json";
 import logdrains from "./logdrains.json";
 import destinations from "./destinations.json";
+import deployGate from "./deployGate.json";
 import domains from "./domains.json";
 import errors from "./errors.json";
 import appErrors from "./appErrors.json";
@@ -52,6 +53,8 @@ import patching from "./patching.json";
 import portal from "./portal.json";
 import statusPage from "./statusPage.json";
 import pickers from "./pickers.json";
+import platformFile from "./platformFile.json";
+import projectFile from "./projectFile.json";
 import projects from "./projects.json";
 import pwa from "./pwa.json";
 import reboot from "./reboot.json";
@@ -76,6 +79,6 @@ import traffic from "./traffic.json";
 
 // Split into namespace files (this JSON gets large); merged here.
 
-const en = { apps, attention, audit, auth, backupHealth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, appErrors, feedback, fleet, home, identity, imageScan, observe, inFlight, instanceUpdate, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, screenStates, servers, settings, sources, sshKex, shared, tags, teams, templates, terminal, testRuns, traffic };
+const en = { apps, attention, audit, auth, backupHealth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, deployGate, logdrains, destinations, domains, errors, appErrors, feedback, fleet, home, identity, imageScan, observe, inFlight, instanceUpdate, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, platformFile, projectFile, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, screenStates, servers, settings, sources, sshKex, shared, tags, teams, templates, terminal, testRuns, traffic };
 
 export default en;

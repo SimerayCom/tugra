@@ -15,5 +15,20 @@
   "scopeProject": "{project} (all environments)",
   "scopeEnvironment": "{project} / {environment}",
   "emptyProject": "Variables added here go to every app in this project.",
-  "emptyEnvironment": "Variables added here go to every app in this environment."
+  "emptyEnvironment": "Variables added here go to every app in this environment.",
+  "writeOnly": "Write-only",
+  "writeOnlyLabel": "Write-only: deploys use the value, nobody can read it back",
+  "rotation": {
+    "title": "Age of the values",
+    "desc": "Every variable you may set in this team, the oldest value first, so you can see what to renew.",
+    "variable": "Variable",
+    "place": "Set on",
+    "changed": "Value set",
+    "read": "Last read",
+    "unknown": "Before this was recorded",
+    "never": "No read recorded",
+    "empty": "This team has no variables you may set.",
+    "unread": "The variables of these apps could not be read and are missing here: {apps}",
+    "showAll": { "one": "Show {count} variable", "other": "Show all {count} variables" }
+  }
 }

@@ -78,7 +78,7 @@ describe("visibleConfigGroups", () => {
     // storage: the volume backups card (its database dumps are set up there, even with no named volume)
     expect(keysOf(f)).toEqual(["general", "build", "environment", "domains", "storage", "automation", "danger"]);
     expect(group(f, "storage")!.cardIds).toEqual(["volumeBackups"]);
-    expect(group(f, "automation")!.cardIds).toEqual(["deployHooks"]);
+    expect(group(f, "automation")!.cardIds).toEqual(["deployHooks", "deployGate"]);
     // general holds the description note (metadata, every app type) + the always-on cards (environment + tags)
     expect(group(f, "general")!.cardIds).toEqual(["description", "environment", "move", "tags"]);
     expect(group(f, "build")!.cardIds).toEqual(["containerLabels", "credentials"]); // labels: read-only applied view + a note
@@ -96,7 +96,12 @@ describe("visibleConfigGroups", () => {
   it("COMPOSE with a webhook token surfaces automation with the hooks card and webhooks", () => {
     const f = facts({ source: "COMPOSE", domain: null, domainKind: null, volumes: [] });
     expect(keysOf(f)).toContain("automation");
-    expect(group(f, "automation")!.cardIds).toEqual(["deployHooks", "webhooks"]);
+    expect(group(f, "automation")!.cardIds).toEqual(["deployHooks", "webhooks", "deployGate"]);
+  });
+
+  it("the deploy gate is offered for every kind of app one may configure, and not for a preview", () => {
+    for (const over of [{}, { source: "IMAGE" }, { source: "COMPOSE" }, { clusterId: "c1" }]) expect(group(facts(over), "automation")!.cardIds).toContain("deployGate");
+    for (const over of [{ isPreview: true }, { canWrite: false }]) expect(group(facts(over), "automation")?.cardIds ?? []).not.toContain("deployGate");
   });
 
   it("description note shows in general for every app type, hidden on a preview", () => {

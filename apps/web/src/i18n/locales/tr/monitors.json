@@ -1,16 +1,16 @@
 {
-  "typeJob": "Zamanlanmış iş",
+  "subtitle": "Siteler, portlar, DNS, sunucular ve zamanlanmış işler için çalışma kontrolleri. Kesinti olduğunda uyarı alırsınız.",
   "name": "Ad",
   "settings": "Ayarlar",
-  "enabled": "Etkin",
   "save": "Kaydet",
-  "saved": "İzleme ayarları kaydedildi",
+  "enabled": "Etkin",
   "channels": "Bildirim kanalları",
   "channelsFailed": "Kanallar yüklenemedi.",
   "channelsEmpty": "Bu ekipte henüz bildirim kanalı yok.",
   "createChannel": "Bir kanal oluştur →",
   "emptyTitle": "Henüz izleme yok",
   "empty": "Çalışma süresini izlemek için bir web sitesi, port, DNS, sunucu ya da zamanlanmış iş kontrolü ekleyin.",
+  "saved": "İzleme ayarları kaydedildi",
   "kuma": {
     "reason": {
       "push_inverted": "Ping gelince uyarıyor. Tugra ping gelmeyince uyarır."
@@ -29,6 +29,7 @@
       "doneBody": "Her birini açın, ping adresini kopyalayın ve işteki Kuma adresinin yerine yazın. ?status=down ile yapılan çağrı yine hata bildirir."
     }
   },
+  "typeJob": "Zamanlanmış iş",
   "job": {
     "intro": "Zamanlanmış bir iş çalışmayı bırakınca haber alın.",
     "schedule": "Zamanlama",
@@ -48,9 +49,6 @@
     "many_hours": "{n} saat",
     "one_days": "1 gün",
     "many_days": "{n} gün",
-    "grace_one_minutes": "1 dakika",
-    "grace_one_hours": "1 saat",
-    "grace_one_days": "1 gün",
     "sentenceEvery": "Beklenen ping aralığı: {every}. Ping {grace} süresinden fazla gecikirse uyarır.",
     "clockHint": "İşi çalıştıran sunucunun saati yaz saatine göre değişiyorsa yılda bir ping bir saat geç gelir. En az 1 saat tolerans verin ya da cron zamanlaması kullanın.",
     "sentenceCron": "{cron} ({zone}) zamanlamasıyla ping bekler. Ping {grace} süresinden fazla gecikirse uyarır.",
@@ -106,7 +104,93 @@
     "noPingYet": "henüz ping yok",
     "delete": "İzlemeyi sil",
     "deleteTitle": "İzlemeyi sil",
-    "deleteBody": "İzleme ve geçmişi silinir. Ping adresi çalışmaz olur."
+    "deleteBody": "İzleme ve geçmişi silinir. Ping adresi çalışmaz olur.",
+    "grace_one_minutes": "1 dakika",
+    "grace_one_hours": "1 saat",
+    "grace_one_days": "1 gün"
   },
-  "subtitle": "Siteler, portlar, DNS, sunucular ve zamanlanmış işler için çalışma kontrolleri. Kesinti olduğunda uyarı alırsınız."
+  "outage": {
+    "title": "Kesinti",
+    "badge": "Üstlenildi",
+    "since": "{when} tarihinden beri çalışmıyor.",
+    "nobody": "Bu kesintiyi henüz kimse üstlenmedi.",
+    "willEscalate": "Böyle kalırsa başka kişilere de haber verilir.",
+    "escalated": {
+      "one": "{count} kanala daha haber verildi.",
+      "other": "{count} kanala daha haber verildi."
+    },
+    "take": "Ben ilgileniyorum",
+    "giveBack": "Bırak",
+    "taken": "{when} tarihinden beri biri ilgileniyor. Hatırlatmalar durdu; düzelince yine haber verilir.",
+    "takenBy": "{when} tarihinden beri {who} ilgileniyor. Hatırlatmalar durdu; düzelince yine haber verilir."
+  },
+  "escalation": {
+    "title": "Kesintiyi kimse üstlenmezse",
+    "hint": "Biri \"Ben ilgileniyorum\" diyene kadar bu kanallara da birer kez haber verilir.",
+    "after": "Süre (dakika)",
+    "channel": "Haber verilecek kanal",
+    "add": "Adım ekle",
+    "remove": "Kaldır"
+  },
+  "maint": {
+    "title": "Bakım",
+    "subtitle": "Sunucularınızdaki işi planlayın. Uyarılar bakım bitene kadar bekler; o anda hâlâ çalışmayan varsa hemen haber verilir.",
+    "badge": "Bakımda",
+    "waiting": "Uyarılar {until} tarihine kadar bekliyor: {title}.",
+    "waitingPlain": "Bakım sürüyor. Uyarılar {until} tarihine kadar bekliyor.",
+    "plan": "Bakım planla",
+    "planHint": "Kontroller sürer, kesintiler geçmişte görünür. Yalnızca uyarılar bekler.",
+    "planned": "Planlananlar",
+    "none": "Planlanmış bakım yok.",
+    "repeat": "Tekrar",
+    "once": "Bir kez",
+    "weekly": "Her hafta",
+    "days": "Günler",
+    "nextDay": "Ertesi gün",
+    "everything": "Takımın bütün monitörleri ve sunucuları",
+    "servers": "Sunucular",
+    "serversHint": "Sunucu seçilince çevrimdışı uyarısı ve üzerindeki uygulamaların monitörleri de bekler.",
+    "monitors": "Monitörler",
+    "add": "Planla",
+    "added": "Bakım planlandı",
+    "everyWeek": "Her hafta {days}, saat {time} ({zone})",
+    "gone": "silinmiş",
+    "state_scheduled": "Planlandı",
+    "state_active": "Sürüyor",
+    "state_completed": "Tamamlandı",
+    "endNow": "Şimdi bitir",
+    "remove": "Kaldır",
+    "endConfirm": "Bakım bitirilsin mi? Şu anda çalışmayanlar bir dakika içinde bildirilir.",
+    "cancelConfirm": "Bu bakım kaldırılsın mı? Uyarılar artık onu beklemez."
+  },
+  "points": {
+    "title": "Sunucularınızdan da kontrol edin",
+    "hint": "Hub eskisi gibi kontrol eder, bu sunucular da aynı anda aynı herkese açık adrese bakar. Adres ancak bakabilen yerlerin yarısından fazlası öyle derse kapalı sayılır. Çevrimdışı sunucu hesaba katılmaz.",
+    "failed": "Sunucular okunamadı.",
+    "none": "Bu ekibin henüz sunucusu yok.",
+    "notGranted": "\"Bu sunucudan kontrol\" izni gerekiyor.",
+    "openServer": "Sunucuyu aç",
+    "seen": "Sunucularınızdan görünen",
+    "state": {
+      "up": "Açık",
+      "down": "Kapalı",
+      "unknown": "Bilinmiyor"
+    },
+    "reason": {
+      "waiting": "henüz cevap yok",
+      "offline": "sunucu çevrimdışı",
+      "outdated": "önce ajanı güncellenmeli",
+      "not_granted": "sunucunun \"Bu sunucudan kontrol\" izni yok",
+      "blocked": "adres herkese açık değil ya da sunuculardan kontrol edilemiyor",
+      "own_address": "adres bu sunucunun kendisine ait, dışarıdan bakamaz",
+      "busy": "sunucuda şu an çok fazla kontrol var",
+      "no_answer": "ajan cevap vermedi"
+    },
+    "error": {
+      "points_type": "Sunucularınızdan yalnız HTTP ve TCP izlemeleri kontrol edilebilir.",
+      "points_method": "Sunucular GET ya da HEAD ile kontrol eder. Yöntemi değiştirin ya da sunucuları çıkarın.",
+      "points_request_options": "İstek başlığı, giriş bilgisi ya da gövdesi olan bir izleme sunuculardan kontrol edilmez, çünkü bunlar her birine gönderilirdi.",
+      "points_target": "Sunucular yalnız içinde giriş bilgisi olmayan, herkese açık adresleri kontrol eder. Adresi değiştirin ya da sunucuları çıkarın."
+    }
+  }
 }

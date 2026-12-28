@@ -6,10 +6,12 @@ import { I18nProvider } from "../../../../i18n/provider";
 import { ConfirmProvider } from "../../../../components/confirm";
 import { TeamScopeProvider } from "../../../../components/team-scope";
 import { api } from "../../../../lib/api";
+import { downloadTextFile } from "../../../../lib/recovery-codes-file";
 import ProjectPage from "./page";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), useParams: () => ({ id: "p1" }), usePathname: () => "/projects/p1" }));
+vi.mock("../../../../lib/recovery-codes-file", async (original) => ({ ...(await original<object>()), downloadTextFile: vi.fn() }));
 vi.setConfig({ testTimeout: 30_000 });
 
 const project = (envVars: number, own: number) =>
@@ -30,6 +32,31 @@ const show = () =>
       <I18nProvider><TeamScopeProvider><ConfirmProvider><ProjectPage /></ConfirmProvider></TeamScopeProvider></I18nProvider>
     </QueryClientProvider>,
   );
+
+describe("exporting the settings", () => {
+  const filled = (canExport: boolean) => ({ ...(project(0, 0) as object), canWrite: !canExport, canExport, role: "MEMBER", environments: [{ id: "e1", name: "production", isDefault: true, appCount: 1, dbCount: 0, resources: [], variableCount: 0, createdAt: "2026-01-01T00:00:00Z" }] }) as never;
+
+  it("saves the file the hub made", async () => {
+    vi.spyOn(api, "getProject").mockResolvedValue(filled(true));
+    vi.spyOn(api, "exportProject").mockResolvedValue({ fileName: "tugra.yaml", yaml: "version: 1\n" });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Export settings" }));
+    await waitFor(() => expect(downloadTextFile).toHaveBeenCalledWith("tugra.yaml", "version: 1\n"));
+    expect(api.exportProject).toHaveBeenCalledWith("p1");
+  });
+
+  it("is not offered to who may not configure apps and databases, nor for a project with nothing in it", async () => {
+    vi.spyOn(api, "getProject").mockResolvedValue(filled(false));
+    show();
+    await screen.findByRole("button", { name: "Rename" });
+    expect(screen.queryByRole("button", { name: "Export settings" })).toBeNull();
+    cleanup();
+    vi.spyOn(api, "getProject").mockResolvedValue({ ...(project(0, 0) as object), canExport: true } as never);
+    show();
+    await screen.findByRole("button", { name: "Delete project" });
+    expect(screen.queryByRole("button", { name: "Export settings" })).toBeNull();
+  });
+});
 
 describe("deleting an empty project or environment", () => {
   it("asks before it deletes an environment, and deletes nothing when cancelled", async () => {

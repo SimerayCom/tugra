@@ -1,4 +1,5 @@
 import { SetSharedVarSchema } from "./dto";
+import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 import { ForbiddenException } from "@nestjs/common";
 import { SharedVariablesService } from "./shared-variables.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -41,6 +42,7 @@ describe("SharedVariablesService", () => {
     let saved: Record<string, unknown> = {};
     const prisma = {
       sharedVariable: {
+        findUnique: jest.fn().mockResolvedValue(null),
         upsert: jest.fn().mockImplementation(({ create }) => {
           saved = create;
           return Promise.resolve({ id: "v1", teamId: "t1", key: "FOO", createdAt: new Date(), ...create });
@@ -135,8 +137,8 @@ describe("SharedVariablesService: project and environment scopes", () => {
     const { svc, prisma } = setup();
     expect(await svc.upsert("u1", "t1", "K", "v", { projectId: "p1" })).toMatchObject({ teamId: "t1", projectId: "p1", environmentId: null });
     expect(await svc.upsert("u1", "t1", "K", "v", { environmentId: "e1" })).toMatchObject({ projectId: null, environmentId: "e1" });
-    expect(prisma.projectVariable.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { projectId: "p1", key: "K", valueEnc: "enc:v" } }));
-    expect(prisma.environmentVariable.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { environmentId: "e1", key: "K", valueEnc: "enc:v" } }));
+    expect(prisma.projectVariable.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { projectId: "p1", key: "K", valueEnc: "enc:v", valueChangedAt: expect.any(Date) } }));
+    expect(prisma.environmentVariable.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { environmentId: "e1", key: "K", valueEnc: "enc:v", valueChangedAt: expect.any(Date) } }));
     expect(prisma.sharedVariable.upsert).not.toHaveBeenCalled();
   });
 
@@ -182,5 +184,66 @@ describe("SetSharedVarSchema — single-line values", () => {
       expect(r.success ? "" : r.error.issues[0].message).toBe("environment value must not contain a newline");
     }
     expect(SetSharedVarSchema.safeParse({ teamId: "t", key: "K", value: "plain value" }).success).toBe(true);
+  });
+});
+
+describe("SharedVariablesService: write-only variables", () => {
+  const seen: CountedEntry[] = [];
+  beforeEach(() => {
+    seen.length = 0;
+    setCountedSink((e) => seen.push(e));
+  });
+  afterEach(() => setCountedSink(null));
+
+  function setup(old: { valueEnc: string; writeOnly: boolean } | null) {
+    const rows = [
+      { id: "v1", teamId: "t1", key: "OPEN", valueEnc: "enc:readable", writeOnly: false, createdAt: new Date() },
+      { id: "v2", teamId: "t1", key: "HIDDEN", valueEnc: "enc:nobody-reads-this", writeOnly: true, createdAt: new Date() },
+    ];
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const upsert = jest.fn(async ({ create, update }) => ({ id: "v2", createdAt: new Date(), writeOnly: false, ...(old ? { ...old, key: create.key, ...update } : create) }));
+    const prisma = { sharedVariable: { findMany: jest.fn().mockResolvedValue(rows), updateMany, upsert, findUnique: jest.fn().mockResolvedValue(old) } } as unknown as PrismaService;
+    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])), requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    return { updateMany, upsert, svc: make(prisma, access) };
+  }
+
+  it("the list names it without its value, and only a returned value counts as read", async () => {
+    const { svc, updateMany } = setup(null);
+    const list = await svc.list("u1", "t1");
+    expect(list.map((v) => [v.key, v.value, v.writeOnly])).toEqual([["OPEN", "readable", false], ["HIDDEN", null, true]]);
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: { in: ["v1"] } }, data: { lastReadAt: expect.any(Date) } });
+    expect(seen).toEqual([{ actor: "u1", action: "secret.read.variables", target: "t1", teamId: "t1", meta: { names: 1 } }]);
+  });
+
+  it("a token that gets the names only has read nothing", async () => {
+    const { svc, updateMany } = setup(null);
+    expect(await svc.list("u1", "t1", undefined, {}, { valuesLeave: false })).toHaveLength(2);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
+  });
+
+  it("a date that cannot be written does not stop the list", async () => {
+    const { svc, updateMany } = setup(null);
+    updateMany.mockRejectedValue(new Error("down"));
+    expect(await svc.list("u1", "t1")).toHaveLength(2);
+  });
+
+  it("setting it answers without the value, and the audit entry has none either", async () => {
+    const { svc } = setup(null);
+    (audit.log as jest.Mock).mockClear();
+    expect(await svc.upsert("u1", "t1", "HIDDEN", "brand-new-value", {}, true)).toMatchObject({ key: "HIDDEN", value: null, writeOnly: true });
+    expect(JSON.stringify((audit.log as jest.Mock).mock.calls)).not.toContain("brand-new-value");
+  });
+
+  it("a client that knows nothing of the mark changes the value and keeps it hidden", async () => {
+    const { svc, upsert } = setup({ valueEnc: "enc:old", writeOnly: true });
+    expect(await svc.upsert("u1", "t1", "HIDDEN", "new")).toMatchObject({ value: null, writeOnly: true });
+    expect(upsert.mock.calls[0][0].update).not.toHaveProperty("writeOnly");
+  });
+
+  it("the same value again does not make it younger", async () => {
+    const { svc, upsert } = setup({ valueEnc: "enc:same", writeOnly: false });
+    await svc.upsert("u1", "t1", "OPEN", "same");
+    expect(upsert.mock.calls[0][0].update).not.toHaveProperty("valueChangedAt");
   });
 });

@@ -6,6 +6,8 @@ import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestore
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
+import type { ProjectFileInput, ProjectFilePlan, ProjectFileResult } from "./project-file";
+import type { PlatformFileInput, PlatformFilePreview, PlatformFileResult } from "./platform-file";
 import type { BeszelApplyInput, BeszelApplyResult, BeszelConnectResult, BeszelPreview, BeszelSavedConnection } from "./beszel-import";
 import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./coolify-takeover";
 import type { CoolifySshRunView, SourceAgentGap } from "./coolify-ssh";
@@ -13,6 +15,7 @@ import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetwork
 import { observeServerDate } from "./clock-skew";
 import { hubErrorText } from "../i18n/active";
 import { browserTimeZone } from "./time-zone";
+import type { WriteOnlyChange } from "./write-only";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
 import type { AdviceReport, CostsReport, CostSyncResult, RescaleView } from "./costs";
@@ -47,7 +50,10 @@ import type {
   TelemetryStatus,
   ClientAccess,
   PublicStatus,
+  MaintenanceInput,
+  MaintenanceWindow,
   StatusPageInput,
+  StatusPageList,
   StatusPageManage,
   Branding,
   PanelTlsStatus,
@@ -101,6 +107,9 @@ import type {
   SecretProvider,
   SecretStoreKind,
   DeployChecksView,
+  DeployGateSettings,
+  DeployGateView,
+  GitReportView,
   SecretRefView,
   SecretPathField,
   GitSource,
@@ -183,6 +192,7 @@ import type {
   ServerStatus,
   ServerView,
   SharedVariable,
+  VariableRotation,
   VariableScope,
   Team,
   TeamInvitation,
@@ -386,6 +396,9 @@ export function readCookie(name: string): string | null {
 export type EnvFlagView = { buildTime: boolean; runtime: boolean; literal: boolean; multiline: boolean };
 export type EnvFlagsResponse = {
   flags: Record<string, EnvFlagView>;
+  /** Names of the variables whose value the hub keeps to itself, and when each value was set and last returned (an older hub sends neither). */
+  writeOnly?: string[];
+  history?: Record<string, { valueChangedAt: string | null; lastReadAt: string | null }>;
   applicable: { buildTime: boolean; literal: boolean };
   limits: { multilineValueBytes: number; multilineKeys: number; multilineTotalBytes: number; buildTotalBytes: number };
 };
@@ -1132,20 +1145,36 @@ export const api = {
     return apiFetch<TeamRole>(`/teams/${id}/roles/client`, { method: "POST", body: JSON.stringify({ access }) });
   },
   // Status page (owner side) + the public, unauthenticated read.
-  getStatusPage(teamId: string) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page`);
+  listStatusPages(teamId: string) {
+    return apiFetch<StatusPageList>(`/teams/${teamId}/status-pages`);
   },
-  saveStatusPage(teamId: string, input: StatusPageInput) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page`, { method: "PUT", body: JSON.stringify(input) });
+  getStatusPage(teamId: string, pageId: string) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}`);
   },
-  deleteStatusPage(teamId: string) {
-    return apiFetch<{ ok: true }>(`/teams/${teamId}/status-page`, { method: "DELETE" });
+  createStatusPage(teamId: string, input: StatusPageInput) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages`, { method: "POST", body: JSON.stringify(input) });
   },
-  addStatusMaintenance(teamId: string, input: { title: string; body: string | null; startsAt: string; endsAt: string }) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page/maintenance`, { method: "POST", body: JSON.stringify(input) });
+  saveStatusPage(teamId: string, pageId: string, input: StatusPageInput) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}`, { method: "PUT", body: JSON.stringify(input) });
   },
-  removeStatusMaintenance(teamId: string, id: string) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page/maintenance/${encodeURIComponent(id)}`, { method: "DELETE" });
+  deleteStatusPage(teamId: string, pageId: string) {
+    return apiFetch<{ ok: true }>(`/teams/${teamId}/status-pages/${pageId}`, { method: "DELETE" });
+  },
+  addStatusMaintenance(teamId: string, pageId: string, input: { title: string; body: string | null; startsAt: string; endsAt: string; silence: boolean }) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}/maintenance`, { method: "POST", body: JSON.stringify(input) });
+  },
+  removeStatusMaintenance(teamId: string, pageId: string, id: string) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}/maintenance/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+  // Planned maintenance: the alerts of what is chosen wait until it ends.
+  listMaintenance(teamId: string) {
+    return apiFetch<MaintenanceWindow[]>(`/maintenance-windows?teamId=${encodeURIComponent(teamId)}`);
+  },
+  createMaintenance(input: MaintenanceInput) {
+    return apiFetch<MaintenanceWindow>("/maintenance-windows", { method: "POST", body: JSON.stringify(input) });
+  },
+  deleteMaintenance(id: string) {
+    return apiFetch<{ ok: true }>(`/maintenance-windows/${id}`, { method: "DELETE" });
   },
   getPublicStatus(slug: string) {
     return apiFetch<PublicStatus>(`/public/status/${encodeURIComponent(slug)}`, {}, false);
@@ -1880,6 +1909,9 @@ export const api = {
       graceSec?: number;
       enabled?: boolean;
       channelIds?: string[];
+      escalation?: { channelId: string; afterMin: number }[];
+      /** Servers of the team the address is also checked from. */
+      probeServerIds?: string[];
     },
   ) {
     return apiFetch<Monitor>(`/monitors/${id}`, {
@@ -1896,6 +1928,13 @@ export const api = {
   },
   deleteMonitor(id: string) {
     return apiFetch<{ ok: true }>(`/monitors/${id}`, { method: "DELETE" });
+  },
+  /** Take an outage: no reminder and no escalation until it is over. */
+  acknowledgeMonitor(id: string) {
+    return apiFetch<Monitor>(`/monitors/${id}/acknowledge`, { method: "POST" });
+  },
+  unacknowledgeMonitor(id: string) {
+    return apiFetch<Monitor>(`/monitors/${id}/unacknowledge`, { method: "POST" });
   },
   checkMonitor(id: string) {
     return apiFetch<{ status: string; ms: number; msg: string; cause?: string | null }>(
@@ -2301,6 +2340,25 @@ export const api = {
   setDeployChecks(id: string, enabled: boolean) {
     return apiFetch<DeployChecksView>(`/apps/${id}/deploy-checks`, { method: "PUT", body: JSON.stringify({ enabled }) });
   },
+  getDeployGate(id: string) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deploy-gate`);
+  },
+  setDeployGate(id: string, settings: DeployGateSettings) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deploy-gate`, { method: "PUT", body: JSON.stringify(settings) });
+  },
+  /** `seen` is what is on the screen: the hub refuses when something else would be deployed by now. */
+  approveDeployment(id: string, deploymentId: string, seen: { target: string; commit: string | null }) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deployments/${deploymentId}/approve`, { method: "POST", body: JSON.stringify(seen) });
+  },
+  deployAnyway(id: string, deploymentId: string) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deployments/${deploymentId}/deploy-anyway`, { method: "POST" });
+  },
+  getGitReport(id: string) {
+    return apiFetch<GitReportView>(`/apps/${id}/git-report`);
+  },
+  setGitReport(id: string, input: { enabled: boolean; provider?: "gitlab" | "gitea" | null }) {
+    return apiFetch<GitReportView>(`/apps/${id}/git-report`, { method: "PUT", body: JSON.stringify(input) });
+  },
   setAppSkipUnchangedPush(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/skip-unchanged-push`, { method: "PUT", body: JSON.stringify({ enabled }) });
   },
@@ -2589,10 +2647,11 @@ export const api = {
     return apiFetch<EnvFlagsResponse>(`/apps/${id}/env-flags`);
   },
   // `flags` is sent ONLY when provided: a present `flags` replaces every stored flag, an omitted one keeps them.
-  setAppEnv(id: string, env: Record<string, string>, flags?: Record<string, Partial<EnvFlagView>>) {
+  // `hidden` likewise: without it every write-only variable stays as it is, also one missing from `env`.
+  setAppEnv(id: string, env: Record<string, string>, flags?: Record<string, Partial<EnvFlagView>>, hidden: WriteOnlyChange = {}) {
     return apiFetch<{ ok: true }>(`/apps/${id}/env`, {
       method: "PUT",
-      body: JSON.stringify(flags === undefined ? { env } : { env, flags }),
+      body: JSON.stringify({ env, ...(flags === undefined ? {} : { flags }), ...hidden }),
     });
   },
   getAppDatabaseLinks(id: string) {
@@ -2891,6 +2950,17 @@ export const api = {
   },
   getProject(id: string) {
     return apiFetch<Project>(`/projects/${id}`);
+  },
+  /** The settings of the project as one YAML file; no values of variables and other secrets are in it. */
+  exportProject(id: string) {
+    return apiFetch<{ fileName: string; yaml: string }>(`/projects/${id}/export`);
+  },
+  /** What applying the file would change. Nothing is written. */
+  planProjectFile(input: ProjectFileInput) {
+    return apiFetch<ProjectFilePlan>("/project-file/plan", { method: "POST", body: JSON.stringify(input) });
+  },
+  applyProjectFile(input: ProjectFileInput & { fingerprint: string; delete: string[] }) {
+    return apiFetch<ProjectFileResult>("/project-file/apply", { method: "POST", body: JSON.stringify(input) });
   },
   createProject(teamId: string, name: string) {
     return apiFetch<Project>("/projects", { method: "POST", body: JSON.stringify({ teamId, name }) });
@@ -3240,6 +3310,13 @@ export const api = {
   },
   beszelDisconnect(sessionId: string) {
     return apiFetch<void>(`/import/beszel/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  },
+  // Import from the project file of another platform. The hub reads the files on each call and stores none of them.
+  previewPlatformFile(input: PlatformFileInput) {
+    return apiFetch<PlatformFilePreview>("/import/platform-file/preview", { method: "POST", body: JSON.stringify(input) });
+  },
+  applyPlatformFile(input: PlatformFileInput & { apps: string[]; databases: string[] }) {
+    return apiFetch<PlatformFileResult>("/import/platform-file/apply", { method: "POST", body: JSON.stringify(input) });
   },
   // The connection test: checks a pasted token (team, counts, read:sensitive) without storing anything.
   importTest(input: { sourceKind: ImportRemoteKind; teamId: string; baseUrl: string; token: string }) {
@@ -3693,11 +3770,14 @@ export const api = {
   listSharedVars(teamId: string, scope: VariableScope = {}) {
     return apiFetch<SharedVariable[]>(`/shared-variables?${new URLSearchParams({ teamId, ...scope })}`);
   },
-  setSharedVar(teamId: string, key: string, value: string, scope: VariableScope = {}) {
+  setSharedVar(teamId: string, key: string, value: string, scope: VariableScope = {}, writeOnly?: boolean) {
     return apiFetch<SharedVariable>("/shared-variables", {
       method: "POST",
-      body: JSON.stringify({ teamId, key, value, ...scope }),
+      body: JSON.stringify({ teamId, key, value, ...scope, ...(writeOnly === undefined ? {} : { writeOnly }) }),
     });
+  },
+  getVariableRotation(teamId: string) {
+    return apiFetch<VariableRotation>(`/variable-rotation?${new URLSearchParams({ teamId })}`);
   },
   deleteSharedVar(id: string) {
     return apiFetch<{ ok: true }>(`/shared-variables/${id}`, { method: "DELETE" });

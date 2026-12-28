@@ -21,6 +21,8 @@ const view = (over: Partial<AuditView> = {}): AuditView => ({
   target: "a1",
   meta: { via: "session" },
   createdAt: new Date("2026-10-25T00:00:00.000Z"),
+  count: 1,
+  lastAt: null,
   ...over,
 });
 
@@ -28,7 +30,7 @@ describe("toCsv", () => {
   it("emits a header row + one row per entry with ISO dates and stringified meta", () => {
     const csv = toCsv([view()]);
     const lines = csv.trimEnd().split("\r\n");
-    expect(lines[0]).toBe("id,createdAt,actor,action,target,meta");
+    expect(lines[0]).toBe("id,createdAt,actor,action,target,meta,count,lastAt");
     expect(lines[1]).toContain("l1,2026-10-25T00:00:00.000Z,me@x.io,app.deploy,a1,");
     expect(lines[1]).toContain('"{""via"":""session""}"'); // JSON meta is quoted + inner quotes doubled
   });
@@ -48,7 +50,17 @@ describe("toCsv", () => {
 
   it("renders null target as an empty cell", () => {
     const csv = toCsv([view({ target: null, meta: null })]);
-    expect(csv.trimEnd().split("\r\n")[1]).toBe("l1,2026-10-25T00:00:00.000Z,me@x.io,app.deploy,,");
+    expect(csv.trimEnd().split("\r\n")[1]).toBe("l1,2026-10-25T00:00:00.000Z,me@x.io,app.deploy,,,1,");
+  });
+
+  it("a counted entry says how often and when last", () => {
+    const line = toCsv([view({ meta: null, count: 214, lastAt: new Date("2026-10-25T00:59:00.000Z") })]).trimEnd().split("\r\n")[1];
+    expect(line.endsWith(",214,2026-10-25T00:59:00.000Z")).toBe(true);
+  });
+
+  it("every row has as many cells as the header", () => {
+    const lines = toCsv([view({ meta: null })], true).trimEnd().split("\r\n");
+    expect(new Set(lines.filter((l) => !l.includes('"')).map((l) => l.split(",").length))).toEqual(new Set([8]));
   });
 
   it("appends a truncation sentinel row only when truncated", () => {

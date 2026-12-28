@@ -1,0 +1,36 @@
+{
+  "title": "Denetim kaydı",
+  "subtitle": "Kim ne yaptı: takımınızdaki son işlemler.",
+  "actor": "Kişi",
+  "action": "İşlem",
+  "target": "Hedef",
+  "time": "Zaman",
+  "emptyTitle": "Henüz işlem yok",
+  "empty": "Takımınızdaki işlemler burada görünür.",
+  "search": "Kişi, işlem ya da hedefe göre süz…",
+  "exportCsv": "CSV olarak indir",
+  "noMatchTitle": "Eşleşen kayıt yok",
+  "noMatch": "Süzgece uyan denetim kaydı yok.",
+  "loadMore": "Daha fazla",
+  "exportShown": "Görünenleri indir",
+  "exportFull": "Kaydın tamamını indir",
+  "exportFullCsv": "Kaydın tamamı (CSV)",
+  "exportFullJson": "Kaydın tamamı (JSON)",
+  "exportProHint": "Kaydın tamamını indirmek (bütün satırlar, SIEM için CSV/JSON) Pro özelliğidir. Ayarlar'da bir lisans etkinleştirin.",
+  "exportFailed": "İndirilemedi. Yeniden deneyin.",
+  "exportTruncated": "Dosya satır ya da boyut sınırında kesildi. Daha eski kayıtlar için tarih aralığını daraltın.",
+  "times": {
+    "one": "{count} kez",
+    "other": "{count} kez"
+  },
+  "lastTime": "Son: {time}",
+  "token": "Anahtar: {token}",
+  "valuesRead": {
+    "one": "{count} değer",
+    "other": "{count} değer"
+  },
+  "moreAttempts": {
+    "one": "ve {count} işlem daha",
+    "other": "ve {count} işlem daha"
+  }
+}

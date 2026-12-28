@@ -252,5 +252,89 @@
     "grace_one_minutes": "1 minute",
     "grace_one_hours": "1 hour",
     "grace_one_days": "1 day"
+  },
+  "outage": {
+    "title": "Outage",
+    "badge": "Taken",
+    "since": "Down since {when}.",
+    "nobody": "Nobody has taken this outage yet.",
+    "willEscalate": "If it stays that way, more people are told.",
+    "escalated": {
+      "one": "{count} more channel was told.",
+      "other": "{count} more channels were told."
+    },
+    "take": "I am on it",
+    "giveBack": "Give it back",
+    "taken": "Somebody has been on it since {when}. Reminders are paused; the recovery is still announced.",
+    "takenBy": "{who} has been on it since {when}. Reminders are paused; the recovery is still announced."
+  },
+  "escalation": {
+    "title": "If nobody takes the outage",
+    "hint": "These channels are told as well, each once, until somebody presses \"I am on it\".",
+    "after": "After (minutes)",
+    "channel": "Tell",
+    "add": "Add a step",
+    "remove": "Remove"
+  },
+  "points": {
+    "title": "Also check from your servers",
+    "hint": "The hub checks as before, and these servers look at the same public address at the same time. It counts as down only when more than half of the places that could look say so. A server that is offline is not counted.",
+    "failed": "The servers could not be read.",
+    "none": "This team has no servers yet.",
+    "notGranted": "needs the permission \"Checks from this server\".",
+    "openServer": "Open server",
+    "seen": "Seen from your servers",
+    "state": {
+      "up": "Up",
+      "down": "Down",
+      "unknown": "Not known"
+    },
+    "reason": {
+      "waiting": "no answer yet",
+      "offline": "the server is offline",
+      "outdated": "its agent has to be updated first",
+      "not_granted": "the server does not have the permission \"Checks from this server\"",
+      "blocked": "the address is not a public one, or cannot be checked from servers",
+      "own_address": "the address belongs to this server, so it cannot look at it from outside",
+      "busy": "the server has too many checks at the moment",
+      "no_answer": "the agent did not answer"
+    },
+    "error": {
+      "points_type": "Only HTTP and TCP monitors can be checked from your servers.",
+      "points_method": "Servers check with GET or HEAD. Change the method, or take the servers off.",
+      "points_request_options": "A monitor with request headers, a login or a body is not checked from servers, because they would be sent to each of them.",
+      "points_target": "Servers check only public addresses without a login in them. Change the address, or take the servers off."
+    }
+  },
+  "maint": {
+    "title": "Maintenance",
+    "subtitle": "Plan work on your servers. Alerts wait until it ends; what is still down then is announced right away.",
+    "badge": "Maintenance",
+    "waiting": "Alerts wait until {until}: {title}.",
+    "waitingPlain": "Maintenance is in progress. Alerts wait until {until}.",
+    "plan": "Plan maintenance",
+    "planHint": "Checks keep running and outages stay in the history. Only the alerts wait.",
+    "planned": "Planned",
+    "none": "Nothing planned.",
+    "repeat": "Repeat",
+    "once": "Once",
+    "weekly": "Every week",
+    "days": "Days",
+    "nextDay": "On the next day",
+    "everything": "All monitors and servers of the team",
+    "servers": "Servers",
+    "serversHint": "With a server, its offline alert and the monitors of its apps wait too.",
+    "monitors": "Monitors",
+    "add": "Plan it",
+    "added": "Maintenance planned",
+    "everyWeek": "Every week on {days} at {time} ({zone})",
+    "gone": "removed",
+    "state_scheduled": "Scheduled",
+    "state_active": "In progress",
+    "state_completed": "Completed",
+    "endNow": "End now",
+    "remove": "Remove",
+    "endConfirm": "End this maintenance? What is down now is announced within a minute.",
+    "cancelConfirm": "Remove this maintenance? Alerts will not wait for it."
   }
 }

@@ -111,3 +111,20 @@ describe("VulnFeedService", () => {
     expect(file).toHaveBeenCalledTimes(1 + 1); // one per world: a failure waits before the next try
   });
 });
+
+it("one user of a feed at a time, also after one that failed", async () => {
+  const svc = new VulnFeedService({} as never);
+  const order: string[] = [];
+  let release = () => {};
+  const first = svc.alone("Debian", async () => {
+    await new Promise<void>((r) => (release = r));
+    order.push("first");
+    throw new Error("no");
+  });
+  const second = svc.alone("Debian", async () => order.push("second"));
+  await svc.alone("npm", async () => order.push("other feed"));
+  release();
+  await expect(first).rejects.toThrow("no");
+  await second;
+  expect(order).toEqual(["other feed", "first", "second"]);
+});

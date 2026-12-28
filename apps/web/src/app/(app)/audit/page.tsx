@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Download, ScrollText } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
-import { filterAudit, auditToCsv } from "../../../lib/audit";
+import { auditDetail, filterAudit, auditToCsv } from "../../../lib/audit";
+import type { AuditEntry } from "../../../lib/types";
 import { useT } from "../../../i18n/provider";
 import { Badge, Btn, EmptyState } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
@@ -19,6 +20,21 @@ import { PageTitle } from "../../../components/page-header";
 
 function fmt(iso: string) {
   return formatDateTime(iso);
+}
+
+/** Under a counted entry: the token, how many values went out, what was refused. */
+function Detail({ entry }: { entry: AuditEntry }) {
+  const t = useT();
+  const d = auditDetail(entry);
+  if (!d || !(d.token || d.names !== null || d.attempts.length)) return null;
+  return (
+    <span style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere", whiteSpace: "normal" }}>
+      {d.token && <span style={{ display: "block" }}>{t("audit.token", { token: d.token })}</span>}
+      {d.names !== null && <span style={{ display: "block" }}>{t("audit.valuesRead", { count: String(d.names) })}</span>}
+      {d.attempts.slice(0, 5).map((a) => <span key={a.what} style={{ display: "block" }}>{a.what} × {a.count}</span>)}
+      {d.attempts.length > 5 && <span style={{ display: "block" }}>{t("audit.moreAttempts", { count: String(d.attempts.length - 5) })}</span>}
+    </span>
+  );
 }
 
 export default function AuditPage() {
@@ -133,9 +149,9 @@ export default function AuditPage() {
             rowKey={(e) => e.id}
             columns={[
               { id: "actor", label: t("audit.actor"), wide: true, cell: (e) => <span style={{ color: "var(--c-tx2)" }}>{e.actor}</span> },
-              { id: "action", label: t("audit.action"), cell: (e) => <code style={{ fontSize: 12 }}>{e.action}</code> },
+              { id: "action", label: t("audit.action"), cell: (e) => <span style={{ display: "flex", alignItems: "center", gap: "2px 6px", flexWrap: "wrap" }}><code style={{ fontSize: 12 }}>{e.action}</code>{(e.count ?? 1) > 1 && <Badge>{t("audit.times", { count: String(e.count) })}</Badge>}<Detail entry={e} /></span> },
               { id: "target", label: t("audit.target"), cell: (e) => <span style={{ color: "var(--c-tx3)", fontFamily: "var(--font-mono, monospace)", fontSize: 12 }}>{e.target ?? "—"}</span> },
-              { id: "time", label: t("audit.time"), cell: (e) => <span style={{ color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{fmt(e.createdAt)}</span> },
+              { id: "time", label: t("audit.time"), cell: (e) => <span style={{ color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{fmt(e.createdAt)}{(e.count ?? 1) > 1 && e.lastAt && <span style={{ display: "block", fontSize: 12 }}>{t("audit.lastTime", { time: fmt(e.lastAt) })}</span>}</span> },
             ]}
           />
           )}

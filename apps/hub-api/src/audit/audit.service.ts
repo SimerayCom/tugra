@@ -1,8 +1,11 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
 import { isHostedHub } from "../common/public-ip";
+import { utcTimestamp } from "../common/sql-time";
 import { PrismaService } from "../prisma/prisma.service";
 import { auditContext } from "./audit-context";
+import { bucketKey, CountedQueue, setCountedSink, type CountedEntry, type CountedRow } from "./counted-entries";
 
 export interface AuditEntry {
   actor: string;
@@ -30,6 +33,9 @@ export interface AuditView {
   target: string | null;
   meta: unknown;
   createdAt: Date;
+  /** How many times it happened: more than 1 on an entry that counts repeats within its hour (then createdAt is the first time). */
+  count: number;
+  lastAt: Date | null;
 }
 
 const ADMIN: Role[] = [Role.OWNER, Role.ADMIN];
@@ -88,10 +94,73 @@ export interface AuditPage {
 }
 
 @Injectable()
-export class AuditService {
+export class AuditService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuditService.name);
+  private readonly counted = new CountedQueue((rows) => this.writeCounted(rows));
 
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Secret reads and refused attempts are noted in places without dependency injection (guards, interceptors): they reach the log here. */
+  onModuleInit(): void {
+    setCountedSink((entry) => void this.count(entry));
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    setCountedSink(null);
+    await this.counted.close();
+  }
+
+  /**
+   * Count something that can repeat many times: one row per actor, token, target and hour, with how often and the first and last time. The
+   * first one is written at once; what follows within a minute is added together. Best effort: it never fails or slows what it records.
+   */
+  async count(entry: CountedEntry): Promise<void> {
+    const ctx = auditContext.getStore();
+    const tokenId = entry.tokenId ?? ctx?.tokenId ?? null;
+    const via = tokenId ? "pat" : (entry.via ?? ctx?.via ?? null);
+    const now = new Date();
+    const meta = capMeta({ ...(entry.meta ?? {}), ...(via ? { via } : {}), ...(tokenId ? { tokenId } : {}) }) as Record<string, unknown>;
+    try {
+      await this.counted.add({ ...entry, meta, bucket: bucketKey({ ...entry, tokenId }, now), count: 1, firstAt: now, lastAt: now });
+    } catch (e) {
+      this.logger.warn(`an audit count (${entry.action}) was not written: ${(e as Error).message}`);
+    }
+  }
+
+  private async writeCounted(rows: CountedRow[]): Promise<void> {
+    for (const r of rows) {
+      // one row that cannot be written must not take the others with it
+      await this.writeOne(r).catch((e: unknown) => this.logger.warn(`an audit count (${r.action}) was not written: ${e instanceof Error ? e.name : "error"}`));
+    }
+  }
+
+  private async writeOne(r: CountedRow): Promise<void> {
+    const teamId = r.teamId ?? (await this.teamOf(r.target ?? undefined));
+    const named = r.tokenId || r.meta.tokenId ? await this.tokenName(String(r.tokenId ?? r.meta.tokenId)) : null;
+    const meta = { ...r.meta, ...(named ?? {}) };
+    // the tally (which tools were tried, how often) is added key by key; its keys come from the hub's own lists, never from the request
+    const tally = Object.entries(r.tally?.counts ?? {});
+    const first = JSON.stringify(r.tally ? { ...meta, [r.tally.name]: r.tally.counts } : meta);
+    const added = tally.reduce(
+      (sql, [k, n]) => Prisma.sql`jsonb_set(${sql}, ARRAY[${r.tally!.name}, ${k}]::text[], to_jsonb(COALESCE((a."meta" #>> ARRAY[${r.tally!.name}, ${k}]::text[])::int, 0) + ${n}::int), true)`,
+      Prisma.sql`COALESCE(a."meta", '{}'::jsonb)`,
+    );
+    await this.prisma.$executeRaw(Prisma.sql`
+      INSERT INTO "AuditLog" AS a ("id", "actor", "action", "target", "teamId", "meta", "createdAt", "bucket", "count", "lastAt")
+      VALUES (${randomUUID()}, ${r.actor}, ${r.action}, ${r.target ?? null}, ${teamId}, ${first}::jsonb, ${utcTimestamp(r.firstAt)}::timestamp, ${r.bucket}, ${r.count}::int, ${utcTimestamp(r.lastAt)}::timestamp)
+      ON CONFLICT ("bucket") WHERE "bucket" IS NOT NULL
+      DO UPDATE SET "count" = a."count" + EXCLUDED."count", "lastAt" = GREATEST(a."lastAt", EXCLUDED."lastAt"), "meta" = ${added}`);
+  }
+
+  /** What a reader needs to recognise the token: its name and the start it is listed with. Never the token. */
+  private async tokenName(id: string): Promise<{ tokenName: string; tokenPrefix: string } | null> {
+    try {
+      const t = await this.prisma.apiToken.findUnique({ where: { id }, select: { name: true, prefix: true } });
+      return t ? { tokenName: t.name, tokenPrefix: t.prefix } : null;
+    } catch {
+      return null;
+    }
+  }
 
   async log(entry: AuditEntry): Promise<void> {
     // Stamp HOW the action was authorized (PAT + token id, or session) from the per-request context, so a reader
@@ -266,7 +335,7 @@ export class AuditService {
 
   /** Resolve actor ids to emails and strip sensitive meta keys — the single read-side shaping for both the
    *  paginated list and the export, so they can never diverge on what a reader is allowed to see. */
-  private async toViews(rows: { id: string; actor: string; action: string; target: string | null; meta: unknown; createdAt: Date }[]): Promise<AuditView[]> {
+  private async toViews(rows: { id: string; actor: string; action: string; target: string | null; meta: unknown; createdAt: Date; count?: number; lastAt?: Date | null }[]): Promise<AuditView[]> {
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map((r) => r.actor))] } },
       select: { id: true, email: true },
@@ -279,6 +348,8 @@ export class AuditService {
       target: r.target,
       meta: sanitizeMeta(r.meta),
       createdAt: r.createdAt,
+      count: r.count ?? 1,
+      lastAt: r.lastAt ?? null,
     }));
   }
 }

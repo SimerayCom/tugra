@@ -1,5 +1,6 @@
 import { ExecutionContext, ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import { ApiAuthGuard } from "./api-auth.guard";
+import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 import type { ApiTokensService } from "./api-tokens.service";
 import type { InstanceSettingsService } from "../instance/instance-settings.service";
 
@@ -46,6 +47,20 @@ describe("ApiAuthGuard — PAT-only API gating", () => {
     await expect(
       guard({ apiEnabled: true, apiAllowedIps: ["10.0.0.0/8"] }).canActivate(ctxFor("1.2.3.4")),
     ).rejects.toThrow(/not allowed/);
+  });
+
+  it("a working token that is turned away is kept with the reason and the address; a wrong token is not", async () => {
+    const seen: CountedEntry[] = [];
+    setCountedSink((e) => seen.push(e));
+    try {
+      await expect(guard({ apiEnabled: false, apiAllowedIps: [] }).canActivate(ctxFor("1.2.3.4"))).rejects.toThrow(/disabled/);
+      await expect(guard({ apiEnabled: true, apiAllowedIps: ["10.0.0.0/8"] }).canActivate(ctxFor("1.2.3.4"))).rejects.toThrow(/not allowed/);
+      await expect(guard({ apiEnabled: true, apiAllowedIps: [] }, null).canActivate(ctxFor("1.2.3.4"))).rejects.toThrow(UnauthorizedException);
+      expect(seen.map((e) => [e.tokenId, e.meta?.ip, e.tally?.key.split(" · ")[1]])).toEqual([["t1", "1.2.3.4", "api_off"], ["t1", "1.2.3.4", "address"]]);
+      expect(JSON.stringify(seen)).not.toContain(PAT);
+    } finally {
+      setCountedSink(null);
+    }
   });
 
   it("allows a PAT whose source IP is inside the allowlist", async () => {

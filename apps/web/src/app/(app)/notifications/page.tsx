@@ -82,6 +82,8 @@ const EVENT_LABEL: Record<string, string> = {
   deploy_success: "eventDeploySuccess",
   deploy_failed: "eventDeployFailed",
   deploy_rolled_back: "eventDeployRolledBack",
+  deploy_waiting: "eventDeployWaiting",
+  deploy_stopped: "eventDeployStopped",
   server_offline: "eventServerOffline",
   hub_outage: "eventHubOutage",
   server_online: "eventServerOnline",

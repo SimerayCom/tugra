@@ -189,6 +189,7 @@
     "monitor_update": "{actor} changed a monitor.",
     "api_token_create": "{actor} created an API token.",
     "api_token_revoke": "{actor} revoked an API token.",
+    "api_token_denied": "An API token of {actor} was refused.",
     "auth_register": "{actor} created an account.",
     "auth_password_change": "{actor} changed a password.",
     "auth_password_forgot": "{actor} asked for a password reset.",
