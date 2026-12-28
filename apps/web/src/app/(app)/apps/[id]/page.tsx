@@ -66,6 +66,7 @@ import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-sto
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
 import { AppImageScanCard } from "../../../../components/image-scan-card";
 import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
+import { GitReport } from "../../../../components/git-report";
 import { DeployChecks } from "../../../../components/deploy-checks";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, HealthSilentNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
@@ -408,6 +409,7 @@ export default function AppDetailPage() {
           </label>
           <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
           <DeployChecks id={id} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onDeploy={() => onDeploy()} />
+          <GitReport id={id} canWrite={appData.canWrite} />
           {appData.source === "GIT" && appData.skipUnchangedPushAvailable && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>

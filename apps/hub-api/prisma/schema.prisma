@@ -1859,6 +1859,8 @@ model Application {
   autoDeploy                   Boolean              @default(true)
   skipUnchangedPush            Boolean              @default(false) // opt-in: a verified GitHub push of the same git tree and the same deploy inputs as the serving deployment is not rebuilt (ApplicationsService.pushMatchesRunning)
   deployAfterChecks            Boolean              @default(false) // opt-in: a push waits (AppChecksWait) until every GitHub check of its commit passed, then that commit is deployed (webhooks/deploy-checks.service.ts)
+  gitReportSince               DateTime? // opt-in: deployments created after this moment are reported to the repository's host as a commit status, previews also as a comment on the pull request (git-sources/commit-status); null = off
+  gitReportProvider            String? // "gitlab" | "gitea": what a self-hosted repository server speaks, when its address does not say; null = known from the address or the git source
   checkedCommit                String? // "<owner/repo> <ref> <sha>" of the last commit deployed because its checks passed: an older push that GitHub delivers again is not deployed
   servingDeploymentId          String? // the deployment that is serving, set under the app lock in the same transaction that finalizes its deploy or rollback; retention never deletes it
   // Env var names dropped from a PR preview's copied env (so prod secrets never leak into an ephemeral
@@ -2103,6 +2105,7 @@ model Application {
   icon                         AppIcon?
   runSecrets                   AppRunSecrets?
   checksWait                   AppChecksWait[]
+  previewComments              PreviewComment[]
   favicon                      AppFavicon?
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
@@ -2361,6 +2364,7 @@ model Deployment {
   deadlineAt     DateTime? // dispatch + agent timeout + soak + slack: past it an unrecovered row settles as interrupted
   dispatchPlan   Json? // frozen outcome plan at dispatch (strategy, prev-image existence, tags) so adoption judges the EXACT command sent
   createdAt      DateTime         @default(now())
+  report         DeploymentReport?
 
   // NOTE: a partial unique index `deployment_one_running_per_app ON Deployment(appId) WHERE status='RUNNING'`
   // enforces one RUNNING deploy per app at the DB level (Prisma can't model partial indexes — see the
@@ -2375,6 +2379,43 @@ model Deployment {
   @@index([appId, status])
   @@index([status, phase])
   @@index([agentServerId])
+}
+
+/// What the repository's host was last told about a deployment (its commit status). No row: nothing yet.
+model DeploymentReport {
+  id           String      @id @default(cuid())
+  deploymentId String?     @unique // null: it was deleted with its preview; a commit that was left pending is still closed
+  deployment   Deployment? @relation(fields: [deploymentId], references: [id], onDelete: SetNull)
+  appId        String // the app whose setting asks for it: a preview's parent
+  sha          String?
+  context      String? // the name of the status, which a later rename of the app must not change
+  state        String? // the last state the host accepted: pending | success | failure | cancelled
+  problem      String? // why the last try failed: no_permission | not_found | rate_limited | refused | unreachable
+  attempts     Int         @default(0)
+  nextAt       DateTime?
+  settledAt    DateTime? // nothing more is sent: the final state is there, or it was given up
+  updatedAt    DateTime    @updatedAt
+
+  @@index([appId, updatedAt])
+  @@index([state, settledAt])
+}
+
+/// The one comment Tugra keeps on a pull request for the preview of an app.
+model PreviewComment {
+  id        String      @id @default(cuid()) // also the hidden mark in the comment, by which it is found again after an interrupted first post
+  app       Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId     String // the preview's parent
+  prNumber  Int
+  commentId String? // the comment on the host; null while the first post is under way
+  bodyHash  String? // the text that was last sent (or refused)
+  closed    Boolean     @default(false) // the preview is gone and the comment says so
+  problem   String?
+  attempts  Int         @default(0)
+  nextAt    DateTime?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([appId, prNumber])
 }
 
 // When the value of one of an app's own variables was last changed and last returned to somebody. Names and times only.

@@ -19,6 +19,8 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   "servingDeploymentId",
   "skipUnchangedPush",
   "deployAfterChecks",
+  "gitReportSince",
+  "gitReportProvider",
   "checkedCommit",
   "iconUpdatedAt",
   "iconKey",

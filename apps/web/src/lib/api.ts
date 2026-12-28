@@ -105,6 +105,7 @@ import type {
   SecretProvider,
   SecretStoreKind,
   DeployChecksView,
+  GitReportView,
   SecretRefView,
   SecretPathField,
   GitSource,
@@ -2303,6 +2304,12 @@ export const api = {
   },
   setDeployChecks(id: string, enabled: boolean) {
     return apiFetch<DeployChecksView>(`/apps/${id}/deploy-checks`, { method: "PUT", body: JSON.stringify({ enabled }) });
+  },
+  getGitReport(id: string) {
+    return apiFetch<GitReportView>(`/apps/${id}/git-report`);
+  },
+  setGitReport(id: string, input: { enabled: boolean; provider?: "gitlab" | "gitea" | null }) {
+    return apiFetch<GitReportView>(`/apps/${id}/git-report`, { method: "PUT", body: JSON.stringify(input) });
   },
   setAppSkipUnchangedPush(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/skip-unchanged-push`, { method: "PUT", body: JSON.stringify({ enabled }) });

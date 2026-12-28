@@ -36,6 +36,17 @@ export interface ErrorHintContext {
   egressIp?: string | null;
 }
 
+/** The host answered with an error status. The message is the one every caller already reads; the status and Retry-After come along for those that act on them. */
+export class UpstreamHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfter: string | null,
+  ) {
+    super(message);
+  }
+}
+
 /** A raw response: any non-redirect status, the body (size-capped) and the `Retry-After` header. */
 export interface RawGetResponse {
   status: number;
@@ -43,9 +54,9 @@ export interface RawGetResponse {
   headers?: Record<string, string | string[] | undefined>;
   body: Buffer;
 }
-/** `method`/`body` are only set by {@link GuardedHttpGet.postJson} (a source whose login is a POST, e.g. Beszel) and {@link GuardedHttpGet.header}. */
+/** `method`/`body` are only set by {@link GuardedHttpGet.sendJson} (a login that is a POST, a commit status) and {@link GuardedHttpGet.header}. */
 export interface RawRequestInit {
-  method?: "GET" | "POST" | "HEAD";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "HEAD";
   body?: string;
 }
 export type RawTransport = (url: URL, headers: Record<string, string>, init?: RawRequestInit) => Promise<RawGetResponse>;
@@ -72,7 +83,12 @@ export class GuardedHttpGet {
 
   /** The same guarded transport for a JSON POST (login endpoints). Redirects are refused exactly like a GET. */
   postJson<T>(path: string, payload: unknown): Promise<T> {
-    return this.fetchBody(path, "application/json", (body) => this.parseJson<T>(body), { method: "POST", body: JSON.stringify(payload) });
+    return this.sendJson<T>("POST", path, payload);
+  }
+
+  /** A JSON body with any writing method, under the same rules. */
+  sendJson<T>(method: "POST" | "PUT" | "PATCH", path: string, payload: unknown): Promise<T> {
+    return this.fetchBody(path, "application/json", (body) => this.parseJson<T>(body), { method, body: JSON.stringify(payload) });
   }
 
   private parseJson<T>(body: string): T {
@@ -150,7 +166,7 @@ export class GuardedHttpGet {
       const is4xx = res.status >= 400 && res.status < 500;
       const message = this.cfg.includeApiMessage && is4xx ? safeApiMessage(res.body, this.secrets()) : null;
       const hint = this.cfg.errorHint?.(res.status, await this.hintContext(res.status, message)) ?? "";
-      throw new Error(`${label} API error ${res.status}${message ? `: "${message}"` : ""}${hint}`);
+      throw new UpstreamHttpError(`${label} API error ${res.status}${message ? `: "${message}"` : ""}${hint}`, res.status, res.retryAfter ?? null);
     }
     return res;
   }

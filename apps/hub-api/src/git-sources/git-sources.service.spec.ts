@@ -129,6 +129,11 @@ describe("GitSourcesService", () => {
       expect(t.urls[0]).toBe(`https://api.github.com/repos/acme/web/commits/${sha}/check-suites?per_page=100&page=1`);
     });
 
+    it("leaves out the statuses this hub writes itself: a deploy must not wait for its own result", async () => {
+      const t = world((u) => (u.includes("/check-suites") ? answer(200, { check_suites: [] }) : answer(200, { statuses: [{ context: "tugra/production/web", state: "pending" }, { context: "ci/tugra/x", state: "success" }] })));
+      expect(await t.svc.commitChecks("s1", "https://github.com/acme/web", sha)).toEqual({ suites: [], statuses: [{ context: "ci/tugra/x", state: "success" }] });
+    });
+
     it("tells how two commits relate; an unknown commit is null, any other failure throws", async () => {
       const t = world(() => answer(200, { status: "behind" }));
       expect(await t.svc.commitOrder("s1", "https://github.com/acme/web.git", sha, "feat/x")).toBe("behind");

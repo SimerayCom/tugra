@@ -2961,6 +2961,17 @@ export type DbStatus = "NEW" | "PROVISIONING" | "RUNNING" | "STOPPED" | "FAILED"
 
 /** One app secret-ref as returned by GET /apps/:id/secret-refs — the locator only, never a secret value. */
 /** "Deploy only when the checks pass" of one app, and the push that waits for its checks now. */
+/** Whether deployments are shown on their commits and pull requests (GET /apps/:id/git-report). */
+export interface GitReportView {
+  available: boolean;
+  reason: "not_git" | "preview" | "no_credential" | "choose_provider" | null;
+  enabled: boolean;
+  kind: "github" | "gitlab" | "gitea" | null;
+  provider: "gitlab" | "gitea" | null;
+  problem: "no_permission" | "not_found" | "rate_limited" | "refused" | "unreachable" | null;
+  permissionsUrl: string | null;
+}
+
 export interface DeployChecksView {
   available: boolean;
   reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
