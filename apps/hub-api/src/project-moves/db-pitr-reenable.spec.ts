@@ -29,9 +29,9 @@ function deps(o: { src?: DbRow | null; online?: boolean; caps?: Partial<Record<"
 }
 
 describe("enablePitrOnCopy", () => {
-  it("a source without recovery (or not Postgres) gets nothing", async () => {
+  it("a source without recovery (or an engine that has none) gets nothing", async () => {
     expect(await enablePitrOnCopy(deps({ src: row({ pitrEnabled: false }) }).d, ctx)).toBeNull();
-    expect(await enablePitrOnCopy(deps({ src: row({ engine: "MYSQL" }) }).d, ctx)).toBeNull();
+    expect(await enablePitrOnCopy(deps({ src: row({ engine: "MONGO" }) }).d, ctx)).toBeNull();
     expect(await enablePitrOnCopy(deps({ src: null }).d, ctx)).toBeNull();
   });
 

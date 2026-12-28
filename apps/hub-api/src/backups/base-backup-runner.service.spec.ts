@@ -125,8 +125,26 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
     for (const fn of Object.values(backup)) expect(fn).not.toHaveBeenCalled();
   });
 
-  it("rejects a non-Postgres database", async () => {
-    const { svc } = make({ dbOverride: { engine: "MYSQL" } });
+  it("closes the binary log after a MariaDB base backup is recorded, so the file with its position gets stored", async () => {
+    const order: string[] = [];
+    const m = make({
+      dbOverride: { engine: "MARIADB", pitrEnabled: true, pitrEnabledAt: new Date("2026-11-13T00:00:00Z") },
+      sendImpl: (...args: unknown[]) => {
+        const script = String(args[1]);
+        order.push(script.includes("FLUSH BINARY LOGS") ? "close" : "dump");
+        return Promise.resolve({ exitCode: 0, output: `-- CHANGE MASTER TO MASTER_LOG_FILE='binlog.000003', MASTER_LOG_POS=157;${sizeRecordFor(script, 1048576)}` });
+      },
+    });
+    m.update.mockImplementation(() => {
+      order.push("record");
+      return Promise.resolve({});
+    });
+    await m.svc.runBaseBackup("db1", "u1");
+    expect(order).toEqual(["dump", "record", "close"]);
+  });
+
+  it("rejects an engine without PITR", async () => {
+    const { svc } = make({ dbOverride: { engine: "MONGO" } });
     await expect(svc.runBaseBackup("db1", "u1")).rejects.toBeInstanceOf(ConflictException);
   });
 

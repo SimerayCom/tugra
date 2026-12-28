@@ -614,7 +614,7 @@ export class DatabasesService {
    * recreate path as every other provision — `docker rm -f` + `docker run` over the persistent named volume, so
    * the data survives. Never reachable from a controller or from withSystemThrowaway.
    */
-  async reprovision(db: Database, actor: string, opts: { pitr: boolean; recovery?: { targetTime: Date } | null }): Promise<ProvisionOutcome> {
+  async reprovision(db: Database, actor: string, opts: { pitr: boolean; recovery?: { targetTime: Date } | null; keepProvisioning?: boolean }): Promise<ProvisionOutcome> {
     return this.runProvision(db, actor, opts);
   }
 
@@ -710,7 +710,8 @@ export class DatabasesService {
   private async runProvision(
     dbIn: Database,
     actor: string,
-    opts: { pitr?: boolean; recovery?: { targetTime: Date } | null } = {},
+    // keepProvisioning: a started container is not recorded RUNNING (the caller still has data to load into it)
+    opts: { pitr?: boolean; recovery?: { targetTime: Date } | null; keepProvisioning?: boolean } = {},
   ): Promise<ProvisionOutcome> {
     let db = dbIn;
     // Claim the row as PROVISIONING before the slow (≤5 min) agent call: while it runs we are creating the
@@ -754,7 +755,7 @@ export class DatabasesService {
       );
       exitCode = r.exitCode;
       output = r.output;
-      status = r.exitCode === 0 ? DbStatus.RUNNING : DbStatus.FAILED;
+      status = r.exitCode !== 0 ? DbStatus.FAILED : opts.keepProvisioning ? DbStatus.PROVISIONING : DbStatus.RUNNING;
     } catch (e) {
       status = DbStatus.FAILED;
       error = e instanceof Error ? e.message : String(e);
@@ -879,7 +880,7 @@ export class DatabasesService {
       .sendCommand(
         db.serverId,
         [
-          buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? db.engine === "POSTGRES", ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
+          buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? (db.engine === "POSTGRES" || ((db.engine === "MYSQL" || db.engine === "MARIADB") && db.status === DbStatus.FAILED)), ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
           ...(proven ? [`C=$(docker ps -aq --filter 'name=^/?${dbContainerName(db)}$') && V=$(docker volume ls -q --filter 'name=^${dbVolumeName(db)}$') && [ -z "$C$V" ]`] : []),
         ].join("\n"),
         "database",

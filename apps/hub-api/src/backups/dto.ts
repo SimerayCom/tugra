@@ -93,7 +93,7 @@ export const BaseBackupConfigSchema = z
   });
 export type BaseBackupConfigInput = z.infer<typeof BaseBackupConfigSchema>;
 
-// PITR (point-in-time recovery) switch for a Postgres database. Enabling recreates the container with WAL
+// PITR (point-in-time recovery) switch for a Postgres, MySQL or MariaDB database. Enabling recreates the container with WAL
 // archiving on (a one-time restart), verifies archiving end to end and auto-rolls back on failure. Disabling
 // drains the un-shipped spool to the destination first; `purgeSpool` explicitly accepts dropping any WAL that
 // could not be shipped (default false — un-shipped WAL is never deleted silently).

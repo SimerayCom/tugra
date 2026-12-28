@@ -53,6 +53,7 @@ function make(opts: {
   locked?: boolean;
   inflight?: { base?: boolean; backup?: boolean; restore?: boolean };
   destType?: string;
+  spec?: Record<string, unknown>;
 } = {}) {
   const row: Row = { ...baseRow(), ...opts.row };
   const results = [...(opts.results ?? [])];
@@ -90,7 +91,7 @@ function make(opts: {
     isOnline: jest.fn().mockReturnValue(opts.online ?? true),
   } as unknown as AgentWsServer;
   const runner = {
-    toSpec: jest.fn().mockReturnValue(spec),
+    toSpec: jest.fn().mockReturnValue(opts.spec ?? spec),
     destinationSpecById: jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } }),
   } as unknown as BackupRunnerService;
   const reprovQueue = [...(opts.reprovision ?? [])];
@@ -170,10 +171,22 @@ describe("PitrService.enable", () => {
     expect(maintenance.size).toBe(0);
   });
 
-  it("rejects non-Postgres (400) with no agent call", async () => {
-    const { svc, sendCommand } = make({ row: { engine: "MYSQL" } });
+  it("rejects an engine without PITR (400) with no agent call", async () => {
+    const { svc, sendCommand } = make({ row: { engine: "MONGO" } });
     await expect(svc.enable("u1", "db1")).rejects.toBeInstanceOf(BadRequestException);
     expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("enables MariaDB with its own preflight and verify scripts, and refuses a cluster image before any agent call", async () => {
+    const { svc, sendCommand } = make({ row: { engine: "MARIADB", image: "mariadb:11" }, spec: { ...spec, engine: "MARIADB", image: "mariadb:11" }, results: [OK, OK, { output: "TUGRA_BINLOG_VERIFY ok file=binlog.000002", exitCode: 0 }] });
+    await svc.enable("u1", "db1");
+    const scripts = sendCommand.mock.calls.map((c) => String(c[1]));
+    expect(scripts.some((s) => s.includes("TUGRA_BINLOG_PREFLIGHT"))).toBe(true);
+    expect(scripts.some((s) => s.includes("TUGRA_BINLOG_VERIFY"))).toBe(true);
+
+    const cluster = make({ row: { engine: "MARIADB", image: "bitnami/mariadb-galera:11" } });
+    await expect(cluster.svc.enable("u1", "db1")).rejects.toThrow(/clustered database/);
+    expect(cluster.sendCommand).not.toHaveBeenCalled();
   });
 
   it("is idempotent when already ACTIVE (no agent call, no mutation)", async () => {

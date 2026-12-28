@@ -6,7 +6,6 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
-import { type DbEngine } from "../databases/database-script";
 import { BackupRunnerService } from "./backup-runner.service";
 import { newSizeNonce, resolveRunSize } from "./backup-size";
 import { BackupAlertsService } from "./backup-alerts.service";
@@ -14,6 +13,7 @@ import { baseBackupFilename, baseNs, buildBaseBackupScript, parseBaseMeta, SUPPO
 import { backupPath, buildDeleteBackupScript, scrubRunOutput } from "./backup-script";
 import { objectKey, type DestinationSpec } from "./destination";
 import { PitrClaimsService } from "./pitr-claims.service";
+import { binlogBaseFilename, binlogGcCandidates, buildBinlogBaseScript, buildBinlogCloseScript, isBinlogEngine, isBinlogName, parseBinlogAnchor, supportsPitr } from "./binlog";
 import {
   buildWalDeleteScript,
   buildWalObjectListScript,
@@ -79,7 +79,7 @@ export class BaseBackupRunnerService {
       where: { id: databaseId },
       select: { baseBackupEnabled: true, engine: true, pitrEnabled: true, pitrEnabledAt: true, status: true },
     });
-    if (!db || !db.baseBackupEnabled || (db.engine as DbEngine) !== "POSTGRES") return null;
+    if (!db || !db.baseBackupEnabled || !supportsPitr(db.engine)) return null;
     if (!db.pitrEnabled || !db.pitrEnabledAt || db.status !== "RUNNING") return null;
     try {
       return await this.runBaseBackup(databaseId, "scheduler", retry);
@@ -92,8 +92,13 @@ export class BaseBackupRunnerService {
   async runBaseBackup(databaseId: string, actor = "scheduler", retry?: { retryInMin?: number | null; retried?: number }): Promise<BaseBackup> {
     const db = await this.prisma.database.findUnique({ where: { id: databaseId } });
     if (!db) throw new Error("database not found");
-    if ((db.engine as DbEngine) !== "POSTGRES") {
-      throw new ConflictException("physical base backups are supported only for Postgres");
+    if (!supportsPitr(db.engine)) {
+      throw new ConflictException("base backups are supported only for Postgres, MySQL and MariaDB");
+    }
+    const binlog = isBinlogEngine(db.engine);
+    // without PITR a MySQL / MariaDB server has no binary log position the dump could record
+    if (binlog && (!db.pitrEnabled || !db.pitrEnabledAt)) {
+      throw new ConflictException("enable PITR on this database before taking a base backup");
     }
 
     // Reap stale RUNNING rows (a base in flight during a hub crash otherwise stays RUNNING forever), then a
@@ -105,7 +110,7 @@ export class BaseBackupRunnerService {
     const dest = await this.runner.destinationSpecById(db.backupDestinationId);
     if (dest.type === "SFTP") throw sftpNotSupported("a base backup"); // before anything is recorded or sent
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const filename = baseBackupFilename(ts, dest);
+    const filename = binlog ? binlogBaseFilename(ts, dest) : baseBackupFilename(ts, dest);
     const ns = baseNs(db.id);
     const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, ns, filename) : null;
 
@@ -153,19 +158,24 @@ export class BaseBackupRunnerService {
     try {
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBaseBackupScript(this.runner.toSpec(db), filename, dest, ts, sizeNonce),
+        binlog ? buildBinlogBaseScript(this.runner.toSpec(db), filename, dest, sizeNonce) : buildBaseBackupScript(this.runner.toSpec(db), filename, dest, ts, sizeNonce),
         "backup",
         BASE_BACKUP_TIMEOUT_MS,
       );
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
       if (!succeeded) errorText = r.output;
-      meta = parseBaseMeta(r.output);
+      if (binlog) {
+        const startLsn = parseBinlogAnchor(r.output);
+        meta = { startLsn, timeline: startLsn ? 1 : null, walSegmentSize: null };
+      } else {
+        meta = parseBaseMeta(r.output);
+      }
       // The anchor (start LSN → segment name) is only trusted for the default segment size: the window, the
       // replay seed and the WAL retention cutoff all derive segment names from it. Anything else (or an unknown
       // size from an older agent script) keeps the base as a plain physical snapshot with no anchor — never a
       // wrong one that could mis-place the retention cutoff.
-      if (succeeded && meta.walSegmentSize !== SUPPORTED_WAL_SEGMENT_SIZE && (meta.startLsn || meta.timeline != null)) {
+      if (succeeded && !binlog && meta.walSegmentSize !== SUPPORTED_WAL_SEGMENT_SIZE && (meta.startLsn || meta.timeline != null)) {
         this.logger.warn(`base backup for database ${db.id}: wal_segment_size ${meta.walSegmentSize ?? "unknown"} is not ${SUPPORTED_WAL_SEGMENT_SIZE}; recorded without a PITR anchor`);
         meta = { ...meta, startLsn: null, timeline: null };
         anchorNote = "wal_segment_size";
@@ -229,6 +239,9 @@ export class BaseBackupRunnerService {
       await this.agentWs
         .sendCommand(db.serverId, buildDeleteBackupScript(ns, filename, dest), "backup")
         .catch(() => undefined);
+    } else if (binlog && meta.startLsn) {
+      // best-effort: a later write and the shipper close the file too
+      await this.agentWs.sendCommand(db.serverId, buildBinlogCloseScript(db), "backup", 60_000).catch(() => undefined);
     }
     await this.audit.log({
       actor,
@@ -326,6 +339,7 @@ export class BaseBackupRunnerService {
    */
   private async pruneWal(db: Database): Promise<void> {
     if (!db.pitrEnabled || !db.pitrEnabledAt) return;
+    if (isBinlogEngine(db.engine)) return this.pruneBinlogs(db, db.pitrEnabledAt);
     const kept = await this.prisma.baseBackup.findMany({
       where: { databaseId: db.id, status: "SUCCESS" },
       orderBy: { createdAt: "desc" },
@@ -362,7 +376,45 @@ export class BaseBackupRunnerService {
       await this.auditGc(db.id, { skipped: listed.reason, cutoff });
       return;
     }
-    const candidates = walGcCandidates(listed.objects, cutoff);
+    await this.deleteArchived(db, dest, cutoff, walGcCandidates(listed.objects, cutoff));
+  }
+
+  /**
+   * The binary log counterpart: files numbered before the first one the oldest kept base needs. Only bases taken since PITR was
+   * enabled count (an older one can never be restored from), and one without a recorded position keeps everything.
+   */
+  private async pruneBinlogs(db: Database, enabledAt: Date): Promise<void> {
+    const kept = await this.prisma.baseBackup.findMany({
+      where: { databaseId: db.id, status: "SUCCESS", createdAt: { gte: enabledAt } },
+      orderBy: { createdAt: "desc" },
+      take: BASE_RETENTION,
+      select: { id: true, startLsn: true, timeline: true },
+    });
+    if (kept.length === 0) return;
+    const anchors = kept.map((b) => b.startLsn);
+    if (!binlogGcCandidates([], anchors)) {
+      await this.auditGc(db.id, { skipped: "no_start_lsn" });
+      return;
+    }
+    const cutoff = anchors.join(",");
+    let dest: DestinationSpec;
+    try {
+      dest = await this.runner.destinationSpecById(db.backupDestinationId);
+    } catch (e) {
+      this.logger.warn(`wal gc for database ${db.id}: destination unavailable: ${e instanceof Error ? e.message : e}`);
+      await this.auditGc(db.id, { skipped: "destination", cutoff });
+      return;
+    }
+    // no early stop: names of different lengths do not sort by number. Past the page cap, what was read is still pruned.
+    const listed = await this.listWal(db, dest, null);
+    if (!listed.objects) {
+      await this.auditGc(db.id, { skipped: listed.reason, cutoff });
+      return;
+    }
+    await this.deleteArchived(db, dest, cutoff, binlogGcCandidates(listed.objects, anchors) ?? [], isBinlogName);
+  }
+
+  private async deleteArchived(db: Database, dest: DestinationSpec, cutoff: string, candidates: string[], valid?: (name: string) => boolean): Promise<void> {
     if (candidates.length === 0) return;
     const started = this.now();
     let deleted = 0;
@@ -381,7 +433,7 @@ export class BaseBackupRunnerService {
       const batch = candidates.slice(i, i + WAL_GC_BATCH);
       attempted += batch.length;
       try {
-        const r = await this.agentWs.sendCommand(db.serverId, buildWalDeleteScript(db.id, batch, dest), "backup", WAL_GC_DELETE_TIMEOUT_MS);
+        const r = await this.agentWs.sendCommand(db.serverId, buildWalDeleteScript(db.id, batch, dest, valid), "backup", WAL_GC_DELETE_TIMEOUT_MS);
         const parsed = parseWalDeleted(r.output);
         deleted += parsed.deleted.length;
         kept2 += parsed.kept.length;
@@ -415,7 +467,7 @@ export class BaseBackupRunnerService {
   /** The shipped WAL objects up to (and a little past) `cutoff`, cursor-paged in name order — paging stops once a
    *  page's last name sorts at/after the cutoff, since nothing after it can be a candidate. `objects: null` = the
    *  listing could not be trusted (never "empty"), with the reason. */
-  private async listWal(db: Database, dest: DestinationSpec, cutoff: string): Promise<{ objects: WalObject[] | null; reason?: "list_failed" | "list_exceeded" }> {
+  private async listWal(db: Database, dest: DestinationSpec, cutoff: string | null): Promise<{ objects: WalObject[] | null; reason?: "list_failed" | "list_exceeded" }> {
     const all: WalObject[] = [];
     let after: string | undefined;
     for (let page = 0; page < WAL_GC_LIST_PAGES; page++) {
@@ -428,14 +480,17 @@ export class BaseBackupRunnerService {
         this.logger.warn(`wal gc for database ${db.id}: listing failed: ${e instanceof Error ? e.message : e}`);
         return { objects: null, reason: "list_failed" };
       }
-      const parsed = parseWalObjects(output, dest);
+      const parsed = parseWalObjects(output, dest, cutoff === null ? isBinlogName : undefined);
       if (!parsed) return { objects: null, reason: "list_failed" };
       all.push(...parsed.objects);
       // `last` is the raw stored name (with its .gz[.gpg] suffix); a suffix never changes how it sorts against a
       // bare segment name, so "last ≥ cutoff" means every later page sorts past the cutoff too.
-      if (!parsed.more || parsed.last >= cutoff) return { objects: all };
+      if (!parsed.more || (cutoff !== null && parsed.last >= cutoff)) return { objects: all };
       after = parsed.last;
     }
+    // Binary logs are picked by number against the kept bases, so whatever was read can be judged on its own: reclaiming it
+    // lets the next run read further.
+    if (cutoff === null) return { objects: all };
     this.logger.warn(`wal gc for database ${db.id}: WAL listing exceeded ${WAL_GC_LIST_PAGES} pages before the cutoff; skipping this run`);
     return { objects: null, reason: "list_exceeded" };
   }

@@ -10,7 +10,7 @@ import { api, databaseIconUrl } from "../../../../lib/api";
 import { cropToPngBase64 } from "../../../../lib/icon";
 import { ICON_ACCEPT, svgErrorKey } from "../../../../lib/svg-icon";
 import { Menu } from "../../../../components/menu";
-import { dbColor, dbStatusLabel, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "../../../../lib/databases";
+import { dbColor, dbStatusLabel, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, pitrUsesBinlog, toDatetimeLocal } from "../../../../lib/databases";
 import type { Database, DestType, PitrState } from "../../../../lib/types";
 import { backupColor, cutOff, formatSize, lastErrorLine, restoreColor } from "../../../../lib/backups";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
@@ -636,6 +636,9 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
   const toast = useToast();
   const confirm = useConfirm();
   const [purge, setPurge] = useState(false);
+  const binlog = pitrUsesBinlog(db.engine);
+  /** The text of this key in the words of the engine: binary log or WAL. */
+  const tp = (key: string) => t(`databases.${key}${binlog ? "Binlog" : ""}`);
   const { data: status, isError: statusError } = useQuery({
     queryKey: ["pitr", id],
     queryFn: () => api.getDatabasePitr(id),
@@ -653,7 +656,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
     mutationFn: (enabled: boolean) => api.setDatabasePitr(id, enabled ? { enabled } : { enabled, purgeSpool: state === "ACTIVE" && purge }),
     onSuccess: (s) => {
       qc.setQueryData(["pitr", id], s); // no stale flicker until the next poll
-      toast(s.enabled ? t("databases.pitrEnabled") : t("databases.pitrDisabled"), "success");
+      toast(s.enabled ? tp("pitrEnabled") : t("databases.pitrDisabled"), "success");
     },
     onError: (e) => toast(errMsg(e), "error"),
     onSettled: () => {
@@ -755,12 +758,12 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
   }, [state, resetSet]);
   // Every transition restarts the database (resume re-verifies; disabling an ARMING row rolls back) — confirm all.
   const enable = async () => {
-    if (!(await confirm({ body: t(state === "ARMING" ? "databases.pitrResumeConfirm" : "databases.pitrEnableConfirm") }))) return;
+    if (!(await confirm({ body: tp(state === "ARMING" ? "pitrResumeConfirm" : "pitrEnableConfirm") }))) return;
     set.mutate(true);
   };
   const disable = async () => {
     const purging = state === "ACTIVE" && purge;
-    if (!(await confirm({ body: t(purging ? "databases.pitrDisablePurgeConfirm" : "databases.pitrDisableConfirm"), danger: true }))) return;
+    if (!(await confirm({ body: purging ? t("databases.pitrDisablePurgeConfirm") : tp("pitrDisableConfirm"), danger: true }))) return;
     set.mutate(false);
   };
   const stateColor = state === "ACTIVE" ? "var(--c-g)" : state === "ARMING" ? "var(--c-run)" : "var(--c-tx3)";
@@ -773,7 +776,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
   return (
     <SectionCard
       title={t("databases.pitrTitle")}
-      desc={t("databases.pitrDesc")}
+      desc={tp("pitrDesc")}
       style={{ marginBottom: 0 }}
       right={
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -809,29 +812,29 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
           {state === "ACTIVE" && status?.enabledAt && <span>{t("databases.pitrEnabledSince", { date: formatDateTime(status.enabledAt) })}</span>}
           {destLabel && <span style={{ color: "var(--c-tx3)" }}>{t("databases.pitrDestination", { type: destLabel })}</span>}
         </div>
-        {state === "ARMING" && <div role="status" style={{ color: "var(--c-run)" }}>{t("databases.pitrArmingHint")}</div>}
+        {state === "ARMING" && <div role="status" style={{ color: "var(--c-run)" }}>{tp("pitrArmingHint")}</div>}
         {statusError && !status && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrStatusUnavailable")}</div>}
-        {sftp && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrNoSftp")}</div>}
+        {sftp && <div role="status" style={{ color: "var(--c-am)" }}>{tp("pitrNoSftp")}</div>}
         {destType === "LOCAL" && (
           // Shown in every state: the user should know BEFORE enabling that WAL would stay on the same disk.
-          <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrLocalWarning")}</div>
+          <div role="status" style={{ color: "var(--c-am)" }}>{tp("pitrLocalWarning")}</div>
         )}
         {state === "ACTIVE" && status?.needsBaseBackup && (
           <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", color: "var(--c-am)" }}>
-            <span>{t("databases.pitrNeedsBase")}</span>
+            <span>{tp("pitrNeedsBase")}</span>
             <Btn variant="ghost" onClick={() => base.mutate()} loading={base.isPending} disabled={base.isPending || set.isPending}>
               {t("databases.pitrTakeBase")}
             </Btn>
           </div>
         )}
-        {state === "ACTIVE" && (
+        {state === "ACTIVE" && !binlog && (
           <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--c-tx2)" }} title={t("databases.pitrPurgeSpoolHint")}>
             <CheckInput checked={purge} onChange={(e) => setPurge(e.target.checked)} disabled={set.isPending} />
             {t("databases.pitrPurgeSpool")}
           </label>
         )}
         {set.isError && <div role="alert" style={{ color: "var(--c-r)" }}>{errMsg(set.error)}</div>}
-        <div style={{ color: "var(--c-tx3)", fontSize: 12 }}>{t("backups.walNotCounted")}</div>
+        <div style={{ color: "var(--c-tx3)", fontSize: 12 }}>{binlog ? t("databases.pitrNotCountedBinlog") : t("backups.walNotCounted")}</div>
         {state === "ACTIVE" && (
           <div style={{ color: "var(--c-tx3)" }}>
             {running
@@ -841,7 +844,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
                 : bounds && win?.earliest && win?.latest
                   ? t("databases.pitrWindow", { from: formatDateTime(win.earliest), to: formatDateTime(win.latest) })
                   : win?.reason
-                    ? `${t("databases.pitrWindowNone")} — ${t(`databases.pitrWindowReason_${win.reason}`)}`
+                    ? `${t("databases.pitrWindowNone")} — ${(win.reason === "no_wal" || win.reason === "list_failed" ? tp(`pitrWindowReason_${win.reason}`) : t(`databases.pitrWindowReason_${win.reason}`))}`
                     : winError
                       ? t("databases.pitrWindowUnavailable")
                       : t("databases.pitrWindowNone")}
@@ -851,7 +854,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
           // Also shown for a leftover enabled schedule while PITR is off, so it can always be switched off here.
           <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6, borderTop: "1px solid var(--c-bd)" }}>
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--c-tx2)", fontWeight: 600 }} title={t("databases.pitrBaseScheduleHint")}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--c-tx2)", fontWeight: 600 }} title={tp("pitrBaseScheduleHint")}>
                 <CheckInput
                   checked={baseDraft.enabled}
                   onChange={(e) => setBaseDraft((d) => ({ ...d, enabled: e.target.checked }))}
@@ -906,7 +909,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
                 </Btn>
               </div>
             )}
-            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrBaseScheduleHint")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{tp("pitrBaseScheduleHint")}</p>
           </div>
         )}
       </div>
@@ -914,7 +917,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
         <Modal onClose={() => !restore.isPending && setSnap(null)} ariaLabel={t("databases.pitrRestoreTitle")} width={520}>
           <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ fontSize: 15, fontWeight: 600 }}>{t("databases.pitrRestoreTitle")}</div>
-            <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: 0 }}>{t("databases.pitrRestoreDesc")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: 0 }}>{tp("pitrRestoreDesc")}</p>
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
               {t("databases.pitrWindow", { from: formatDateTime(snap.earliest), to: formatDateTime(snap.latest) })}
             </div>
@@ -934,7 +937,7 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
             </label>
             {/* The exact instant that will be sent (UTC) — removes any local-time / DST ambiguity before committing. */}
             {picked && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.pitrPickedInstant", { utc: formatUtc(picked, { seconds: true }) })}</div>}
-            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrTargetTimeHint")}</p>
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{tp("pitrTargetTimeHint")}</p>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx2)" }}>
               {t("databases.pitrNewName")}
               <input

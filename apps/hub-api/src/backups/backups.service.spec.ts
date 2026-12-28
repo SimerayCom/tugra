@@ -744,7 +744,7 @@ describe("BackupsService — physical base backups (sibling family, Postgres-onl
   });
 
   it("baseBackupNow rejects a non-Postgres database with 400 and never calls the runner", async () => {
-    const prisma = { database: { findUnique: jest.fn().mockResolvedValue({ ...pgDb, engine: "MYSQL" }) } } as unknown as PrismaService;
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue({ ...pgDb, engine: "MONGO" }) } } as unknown as PrismaService;
     const runBaseBackup = jest.fn();
     const svc = make(prisma, { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService, {}, {}, {}, undefined, { runBaseBackup } as unknown as BaseBackupRunnerService);
     await expect(svc.baseBackupNow("u1", "db1")).rejects.toBeInstanceOf(BadRequestException);

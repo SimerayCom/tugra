@@ -65,7 +65,7 @@ describe("WalShipperRunnerService", () => {
       const { svc, findMany } = make({ dbRows: [] });
       await svc.shipAll();
       expect(findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { engine: "POSTGRES", pitrEnabled: true, pitrEnabledAt: { not: null } } }),
+        expect.objectContaining({ where: { engine: { in: ["POSTGRES", "MYSQL", "MARIADB"] }, pitrEnabled: true, pitrEnabledAt: { not: null } } }),
       );
     });
 
@@ -79,6 +79,18 @@ describe("WalShipperRunnerService", () => {
   });
 
   describe("shipOnce", () => {
+    it("MariaDB: closes the current binary log on the first tick, not again within the interval, and ships the closed file", async () => {
+      const name = "binlog.000002.1764550000";
+      const list = { output: `TUGRA_BINLOG_ACTIVE size=157\nWAL ${name} 100\nTUGRA_WAL_LIST total=1`, exitCode: 0 };
+      const ok = { output: `TUGRA_WAL_OK ${name}`, exitCode: 0 };
+      const { svc, sendCommand } = make({ dbOverride: { engine: "MARIADB" }, results: [list, ok, list, ok] });
+      expect(await svc.shipOnce("db1")).toMatchObject({ shipped: 1, failed: 0, backlog: 0 });
+      await svc.shipOnce("db1");
+      expect(String(sendCommand.mock.calls[0][1])).toContain("FLUSH BINARY LOGS");
+      expect(String(sendCommand.mock.calls[1][1])).toContain("PURGE BINARY LOGS TO");
+      expect(String(sendCommand.mock.calls[2][1])).not.toContain("FLUSH BINARY LOGS");
+    });
+
     it("lists then ships over the 'backup' capability and counts shipped segments", async () => {
       const { svc, sendCommand, recover } = make({
         results: [
@@ -95,7 +107,7 @@ describe("WalShipperRunnerService", () => {
     });
 
     it("skips a database that is not PITR-enabled / not stamped / not Postgres (no agent call)", async () => {
-      for (const over of [{ pitrEnabled: false }, { pitrEnabledAt: null }, { engine: "MYSQL" }]) {
+      for (const over of [{ pitrEnabled: false }, { pitrEnabledAt: null }, { engine: "MONGO" }]) {
         const { svc, sendCommand } = make({ dbOverride: over });
         const r = await svc.shipOnce("db1");
         expect(r.skipped).toBe(true);

@@ -1,4 +1,19 @@
 {
   "notStarted": "Başlatılmadı",
-  "selectColumn": "Yedek için seç"
+  "selectColumn": "Yedek için seç",
+  "pitrDescBinlog": "Binary log sürekli olarak yedek hedefinde saklanır; böylece bu veritabanı yalnızca bir yedeğe değil, istediğiniz ana geri döndürülebilir.",
+  "pitrEnableConfirmBinlog": "Zamanda geri dönüş açıldığında sunucu yapılandırması değişir ve bu veritabanı bir kez yeniden başlatılır (kısa bir kesinti olur). Binary log satır biçiminde açılır ve log dosyaları hedefe yüklendikten sonra sunucudan silinir; bu dosyaları başka bir şey okuyorsa açmayın. Doğrulama başarısız olursa değişiklik otomatik olarak geri alınır. Devam edilsin mi?",
+  "pitrDisableConfirmBinlog": "Zamanda geri dönüş kapatıldığında veritabanı bu ayarlar olmadan yeniden başlatılır. Saklanan log dosyalarından artık geri yükleme yapılamaz. Devam edilsin mi?",
+  "pitrEnabledBinlog": "Zamanda geri dönüş açıldı, binary log doğrulandı",
+  "pitrNeedsBaseBinlog": "Zamanda geri dönüş açıldığından beri temel yedek alınmadı. Yalnızca binary log ile geri dönüş yapılamaz; şimdi bir temel yedek alın.",
+  "pitrLocalWarningBinlog": "Yedek hedefi bu sunucunun yerel diski; saklanan binary log, sunucunun kaybına karşı koruma sağlamaz. Gerçek felaket kurtarma için yedekleri S3'e yönlendirin.",
+  "pitrArmingHintBinlog": "Binary log açıldı ama henüz doğrulanmadı (işlem sırasında sunucu paneli yeniden başlamış olabilir). Doğrulamak için açmayı tamamlayın ya da geri almak için kapatın. İki durumda da veritabanı yeniden başlatılır.",
+  "pitrResumeConfirmBinlog": "Veritabanı yeniden başlatılır ve binary log tekrar doğrulanır. Doğrulama başarısız olursa değişiklik otomatik olarak geri alınır. Devam edilsin mi?",
+  "pitrNoSftpBinlog": "Zamanda geri dönüş SFTP ile kullanılamaz; bir S3 hedefi ya da sunucu diskini seçin.",
+  "pitrRestoreDescBinlog": "Bu veritabanının seçtiğiniz andaki haliyle YENİ bir veritabanı oluşturulur. Mevcut veritabanına dokunulmaz. Yeni veritabanı bir temel yedek ve saklanan binary log ile kurulur; dakikalar ya da saatler sürebilir. Aşağıdaki geri yükleme geçmişinden izleyebilirsiniz.",
+  "pitrWindowReason_list_failedBinlog": "Saklanan binary log dosyaları yedek hedefinde listelenemedi.",
+  "pitrWindowReason_no_walBinlog": "Temel yedekten sonra henüz saklanmış bir log dosyası yok. Bir sonrakinin yüklenmesini bekleyin.",
+  "pitrTargetTimeHintBinlog": "Aralığın sonu, saklanan son log dosyasının kapatıldığı andır. Bundan sonra yapılan değişiklikler henüz geri yüklenemez.",
+  "pitrBaseScheduleHintBinlog": "Otomatik olarak yeni bir temel yedek alınır. En yeni 3 tanesi saklanır ve en eski yedekten önceki log dosyaları silinir; böylece hem geri dönüş aralığı hem de depolama sınırlı kalır. Her çalışmada sunucudaki tüm veritabanlarının dökümü alınır; en sık 6 saatte bir.",
+  "pitrNotCountedBinlog": "Saklanan binary log dosyaları yedek boyutlarına dahil değildir."
 }

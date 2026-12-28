@@ -72,7 +72,7 @@ export class BackupsController {
     return this.backups.backupNow(user.userId, id);
   }
 
-  // Physical base backup (pg_basebackup) — the PITR base image. Postgres-only; recorded separately from
+  // Base backup (pg_basebackup, or a full dump with its binary log position for MySQL / MariaDB): the PITR base image. Recorded separately from
   // logical backups so it never appears in the backups list / restore / verify paths.
   @Get("base-backups")
   @ApiZodResponse(BaseBackupViewSchema, { isArray: true })
@@ -216,7 +216,7 @@ export class BackupsController {
     return { ok: true };
   }
 
-  // ── PITR (point-in-time recovery) — Postgres only ──
+  // ── PITR (point-in-time recovery): Postgres, MySQL and MariaDB ──
 
   @Get("pitr")
   @ApiZodResponse(PitrStatusSchema)

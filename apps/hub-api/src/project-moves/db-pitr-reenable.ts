@@ -1,4 +1,5 @@
 import type { ProjectMovePitrReason } from "@tugra/shared";
+import { supportsPitr } from "../backups/binlog";
 import { AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { scrubRunOutput } from "../backups/backup-script";
 import type { DbPostPitr } from "./project-move-state";
@@ -56,8 +57,8 @@ export function oneScrubbedLine(e: unknown, secrets: string[] = []): string {
 
 const notEnabled = (reason: ProjectMovePitrReason, detail?: string): DbPostPitr => ({ state: "not_enabled", reason, ...(detail ? { detail } : {}) });
 
-/** Did the source database have point-in-time recovery on? Only Postgres has it. */
-export const sourceHadPitr = (src: DbRow | null): boolean => !!src && src.engine === "POSTGRES" && src.pitrEnabled;
+/** Did the source database have point-in-time recovery on? */
+export const sourceHadPitr = (src: DbRow | null): boolean => !!src && supportsPitr(src.engine) && src.pitrEnabled;
 
 /**
  * Switch recovery on for the copy (it runs, holds the restored data, no app is connected yet). Returns what became of it, or null when the

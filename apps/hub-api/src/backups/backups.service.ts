@@ -17,6 +17,7 @@ import { AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exc
 import { NotificationsService } from "../notifications/notifications.service";
 import { isStandardDbImage, supportsBackup, type DbEngine } from "../databases/database-script";
 import { buildBackupExportUrlScript, buildDeleteBackupScript, buildImportScript, buildRestoreScript } from "./backup-script";
+import { supportsPitr } from "./binlog";
 import { baseNs } from "./base-backup-script";
 import { parseShareUrl } from "./destination";
 import { BackupRunnerService, dispatchBudget, secondsLeft } from "./backup-runner.service";
@@ -508,8 +509,8 @@ export class BackupsService {
   async setBaseBackupSchedule(userId: string, dbId: string, cfg: BaseBackupConfigInput): Promise<Database> {
     const existing = await this.requireWrite(userId, dbId);
     await this.access.requirePermission(userId, existing.teamId, "databases");
-    if ((existing.engine as DbEngine) !== "POSTGRES") {
-      throw new BadRequestException("scheduled base backups are supported only for Postgres");
+    if (!supportsPitr(existing.engine)) {
+      throw new BadRequestException("scheduled base backups are supported only for Postgres, MySQL and MariaDB");
     }
     // The schedule is owned by PITR (bases are its anchors; disabling PITR clears it): arming needs PITR ACTIVE.
     if (cfg.enabled && (!existing.pitrEnabled || !existing.pitrEnabledAt)) {
@@ -546,8 +547,8 @@ export class BackupsService {
 
   async baseBackupNow(userId: string, dbId: string): Promise<BaseBackupView> {
     const db = await this.requireWrite(userId, dbId);
-    if ((db.engine as DbEngine) !== "POSTGRES") {
-      throw new BadRequestException("physical base backups are supported only for Postgres");
+    if (!supportsPitr(db.engine)) {
+      throw new BadRequestException("base backups are supported only for Postgres, MySQL and MariaDB");
     }
     const row = await this.baseRunner.runBaseBackup(dbId, userId);
     return this.baseView(row, true); // requireWrite above → the caller is a writer

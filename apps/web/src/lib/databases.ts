@@ -83,9 +83,14 @@ export function pitrState(db: { pitrEnabled: boolean; pitrEnabledAt: string | nu
   return db.pitrEnabledAt ? "ACTIVE" : "ARMING";
 }
 
-/** Only a Postgres database that supports backups can have PITR at all. */
+/** MySQL and MariaDB recover from the binary log, Postgres from its WAL: the texts differ. */
+export function pitrUsesBinlog(engine: DbEngine): boolean {
+  return engine === "MYSQL" || engine === "MARIADB";
+}
+
+/** Only a Postgres, MySQL or MariaDB database that supports backups can have PITR at all. */
 export function pitrAvailable(db: { engine: DbEngine; backupSupported: boolean }): boolean {
-  return db.engine === "POSTGRES" && db.backupSupported;
+  return (db.engine === "POSTGRES" || pitrUsesBinlog(db.engine)) && db.backupSupported;
 }
 
 /** A Date as the `YYYY-MM-DDTHH:mm:ss` string a `<input type="datetime-local" step="1">` holds, on the panel's time zone's clock. */

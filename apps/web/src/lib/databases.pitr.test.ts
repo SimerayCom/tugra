@@ -10,10 +10,12 @@ describe("pitr helpers", () => {
     expect(pitrState({ pitrEnabled: false, pitrEnabledAt: "2026-11-13T00:00:00.000Z" })).toBe("OFF");
   });
 
-  it("is available only for a backup-capable Postgres database", () => {
+  it("is available only for a backup-capable Postgres, MySQL or MariaDB database", () => {
     expect(pitrAvailable({ engine: "POSTGRES", backupSupported: true })).toBe(true);
     expect(pitrAvailable({ engine: "POSTGRES", backupSupported: false })).toBe(false);
-    expect(pitrAvailable({ engine: "MYSQL", backupSupported: true })).toBe(false);
+    expect(pitrAvailable({ engine: "MYSQL", backupSupported: true })).toBe(true);
+    expect(pitrAvailable({ engine: "MARIADB", backupSupported: true })).toBe(true);
+    expect(pitrAvailable({ engine: "MONGO", backupSupported: true })).toBe(false);
   });
 
   it("round-trips a datetime-local value in LOCAL time with second precision", () => {

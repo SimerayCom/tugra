@@ -197,7 +197,7 @@ export function buildWalObjectListScript(srcId: string, dest: DestinationSpec, o
 /** Parse one listing page. Null when the trailer is missing (truncated/dead listing — never read as empty).
  *  Object names are stripped of exactly the shipper's suffix for `dest` and re-validated against the WAL
  *  allow-list on the hub; `.backup` label files are dropped (not needed for replay). */
-export function parseWalObjects(output: string, dest: DestinationSpec): { objects: WalObject[]; more: boolean; last: string } | null {
+export function parseWalObjects(output: string, dest: DestinationSpec, valid: (name: string) => boolean = isShippableWalName): { objects: WalObject[]; more: boolean; last: string } | null {
   const suffix = dest.encryption.enabled ? ".gz.gpg" : ".gz";
   const objects: WalObject[] = [];
   let trailer: { more: boolean; last: string } | null = null;
@@ -207,7 +207,7 @@ export function parseWalObjects(output: string, dest: DestinationSpec): { object
       const stored = row[1];
       if (!stored.endsWith(suffix)) continue;
       const name = stored.slice(0, -suffix.length);
-      if (!isShippableWalName(name) || name.endsWith(".backup")) continue;
+      if (!valid(name) || name.endsWith(".backup")) continue;
       const raw = row[3];
       const mtime = /^\d+$/.test(raw) ? new Date(Number(raw) * 1000) : new Date(raw);
       if (Number.isNaN(mtime.getTime())) continue;
@@ -276,7 +276,7 @@ export function buildPitrPrepareScript(newId: string, image: string, segments: n
  * non-empty file is skipped). Stop at the FIRST failure so the staged set is always a contiguous prefix. Output
  * is one marker per segment; per-segment stderr is silenced (64KB cap) — the hub names the failed segment.
  */
-export function buildWalStageScript(srcId: string, newId: string, names: ReadonlyArray<string>, dest: DestinationSpec): string {
+export function buildWalStageScript(srcId: string, newId: string, names: ReadonlyArray<string>, dest: DestinationSpec, valid: (name: string) => boolean = isShippableWalName): string {
   if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const dir = walRestoreHostDir(newId);
   const lines: string[] = [];
@@ -284,7 +284,7 @@ export function buildWalStageScript(srcId: string, newId: string, names: Readonl
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
   for (const name of names) {
-    if (!isShippableWalName(name)) throw new Error(`refusing to stage an invalid WAL name: ${name}`);
+    if (!valid(name)) throw new Error(`refusing to stage an invalid WAL name: ${name}`);
     const out = `${dir}/${name}`;
     const fetch = decodeChain(dest, storedObjectSourceCmd(dest, walNs(srcId), walObjectName(name, dest)), { gzip: true });
     lines.push(
@@ -462,12 +462,12 @@ export function walGcCandidates(objects: ReadonlyArray<{ name: string }>, cutoff
 
 /** Delete the given WAL objects (already allow-list-validated by the caller) at the destination, best-effort per
  *  object, one marker each; `TUGRA_WAL_GC n=<deleted>` trails. Idempotent (a missing object is a no-op). */
-export function buildWalDeleteScript(srcId: string, names: ReadonlyArray<string>, dest: DestinationSpec): string {
+export function buildWalDeleteScript(srcId: string, names: ReadonlyArray<string>, dest: DestinationSpec, valid: (name: string) => boolean = isShippableWalName): string {
   if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const lines: string[] = ["n=0"];
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
   for (const name of names) {
-    if (!isShippableWalName(name)) throw new Error(`refusing to delete an invalid WAL name: ${name}`);
+    if (!valid(name)) throw new Error(`refusing to delete an invalid WAL name: ${name}`);
     const obj = walObjectName(name, dest);
     const rm =
       dest.type === "S3" && dest.s3

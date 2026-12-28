@@ -5,7 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
-import { AgentCommandTimeoutException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
+import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { NotificationsService } from "../notifications/notifications.service";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupRunnerService } from "./backup-runner.service";
@@ -190,7 +190,7 @@ describe("PitrRestoreService.start — replay", () => {
     expect(m.claims.has("db1")).toBe(false);
   });
   it("refuses BEFORE creating anything: non-Postgres 400, PITR off 409, offline 503, denied permission 403, future / out-of-window 422, DB-known concurrent replay 409", async () => {
-    await expect(make({ src: { engine: "MYSQL" } }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(make({ src: { engine: "MONGO" } }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(BadRequestException);
     await expect(make({ src: { pitrEnabled: false } }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(ConflictException);
     await expect(make({ online: false }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(AgentOfflineException);
     const denied = make({ deny: "backups" });
@@ -397,5 +397,113 @@ describe("PitrRestoreService.sweepOrphans — judged by the TARGET, never by age
     await sweepWith(gone, young, null);
     expect(gone.reap).not.toHaveBeenCalled();
     expect(lastRestoreWrite(gone.restoreUpdateMany).data).toMatchObject({ status: "FAILED", errorTail: expect.stringMatching(/no longer exists/) });
+  });
+});
+
+describe("PitrRestoreService: MySQL / MariaDB", () => {
+  const epochOf = (t: string) => epoch(`2026-11-13T${t}:00Z`);
+  const closes = ["09:05", "09:30", "10:00", "10:40", "11:00", "11:30", "12:00"];
+  const FILES = closes.map((t, i) => `binlog.00000${i + 2}.${epochOf(t)}`);
+  // uploaded in a late backlog, hours after they were closed and hours apart: only the close time may count
+  const LIST = FILES.map((n, i) => `OBJ ${n}.gz 100 ${epochOf("13:00") + i * 3600}`).join("\n") + "\nTUGRA_WAL_OBJ n=7 more=0 last=x";
+  const maria = { engine: "MARIADB", image: "mariadb:11" };
+  const binlogBase = { ...base, startLsn: "binlog.000002:157", filename: "t.basebackup.sql.gz" };
+
+  type BPhase = "list" | "prepare" | "stage" | "apply" | "probe" | "clean";
+  const bphase = (script: string): BPhase => {
+    if (script.includes("TUGRA_WAL_OBJ")) return "list";
+    if (script.includes("not enough free disk to stage the binary logs")) return "prepare";
+    if (script.includes("TUGRA_WAL_STAGED")) return "stage";
+    if (script.includes("TUGRA_BINLOG_APPLIED")) return "apply";
+    if (script.includes("tugra-pitr-done")) return "probe";
+    return "clean";
+  };
+
+  function makeBinlog(results: Partial<Record<BPhase, Res[]>> = {}, extra: Parameters<typeof make>[0] = {}) {
+    const m = make({ src: maria, bases: [binlogBase], reprovision: { status: "PROVISIONING" }, ...extra });
+    (m as unknown as { svc: { prisma: { baseBackup: { findUnique: jest.Mock } } } }).svc.prisma.baseBackup.findUnique.mockResolvedValue(binlogBase);
+    m.sendCommand.mockImplementation((_s: string, script: string) => {
+      const phase = bphase(script);
+      const next = results[phase]?.shift();
+      if (next instanceof Error) return Promise.reject(next);
+      if (next) return Promise.resolve(next);
+      if (phase === "list") return Promise.resolve({ exitCode: 0, output: LIST });
+      if (phase === "stage") return Promise.resolve({ exitCode: 0, output: [...new Set([...script.matchAll(/TUGRA_WAL_STAGED (\S+)"/g)].map((x) => x[1]))].map((n) => `TUGRA_WAL_STAGED ${n}`).join("\n") });
+      if (phase === "apply") return Promise.resolve({ exitCode: 0, output: "TUGRA_BINLOG_APPLIED ok" });
+      return Promise.resolve({ exitCode: 0, output: "" });
+    });
+    const sent = () => m.sendCommand.mock.calls.map((c) => bphase(String(c[1])));
+    const run = async () => (await m.svc.start("u1", "db1", { targetTime: T })).done;
+    return { ...m, sent, run };
+  }
+
+  it("stages by close time, loads and replays, and records RUNNING only at the end", async () => {
+    const m = makeBinlog();
+    await m.run();
+    expect(m.sent()).toEqual(["list", "prepare", "stage", "apply", "clean"]);
+    expect(stagedNames(m.sendCommand)).toEqual(FILES.slice(0, 6));
+    expect(m.reprovision).toHaveBeenCalledWith(expect.objectContaining({ id: "new1" }), "u1", { pitr: false, keepProvisioning: true });
+    expect(m.dbUpdate.mock.calls.map((c) => c[0].data.status)).toEqual(["RUNNING"]);
+    expect(lastRestoreWrite(m.restoreUpdateMany).data.status).toBe("SUCCESS");
+    expect(m.reap).not.toHaveBeenCalled();
+  });
+
+  it("offers no time after the last file was closed, however late it was uploaded", async () => {
+    const m = makeBinlog();
+    await expect(m.svc.start("u1", "db1", { targetTime: new Date("2026-11-13T12:30:00Z") })).rejects.toMatchObject({ message: expect.stringMatching(/latest recoverable moment is 2026-11-13T12:00/) });
+    expect(m.databases.createRecoveryTarget).not.toHaveBeenCalled();
+  });
+
+  it("fails and reaps on a failed prepare, start or replay", async () => {
+    const cases = [
+      { results: { prepare: [{ exitCode: 24, output: "full" }] }, extra: {}, tail: /^prepare: Not enough free disk.*binary logs/ },
+      { results: {}, extra: { reprovision: { status: "FAILED", exitCode: 1 } }, tail: /^start: / },
+      { results: { apply: [{ exitCode: 1, output: "ERROR 1062" }] }, extra: {}, tail: /^apply: / },
+    ];
+    for (const c of cases) {
+      const m = makeBinlog(c.results, c.extra);
+      await m.run();
+      expect(String(lastRestoreWrite(m.restoreUpdateMany).data.errorTail)).toMatch(c.tail);
+      expect(m.reap).toHaveBeenCalled();
+    }
+  });
+
+  it("sends the replay again when it never left, and asks for its mark when only the answer was lost", async () => {
+    const offline = makeBinlog({ apply: [new AgentOfflineException()] });
+    await offline.run();
+    expect(offline.sent().filter((p) => p === "apply")).toHaveLength(2);
+    expect(lastRestoreWrite(offline.restoreUpdateMany).data.status).toBe("SUCCESS");
+
+    const lost = makeBinlog({ apply: [new AgentDisconnectedException()], probe: [{ exitCode: 1, output: "" }, new AgentOfflineException(), { exitCode: 0, output: "" }] });
+    await lost.run();
+    expect(lost.sent().filter((p) => p === "apply")).toHaveLength(1);
+    expect(lost.sent().filter((p) => p === "probe")).toHaveLength(3);
+    expect(lastRestoreWrite(lost.restoreUpdateMany).data.status).toBe("SUCCESS");
+    expect(lost.reap).not.toHaveBeenCalled();
+
+    const failed = makeBinlog({ apply: [new AgentCommandTimeoutException()], probe: [{ exitCode: 3, output: "" }] });
+    await failed.run();
+    expect(lastRestoreWrite(failed.restoreUpdateMany).data.status).toBe("FAILED");
+    expect(failed.reap).toHaveBeenCalled();
+  });
+
+  it("an interrupted replay is judged by its marks", async () => {
+    const rec = { id: "r9", databaseId: "db1", targetDatabaseId: "new9", kind: "PITR", status: "RUNNING", createdAt: new Date(Date.now() - 10 * 60_000) };
+    const sweep = async (exitCode: number) => {
+      const m = makeBinlog({ probe: [{ exitCode, output: "" }] });
+      m.restoreFindMany.mockResolvedValue([rec]);
+      m.dbFindUnique.mockResolvedValue({ ...target, ...maria, id: "new9" });
+      await m.svc.sweepOrphans();
+      return m;
+    };
+    const done = await sweep(0);
+    expect(lastRestoreWrite(done.restoreUpdateMany).data.status).toBe("SUCCESS");
+    expect(done.reap).not.toHaveBeenCalled();
+    const failed = await sweep(3);
+    expect(lastRestoreWrite(failed.restoreUpdateMany).data.status).toBe("FAILED");
+    expect(failed.reap).toHaveBeenCalled();
+    const pending = await sweep(1);
+    expect(pending.restoreUpdateMany).not.toHaveBeenCalled();
+    expect(pending.reap).not.toHaveBeenCalled();
   });
 });

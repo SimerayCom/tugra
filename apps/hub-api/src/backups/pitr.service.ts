@@ -19,11 +19,12 @@ import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentOfflineException, AgentCommandTimeoutException } from "../agent-gateway/agent-offline.exception";
 import { DatabasesService } from "../databases/databases.service";
-import { buildDbStopScript, dbContainerName, type DbEngine, type DbSpec } from "../databases/database-script";
+import { buildDbStopScript, dbContainerName, type DbSpec } from "../databases/database-script";
 import { BackupRunnerService } from "./backup-runner.service";
 import { WalShipperRunnerService } from "./wal-shipper-runner.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import { scrubRunOutput } from "./backup-script";
+import { binlogExitHint, buildBinlogPreflightScript, buildBinlogVerifyScript, CLUSTER_REFUSAL, isBinlogEngine, isClusterImage, parseBinlogVerify, PITR_ENGINES, supportsPitr } from "./binlog";
 import { buildPitrPreflightScript, buildPitrVerifyScript, buildWalSpoolPurgeScript, parsePitrVerify, pitrExitHint } from "./pitr-script";
 
 const PREFLIGHT_TIMEOUT_MS = 120_000; // readiness poll (≤60s) + probes + image pull
@@ -118,8 +119,9 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async enable(userId: string, id: string): Promise<PitrStatusView> {
     const snap = await this.load(userId, id);
-    if ((snap.engine as DbEngine) !== "POSTGRES") throw new BadRequestException("PITR is supported only for Postgres");
+    if (!supportsPitr(snap.engine)) throw new BadRequestException("PITR is supported only for Postgres, MySQL and MariaDB");
     if (snap.pitrEnabled && snap.pitrEnabledAt) return this.view(snap); // ACTIVE → idempotent
+    if (isBinlogEngine(snap.engine) && isClusterImage(snap.image)) throw new BadRequestException(CLUSTER_REFUSAL);
     await this.refuseSftp(snap);
     if (this.databases.isUnderMaintenance(id)) throw new ConflictException(IN_PROGRESS);
     // Reachability + capabilities BEFORE any mutation: the recreate needs 'database'; the shipper that drains the
@@ -147,9 +149,10 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
       if (db.status !== DbStatus.RUNNING) throw new ConflictException(CHANGED);
 
       // Preflight: read-only (+ image pull), so a refusal costs no downtime and needs no rollback.
-      const pf = await this.agentWs.sendCommand(db.serverId, buildPitrPreflightScript(spec), "database", PREFLIGHT_TIMEOUT_MS);
+      const binlog = isBinlogEngine(db.engine);
+      const pf = await this.agentWs.sendCommand(db.serverId, binlog ? buildBinlogPreflightScript(spec) : buildPitrPreflightScript(spec), "database", PREFLIGHT_TIMEOUT_MS);
       if (pf.exitCode !== 0) {
-        throw new ConflictException(`${pitrExitHint(pf.exitCode, "preflight")} ${this.tail(pf.output, spec)}`.trim());
+        throw new ConflictException(`${binlog ? binlogExitHint(pf.exitCode) : pitrExitHint(pf.exitCode, "preflight")} ${this.tail(pf.output, spec)}`.trim());
       }
 
       // CLAIM — the row lock and the flag-first flip in one statement (moveToServer CAS pattern). The flag is now
@@ -181,7 +184,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async disable(userId: string, id: string, opts: { purgeSpool?: boolean } = {}): Promise<PitrStatusView> {
     const snap = await this.load(userId, id);
-    if ((snap.engine as DbEngine) !== "POSTGRES") throw new BadRequestException("PITR is supported only for Postgres");
+    if (!supportsPitr(snap.engine)) throw new BadRequestException("PITR is supported only for Postgres, MySQL and MariaDB");
     if (!snap.pitrEnabled) {
       // OFF: nothing is archiving; an explicit purge of a leftover spool is the only permitted side effect.
       if (opts.purgeSpool) await this.purgeSpool(snap);
@@ -218,6 +221,9 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
       });
       if (claimed.count === 0) throw new ConflictException(CHANGED);
       const wasRunning = db.status === DbStatus.RUNNING;
+      // MySQL / MariaDB: once recovery is off nothing can be restored from the archive, and a stopped server cannot be asked for
+      // its binary logs, so there is nothing to drain: the recreate (or removal) below is the whole step.
+      const binlog = isBinlogEngine(db.engine);
 
       // Post-claim re-check (scheduled runners do not take the lock); on a hit, hand the status straight back.
       try {
@@ -234,7 +240,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         // STRICT here: we must KNOW nothing is still archiving before trusting a "drained" reading and purging. A
         // missing container counts as stopped; any other failure (or an indeterminate agent drop/timeout — the stop
         // may still complete on the agent) is resolved by RESTORING the real pre-disable state, never by guessing.
-        if (wasRunning) {
+        if (wasRunning && !binlog) {
           const st = await this.stop(db, { strict: true });
           if (!st.ok && !st.missing) {
             await this.restoreAfterFailedDisable(db, userId, wasRunning);
@@ -247,9 +253,9 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         // FINAL DRAIN: ship until the spool is empty, progress stalls, or the budget ends. A skipped tick is almost
         // always the scheduled sweep holding the shipper's per-db lock (the agent was online a moment ago) — wait
         // and retry rather than giving up; an unexpected shipper error leaves the backlog unknown.
-        let backlog = -1;
+        let backlog = binlog ? 0 : -1;
         let last = Number.POSITIVE_INFINITY;
-        const deadline = Date.now() + DRAIN_BUDGET_MS;
+        const deadline = binlog ? 0 : Date.now() + DRAIN_BUDGET_MS;
         while (Date.now() < deadline) {
           let r: Awaited<ReturnType<WalShipperRunnerService["shipOnce"]>>;
           try {
@@ -306,7 +312,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         committed = true;
         await this.dropBaseSchedule(id);
         await this.audit
-          .log({ actor: userId, action: "database.pitr.disable", target: id, meta: { drained: backlog === 0, purged: backlog === 0 || !!opts.purgeSpool } })
+          .log({ actor: userId, action: "database.pitr.disable", target: id, meta: { drained: !binlog && backlog === 0, purged: !binlog && (backlog === 0 || !!opts.purgeSpool) } })
           .catch(() => undefined); // best-effort: a failed audit after the clear must never re-arm archiving
       } catch (e) {
         // ANY failure after the claim that has not already restored the pre-disable state (agent, prisma, decrypt,
@@ -335,7 +341,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
   async reconcileArming(): Promise<void> {
     let rows: Database[];
     try {
-      rows = await this.prisma.database.findMany({ where: { engine: "POSTGRES", pitrEnabled: true, pitrEnabledAt: null } });
+      rows = await this.prisma.database.findMany({ where: { engine: { in: [...PITR_ENGINES] }, pitrEnabled: true, pitrEnabledAt: null } });
     } catch (e) {
       this.logger.warn(`pitr reconcile: could not list databases: ${e instanceof Error ? e.message : e}`);
       return;
@@ -364,8 +370,8 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         }
         if (!this.agentWs.isOnline(db.serverId)) continue;
         const spec = this.runner.toSpec(db);
-        const v = await this.agentWs.sendCommand(db.serverId, buildPitrVerifyScript(spec), "database", VERIFY_TIMEOUT_MS);
-        const ok = v.exitCode === 0 ? parsePitrVerify(v.output) : null;
+        const v = await this.agentWs.sendCommand(db.serverId, this.verifyScript(spec), "database", VERIFY_TIMEOUT_MS);
+        const ok = v.exitCode === 0 ? this.parseVerify(spec, v.output) : null;
         if (ok) {
           await this.stamp(db.id, "reconciler", ok.wal);
           this.firstSeenArming.delete(db.id);
@@ -403,11 +409,11 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     let v: { exitCode: number | null; output: string };
     try {
-      v = await this.agentWs.sendCommand(db.serverId, buildPitrVerifyScript(spec), "database", VERIFY_TIMEOUT_MS);
+      v = await this.agentWs.sendCommand(db.serverId, this.verifyScript(spec), "database", VERIFY_TIMEOUT_MS);
     } catch (e) {
       v = { exitCode: null, output: e instanceof Error ? e.message : String(e) };
     }
-    const ok = v.exitCode === 0 ? parsePitrVerify(v.output) : null;
+    const ok = v.exitCode === 0 ? this.parseVerify(spec, v.output) : null;
     if (!ok) {
       await this.failEnable(db, actor, "verify", v.output, v.exitCode, spec);
       return;
@@ -417,10 +423,11 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async failEnable(db: Database, actor: string, step: string, tail: string, exitCode: number | null, spec: DbSpec): Promise<never> {
     const r = await this.rollbackArming(db, actor, step, exitCode);
-    const hint = step === "verify" ? pitrExitHint(exitCode, "verify") : "The database container could not be recreated.";
+    const binlog = isBinlogEngine(spec.engine);
+    const hint = step !== "verify" ? "The database container could not be recreated." : binlog ? binlogExitHint(exitCode) : pitrExitHint(exitCode, "verify");
     if (r.rolledBack) {
       throw new UnprocessableEntityException(
-        `PITR could not be enabled (${step}): ${hint} Postgres was restarted and archiving was turned back off. ${this.tail(tail, spec)}`.trim(),
+        `PITR could not be enabled (${step}): ${hint} ${binlog ? "The database" : "Postgres"} was restarted and archiving was turned back off. ${this.tail(tail, spec)}`.trim(),
       );
     }
     throw new InternalServerErrorException(r.message);
@@ -500,7 +507,16 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
     return `docker rm -f ${name} >/dev/null 2>&1 || true\n! docker inspect ${name} >/dev/null 2>&1`;
   }
 
+  private verifyScript(spec: DbSpec): string {
+    return isBinlogEngine(spec.engine) ? buildBinlogVerifyScript(spec) : buildPitrVerifyScript(spec);
+  }
+
+  private parseVerify(spec: DbSpec, output: string): { wal: string } | null {
+    return isBinlogEngine(spec.engine) ? parseBinlogVerify(output) : parsePitrVerify(output);
+  }
+
   private async purgeSpool(db: Database): Promise<void> {
+    if (isBinlogEngine(db.engine)) return; // the binary logs live in the data volume: there is no host spool
     await this.agentWs.sendCommand(db.serverId, buildWalSpoolPurgeScript(db.id), "database").catch(() => undefined);
   }
 

@@ -334,7 +334,7 @@ describe("BaseBackupRunnerService.runBaseBackupScheduled", () => {
     for (const row of [
       null,
       { baseBackupEnabled: false, engine: "POSTGRES" },
-      { baseBackupEnabled: true, engine: "MYSQL" },
+      { baseBackupEnabled: true, engine: "MONGO" },
       { baseBackupEnabled: true, engine: "POSTGRES", pitrEnabled: false },
       { baseBackupEnabled: true, engine: "POSTGRES", pitrEnabledAt: null },
       { baseBackupEnabled: true, engine: "POSTGRES", status: "STOPPED" },
@@ -351,5 +351,34 @@ describe("BaseBackupRunnerService.runBaseBackupScheduled", () => {
     run.mockRejectedValue(new Error("agent offline"));
     await expect(svc.runBaseBackupScheduled("db1")).resolves.toBeNull();
     expect(run).toHaveBeenCalledWith("db1", "scheduler", undefined);
+  });
+});
+
+describe("BaseBackupRunnerService.pruneBase: binary log retention", () => {
+  const F = (n: number) => `binlog.${String(n).padStart(6, "0")}.1764550000`;
+  const at = (i: number, n: number, extra: Partial<Base> = {}) => base(i, 1, { startLsn: `binlog.${String(n).padStart(6, "0")}:157`, ...extra });
+
+  it("deletes only the files numbered before the oldest kept base", async () => {
+    const m = make({ bases: [1, 2, 3, 4].map((i) => at(i, i * 2)), objects: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(F) });
+    await m.svc.pruneBase({ ...m.db, engine: "MARIADB" } as never);
+    expect(m.deleted).toEqual([1, 2, 3].map(F)); // kept bases start at 4, 6 and 8
+  });
+
+  it("deletes nothing when a kept base has no recorded position", async () => {
+    const m = make({ bases: [at(1, 5, { startLsn: null }), at(2, 9)], objects: [1, 2, 6].map(F) });
+    await m.svc.pruneBase({ ...m.db, engine: "MYSQL" } as never);
+    expect(m.deleted).toEqual([]);
+    expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ meta: { skipped: "no_start_lsn" } }));
+  });
+
+  it("still reclaims what it read when the listing is longer than the page cap", async () => {
+    const listOutput = (after: string) => {
+      const name = `${F(after ? Number(after.split(".")[1]) + 1 : 1)}.gz`;
+      return `OBJ ${name} 1 1700000000\nTUGRA_WAL_OBJ n=1 more=1 last=${name}`;
+    };
+    const m = make({ bases: [at(1, 1000)], objects: [], listOutput });
+    await m.svc.pruneBase({ ...m.db, engine: "MARIADB" } as never);
+    expect(m.listCalls).toHaveLength(WAL_GC_LIST_PAGES);
+    expect(m.deleted).toEqual(Array.from({ length: WAL_GC_LIST_PAGES }, (_, i) => F(i + 1)));
   });
 });

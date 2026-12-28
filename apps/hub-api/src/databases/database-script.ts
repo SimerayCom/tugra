@@ -9,6 +9,7 @@ import { isReservedName } from "../deploy/reserved-names";
 import { pullOrLocalSteps } from "../deploy/image-fallback";
 import { containerHasImage, isForeignPrivate } from "../deploy/private-images";
 import { runSpecArgs, withManagedPassword, type DbRunSpec } from "./db-run-spec";
+import { binlogServerArgs } from "./binlog-args";
 
 export const DB_NET = "tugra-net";
 
@@ -240,7 +241,7 @@ export interface DbSpec {
   // Extra persistent named volumes (beyond the managed data volume). Name is a short label; the real docker
   // volume name is derived per-database so it can never collide with another DB's (or infra) volumes.
   volumes?: DbVolume[] | null;
-  // PITR: when true (Postgres only) the container is (re)created with WAL ARCHIVING on — archive_mode=on + an
+  // PITR: when true the container is (re)created with the binary log on (MySQL / MariaDB) or with WAL ARCHIVING (Postgres: archive_mode=on + an
   // archive_command that copies each completed WAL segment to a host spool the shipper drains. Default/false →
   // the run script is byte-identical to a non-PITR database. Set only from the real-DB path (never throwaways).
   pitr?: boolean;
@@ -601,16 +602,21 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   const configDef = CONFIG_FILES[db.engine];
   const configFlag = configFile && configDef ? `-v ${dbConfigHostDir(db.id)}/${configDef.hostFile}:${configDef.containerPath}:ro` : "";
   const baseCommand = engineCommand(db.engine, db.credentials, { configFile, appendOnly: !!db.appendOnly });
+  // PITR (MySQL / MariaDB): the binary log goes into the data volume, so nothing is mounted; only server arguments are added.
+  const binlog = (db.engine === "MYSQL" || db.engine === "MARIADB") && !!db.pitr;
   const serverArgs = recovery
     ? [baseCommand, pgRecoveryArgs(recovery.targetTime)].filter(Boolean).join(" ")
     : pitr
       ? [baseCommand, pgArchiveArgs()].filter(Boolean).join(" ")
-      : baseCommand;
+      : binlog
+        ? binlogServerArgs()
+        : baseCommand;
   // TLS (Postgres only): run the wrapper (`sh -c <wrapper> sh <server args>`); the stock entrypoint then starts the server with
   // the same args after ssl=on. Off → the command is exactly what it was.
   const ssl = !spec && db.engine === "POSTGRES" && !!db.ssl;
   const sslFlag = ssl ? `-v ${sslHostDir(db.id)}:${SSL_CONTAINER_SRC}:ro` : "";
-  const specRun = spec ? runSpecArgs(spec, { extraCmd: recovery ? pgRecoveryArgs(recovery.targetTime) : pitr ? pgArchiveArgs() : undefined }) : null;
+  const extraCmd = recovery ? pgRecoveryArgs(recovery.targetTime) : pitr ? pgArchiveArgs() : binlog ? binlogServerArgs() : undefined;
+  const specRun = spec ? runSpecArgs(spec, { extraCmd }) : null;
   const command = specRun ? specRun.command.join(" ") : ssl ? ["sh -c", shq(pgSslWrapper()), "sh", serverArgs].filter(Boolean).join(" ") : serverArgs;
 
   // Optional resource limits + container health check (mirrors app deploys).
