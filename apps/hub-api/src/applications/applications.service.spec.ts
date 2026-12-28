@@ -2141,6 +2141,28 @@ describe("ApplicationsService", () => {
       expect(await w.claim()).toMatchObject({ status: "RUNNING" });
     });
 
+    it("a swarm app's build waits for a cleanup of a server it may build on; an image has nothing to wait for", async () => {
+      const w = slotWorld({ busy: 0, app: { clusterId: "c1" } });
+      w.queryRaw.mockResolvedValue([{ held: false }, { held: true }]);
+      expect(await w.claim()).toBeNull();
+      expect(w.waitWritten()).toMatchObject({ code: "cleanup" });
+      w.queryRaw.mockResolvedValue([{ held: false }]);
+      expect(await w.claim()).toMatchObject({ status: "RUNNING" });
+      const image = slotWorld({ busy: 0, app: { source: "IMAGE", gitUrl: null, clusterId: "c1" } });
+      image.queryRaw.mockResolvedValue([{ held: true }]);
+      expect(await image.claim()).toMatchObject({ status: "RUNNING" });
+    });
+
+    it("a swarm app that waited for a cleanup is driven again with the others", async () => {
+      const findMany = jest.fn(async (q: { where: { waitReason?: { equals?: string } } }) => (q.where.waitReason?.equals === "cleanup" ? [{ appId: "sw1", application: { clusterId: "c1", buildServerId: null } }] : []));
+      const svc = make({ deployment: { findMany } } as unknown as PrismaService, {} as TeamAccessService, { isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer);
+      const inner = svc as unknown as { drain: (id: string) => Promise<void>; swarmDeploy: { liveManager: (id: string) => Promise<string | null> } };
+      const drain = jest.spyOn(inner, "drain").mockResolvedValue(undefined);
+      inner.swarmDeploy = { liveManager: async () => "m1" };
+      await svc.redriveWaitingBuilds();
+      expect(drain).toHaveBeenCalledWith("sw1");
+    });
+
     it("does not rewrite an unchanged wait reason on every re-drive", async () => {
       const reason = { code: "ram", needBytes: 3 * GIB, freeBytes: F24, running: 1, limit: null };
       const w = slotWorld({ busy: 1, free: F24, waitReason: reason });
@@ -10435,6 +10457,7 @@ describe("ApplicationsService.remove — pruneNetworks / pruneBuildCache", () =>
     const t = mk();
     Object.assign(t.prisma, { deployment: { count: async () => 1 } });
     await t.svc.remove("u1", "app1", { pruneBuildCache: true });
+    await flushMicrotasks();
     expect(t.sent.some((s) => s.cmd.includes("builder prune"))).toBe(false);
   });
 
@@ -10483,6 +10506,7 @@ describe("ApplicationsService.remove — pruneNetworks / pruneBuildCache", () =>
   it("prunes the build cache on the build server for a non-compose app, after the removal command", async () => {
     const t = mk({ buildServerId: "build1" });
     await t.svc.remove("u1", "app1", { pruneBuildCache: true });
+    await flushMicrotasks(); // it is not waited for
     expect(t.sent.map((s) => s.host)).toEqual(["s1", "build1"]);
     expect(t.sent[1].cmd).toBe("docker builder prune -f 2>/dev/null || true");
     expect(t.sent[0].cmd).not.toContain("builder");
@@ -10491,9 +10515,11 @@ describe("ApplicationsService.remove — pruneNetworks / pruneBuildCache", () =>
   it("prunes on the run server when no build server is set, and for a compose app even if one is set", async () => {
     const a = mk();
     await a.svc.remove("u1", "app1", { pruneBuildCache: true });
+    await flushMicrotasks();
     expect(a.sent.map((s) => s.host)).toEqual(["s1", "s1"]);
     const b = mk({ source: "COMPOSE", buildServerId: "build1" });
     await b.svc.remove("u1", "app1", { pruneBuildCache: true });
+    await flushMicrotasks();
     expect(b.sent.map((s) => s.host)).toEqual(["s1", "s1"]);
   });
 
@@ -10518,6 +10544,7 @@ describe("ApplicationsService.remove — pruneNetworks / pruneBuildCache", () =>
       return Promise.resolve({ exitCode: 0, output: "" });
     });
     await expect(t.svc.remove("u1", "app1", { pruneBuildCache: true })).resolves.toBeUndefined(); // not held open by the prune
+    await flushMicrotasks();
     expect(order).toEqual(["delete", "prune"]);
     const pruneCall = (t.agentWs.sendCommand as jest.Mock).mock.calls.find((c) => String(c[1]).includes("builder"));
     expect(pruneCall?.[3]).toBe(300_000);

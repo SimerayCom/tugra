@@ -88,6 +88,14 @@ describe("VolumeAppRestartService", () => {
     expect(fire).not.toHaveBeenCalled();
   });
 
+  it("what could not be forgotten on the server stays open: it is taken up again later", async () => {
+    const { svc, row, fire } = make({ app: { status: "STOPPED" }, send: jest.fn().mockResolvedValue({ exitCode: 1, output: "" }) });
+    await svc.look(LATER);
+    expect(row.appRestart).toBe("WAITING");
+    expect(row.restartTriedAt).not.toBeNull();
+    expect(fire).not.toHaveBeenCalled();
+  });
+
   it("a deployment or a move that runs now is waited for", async () => {
     for (const o of [{ deployment: (w: Record<string, unknown>) => (w.status === "RUNNING" ? { id: "d2" } : null) }, { move: { id: "m1", phase: "COPY" } }]) {
       const { svc, row, send } = make(o);

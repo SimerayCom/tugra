@@ -231,7 +231,7 @@ import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
 import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, scanRuleFor, STOP_LOGS, storedWait } from "../deploy-gates/claim";
 import { ScanGateService, type ScanOutcome } from "../deploy-gates/scan/scan-gate.service";
-import { lockServer, takeCleanupHold, whileHeld } from "../common/cleanup-hold";
+import { lockClusterBuild, lockServer, takeCleanupHold, whileHeld } from "../common/cleanup-hold";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { warmBuildRunningWhere } from "./warm-build-slot";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
@@ -3078,13 +3078,16 @@ export class ApplicationsService {
    */
   private async buildWait(tx: Prisma.TransactionClient, appId: string): Promise<BuildWait | "soon" | null> {
     const app = await tx.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
+    const cleaning: BuildWait = { code: "cleanup", needBytes: 0, freeBytes: null, running: 0, limit: null };
+    // a swarm build has no memory gate here, but it meets a cleanup all the same
+    if (app?.clusterId) return app.source === "GIT" && (await lockClusterBuild(tx, app.clusterId, app.buildServerId)) ? cleaning : null;
     const host = app ? buildHostOf(app) : null;
     if (!host) return null;
     const held = await lockServer(tx, host);
     const server = await tx.server.findUnique({ where: { id: host }, select: { maxConcurrentBuilds: true } });
     if (!server) return null; // a loose FK to a deleted server: the deploy fails on its own, never wait forever
     if (await tx.appMove.findFirst({ where: warmBuildRunningWhere(host, this.lease.bootId), select: { id: true } })) return "soon";
-    if (held) return { code: "cleanup", needBytes: 0, freeBytes: null, running: 0, limit: null };
+    if (held) return cleaning;
     const running = await tx.deployment.findMany({ where: runningBuildsWhere(host), select: { appId: true } });
     const needOf = async (id: string): Promise<number> => {
       const rows = await tx.deployment.findMany({
@@ -3155,6 +3158,13 @@ export class ApplicationsService {
       if (h) hosts.add(h);
     }
     for (const h of hosts) await this.redriveBuildHost(h).catch(() => undefined);
+    // a swarm app waits for one thing only, a cleanup of a server it may build on
+    const clustered = await this.prisma.deployment.findMany({
+      where: { status: "QUEUED", waitReason: { path: ["code"], equals: "cleanup" }, application: { clusterId: { not: null } } },
+      select: { appId: true, application: { select: { clusterId: true, buildServerId: true } } },
+      distinct: ["appId"],
+    });
+    await this.driveClustered(clustered);
     return hosts.size;
   }
 
@@ -3258,6 +3268,10 @@ export class ApplicationsService {
       select: { appId: true, application: { select: { clusterId: true, buildServerId: true } } },
       distinct: ["appId"],
     });
+    await this.driveClustered(rows);
+  }
+
+  private async driveClustered(rows: { appId: string; application: { clusterId: string | null; buildServerId: string | null } }[]): Promise<void> {
     for (const row of rows) {
       const clusterId = row.application.clusterId;
       if (!clusterId) continue;

@@ -42,6 +42,12 @@ export async function lockServer(tx: Pick<Prisma.TransactionClient, "$queryRaw">
   return rows?.[0]?.held === true;
 }
 
+/** The same for a swarm app's build, whose server is chosen only when it starts: any manager of the cluster, or the app's build server. */
+export async function lockClusterBuild(tx: Pick<Prisma.TransactionClient, "$queryRaw">, clusterId: string, buildServerId: string | null): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ held: boolean | null }[]>`SELECT id, ("cleanupHoldUntil" > (now() AT TIME ZONE 'UTC')) AS held FROM "Server" WHERE ("clusterId" = ${clusterId} AND "swarmRole" = 'MANAGER') OR id = ${buildServerId ?? ""} ORDER BY id FOR UPDATE`;
+  return (rows ?? []).some((r) => r.held === true);
+}
+
 /** A deployment that runs on the server or builds on it (a swarm app builds on a manager of its cluster), or the build after a move. */
 async function somethingRuns(tx: Prisma.TransactionClient, serverId: string, now: number): Promise<boolean> {
   const deploys = await tx.deployment.count({

@@ -84,6 +84,8 @@ export class VolumeAppRestartService implements OnApplicationBootstrap {
       if (!r || r.exitCode === VOLUME_BUSY_EXIT) await this.prisma.volumeBackup.updateMany({ where: { id: row.id, appRestart: { in: RESTART_OPEN } }, data: { restartTriedAt: null } });
     }
     if (r.exitCode === VOLUME_BUSY_EXIT) return;
+    // not forgotten: the next backup of the volume would start them. The row stays claimed and is taken up again after CLAIM_LOST_MS
+    if (leave && r.exitCode !== 0) return this.logger.warn(`app ${row.appId}: what backup ${row.id} left stopped could not be cleared (exit ${r.exitCode}); it is tried again`);
     const up = parseQuiesce(r.output).recovered.get(runId);
     const appRestart: AppRestart = leave ? "SKIPPED" : r.exitCode !== 0 ? "DOWN" : up === undefined ? "CLOSED" : up ? "STARTED" : "DOWN";
     await this.prisma.volumeBackup.updateMany({ where: { id: row.id, appRestart: { in: RESTART_OPEN } }, data: { appRestart } });
