@@ -73,7 +73,7 @@ export class ErrorStore {
           const { sample } = t.events[0]!;
           const [error] = sample.thrown;
           return {
-            fingerprint: t.fingerprint, kind: sample.kind, service: storable(t.scope.slice(0, TITLE)), title: cleanTitle(error?.type || error?.message || "Error", TITLE), detail: cleanTitle(error?.message ?? "", DETAIL),
+            fingerprint: t.fingerprint, kind: sample.kind, service: cleanTitle(t.scope, TITLE), title: cleanTitle(error?.type || error?.message || "Error", TITLE), detail: cleanTitle(error?.message ?? "", DETAIL),
             culprit: storable(culprit(sample.thrown)), firstAt: new Date(sample.at), lastAt: new Date(sample.at), firstRelease: sample.release, firstCommit: sample.commit,
           };
         }),

@@ -42,6 +42,10 @@ Set `OTEL_SERVICE_NAME` when an app has more than one service. Without it the da
 - When the store cannot be reached for long, Tugra gives up what waits in memory for that app rather than refuse data of other apps. The *Observe* tab says that storing fails.
 - The values of the app's variables, passwords in addresses, bearer tokens, and fields with a name like `password` or `cookie` are hidden before anything is stored. So are e-mail addresses, phone numbers, public IP addresses, card numbers and IBANs in names, messages and attributes. A secret your app writes in another form (encoded, or split) cannot be recognised, so do not record secrets in the first place.
 
+## Errors
+
+Errors in this data are also counted and grouped. See [Errors](errors.md).
+
 ## Limits
 
 - OTLP over HTTP, as protobuf or JSON, plain or gzip. gRPC is not supported.

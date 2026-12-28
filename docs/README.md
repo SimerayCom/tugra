@@ -31,6 +31,7 @@ Short, in-order guides with the steps, what each one changes, how to undo it and
 - [API](api.md) — the REST API, interactive docs, authentication and scopes.
 - [Out-of-band cloud access](runbooks/out-of-band-cloud.md) — power, rescue and console for cloud-linked servers, straight from the provider, with the agent offline.
 - [Log drains](log-drains.md) — ship container logs to HTTP, Loki, Datadog, syslog, GELF or fluentd, per server or per app; filters, egress policy, delivery status and guarantees.
+- [Errors](errors.md) — the errors of your apps in groups, from OpenTelemetry data: what makes two the same, what is kept, limits.
 - [Test runs](test-runs.md) — run a project's tests in throwaway containers on a server you choose, from the panel, the API, the CLI or MCP; limits, queueing and what is verified afterwards.
 - [Traffic Analytics geo](traffic-analytics.md) — built-in country geolocation (DB-IP Lite), optional city database, and how to refresh it.
 - [Importing from Uptime Kuma](uptime-kuma-import.md) — bring monitors and alert links over from a Kuma backup file or straight from its database; preview first.

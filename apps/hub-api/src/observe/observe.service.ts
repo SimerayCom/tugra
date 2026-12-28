@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, PayloadTooLargeException, ServiceUnavailableException, UnauthorizedException, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, PayloadTooLargeException, ServiceUnavailableException, UnauthorizedException, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
 import type { AppObserve, Application } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
 import { readRunSecrets, rememberedValues } from "../applications/run-secrets";
@@ -11,6 +11,8 @@ import { NOT_PUBLIC } from "../common/public-ip";
 import { loadProjectCtx } from "../common/resource-project";
 import { TeamAccessService } from "../common/team-access.service";
 import { CryptoService } from "../crypto/crypto.service";
+import { AppErrors } from "../errors-tugra/app-errors.service";
+import { ErrorFinder } from "../errors-tugra/otlp-errors";
 import { assertDestinationUsable } from "../destinations/destination-use";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
@@ -124,6 +126,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly access: TeamAccessService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
+    @Optional() private readonly errors?: AppErrors,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -275,29 +278,33 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     this.count(sender.appId, body.length, now);
     // before the body is taken apart: what that makes is many times its size, and must not wait for anything
     const values = await this.maskValues(sender.appId, now);
-    const batch = this.read(sender, signal, json, body, values, now);
+    const finder = new ErrorFinder(now);
+    const batch = this.read(sender, signal, json, body, values, now, finder);
     if (batch.lines.length) this.keep(sender.appId, signal, batch, now);
+    this.errors?.take(sender.appId, finder, now);
     await this.seen(sender.appId, now);
   }
 
   /** The body as the lines that are kept, secrets hidden. Stops as soon as it is too much. */
-  private read(sender: Sender, signal: Signal, json: boolean, body: Buffer, values: string[] | null, now: number): Lines {
+  private read(sender: Sender, signal: Signal, json: boolean, body: Buffer, values: string[] | null, now: number, finder: ErrorFinder): Lines {
     const batch: Lines = { lines: [], bytes: 0, from: Infinity, to: 0 };
     const add = <T extends AnyRecord>(read: T[], hide: (r: T, mask: Mask) => T): void => {
       const mask = maskFor(read, values);
       for (const r of read) {
-        const line = JSON.stringify(hide(r, mask));
+        const kept = hide(r, mask);
+        const line = JSON.stringify(kept);
         batch.bytes += Buffer.byteLength(line) + 1;
         if (batch.bytes > BATCH_MAX) throw new OtlpTooMuchError("too much data in one request");
         batch.lines.push(line);
+        if (signal !== "metrics") finder.take(r as SpanRecord | LogRecord, kept as SpanRecord | LogRecord);
         batch.from = Math.min(batch.from, r.t);
         batch.to = Math.max(batch.to, r.t);
       }
     };
     try {
       const request = json ? parseOtlpJson(body) : decodeOtlpProto(signal, body);
-      if (signal === "traces") add(readSpans(request, sender.name, now), maskSpan);
-      else if (signal === "logs") add(readLogs(request, sender.name, now), maskLog);
+      if (signal === "traces") add(readSpans(request, sender.name, now, finder.span), maskSpan);
+      else if (signal === "logs") add(readLogs(request, sender.name, now, finder.log), maskLog);
       else add(readMetrics(request, sender.name, now, digest), maskMetric);
     } catch (e) {
       if (e instanceof OtlpTooMuchError) throw new PayloadTooLargeException(e.message);

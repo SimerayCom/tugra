@@ -2,6 +2,7 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { AppModule } from "../src/app.module";
+import { AppErrors } from "../src/errors-tugra/app-errors.service";
 import type { ExternalGroup } from "../src/errors/connector";
 import type { Sample } from "../src/errors/core/sample";
 import { personKey } from "../src/errors/core/privacy";
@@ -162,6 +163,31 @@ describe("errors (e2e)", () => {
     await store.sweep();
     const left = async (sourceId: string) => [await prisma.errorSample.count({ where: { sourceId } }), await prisma.errorGroup.count({ where: { sourceId } })];
     expect([await left(short.id), await left(long.id)]).toEqual([[0, 1], [1, 1]]);
+  });
+
+  it("counts what an app sends by itself, and links it to the deployment of its commit", async () => {
+    const project = await prisma.project.create({ data: { name: `p${run}`, teamId: ann.teamId } });
+    const environment = await prisma.environment.create({ data: { name: "production", projectId: project.id } });
+    const server = await prisma.server.create({ data: { name: `s${run}`, teamId: ann.teamId, enrollToken: `errors${run}` } });
+    const shop = await prisma.application.create({ data: { name: `shop${run}`, teamId: ann.teamId, environmentId: environment.id, serverId: server.id, env: {} } });
+    const commit = "3f2a1b9c".repeat(5);
+    const deployment = await prisma.deployment.create({ data: { appId: shop.id, status: "SUCCESS", commitSha: commit } });
+    const errors = app.get(AppErrors);
+    const one = { key: "k1", at: Date.now(), kind: "error" as const, service: "api", type: "TypeError", message: "x", stack: "", release: "1.0", commit, context: {}, attributes: {}, person: "", trace: null };
+    errors.take(shop.id, { found: [one, { ...one }, { ...one, key: "k2" }], left: 3 });
+    await errors.flush();
+    const { groups } = (await as(ann, "get", "/errors/groups").expect(200)).body as { groups: { id: string; appId: string | null; count: number }[] };
+    const mine = groups.find((g) => g.appId === shop.id)!;
+    expect(mine.count).toBe(2);
+    expect((await as(ann, "get", `/errors/groups/${mine.id}`).expect(200)).body.first).toMatchObject({ commit, deploymentId: deployment.id });
+    expect((await prisma.observeSource.findUniqueOrThrow({ where: { appId: shop.id } })).dropped).toBe(3);
+    expect((await as(bob, "get", `/errors/groups/${mine.id}`)).status).toBe(403);
+    // an app that is deleted takes its errors with it, and what still waits for it is let go
+    errors.take(shop.id, { found: [{ ...one, key: "k3" }], left: 0 });
+    await prisma.application.delete({ where: { id: shop.id } });
+    await errors.flush();
+    await errors.flush();
+    expect(await prisma.errorGroup.count({ where: { id: mine.id } })).toBe(0);
   });
 
   it("pages through the list without showing one twice", async () => {

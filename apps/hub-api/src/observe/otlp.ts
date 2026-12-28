@@ -146,7 +146,8 @@ function* items(body: unknown, outer: string, inner: string, last: string): Gene
   }
 }
 
-export function readSpans(body: unknown, app: string, now: number): SpanRecord[] {
+/** `each` also sees what is not kept with a record: its resource, and the record as it came. */
+export function readSpans(body: unknown, app: string, now: number, each?: (r: SpanRecord, resource: Attrs) => void): SpanRecord[] {
   const out: SpanRecord[] = [];
   for (const { resource, item } of items(body, "resourceSpans", "scopeSpans", "spans")) {
     const tr = id(item.traceId, 32);
@@ -177,6 +178,7 @@ export function readSpans(body: unknown, app: string, now: number): SpanRecord[]
       ...(a ? { a } : {}),
       ...(events.length ? { ev: events } : {}),
     });
+    each?.(out[out.length - 1]!, resource);
   }
   return out;
 }
@@ -200,7 +202,7 @@ export function levelOf(severity: unknown, name: unknown): LogLevel {
   return "info";
 }
 
-export function readLogs(body: unknown, app: string, now: number): LogRecord[] {
+export function readLogs(body: unknown, app: string, now: number, each?: (r: LogRecord, resource: Attrs, item: Record<string, unknown>) => void): LogRecord[] {
   const out: LogRecord[] = [];
   for (const { resource, item } of items(body, "resourceLogs", "scopeLogs", "logRecords")) {
     const said = scalar(item.body, MAX_LONG);
@@ -218,6 +220,7 @@ export function readLogs(body: unknown, app: string, now: number): LogRecord[] {
       ...(sp ? { sp } : {}),
       ...(a ? { a } : {}),
     });
+    each?.(out[out.length - 1]!, resource, item);
   }
   return out;
 }

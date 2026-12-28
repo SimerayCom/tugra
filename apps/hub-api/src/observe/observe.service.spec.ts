@@ -109,6 +109,18 @@ describe("ObserveService: who may send", () => {
 });
 
 describe("ObserveService: keeping data", () => {
+  it("hands over the errors in it with secrets hidden, and takes the data also when nobody wants them", async () => {
+    const d = setup();
+    const take = jest.fn();
+    const svc = new ObserveService(d.prisma as never, d.access as never, d.audit as never, { encrypt: (x: string) => x, decrypt: (x: string) => x.replace(/^enc:/, "") } as never, { take } as never);
+    const record = { timeUnixNano: `${NOW}000000`, severityNumber: 17, body: { stringValue: "failed" }, attributes: [{ key: "exception.type", value: { stringValue: "Error" } }, { key: "exception.message", value: { stringValue: "no login with hunter2hunter2" } }] };
+    const body = Buffer.from(JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: [record] }] }] }));
+    await svc.ingest(d.sender, "logs", true, body, NOW);
+    expect(take).toHaveBeenCalledWith("app1", expect.objectContaining({ found: [expect.objectContaining({ type: "Error", message: `no login with ${MASK}`, service: "shop" })], left: 0 }), NOW);
+    await d.svc.ingest(d.sender, "logs", true, body, NOW);
+    expect((await d.svc.logs("u1", "app1", WINDOW, {})).lines).toHaveLength(1);
+  });
+
   it("shows new data at once and writes it, with secrets hidden, when it is old enough", async () => {
     const d = setup();
     await d.svc.ingest(d.sender, "logs", true, logs(["login with hunter2hunter2"]), NOW);
