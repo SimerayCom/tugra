@@ -227,7 +227,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
       if (claimed.count === 0) throw new ConflictException(CHANGED);
       const wasRunning = db.status === DbStatus.RUNNING;
       // MySQL / MariaDB / MongoDB: once recovery is off nothing can be restored from the archive, and a stopped server cannot be asked for
-      // its binary logs or oplog, so there is nothing to drain: the recreate (or removal) below is the whole step.
+      // its binary logs or oplog, so there is nothing to drain.
       const noSpool = db.engine !== "POSTGRES";
 
       // Post-claim re-check (scheduled runners do not take the lock); on a hit, hand the status straight back.
@@ -245,7 +245,9 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         // STRICT here: we must KNOW nothing is still archiving before trusting a "drained" reading and purging. A
         // missing container counts as stopped; any other failure (or an indeterminate agent drop/timeout — the stop
         // may still complete on the agent) is resolved by RESTORING the real pre-disable state, never by guessing.
-        if (wasRunning && !noSpool) {
+        // Every engine is stopped this way: the recreate kills the container, and a MongoDB replica set member that
+        // was killed and comes back as a standalone does not apply what only its oplog held.
+        if (wasRunning) {
           const st = await this.stop(db, { strict: true });
           if (!st.ok && !st.missing) {
             await this.restoreAfterFailedDisable(db, userId, wasRunning);

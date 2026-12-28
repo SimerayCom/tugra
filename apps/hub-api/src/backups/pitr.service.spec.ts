@@ -322,6 +322,14 @@ describe("PitrService.disable", () => {
     expect(maintenance.size).toBe(0);
   });
 
+  it.each(["MONGO", "MARIADB"])("%s is stopped cleanly before the recreate without recovery, with nothing to drain", async (engine) => {
+    const { svc, sendCommand, reprovision, shipOnce } = make({ row: { ...ACTIVE, engine }, spec: { ...spec, engine } });
+    await svc.disable("u1", "db1");
+    expect(scripts(sendCommand)[0]).toBe("docker stop -t 60 tugra_db_db1 2>&1");
+    expect(sendCommand.mock.invocationCallOrder[0]).toBeLessThan(reprovision.mock.invocationCallOrder[0]);
+    expect(shipOnce).not.toHaveBeenCalled();
+  });
+
   it("clears the scheduled base backups with the flag (same write) and removes their repeatable: the schedule is owned by PITR", async () => {
     const { svc, update, unscheduleBase } = make({ row: ACTIVE, ship: [{ shipped: 0, failed: 0, backlog: 0 }] });
     await svc.disable("u1", "db1");

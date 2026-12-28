@@ -63,6 +63,14 @@ describe("binary log scripts", () => {
     expect(() => buildBinlogShipScript(spec, ["binlog.000001"], local)).toThrow(); // without its close time
   });
 
+  it("never uploads a file the server no longer has, and removes what a failed S3 upload left", () => {
+    const s = buildBinlogShipScript(spec, [file(1)], local);
+    expect(s.indexOf("test -f /var/lib/mysql/binlog.000001")).toBeLessThan(s.indexOf("cat /var/lib/mysql/binlog.000001"));
+    expect(s).not.toContain('if [ "$rc" -ne 0 ]');
+    const s3: DestinationSpec = { type: "S3", encryption: { enabled: false }, s3: { endpoint: "https://s3.example.com", region: "eu", bucket: "b", accessKey: "k", secretKey: "s", prefix: "" } };
+    expect(buildBinlogShipScript(spec, [file(1)], s3)).toContain('if [ "$rc" -ne 0 ]');
+  });
+
   it("flushes on the list only when asked", () => {
     expect(buildBinlogListScript(spec, null)).not.toContain("FLUSH BINARY LOGS");
     expect(buildBinlogListScript(spec, { flushAbove: 157 })).toContain("-gt 157");
@@ -90,6 +98,9 @@ describe("binary log scripts", () => {
     expect(s).toContain("2026-12-01 10:05:00");
     expect(s).toContain("TZ=UTC");
     expect(s).toContain("tugra-pitr-failed");
+    // events stay off until the replay is in
+    expect(s.indexOf("event_scheduler = OFF")).toBeLessThan(s.indexOf("--binary-mode"));
+    expect(s.indexOf("--start-position")).toBeLessThan(s.indexOf("event_scheduler = ON"));
   });
 
   it("reads the verify line", () => {

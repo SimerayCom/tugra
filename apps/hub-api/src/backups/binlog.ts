@@ -17,7 +17,7 @@ import { MC_INSTALL, type DestinationSpec } from "./destination";
 import { sftpNotSupported } from "./destination-key-error";
 import { gpgKeyExport } from "./gpg-key";
 import { MYSQL_ROOT_CLIENT } from "./mysql-move";
-import type { BaseCandidate, BasePick, WalObject } from "./pitr-restore-script";
+import { buildWalDeleteScript, type BaseCandidate, type BasePick, type WalObject } from "./pitr-restore-script";
 import { walNs, walObjectName } from "./wal-ship-script";
 
 const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
@@ -154,7 +154,10 @@ export function parseBinlogActiveSize(output: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** Store the closed files in order; each one is purged from the server only after its upload succeeded. The first failure stops. */
+/**
+ * Store the closed files in order; each one is purged from the server only after its upload succeeded. The first failure stops. A file the
+ * server cannot hand out is not uploaded over a stored copy, and a failed S3 upload is removed: a cut object must not pass for the file.
+ */
 export function buildBinlogShipScript(db: { id: string }, names: ReadonlyArray<string>, dest: DestinationSpec): string {
   if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const c = dbContainerName(db);
@@ -168,11 +171,18 @@ export function buildBinlogShipScript(db: { id: string }, names: ReadonlyArray<s
         quiet: true,
         size: false,
       });
+      // only S3 can be left with part of an object: a local file is renamed into place once it is whole
+      const discard = dest.type === "S3" ? ["if [ \"$rc\" -ne 0 ]; then", "  (", buildWalDeleteScript(db.id, [name], dest, isBinlogName), "  ) >/dev/null 2>&1", "fi"] : [];
       return [
+        `if ! docker exec ${c} test -f ${DATA_DIR}/${file}; then`,
+        `  echo "TUGRA_WAL_FAIL ${name}"`,
+        `  exit 1`,
+        `fi`,
         `(`,
         upload,
         `) >/dev/null`,
         `rc=$?`,
+        ...discard,
         `if [ "$rc" -eq 0 ] && ${asRoot(c, `q -e "PURGE BINARY LOGS TO '${next}'"`)}; then`,
         `  echo "TUGRA_WAL_OK ${name}"`,
         `else`,
@@ -310,6 +320,7 @@ export function binlogRestoreExitHint(exitCode: number | null, phase: "prepare" 
 /** The new database keeps one of these files once the replay has ended, for whoever lost the command's answer. */
 export const DONE_MARK = "/tmp/tugra-pitr-done";
 export const FAILED_MARK = "/tmp/tugra-pitr-failed";
+const EVENTS_MARK = "/tmp/tugra-events-off";
 export const BINLOG_REPLAY_FAILED = 3;
 const REPLAY_DIR = "/tmp/tugra-binlog";
 
@@ -337,14 +348,16 @@ export function buildBinlogApplyScript(input: {
     "set -e; set -o pipefail; ",
     `cd ${REPLAY_DIR}; B=$(command -v mariadb-binlog || command -v mysqlbinlog); g=; case "$("$B" --help 2>/dev/null)" in *--skip-gtids*) g=--skip-gtids;; esac; `,
     `TZ=UTC "$B" $g --start-position=${Math.floor(position)} --stop-datetime=${shq(binlogStopDatetime(targetTime))} ${files.join(" ")} | q --binary-mode; `,
-    `q -e "FLUSH PRIVILEGES"; cd /; rm -rf ${REPLAY_DIR}; touch ${DONE_MARK}`,
+    `q -e "FLUSH PRIVILEGES"; [ ! -f ${EVENTS_MARK} ] || q -e "SET GLOBAL event_scheduler = ON"; cd /; rm -rf ${REPLAY_DIR}; touch ${DONE_MARK}`,
   ].join("");
   const lines = ["set -e", "set -o pipefail", `trap 'rc=$?; [ "$rc" -eq 0 ] || docker exec ${c} touch ${FAILED_MARK} >/dev/null 2>&1' EXIT`];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
+  // the dump brings the source's events: one that ran while the log is replayed would write its rows a second time
+  const eventsOff = `e=$(q -N -B -e "SELECT @@GLOBAL.event_scheduler") || exit 43; if [ "$e" = ON ]; then q -e "SET GLOBAL event_scheduler = OFF" && touch ${EVENTS_MARK}; fi`;
   lines.push(
-    asRoot(c, WAIT_READY),
+    asRoot(c, WAIT_READY + eventsOff),
     `${load} | ${asRoot(c, "q --binary-mode", "sh", true)}`,
     `docker cp ${walRestoreHostDir(target.id)}/. ${c}:${REPLAY_DIR}`,
     asRoot(c, replay, "bash"),
