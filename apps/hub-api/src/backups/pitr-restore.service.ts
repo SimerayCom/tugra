@@ -76,6 +76,8 @@ const SEED_TIMEOUT_MS = 3_600_000; // a multi-GB base tar (base-backup class)
 const APPLY_TIMEOUT_MS = 4 * 3_600_000; // MySQL / MariaDB: load the dump and replay the binary logs
 const CLEAN_TIMEOUT_MS = 120_000; // rm -rf of up to 64 GiB of staged WAL
 const WAIT_CALL_SEC = 60; // one wait command polls this long, then reports "still replaying" (32)
+const UNPROVEN_REPLAY =
+  "interrupted by a hub restart, and the new database was started again before the replay was known to have ended. It was left in place but may be incomplete: restore again.";
 const PROBE_CALL_SEC = 10; // the orphan sweep's one-shot "has it promoted?" look
 const REPLAY_PROBE_EVERY_MS = 30_000; // how often a binary log replay whose answer was lost is asked for its verdict
 const TRANSIENT_RETRY_MS = 5_000; // pause before retrying a step after a transient agent error
@@ -565,7 +567,8 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
 
   /**
    * RUNNING PITR Restore rows that no live run in THIS hub owns were interrupted by a hub restart. Each is judged
-   * by its TARGET, never by age alone: a target already RUNNING (promoted, bookkeeping lost) is recorded SUCCESS;
+   * by its TARGET, never by age alone: a target already RUNNING (promoted, bookkeeping lost) is recorded SUCCESS (other engines than
+   * PostgreSQL only with the mark their replay leaves);
    * a PROVISIONING target is probed once — promoted → SUCCESS, still replaying → left for the next sweep (the
    * container keeps replaying on its own), dead/absent → reaped + FAILED. Only a row older than ORPHAN_AFTER is
    * reaped without a verdict (agent unreachable for that long). Never destroys a promoted database.
@@ -588,7 +591,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
           await this.finishOrphan(rec, RestoreStatus.FAILED, "interrupted by a hub restart (the restored database no longer exists)", { reaped: true });
           continue;
         }
-        if (target.status === DbStatus.RUNNING) {
+        if (target.status === DbStatus.RUNNING && target.engine === "POSTGRES") {
           // Promoted and announced, only the bookkeeping was lost.
           await this.finishOrphan(rec, RestoreStatus.SUCCESS, null, { reaped: false });
           continue;
@@ -601,6 +604,12 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
                 return null;
               })
             : null;
+          if (target.status === DbStatus.RUNNING && mark?.exitCode !== 0) {
+            // Started again by someone while the replay was open: the new container has no mark, so nothing proves the data is whole.
+            if (!mark && !stale) continue;
+            await this.finishOrphan(rec, RestoreStatus.FAILED, UNPROVEN_REPLAY, { reaped: false });
+            continue;
+          }
           if (mark?.exitCode === 0) {
             await this.prisma.database.update({ where: { id: target.id }, data: { status: DbStatus.RUNNING } }).catch(() => undefined);
             await this.agentWs.sendCommand(target.serverId, buildWalRestoreCleanScript(target.id), "backup", CLEAN_TIMEOUT_MS).catch(() => undefined);

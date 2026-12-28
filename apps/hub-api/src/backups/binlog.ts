@@ -76,7 +76,7 @@ const WAIT_READY = `i=0; until q -e "SELECT 1" >/dev/null 2>&1; do i=$((i+1)); [
 
 // ── enabling ──
 
-/** Read-only checks on the RUNNING database, before anything is restarted. */
+/** Read-only checks on the RUNNING database, before anything is restarted. A replica or change-data reader that is connected would lose the files it reads. */
 export function buildBinlogPreflightScript(db: DbSpec): string {
   const body = [
     WAIT_READY,
@@ -84,6 +84,7 @@ export function buildBinlogPreflightScript(db: DbSpec): string {
     `command -v mysqldump >/dev/null 2>&1 || command -v mariadb-dump >/dev/null 2>&1 || exit 42; `,
     `w=$(q -N -B -e "SHOW GLOBAL VARIABLES LIKE 'wsrep_on'") || exit 43; case "$w" in *ON) exit 44;; esac; `,
     `g=$(q -N -B -e "SELECT COUNT(*) FROM information_schema.plugins WHERE plugin_name = 'group_replication' AND plugin_status = 'ACTIVE'") || exit 43; [ "$g" = 0 ] || exit 44; `,
+    `r=$(q -N -B -e "SELECT COUNT(*) FROM information_schema.processlist WHERE command LIKE 'Binlog Dump%'") || exit 43; [ "$r" = 0 ] || exit 49; `,
     `d=$(q -N -B -e "SELECT @@datadir") || exit 43; [ "$d" = ${DATA_DIR}/ ] || exit 45; `,
     `e=$(q -N -B -e "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('binlog_encryption', 'encrypt_binlog')") || exit 43; case "$e" in *ON) exit 46;; esac; `,
     `echo "TUGRA_BINLOG_PREFLIGHT ok"`,
@@ -120,6 +121,7 @@ export function binlogExitHint(exitCode: number | null): string {
     46: "Binary log encryption is on in the server; turn it off to use point-in-time recovery.",
     47: "The server did not come up with the binary log on in row format.",
     48: "The binary log could not be closed.",
+    49: "Another server or program is reading this database's binary log. Point-in-time recovery removes a binary log from the server once it is stored, which would stop that reader.",
   };
   return table[exitCode ?? -1] ?? `The check failed (exit ${exitCode ?? "?"}).`;
 }

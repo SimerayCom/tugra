@@ -48,7 +48,7 @@ Pick what matches how you would actually use it. Each item takes a couple of min
 
 - Published hub/web/updater images are **amd64 and arm64**. Older betas have amd64 only; an arm64 host builds those from source (several minutes, ~2 GB RAM).
 - Point-in-time recovery covers **PostgreSQL, MySQL, MariaDB and MongoDB** (MySQL and MariaDB need `mysqlbinlog` / `mariadb-binlog`
-  in the database image, MongoDB needs the official image layout and no public port, and a clustered server is refused);
+  in the database image, MongoDB needs the official image layout and no public port; a clustered server, or one whose binary log a replica is reading, is refused);
   other engines have scheduled logical dumps + restore-verify.
 - Volume backups are **file-level copies**, not consistent snapshots — stop the app first for a database volume.
 - A hub restart no longer drops swarm (clustered) deploys: queued ones and ones still building are re-queued and run

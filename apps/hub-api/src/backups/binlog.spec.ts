@@ -1,6 +1,7 @@
 import { buildDatabaseRunScript, type DbSpec } from "../databases/database-script";
 import {
   binlogClosedObjects,
+  binlogExitHint,
   binlogGcCandidates,
   binlogIntervals,
   buildBinlogApplyScript,
@@ -51,6 +52,12 @@ describe("binary log scripts", () => {
       buildBinlogApplyScript({ target: spec, srcId: "db0", baseFilename: "t.basebackup.sql.gz", dest: local, files: [file(2)], position: 157, targetTime: at(5) }),
     ];
     for (const s of scripts) expect(s).not.toContain(PW);
+  });
+
+  it("is refused while another server or program reads the binary log, since stored files are purged", () => {
+    expect(buildBinlogPreflightScript(spec)).toContain("Binlog Dump%");
+    expect(buildBinlogPreflightScript(spec)).toContain("exit 49");
+    expect(binlogExitHint(49)).toContain("reading this database's binary log");
   });
 
   it("purges a file from the server only after its upload, and refuses a name that is not a binary log", () => {

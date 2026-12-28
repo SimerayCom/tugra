@@ -507,6 +507,23 @@ describe("PitrRestoreService: MySQL / MariaDB", () => {
     expect(pending.restoreUpdateMany).not.toHaveBeenCalled();
     expect(pending.reap).not.toHaveBeenCalled();
   });
+
+  it("a new database that was started again during the replay is a success only with the replay's own mark", async () => {
+    const rec = { id: "r9", databaseId: "db1", targetDatabaseId: "new9", kind: "PITR", status: "RUNNING", createdAt: new Date(Date.now() - 10 * 60_000) };
+    const sweep = async (answer: { exitCode: number; output: string } | Error) => {
+      const m = makeBinlog({ probe: [answer] });
+      m.restoreFindMany.mockResolvedValue([rec]);
+      m.dbFindUnique.mockResolvedValue({ ...target, ...maria, id: "new9", status: "RUNNING" });
+      await m.svc.sweepOrphans();
+      expect(m.reap).not.toHaveBeenCalled();
+      return m;
+    };
+    expect(lastRestoreWrite((await sweep({ exitCode: 0, output: "" })).restoreUpdateMany).data.status).toBe("SUCCESS");
+    const unproven = lastRestoreWrite((await sweep({ exitCode: 1, output: "" })).restoreUpdateMany).data;
+    expect(unproven.status).toBe("FAILED");
+    expect(unproven.errorTail).toContain("may be incomplete");
+    expect((await sweep(new AgentOfflineException())).restoreUpdateMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("PitrRestoreService: MongoDB", () => {
