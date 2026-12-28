@@ -70745,6 +70745,8 @@ export interface operations {
                         oldestAt: string | null;
                         lastAt: string | null;
                         error: string | null;
+                        /** @enum {string|null} */
+                        onHold: "no_settings" | "bad_limits" | null;
                     };
                 };
             };
@@ -70838,6 +70840,8 @@ export interface operations {
                         oldestAt: string | null;
                         lastAt: string | null;
                         error: string | null;
+                        /** @enum {string|null} */
+                        onHold: "no_settings" | "bad_limits" | null;
                     };
                 };
             };
@@ -70995,6 +70999,8 @@ export interface operations {
                         oldestAt: string | null;
                         lastAt: string | null;
                         error: string | null;
+                        /** @enum {string|null} */
+                        onHold: "no_settings" | "bad_limits" | null;
                     };
                 };
             };

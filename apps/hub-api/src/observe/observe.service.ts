@@ -17,7 +17,7 @@ import { assertDestinationUsable } from "../destinations/destination-use";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
 import { MAX_UNPACKED, pack, unpack } from "./chunk-file";
-import type { ObserveLogs, ObserveMetrics, ObserveView, TraceDetail, TraceList, UpdateObserveInput } from "./dto";
+import { LimitsSchema, type Limits, type ObserveLogs, type ObserveMetrics, type ObserveView, type TraceDetail, type TraceList, type UpdateObserveInput } from "./dto";
 import { maskFor, maskLog, maskMetric, maskSpan, type Mask } from "./mask";
 import { OTLP_PATH, otlpVariables } from "./observe-env";
 import { readLogs, readMetrics, readSpans, type LogLevel, type LogRecord, type MetricRecord, type Signal, type SpanRecord } from "./otlp";
@@ -99,6 +99,8 @@ export interface Window {
   to: number;
 }
 type AnyRecord = SpanRecord | LogRecord | MetricRecord;
+/** What may happen to an app's data now: kept by its settings, removed because the app is gone, or left exactly as it is. */
+type Keeping = { state: "kept"; row: AppObserve; limits: Limits } | { state: "gone" } | { state: "hold"; why: string };
 
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 const digest = (s: string): string => createHash("sha1").update(s).digest("base64url").slice(0, 12);
@@ -174,6 +176,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     ]);
     const dest = row ? await this.prisma.backupDestination.findUnique({ where: { id: row.destinationId }, select: { name: true } }) : null;
     const hub = configuredHubUrl();
+    const hasData = (kept._sum.bytes ?? 0) > 0 || [...this.waiting.values()].some((w) => w.appId === appId && (w.lines.length > 0 || w.sending !== null));
     return {
       enabled: row?.enabled ?? false,
       configured: row !== null,
@@ -186,6 +189,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       oldestAt: kept._min.fromAt?.toISOString() ?? null,
       lastAt: row?.lastAt?.toISOString() ?? null,
       error: row?.error ?? null,
+      onHold: row ? (LimitsSchema.safeParse(row).success ? null : "bad_limits") : hasData ? "no_settings" : null,
     };
   }
 
@@ -229,6 +233,20 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     this.tokens.clear();
     await this.audit.log({ actor: userId, action: "app.observe.rotate_token", target: appId });
     return this.viewOf(appId);
+  }
+
+  /**
+   * The one place that decides whether data may be deleted or given up. Settings that are missing say nothing about the app: only when the
+   * app itself is not in the database any more is its data removed. Throws when the database does not answer, and then nothing is touched.
+   */
+  private async keepingOf(appId: string): Promise<Keeping> {
+    const row = await this.prisma.appObserve.findUnique({ where: { appId } });
+    if (!row) {
+      const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true } });
+      return app ? { state: "hold", why: "the settings of the collecting are missing; save them again on the app's Observe tab" } : { state: "gone" };
+    }
+    const limits = LimitsSchema.safeParse(row);
+    return limits.success ? { state: "kept", row, limits: limits.data } : { state: "hold", why: "the days or the size to keep are not valid; save them again on the app's Observe tab" };
   }
 
   // ---- the store ----
@@ -427,8 +445,10 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       w.sendingBytes = 0;
       w.failing = null;
     };
-    const row: AppObserve | null = await this.prisma.appObserve.findUnique({ where: { appId: w.appId } });
-    if (!row) return drop(); // the app is gone
+    const keeping = await this.keepingOf(w.appId);
+    if (keeping.state === "gone") return drop();
+    if (keeping.state === "hold") throw new ServiceUnavailableException(keeping.why); // the batch waits, as for a store that fails
+    const { row } = keeping;
     // the settings point elsewhere since the last attempt: that is where it goes now
     if (batch.target && batch.target.destinationId !== row.destinationId) batch.target = undefined;
     const destinationId = row.destinationId;
@@ -464,21 +484,27 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async sweepOnce(now: number): Promise<void> {
-    const [held, settings] = await Promise.all([this.prisma.observeChunk.groupBy({ by: ["appId"] }), this.prisma.appObserve.findMany({ select: { appId: true, retentionDays: true, maxMb: true } })]);
-    const byApp = new Map(settings.map((s) => [s.appId, s]));
+    const held = await this.prisma.observeChunk.groupBy({ by: ["appId"] });
     await mapLimit(held, 3, async ({ appId }) => {
-      // a store that is out of reach keeps its files until the next pass; those in the others go meanwhile
-      const broken: string[] = [];
-      for (let more = true; more; ) {
-        const failed = await this.sweepApp(appId, byApp.get(appId), broken, now);
-        if (failed) broken.push(failed);
-        more = failed !== null;
+      try {
+        const keeping = await this.keepingOf(appId);
+        if (keeping.state === "hold") return this.logger.warn(`telemetry of app ${appId} not cleaned up: ${keeping.why}`);
+        // a store that is out of reach keeps its files until the next pass; those in the others go meanwhile
+        const broken: string[] = [];
+        for (let more = true; more; ) {
+          const failed = await this.sweepApp(appId, keeping.state === "kept" ? keeping.limits : undefined, broken, now);
+          if (failed) broken.push(failed);
+          more = failed !== null;
+        }
+      } catch (e) {
+        // what cannot be asked about one app does not stop the others
+        this.logger.warn(`telemetry of app ${appId} not cleaned up: ${reason(e)}`);
       }
     });
   }
 
-  /** One app's files outside `skip`. Returns the destination that failed, or null when it got through. */
-  private async sweepApp(appId: string, keep: { retentionDays: number; maxMb: number } | undefined, skip: string[], now: number): Promise<string | null> {
+  /** One app's files outside `skip`; without `keep` the app is gone, and so are all of them. Returns the destination that failed, or null when it got through. */
+  private async sweepApp(appId: string, keep: Limits | undefined, skip: string[], now: number): Promise<string | null> {
     const where = { appId, destinationId: { notIn: skip } };
     const cutoff = keep ? now - keep.retentionDays * DAY_MS : Infinity;
     const total = (await this.prisma.observeChunk.aggregate({ where, _sum: { bytes: true } }))._sum.bytes ?? 0;

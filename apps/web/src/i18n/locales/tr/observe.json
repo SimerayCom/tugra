@@ -24,6 +24,8 @@
   "last": "Son gelen: {time}.",
   "never": "Henüz veri gelmedi.",
   "storeError": "Son veri saklanamadı, Tugra yeniden deniyor: {error}",
+  "hold_no_settings": "Bu uygulamanın ayarları eksik ama {used} verisi hâlâ saklanıyor. Toplamayı yeniden açana kadar hiçbir şey silinmez, yeni veri de saklanmaz. Aşağıda seçtiğiniz gün ve boyut o zaman saklı veriye de uygulanır.",
+  "hold_bad_limits": "Saklanacak gün ya da boyut geçerli değil; bu yüzden hiçbir şey silinmiyor, yeni veri de saklanmıyor. Yeniden ayarlayıp kaydedin.",
   "envNote": "Dağıtım, uygulamaya her OpenTelemetry SDK'sının okuduğu değişkenleri verir. Uygulama kendi OTEL_EXPORTER_OTLP_ değişkenlerini ayarlıyorsa Tugra onlara dokunmaz.",
   "composeNote": "Bu bir compose uygulaması: OTEL_EXPORTER_OTLP_ değişkenlerini veri gönderecek servislere geçirin, sonra dağıtın.",
   "showEnv": "Değişkenleri göster",

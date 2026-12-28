@@ -110652,6 +110652,14 @@
                     "error": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "onHold": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_settings",
+                        "bad_limits"
+                      ]
                     }
                   },
                   "required": [
@@ -110665,7 +110673,8 @@
                     "storedBytes",
                     "oldestAt",
                     "lastAt",
-                    "error"
+                    "error",
+                    "onHold"
                   ],
                   "additionalProperties": false
                 }
@@ -110828,6 +110837,14 @@
                     "error": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "onHold": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_settings",
+                        "bad_limits"
+                      ]
                     }
                   },
                   "required": [
@@ -110841,7 +110858,8 @@
                     "storedBytes",
                     "oldestAt",
                     "lastAt",
-                    "error"
+                    "error",
+                    "onHold"
                   ],
                   "additionalProperties": false
                 }
@@ -111075,6 +111093,14 @@
                     "error": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "onHold": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_settings",
+                        "bad_limits"
+                      ]
                     }
                   },
                   "required": [
@@ -111088,7 +111114,8 @@
                     "storedBytes",
                     "oldestAt",
                     "lastAt",
-                    "error"
+                    "error",
+                    "onHold"
                   ],
                   "additionalProperties": false
                 }

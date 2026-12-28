@@ -13,7 +13,7 @@ import { ObserveTab } from "./observe-tab";
 const app = { id: "a1", teamId: "t1", source: "IMAGE" } as Application;
 const bucket = { id: "d1", name: "Main", type: "S3", teamId: "t1", s3Bucket: "bkt", canWrite: true } as BackupDestination;
 const settings = (over: Partial<ObserveSettings> = {}): ObserveSettings => ({
-  enabled: false, configured: false, destinationId: null, destinationName: null, retentionDays: 7, maxMb: 500, endpoint: "https://hub.example.com/webhooks/otlp", storedBytes: 0, oldestAt: null, lastAt: null, error: null, ...over,
+  enabled: false, configured: false, destinationId: null, destinationName: null, retentionDays: 7, maxMb: 500, endpoint: "https://hub.example.com/webhooks/otlp", storedBytes: 0, oldestAt: null, lastAt: null, error: null, onHold: null, ...over,
 });
 const on = (over: Partial<ObserveSettings> = {}) => settings({ enabled: true, configured: true, destinationId: "d1", destinationName: "Main", lastAt: "2026-12-26T20:00:00Z", storedBytes: 1024 * 1024, ...over });
 const wrap = () =>
@@ -63,6 +63,30 @@ describe("ObserveTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { enabled: false, retentionDays: 7, maxMb: 500 }));
+  });
+
+  it("says that the stored data is left alone when the settings are missing, above the form that ends it, and not otherwise", async () => {
+    vi.spyOn(api, "listDestinations").mockResolvedValue([bucket]);
+    const get = vi.spyOn(api, "getObserve").mockResolvedValue(settings({ storedBytes: 2 * 1024 * 1024, onHold: "no_settings" }));
+    wrap();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/The settings of this app are missing/);
+    expect(alert.textContent).toContain("2");
+    const start = screen.getByRole("button", { name: "Turn on" });
+    expect(alert.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    get.mockResolvedValue(settings());
+    wrap();
+    await screen.findByRole("button", { name: "Turn on" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says that limits which cannot be right stop the clean-up", async () => {
+    vi.spyOn(api, "getObserve").mockResolvedValue(on({ retentionDays: 0, onHold: "bad_limits" }));
+    vi.spyOn(api, "getObserveTraces").mockResolvedValue({ traces: [], count: 0, failed: 0, p50: null, p95: null, ...read });
+    vi.spyOn(api, "listErrorSources").mockResolvedValue([]);
+    wrap();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/days or the size to keep are not valid/);
   });
 
   it("leads to the errors that were found in the data of this app", async () => {

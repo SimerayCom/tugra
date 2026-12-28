@@ -69,7 +69,7 @@ function setup(over: Partial<Settings> | null = {}) {
   });
   const remove = jest.spyOn(s3Object, "remove").mockImplementation(async (_s3, key) => void files.delete(key));
   const svc = new ObserveService(prisma as never, access as never, audit as never, crypto as never);
-  return { svc, prisma, access, audit, chunks, dests, files, put, get, remove, settings: () => settings, sender: { appId: "app1", name: "shop" } };
+  return { svc, prisma, access, audit, chunks, dests, files, put, get, remove, settings: () => settings, set: (s: Settings | null) => (settings = s), sender: { appId: "app1", name: "shop" } };
 }
 
 const hex = (n: number, length: number) => n.toString(16).padStart(length, "0");
@@ -151,6 +151,38 @@ describe("ObserveService: keeping data", () => {
     expect(d.chunks.size).toBe(1);
     expect(d.put.mock.calls[0]![1]).toBe(d.put.mock.calls[1]![1]);
     expect(d.settings()!.error).toBeNull();
+  });
+
+  it("keeps what waits while the settings of the app are missing, not valid or cannot be read, and gives it up only when the app is gone", async () => {
+    const d = setup();
+    const good = d.settings()!;
+    const next = async (minutes: number) => {
+      await d.svc.tick(NOW + minutes * 60_000);
+      await settle(d.svc);
+      return (await d.svc.traces("u1", "app1", WINDOW, {})).count;
+    };
+    await d.svc.ingest(d.sender, "traces", true, spans(2), NOW);
+    d.set(null);
+    expect(await next(5)).toBe(2);
+    expect((await d.svc.view("u1", "app1")).onHold).toBe("no_settings"); // nothing is stored yet, but something waits
+    d.set({ ...good, retentionDays: 0 });
+    expect(await next(6)).toBe(2);
+    expect(d.settings()!.error).toMatch(/not valid/);
+    d.set(good);
+    d.prisma.appObserve.findUnique.mockRejectedValueOnce(new Error("connection lost"));
+    expect(await next(7)).toBe(2);
+    expect(d.put).not.toHaveBeenCalled();
+    expect(await next(8)).toBe(2);
+    expect(d.chunks.size).toBe(1); // the settings are back: written once
+
+    const gone = setup();
+    await gone.svc.ingest(gone.sender, "traces", true, spans(1), NOW);
+    gone.set(null);
+    gone.prisma.application.findUnique.mockResolvedValue(null);
+    await gone.svc.tick(NOW + 5 * 60_000);
+    await settle(gone.svc);
+    expect(gone.put).not.toHaveBeenCalled();
+    expect((gone.svc as unknown as { waiting: Map<string, { sending: unknown; lines: string[] }> }).waiting.get("app1 traces")).toMatchObject({ sending: null, lines: [] });
   });
 
   it("does not read a file whose records it already took from memory", async () => {
@@ -290,6 +322,50 @@ describe("ObserveService: cleaning up", () => {
     fill(d, chunk("mine", 1), chunk("orphan", 0, 10, "gone"));
     await d.svc.sweep(NOW);
     expect([...d.files.keys()]).toEqual(["k/mine"]);
+  });
+
+  it("deletes nothing of an app that is there while its settings are missing, and says so", async () => {
+    const d = setup(null);
+    fill(d, chunk("old", 400), chunk("new", 1), chunk("orphan", 0, 10, "gone"));
+    await d.svc.sweep(NOW);
+    expect([...d.files.keys()]).toEqual(["k/old", "k/new"]); // the app that is gone is still cleaned up
+    expect([...d.chunks.keys()]).toEqual(["old", "new"]);
+    expect(await d.svc.view("u1", "app1")).toMatchObject({ configured: false, storedBytes: 20, onHold: "no_settings" });
+    // saved again, on purpose: its limits apply from then on
+    await d.svc.update("u1", "app1", { enabled: true, destinationId: "d1", retentionDays: 7, maxMb: 500 });
+    await d.svc.sweep(NOW);
+    expect([...d.chunks.keys()]).toEqual(["new"]);
+    expect((await d.svc.view("u1", "app1")).onHold).toBeNull();
+  });
+
+  it("deletes nothing by days or a size that cannot be right", async () => {
+    for (const bad of [{ retentionDays: 0 }, { retentionDays: -7 }, { retentionDays: Number.NaN }, { retentionDays: 91 }, { maxMb: 0 }, { maxMb: -1 }]) {
+      const d = setup(bad);
+      fill(d, chunk("old", 400), chunk("new", 1));
+      await d.svc.sweep(NOW);
+      expect(d.remove).not.toHaveBeenCalled();
+      expect(d.chunks.size).toBe(2);
+      expect((await d.svc.view("u1", "app1")).onHold).toBe("bad_limits");
+    }
+  });
+
+  it("deletes nothing of an app the database cannot tell about, and goes on with the others", async () => {
+    const d = setup(null);
+    fill(d, chunk("mine", 400), chunk("orphan", 0, 10, "gone"), chunk("orphan2", 0, 10, "gone2"));
+    const ask = d.prisma.application.findUnique.getMockImplementation()!;
+    d.prisma.application.findUnique.mockImplementation(async (q) => {
+      if (q.where.id === "gone") throw new Error("connection lost");
+      return ask(q);
+    });
+    await d.svc.sweep(NOW);
+    expect([...d.chunks.keys()]).toEqual(["mine", "orphan"]);
+    // the settings cannot be asked for either
+    const e = setup();
+    fill(e, chunk("old", 400));
+    e.prisma.appObserve.findUnique.mockRejectedValue(new Error("connection lost"));
+    await e.svc.sweep(NOW);
+    expect(e.remove).not.toHaveBeenCalled();
+    expect(e.chunks.size).toBe(1);
   });
 
   it("goes on in the other destinations when one is out of reach", async () => {

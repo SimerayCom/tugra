@@ -24,6 +24,8 @@
   "last": "Last received: {time}.",
   "never": "Nothing has arrived yet.",
   "storeError": "The last data could not be stored, Tugra keeps trying: {error}",
+  "hold_no_settings": "The settings of this app are missing, but {used} of its data are still stored. Nothing is deleted and nothing new is stored until you turn collecting on again. The days and the size you choose below then apply to the stored data too.",
+  "hold_bad_limits": "The days or the size to keep are not valid, so nothing is deleted and nothing new is stored. Set them again and save.",
   "envNote": "A deploy gives the app the variables that every OpenTelemetry SDK reads. If the app already sets OTEL_EXPORTER_OTLP_ variables of its own, Tugra leaves them alone.",
   "composeNote": "This is a compose app: pass the OTEL_EXPORTER_OTLP_ variables on to the services that should send, then deploy.",
   "showEnv": "Show the variables",

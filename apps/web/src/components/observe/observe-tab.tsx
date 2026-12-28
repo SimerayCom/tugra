@@ -11,7 +11,7 @@ import { ErrorState } from "../error-state";
 import { Select } from "../form";
 import { Btn, Card, LinkBtn, Spinner } from "../ui";
 import { LogsPanel, MetricsPanel, TracesPanel } from "./observe-data";
-import { ObserveError, ObserveSetup, ObserveStatus, ObserveVariables } from "./observe-settings";
+import { ObserveError, ObserveHold, ObserveSetup, ObserveStatus, ObserveVariables } from "./observe-settings";
 
 const VIEWS = ["traces", "logs", "metrics", "settings"] as const;
 type View = (typeof VIEWS)[number];
@@ -35,11 +35,19 @@ export function ObserveTab({ app }: { app: Application }) {
   if (!settings) return isError ? <Card style={{ padding: 16 }}><ErrorState onRetry={() => void refetch()} /></Card> : <Card style={{ padding: 16, display: "flex", justifyContent: "center" }}><Spinner /></Card>;
 
   const held = settings.lastAt !== null && settings.storedBytes > 0;
-  if (!settings.enabled && !held) return <ObserveSetup app={app} settings={settings} />;
+  if (!settings.enabled && !held) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <ObserveHold settings={settings} />
+        <ObserveSetup app={app} settings={settings} />
+      </div>
+    );
+  }
 
   const shown: View = settings.enabled ? view : view === "settings" ? "traces" : view;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <ObserveHold settings={settings} />
       {!settings.enabled && <ObserveSetup key="off" app={app} settings={settings} />}
       <ObserveError settings={settings} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

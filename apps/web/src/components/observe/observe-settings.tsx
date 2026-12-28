@@ -109,6 +109,17 @@ export function ObserveStatus({ app, settings }: { app: Application; settings: O
   );
 }
 
+/** The hub neither deletes nor stores data of the app until the settings are saved again. */
+export function ObserveHold({ settings }: { settings: ObserveSettings }) {
+  const t = useT();
+  if (!settings.onHold) return null;
+  return (
+    <div role="alert" style={{ padding: 12, border: "1px solid var(--c-am)", borderRadius: "var(--r1)" }}>
+      <p style={text}>{t(`observe.hold_${settings.onHold}`, { used: formatBytes(settings.storedBytes) })}</p>
+    </div>
+  );
+}
+
 export function ObserveError({ settings }: { settings: ObserveSettings }) {
   const t = useT();
   if (!settings.enabled || !settings.error) return null;

@@ -15,6 +15,8 @@ export interface ObserveSettings {
   oldestAt: string | null;
   lastAt: string | null;
   error: string | null;
+  /** What is stored is left alone until the settings are saved: they are missing, or their limits cannot be right. */
+  onHold: "no_settings" | "bad_limits" | null;
 }
 export interface ObserveInput {
   enabled: boolean;

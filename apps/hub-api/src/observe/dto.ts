@@ -2,11 +2,16 @@ import { z } from "zod";
 import { LOG_LEVELS } from "./otlp";
 
 export const RETENTION_MAX_DAYS = 90;
+const retentionDays = z.number().int().min(1).max(RETENTION_MAX_DAYS);
+const maxMb = z.number().int().min(50).max(102_400);
+/** Limits a clean-up may delete by. A row that says anything else is broken, and nothing is deleted because of it. */
+export const LimitsSchema = z.object({ retentionDays, maxMb });
+export type Limits = z.infer<typeof LimitsSchema>;
 export const UpdateObserveSchema = z.object({
   enabled: z.boolean(),
   destinationId: z.string().min(1).max(64).optional().describe("an S3 destination of the team; left out, the one in use stays"),
-  retentionDays: z.number().int().min(1).max(RETENTION_MAX_DAYS).default(7),
-  maxMb: z.number().int().min(50).max(102_400).default(500).describe("the oldest data goes first when an app has more"),
+  retentionDays: retentionDays.default(7),
+  maxMb: maxMb.default(500).describe("the oldest data goes first when an app has more"),
 });
 export type UpdateObserveInput = z.infer<typeof UpdateObserveSchema>;
 
@@ -24,6 +29,11 @@ export const ObserveViewSchema = z.object({
   oldestAt: z.string().nullable(),
   lastAt: z.string().nullable(),
   error: z.string().nullable(),
+  /**
+   * Data of the app is there and is left alone, neither deleted nor added to, until somebody saves the settings: they are missing
+   * (`no_settings`), or their days or size cannot be right (`bad_limits`).
+   */
+  onHold: z.enum(["no_settings", "bad_limits"]).nullable(),
 });
 export type ObserveView = z.infer<typeof ObserveViewSchema>;
 
