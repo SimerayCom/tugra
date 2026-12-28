@@ -100,4 +100,21 @@ export class ErrorsController {
   setStatus(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(UpdateErrorGroupSchema)) body: UpdateErrorGroupInput) {
     return this.errors.setStatus(user.userId, id, body);
   }
+
+  /** Somebody takes the error: nobody else is told about it until it is resolved and comes back. */
+  @Post("groups/:id/acknowledge")
+  @HttpCode(200)
+  @RequireScopes("write", "read:logs")
+  @ApiZodResponse(ErrorGroupDetailSchema)
+  acknowledge(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.errors.acknowledge(user.userId, id, true);
+  }
+
+  @Post("groups/:id/unacknowledge")
+  @HttpCode(200)
+  @RequireScopes("write", "read:logs")
+  @ApiZodResponse(ErrorGroupDetailSchema)
+  unacknowledge(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.errors.acknowledge(user.userId, id, false);
+  }
 }

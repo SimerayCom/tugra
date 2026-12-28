@@ -1,9 +1,10 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { canAccessResource, isScoped, TeamAccessService } from "../common/team-access.service";
 import { CryptoService } from "../crypto/crypto.service";
 import type { ErrorHost } from "../errors/host";
+import { MaintenanceService } from "../maintenance/maintenance.service";
 import { PrismaService } from "../prisma/prisma.service";
 
 /** What this hub answers error tracking (errors/host.ts). */
@@ -14,6 +15,7 @@ export class TugraErrorHost implements ErrorHost {
     private readonly access: TeamAccessService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
+    private readonly maintenance: MaintenanceService,
   ) {}
 
   /** The same as for the app's logs and its Observe data. */
@@ -46,6 +48,28 @@ export class TugraErrorHost implements ErrorHost {
     const rows = await this.prisma.deployment.findMany({ where: { appId, status: "SUCCESS", commitSha: { in: [...commits] } }, orderBy: { createdAt: "desc" }, select: { id: true, commitSha: true, liveAt: true, createdAt: true } });
     // the first time each one went live: a later deployment of the same commit did not bring the error
     return new Map(rows.map((d) => [d.commitSha!, { id: d.id, at: d.liveAt ?? d.createdAt }]));
+  }
+
+  private async teamOf(of: { appId: string | null; teamId: string | null }): Promise<string> {
+    const teamId = of.teamId ?? (of.appId === null ? null : (await this.prisma.application.findUnique({ where: { id: of.appId }, select: { teamId: true } }))?.teamId);
+    if (!teamId) throw new NotFoundException("source not found");
+    return teamId;
+  }
+
+  async requireChannels(of: { appId: string | null; teamId: string | null }, channelIds: readonly string[]): Promise<void> {
+    const ids = [...new Set(channelIds)];
+    if (!ids.length) return;
+    if ((await this.prisma.notificationChannel.count({ where: { id: { in: ids }, teamId: await this.teamOf(of) } })) !== ids.length) throw new ForbiddenException("notification channel does not belong to this team");
+  }
+
+  async waitsUntil(of: { id: string; appId: string | null; teamId: string | null }): Promise<Date | null> {
+    return (await this.maintenance.ofMonitor({ id: of.id, teamId: await this.teamOf(of), appId: of.appId }))?.until ?? null;
+  }
+
+  async people(userIds: readonly string[]): Promise<Map<string, string>> {
+    if (!userIds.length) return new Map();
+    const users = await this.prisma.user.findMany({ where: { id: { in: [...userIds] } }, select: { id: true, email: true } });
+    return new Map(users.map((u) => [u.id, u.email]));
   }
 
   encrypt(plain: string): string {

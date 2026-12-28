@@ -56,6 +56,8 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["errors of apps (masked when stored)", ErrorsController, "groups", ["read:logs"]],
   ["stack traces of an error (masked when stored)", ErrorsController, "group", ["read:logs"]],
   ["resolve an error (the answer has its stack traces)", ErrorsController, "setStatus", ["write", "read:logs"]],
+  ["take an error (the answer has its stack traces)", ErrorsController, "acknowledge", ["write", "read:logs"]],
+  ["give an error back (the answer has its stack traces)", ErrorsController, "unacknowledge", ["write", "read:logs"]],
   ["where errors come from", ErrorsController, "sources", ["read:logs"]],
   ["delete the examples one person left", ErrorsController, "forget", ["admin"]],
   ["stored logs (masked unless the token reads secrets)", ApplicationsController, "appLogHistory", ["read:logs"]],

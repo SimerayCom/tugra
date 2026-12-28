@@ -7,7 +7,7 @@
 - Checks keep running. An outage stays in the monitor's history, and its page says until when the alert waits.
 - When the maintenance ends, everything whose alert waited is checked again within a minute. What is still down is announced then; what recovered in the meantime is not mentioned.
 - An outage that was announced before the maintenance began gets its recovery message after it.
-- A chosen server stands for its own offline alert, its metric monitors and the monitors of the apps on it.
+- A chosen server stands for its own offline alert, its metric monitors, the monitors of the apps on it and the [errors](errors.md#alerts) of these apps.
 - Failed backups and deployments are not held back.
 - A one-time maintenance lasts 31 days at most. A weekly one follows the clock of its time zone, also when the clocks change.
 - When the hub cannot find out whether maintenance is planned, the alert is sent.

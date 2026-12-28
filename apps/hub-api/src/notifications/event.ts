@@ -14,6 +14,7 @@ import { verifyMissingTemplate, verifyRecoveredTemplate } from "./templates/back
 import { hubOutageTemplate, serverOfflineTemplate, serverOnlineTemplate } from "./templates/server";
 import { serverRebootTemplate } from "./templates/server-reboot";
 import { swarmDegradedTemplate } from "./templates/swarm";
+import { errorTemplate } from "./templates/error";
 import { sslExpiringTemplate, tokenExpiringTemplate } from "./templates/expiry";
 import { monitorTemplate } from "./templates/monitor";
 import { volumeBackupTemplate } from "./templates/volume-backup";
@@ -162,6 +163,10 @@ const REGISTRY: Record<string, EventTemplate> = {
   migration_run_stuck: migrationRunTemplate,
   migration_run_completed: migrationRunTemplate,
   migration_campaign_held: migrationRunTemplate,
+  error_new: errorTemplate,
+  error_returned: errorTemplate,
+  error_rising: errorTemplate,
+  error_resolved: errorTemplate,
   test: testTemplate,
   // Not subscribable (not in EVENT_TYPES): produced by the queue service / digest scheduler only.
   alert_summary: alertSummaryTemplate,

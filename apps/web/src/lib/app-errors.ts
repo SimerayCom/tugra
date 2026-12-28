@@ -1,6 +1,9 @@
 /** Errors of apps, grouped (the hub's /errors). The shapes mirror hub-api/src/errors/dto.ts. */
 export const ERROR_STATUSES = ["open", "resolved", "ignored"] as const;
 export type ErrorStatus = (typeof ERROR_STATUSES)[number];
+/** What is announced about an error. */
+export const ERROR_ALERTS = ["new", "returned", "rising"] as const;
+export type ErrorAlertReason = (typeof ERROR_ALERTS)[number];
 export type ErrorKind = "error" | "crash" | "freeze";
 export type ErrorSourceState = "off" | "waiting" | "ok" | "empty" | "stale" | "failing";
 export type ErrorSourceFailure = "config" | "auth" | "permission" | "disabled" | "notFound" | "quota" | "network" | "format";
@@ -23,10 +26,13 @@ export type ErrorSource = {
   nextAt: string | null;
   dropped: number;
   open: number;
+  alertOn: ErrorAlertReason[];
+  /** Who else is told while nobody takes an error. */
+  escalation: { channelId: string; afterMin: number }[];
   createdAt: string;
 };
 export type ConnectErrorSource = { teamId: string; kind: "crashlytics"; name: string; app: string; key: string };
-export type UpdateErrorSource = { name?: string; key?: string; enabled?: boolean; allowedKeys?: string[]; retentionDays?: number };
+export type UpdateErrorSource = { name?: string; key?: string; enabled?: boolean; allowedKeys?: string[]; retentionDays?: number; alertOn?: ErrorAlertReason[]; escalation?: { channelId: string; afterMin: number }[] };
 
 export type ErrorGroup = {
   id: string;
@@ -45,6 +51,8 @@ export type ErrorGroup = {
   firstRelease: string | null;
   lastRelease: string | null;
   returnedAt: string | null;
+  /** When somebody took it. */
+  acknowledgedAt: string | null;
   /** The last 14 days, today last. */
   trend: number[];
 };
@@ -70,6 +78,8 @@ export type ErrorGroupDetail = ErrorGroup & {
   resolvedAt: string | null;
   resolvedIn: string | null;
   link: string | null;
+  /** Null when there was nothing to tell. */
+  alert: { reason: ErrorAlertReason; startedAt: string; announcedAt: string | null; told: number; waitsUntil: string | null; acknowledgedBy: string | null; escalated: number } | null;
   first: Brought;
   last: Brought;
   days: { day: string; count: number; people: number }[];

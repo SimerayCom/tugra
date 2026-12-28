@@ -1,4 +1,8 @@
 {
   "eventDeployWaiting": "Dağıtım onay bekliyor",
-  "eventDeployStopped": "Dağıtım, kapıdan geçemediği için başlamadı"
+  "eventDeployStopped": "Dağıtım, kapıdan geçemediği için başlamadı",
+  "category_errors": "Uygulama hataları",
+  "eventErrorNew": "Uygulamada yeni hata",
+  "eventErrorReturned": "Çözülmüş bir hata geri döndü",
+  "eventErrorRising": "Bir hata çok sıklaştı"
 }

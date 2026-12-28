@@ -8,7 +8,7 @@
 // else two distinct tokens sharing a name collapse and the second is never alerted) and NOT volatile fields
 // (errorTail/sizeBytes/responseMs/durationMs/days/…). All present values are joined so an app-scoped task
 // keeps appId+taskName distinct. An event carrying none of these has no safe key and is NOT deduped.
-const ID_FIELDS = ["appId", "dbId", "serverId", "domain", "taskName", "monitorId"] as const;
+const ID_FIELDS = ["appId", "dbId", "serverId", "domain", "taskName", "monitorId", "errorGroupId"] as const;
 
 /** A stable entity key for the resource an event is about, or "" when the ctx carries no unique identifier. */
 export function entityKey(ctx: Record<string, unknown>): string {
@@ -26,7 +26,8 @@ export function eventFamily(type: string): string {
  * monitor and its end have a key of their own: folded into the outage's, a critical alert would join a warning someone already acknowledged.
  */
 export function incidentKey(type: string, ctx: Record<string, unknown>): string | undefined {
-  const entity = entityKey(ctx);
+  // many errors of one source in one message: not in ID_FIELDS, because two such messages are about different errors and none is a repeat
+  const entity = entityKey(ctx) || (ctx.errorSourceId ? `source:${String(ctx.errorSourceId)}` : "");
   const family = type === "monitor_warning" || (type === "monitor_up" && ctx.warnPct != null) ? "monitor_warning" : eventFamily(type);
   return entity ? `${family}:${entity}` : undefined;
 }

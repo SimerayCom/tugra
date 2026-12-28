@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import type { ErrorGroup, ObserveSource, Prisma } from "@prisma/client";
+import type { ErrorAlert, ErrorGroup, ObserveSource, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { settle, type Reason } from "./alerts/alerts";
 import { ConnectorError, type Connector, type ConnectorErrorCode } from "./connector";
 import { personKey } from "./core/privacy";
 import { releaseName, type Kind } from "./core/sample";
@@ -83,9 +84,11 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
   private async views(rows: readonly ObserveSource[], names: Readable["apps"], now = Date.now()): Promise<ErrorSourceView[]> {
     const open = await this.prisma.errorGroup.groupBy({ by: ["sourceId"], where: { sourceId: { in: rows.map((r) => r.id) }, status: "open" }, _count: { _all: true } });
     const counts = new Map(open.map((o) => [o.sourceId, o._count._all]));
+    const steps = await this.prisma.errorEscalation.findMany({ where: { sourceId: { in: rows.map((r) => r.id) } }, orderBy: [{ afterMin: "asc" }, { channelId: "asc" }] });
     return rows.map((r) => ({
       id: r.id, kind: r.kind, name: nameOf(r, names), teamId: r.teamId ?? names.get(r.appId!)?.teamId ?? null, appId: r.appId, app: r.externalApp, enabled: r.enabled, allowedKeys: r.allowedKeys, retentionDays: r.retentionDays,
-      state: stateOf(r, now), failure: r.failure as ConnectorErrorCode | null, lastEventAt: iso(r.lastEventAt), syncedAt: iso(r.syncedAt), nextAt: iso(r.nextAt), dropped: r.dropped, open: counts.get(r.id) ?? 0, createdAt: r.createdAt.toISOString(),
+      state: stateOf(r, now), failure: r.failure as ConnectorErrorCode | null, lastEventAt: iso(r.lastEventAt), syncedAt: iso(r.syncedAt), nextAt: iso(r.nextAt), dropped: r.dropped, open: counts.get(r.id) ?? 0,
+      alertOn: r.alertOn as Reason[], escalation: steps.filter((s) => s.sourceId === r.id).map(({ channelId, afterMin }) => ({ channelId, afterMin })), createdAt: r.createdAt.toISOString(),
     }));
   }
   private async view(userId: string, id: string): Promise<ErrorSourceView> {
@@ -119,14 +122,20 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (row.appId !== null && (dto.name !== undefined || dto.key !== undefined)) throw new BadRequestException("this source is an app of the hub: it has the app's name and needs no key");
     const connector = this.connectors.find((c) => c.kind === row.kind);
     if (dto.key !== undefined && !connector) throw new BadRequestException("this service is no longer known");
-    const { key, ...values } = dto;
+    const { key, escalation, ...values } = dto;
+    if (escalation) await this.host.requireChannels(row, escalation.map((s) => s.channelId));
     // a new key, or turning it on again, is a reason to try at once; turning it off and on does not shorten a wait the service asked for
     const again = key !== undefined || (dto.enabled === true && !row.enabled && !askedToWait(row));
-    await this.prisma.observeSource.update({
-      where: { id },
-      data: { ...values, ...(key === undefined ? {} : { keyEnc: this.host.encrypt(accountOf(connector!, row.externalApp ?? "", key).key) }), ...(again && row.appId === null ? { nextAt: new Date(), failure: null, failures: 0 } : {}) },
+    const data = { ...values, ...(key === undefined ? {} : { keyEnc: this.host.encrypt(accountOf(connector!, row.externalApp ?? "", key).key) }), ...(again && row.appId === null ? { nextAt: new Date(), failure: null, failures: 0 } : {}) };
+    await this.prisma.$transaction(async (tx) => {
+      await tx.observeSource.update({ where: { id }, data });
+      if (!escalation) return;
+      await tx.errorEscalation.deleteMany({ where: { sourceId: id } });
+      await tx.errorEscalation.createMany({ data: escalation.map((s) => ({ sourceId: id, channelId: s.channelId, afterMin: s.afterMin })) });
+      // What was announced and is not taken yet follows the new list. In a minute: a message that is on its way now is noted by then.
+      await tx.errorAlert.updateMany({ where: { group: { sourceId: id }, announcedAt: { not: null }, ackedAt: null, closing: null }, data: { nextAt: new Date(Date.now() + 60_000) } });
     });
-    await this.recordFor(userId, row, "error_source.update", { ...values, ...(key === undefined ? {} : { key: "replaced" }) });
+    await this.recordFor(userId, row, "error_source.update", { ...values, ...(escalation ? { escalation } : {}), ...(key === undefined ? {} : { key: "replaced" }) });
     return this.view(userId, id);
   }
 
@@ -188,9 +197,11 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
       take: PAGE + 1,
     });
     const page = rows.slice(0, PAGE);
-    const trends = await this.trends(page.map((g) => g.id), now);
+    const ids = page.map((g) => g.id);
+    const [trends, taken] = await Promise.all([this.trends(ids, now), this.prisma.errorAlert.findMany({ where: { groupId: { in: ids }, ackedAt: { not: null } }, select: { groupId: true, ackedAt: true } })]);
+    const takenAt = new Map(taken.map((a) => [a.groupId, a.ackedAt]));
     const byId = new Map(sources.map((s) => [s.id, s]));
-    return { groups: page.map((g) => summary(g, byId.get(g.sourceId)!, names, trends.get(g.id))), next: rows.length > PAGE ? `${Number(page.at(-1)![field])}.${page.at(-1)!.id}` : null };
+    return { groups: page.map((g) => summary(g, byId.get(g.sourceId)!, names, trends.get(g.id), takenAt.get(g.id) ?? null)), next: rows.length > PAGE ? `${Number(page.at(-1)![field])}.${page.at(-1)!.id}` : null };
   }
 
   private async trends(ids: string[], now: number): Promise<Map<string, number[]>> {
@@ -213,8 +224,9 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async detail(userId: string, id: string, now = Date.now()): Promise<ErrorGroupDetail> {
     const { row, source } = await this.group(userId, id);
-    const [readable, trends, days, samples, deployments] = await Promise.all([
+    const [readable, alert, trends, days, samples, deployments] = await Promise.all([
       this.host.readable(userId),
+      row.status === "open" ? this.prisma.errorAlert.findUnique({ where: { groupId: id } }) : null,
       this.trends([id], now),
       this.prisma.errorDay.findMany({ where: { groupId: id, day: { gte: new Date(now - DETAIL_DAYS * DAY_MS) } }, orderBy: { day: "asc" } }),
       this.prisma.errorSample.findMany({ where: { groupId: id }, orderBy: [{ at: "desc" }, { id: "desc" }] }),
@@ -222,15 +234,27 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     ]);
     const brought = (commit: string | null) => (commit === null ? null : { commit, deploymentId: deployments.get(commit)?.id ?? null, at: iso(deployments.get(commit)?.at ?? null) });
     return {
-      ...summary(row, source, readable.apps, trends.get(id)),
+      ...summary(row, source, readable.apps, trends.get(id), alert?.ackedAt ?? null),
       resolvedAt: iso(row.resolvedAt),
       resolvedIn: row.resolvedIn,
       link: row.link,
+      alert: alert && (await this.alertView(alert, source, now)),
       first: brought(row.firstCommit),
       last: brought(row.lastCommit),
       days: days.map((d) => ({ day: dayOf(d.day.getTime()), count: d.count, people: d.people })),
       samples: samples.flatMap((s) => unpackSample(s.data) ?? []).map((s) => ({ ...s, context: s.context as Record<string, string> })),
     };
+  }
+
+  private async alertView(a: ErrorAlert, source: ObserveSource, now: number): Promise<ErrorGroupDetail["alert"]> {
+    if (!a.announcedAt && !a.ackedAt && !(source.enabled && source.alertOn.includes(a.reason))) return null; // turned off meanwhile
+    const [steps, people, waitsUntil] = await Promise.all([
+      this.prisma.errorEscalation.findMany({ where: { sourceId: source.id } }),
+      this.host.people(a.ackedBy ? [a.ackedBy] : []),
+      a.announcedAt || a.ackedAt || !source.enabled ? null : this.host.waitsUntil(source),
+    ]);
+    const due = steps.filter((s) => a.announcedAt && a.announcedAt.getTime() + s.afterMin * 60_000 <= now && a.told.includes(s.channelId));
+    return { reason: a.reason as Reason, startedAt: a.startedAt.toISOString(), announcedAt: iso(a.announcedAt), told: a.told.length, waitsUntil: iso(waitsUntil), acknowledgedBy: people.get(a.ackedBy ?? "") ?? null, escalated: due.length };
   }
 
   async setStatus(userId: string, id: string, dto: UpdateErrorGroupInput): Promise<ErrorGroupDetail> {
@@ -239,9 +263,26 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (dto.release !== undefined && (release === null || dto.status !== "resolved")) throw new BadRequestException("release: the name of a release, and only together with resolved");
     // only the decision is written: the numbers may have grown since the row was read
     const before: Pick<GroupState, "status" | "resolvedAt" | "resolvedIn"> = { status: row.status as Status, resolvedAt: null, resolvedIn: null };
-    const { status, resolvedAt, resolvedIn } = decide(before, dto.status, Date.now(), release);
-    await this.prisma.errorGroup.updateMany({ where: { id }, data: { status, resolvedAt: resolvedAt === null ? null : new Date(resolvedAt), resolvedIn } });
+    const now = Date.now();
+    const { status, resolvedAt, resolvedIn } = decide(before, dto.status, now, release);
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.errorGroup.updateMany({ where: { id }, data: { status, resolvedAt: resolvedAt === null ? null : new Date(resolvedAt), resolvedIn } });
+      if (count) await settle(tx, [id], status, now);
+    });
     await this.recordFor(userId, source, "error_group.status", { group: id, status, ...(release ? { release } : {}) });
+    return this.detail(userId, id);
+  }
+
+  /** Somebody takes the error, or gives it back: then further channels are told again when it is time. */
+  async acknowledge(userId: string, id: string, take: boolean): Promise<ErrorGroupDetail> {
+    const { row, source } = await this.group(userId, id);
+    if (take && row.status !== "open") throw new ConflictException("this error is not open");
+    const { count } = await this.prisma.errorAlert.updateMany({
+      where: { groupId: id, closing: null, ackedAt: take ? null : { not: null } },
+      data: take ? { ackedAt: new Date(), ackedBy: userId, nextAt: null } : { ackedAt: null, ackedBy: null, nextAt: new Date() },
+    });
+    if (count) await this.recordFor(userId, source, take ? "error_group.acknowledge" : "error_group.acknowledge.undo", { group: id });
+    else if (take && !(await this.prisma.errorAlert.count({ where: { groupId: id } }))) throw new ConflictException("nobody was told about this error, so there is nothing to take");
     return this.detail(userId, id);
   }
 }
@@ -261,9 +302,9 @@ function accountOf(connector: Connector, app: string, key: string): { app: strin
   }
 }
 
-function summary(g: ErrorGroup, source: ObserveSource, names: Readable["apps"], trend: number[] | undefined): ErrorGroupList["groups"][number] {
+function summary(g: ErrorGroup, source: ObserveSource, names: Readable["apps"], trend: number[] | undefined, acknowledgedAt: Date | null): ErrorGroupList["groups"][number] {
   return {
     id: g.id, sourceId: g.sourceId, sourceName: nameOf(source, names), appId: source.appId, kind: g.kind as Kind, service: g.service, title: g.title, detail: g.detail, culprit: g.culprit, status: g.status as Status, count: g.count,
-    firstAt: g.firstAt.toISOString(), lastAt: g.lastAt.toISOString(), firstRelease: g.firstRelease, lastRelease: g.lastRelease, returnedAt: iso(g.returnedAt), trend: trend ?? [],
+    firstAt: g.firstAt.toISOString(), lastAt: g.lastAt.toISOString(), firstRelease: g.firstRelease, lastRelease: g.lastRelease, returnedAt: iso(g.returnedAt), acknowledgedAt: iso(acknowledgedAt), trend: trend ?? [],
   };
 }

@@ -14,6 +14,7 @@ import { Field, TextInput, useFieldId } from "../form";
 import { MoreInfo } from "../help-link";
 import { PageHeader } from "../page-header";
 import { useToast } from "../toast";
+import { ErrorAlertCard } from "./alerts";
 import { Badge, Btn, EmptyState, SectionCard, Spinner } from "../ui";
 
 const text = { margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.55, overflowWrap: "anywhere" } as const;
@@ -73,6 +74,7 @@ export function ErrorDetail({ id }: { id: string }) {
           {g.status === "ignored" ? t("appErrors.ignoredNote") : g.resolvedIn ? t("appErrors.resolvedInNote", { release: g.resolvedIn }) : t("appErrors.resolvedNote")}
         </p>
       )}
+      <ErrorAlertCard g={g} />
       <Facts g={g} />
       <Days g={g} />
       <Examples key={g.id} g={g} />

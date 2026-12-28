@@ -44,6 +44,27 @@ Under **Errors**, choose **Connect a mobile app** (later on it is under *Sources
 - Tugra keeps up to five examples of a group, not every event.
 - When a read fails, the source says why, such as a key that is no longer accepted, a missing role or too many requests. Tugra tries again later and waits longer each time, for as long as Google asked for. *Check now* tries at once, except when Google asked to wait.
 
+## Alerts
+
+Tugra tells you about an error in three cases:
+
+- it happens **for the first time**;
+- it **comes back** after it was resolved;
+- it happens **much more often than usual**: at least 20 times in a day and at least five times the average of the seven days before. An error that is known for less than three days has no usual number yet. The same error is reported for this once a week at most, and not in the week after it came back.
+
+Which channels get them is set under *Notifications*: choose the category *Errors of apps*, or single events. Existing channels do not get them until you do. On the page of a source you choose which of the three cases are announced.
+
+- **One error, one alert.** It is not repeated while the error is open. When it is resolved or ignored, everybody who was told hears that it is over. Resolved before anybody was told, it is not mentioned at all.
+- **I am on it** on the page of an error stops everything that would still be sent about it, until it is resolved and comes back.
+- **If nobody takes it**, up to five more channels are told, each after the minutes you choose, also when they are not subscribed. Set them on the page of the source.
+- **Many at once are one message.** When more than five errors of one source are to be announced in the same minute, one message says how many and names a few. PagerDuty and Opsgenie open one incident for such messages of a source, and it closes when all errors of the source that were announced are over.
+- **Planned maintenance** of the whole team, or of the server an app runs on, holds the alerts back. What is still open at its end is announced then. See [Alerts](alerting.md). For a connected service only maintenance of the whole team counts.
+- Quiet hours, the alert level and the limits of a channel apply as for every other alert. A crash or a freeze is critical, any other error is a warning.
+- What a service had collected before you connected it is not announced.
+- An alert that is not sent yet when the hub restarts is sent afterwards. Channels that could not take it are tried again.
+
+An alert holds the name of the error, where it was thrown, the service, the release and the name of the source. The message of the error is never in it, because it can speak of a person. An error without a name of its own is announced as "An error without a name".
+
 ## What makes two errors the same
 
 For errors that an app sends by itself: the type and the functions of your app it went through, not the message and not the line numbers. Code that only moved stays the same error. Two services are kept apart. Stack traces of JavaScript, Python, Java and Kotlin, Swift and Dart are read. For any other the type and the message are used, without the numbers and ids in them.
@@ -63,4 +84,4 @@ For errors that an app sends by itself: the type and the functions of your app i
 
 ## Who can see it
 
-Members who can see the logs of the app. For a service that is connected to a team: members who can see logs, except those with chosen projects. An API token needs `read:logs` to read, `write` too to resolve, and `admin` to delete the examples of a person.
+Members who can see the logs of the app. For a service that is connected to a team: members who can see logs, except those with chosen projects. An API token needs `read:logs` to read, `write` too to resolve and to take an error, and `admin` to delete the examples of a person.

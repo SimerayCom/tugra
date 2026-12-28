@@ -915,6 +915,10 @@ export const api = {
   setErrorStatus(id: string, status: ErrorStatus, release?: string) {
     return apiFetch<ErrorGroupDetail>(`/errors/groups/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status, ...(release ? { release } : {}) }) });
   },
+  /** Takes an error, or gives it back. */
+  acknowledgeError(id: string, take: boolean) {
+    return apiFetch<ErrorGroupDetail>(`/errors/groups/${encodeURIComponent(id)}/${take ? "acknowledge" : "unacknowledge"}`, { method: "POST" });
+  },
   getAppImageScan(id: string) {
     return apiFetch<AppImageScan>(`/image-scan/apps/${id}`);
   },

@@ -17,6 +17,7 @@ import { MoreInfo } from "../help-link";
 import { PageHeader } from "../page-header";
 import { useToast } from "../toast";
 import { Btn, EmptyState, LinkBtn, SectionCard, Spinner } from "../ui";
+import { AlertSettings } from "./alerts";
 import { KeyField } from "./connect-form";
 import { SourceState, useMayChange } from "./source-state";
 
@@ -48,6 +49,7 @@ export function SourceDetail({ id }: { id: string }) {
         badge={<SourceState source={source} />}
       />
       <Health s={source} />
+      <AlertSettings key={`alerts-${source.id}`} s={source} />
       <Settings key={source.id} s={source} />
       <Remove s={source} />
     </div>

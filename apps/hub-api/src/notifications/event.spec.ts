@@ -1,3 +1,4 @@
+import { entityKey } from "./entity-key";
 import { renderEvent, type NotificationEvent, type RenderEnv } from "./event";
 import type { RenderedMessage } from "./rendered-message";
 import { NotifI18nService } from "./notif-i18n.service";
@@ -377,6 +378,7 @@ describe("renderEvent — typed per-event templates", () => {
       "backup_restore_failed", "ssl_expiring", "token_expiring", "server_offline", "server_online", "swarm_degraded", "server_reboot_verified", "server_reboot_degraded", "server_reboot_failed",
       "volume_backup_success", "volume_backup_failed", "scheduled_task_success", "scheduled_task_failed",
       "docker_cleanup_success", "docker_cleanup_failed", "monitor_up", "monitor_down", "image_update_available",
+      "error_new", "error_returned", "error_rising", "error_resolved",
     ]) {
       const m = render(type, {});
       const blob = JSON.stringify(m);
@@ -423,6 +425,46 @@ describe("renderEvent — typed per-event templates", () => {
     });
   });
 
+  describe("errors of apps", () => {
+    const ctx = { errorGroupId: "g1", errorTitle: "TypeError", culprit: "total (cart.js)", sourceName: "shop", errorKind: "error", release: "1.2" };
+
+    it("a new one: where and since which release, a warning, and a crash is critical", () => {
+      const m = render("error_new", ctx);
+      expect(m).toMatchObject({ level: "warning", critical: false, title: "New error — shop", summary: "TypeError happened in shop for the first time.", group: "error:g1" });
+      expect([fieldVal(m, "Kind"), fieldVal(m, "Where"), fieldVal(m, "Release")]).toEqual(["Error", "total (cart.js)", "1.2"]);
+      expect(linkUrl(m, "Open the error")).toBe("https://web.test/errors/g1");
+      expect(render("error_new", { ...ctx, errorKind: "crash" })).toMatchObject({ level: "failure", critical: true });
+    });
+
+    it("its end closes what each of the alerts opened", () => {
+      const groups = ["error_new", "error_returned", "error_rising", "error_resolved"].map((t) => render(t, ctx).group);
+      expect(new Set(groups)).toEqual(new Set(["error:g1"]));
+      expect(render("error_resolved", ctx)).toMatchObject({ level: "success", critical: false, title: "Error resolved — shop" });
+      expect(render("error_resolved", { ...ctx, how: "ignored" }).title).toBe("Error ignored — shop");
+    });
+
+    it("one that happens more often says how often, and one nobody took says for how long", () => {
+      const m = render("error_rising", { ...ctx, inADay: 120, usual: 9.6, unacknowledgedMin: 30 });
+      expect([fieldVal(m, "In one day"), fieldVal(m, "Usual in a day"), fieldVal(m, "Nobody has taken it for")]).toEqual(["120", "10", "30 min"]);
+    });
+
+    it("many at once are one message that leads to the list", () => {
+      const m = render("error_new", { errorSourceId: "s1", many: 12, errorTitles: "TypeError\nRangeError", sourceName: "shop", errorKind: "error" });
+      expect(m.title).toBe("12 new errors — shop");
+      expect(fieldVal(m, "Among them")).toBe("TypeError\nRangeError");
+      expect(linkUrl(m, "Open the errors")).toBe("https://web.test/errors?source=s1");
+      // an incident tool closes it with this key; two such messages are about different errors, so none is a repeat of the other
+      expect([m.group, render("error_resolved", { errorSourceId: "s1", many: 12, sourceName: "shop" }).group]).toEqual(["error:source:s1", "error:source:s1"]);
+      expect(entityKey({ errorSourceId: "s1" })).toBe("");
+    });
+
+    it("calls nobody by what the name of an error holds, and has a word for one without a name", () => {
+      expect(render("error_new", { ...ctx, errorTitle: "@everyone <!channel>" }).summary).not.toMatch(/@everyone|<!channel/);
+      expect(render("error_new", { ...ctx, errorTitle: "@**all** @_**all** <https://example.com|here> [here](https://example.com)" }).summary).not.toMatch(/@_?\*\*|<https|\]\(/);
+      expect(render("error_new", { ...ctx, errorTitle: "" }).summary).toBe("An error without a name happened in shop for the first time.");
+    });
+  });
+
   it("clamps an over-long value to ≤1000 chars ending in an ellipsis", () => {
     const m = render("backup_failed", { dbName: "shop", errorTail: "x".repeat(5000) });
     const err = fieldVal(m, "Error")!;
@@ -443,6 +485,7 @@ describe("renderEvent — typed per-event templates", () => {
       "backup_restore_failed", "ssl_expiring", "token_expiring", "server_offline", "server_online", "swarm_degraded", "server_reboot_verified", "server_reboot_degraded", "server_reboot_failed",
       "volume_backup_success", "volume_backup_failed", "scheduled_task_success", "scheduled_task_failed",
       "docker_cleanup_success", "docker_cleanup_failed", "monitor_up", "monitor_down", "image_update_available",
+      "error_new", "error_returned", "error_rising", "error_resolved",
     ];
     for (const type of all) {
       expect(!!render(type, {}).critical).toBe(critical.has(type));

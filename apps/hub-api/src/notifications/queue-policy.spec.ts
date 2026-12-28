@@ -97,6 +97,16 @@ describe("quiet hours", () => {
     expect([...r.ledgers.keys()][0]).toBe("notifsup:c1:quiet:all");
   });
 
+  it("holds a new error of an app, and lets a crash through", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-24T02:00:00Z") });
+    const r = fakeRedis();
+    const error = (errorKind: string): NotificationEvent => ({ type: "error_new", teamId: "t1", ctx: { errorGroupId: "g1", errorTitle: "TypeError", sourceName: "shop", errorKind } });
+    await make(prismaMock({ policy: quiet }), r.svc).enqueue("c1", error("error"));
+    expect([mockSend.mock.calls.length, [...r.ledgers.keys()]]).toEqual([0, ["notifsup:c1:quiet:all"]]);
+    await make(prismaMock({ policy: quiet }), r.svc).enqueue("c1", error("crash"));
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a failure through when critical is allowed, and holds it when not", async () => {
     jest.useFakeTimers({ now: new Date("2026-11-24T02:00:00Z") });
     const r = fakeRedis();

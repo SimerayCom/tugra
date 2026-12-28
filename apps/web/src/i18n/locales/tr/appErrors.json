@@ -226,5 +226,38 @@
   "removed": "Kaynak silindi",
   "removeTitle": "{name} silinsin mi?",
   "removeBody": "Hataları, geçmişleri ve saklanan anahtar silinir. Bu işlem geri alınamaz. Firebase'de hiçbir şey değişmez.",
-  "removeOwnBody": "Hataları ve geçmişleri silinir. Bu işlem geri alınamaz. Uygulama yeniden hata gönderirse kaynak geri gelir. Bunu istemiyorsanız kaynağı silmek yerine kapatın."
+  "removeOwnBody": "Hataları ve geçmişleri silinir. Bu işlem geri alınamaz. Uygulama yeniden hata gönderirse kaynak geri gelir. Bunu istemiyorsanız kaynağı silmek yerine kapatın.",
+  "alerts": {
+    "title": "Uyarılar",
+    "told": {
+      "new": "{time} tarihinde yeni hata olarak duyuruldu.",
+      "returned": "{time} tarihinde geri dönen hata olarak duyuruldu.",
+      "rising": "Her zamankinden çok daha sık olduğu için {time} tarihinde duyuruldu."
+    },
+    "waits": "Bakım planlanmış. O zaman hâlâ açıksa {time} sonrasında duyurulur.",
+    "soon": "Bir dakika içinde duyurulur.",
+    "nobody": "Henüz kimse üstlenmedi.",
+    "further": {
+      "one": "{n} kanala daha haber verildi.",
+      "other": "{n} kanala daha haber verildi."
+    },
+    "taken": "{time} tarihinden beri biri ilgileniyor.",
+    "takenBy": "{time} tarihinden beri {who} ilgileniyor.",
+    "take": "Ben ilgileniyorum",
+    "giveBack": "Bırak",
+    "badge": "Biri ilgileniyor",
+    "when": "Şu durumlarda haber ver",
+    "on": {
+      "new": "bir hata ilk kez olduğunda",
+      "returned": "çözülmüş bir hata geri döndüğünde",
+      "rising": "bir hata her zamankinden çok daha sık olduğunda"
+    },
+    "to": "Uyarıları alan kanallar: {names}.",
+    "toNobody": "Bu uyarıları henüz hiçbir kanal almıyor.",
+    "toldNobody": "Bu uyarıları hiçbir kanal almadığı için kimseye gönderilmedi.",
+    "onlyCrashes": "{name} (yalnız çökme ve donmalar)",
+    "choose": "Kanal seç",
+    "ifNobody": "Hatayı kimse üstlenmezse",
+    "save": "Uyarıları kaydet"
+  }
 }

@@ -311,6 +311,52 @@
     },
     "link": { "viewMonitor": "View monitor" }
   },
+  "error": {
+    "unnamed": "An error without a name",
+    "new": {
+      "title": "New error — {app}",
+      "summary": "{error} happened in {app} for the first time.",
+      "manyTitle": "{count} new errors — {app}",
+      "many": "{count} errors happened in {app} for the first time, all at about the same time."
+    },
+    "returned": {
+      "title": "Error is back — {app}",
+      "summary": "{error} was resolved and has happened in {app} again.",
+      "manyTitle": "{count} errors are back — {app}",
+      "many": "{count} errors were resolved and have happened in {app} again."
+    },
+    "rising": {
+      "title": "Error happens more often — {app}",
+      "summary": "{error} happens in {app} much more often than usual.",
+      "manyTitle": "{count} errors happen more often — {app}",
+      "many": "{count} errors happen in {app} much more often than usual."
+    },
+    "resolved": {
+      "title": "Error resolved — {app}",
+      "summary": "{error} is marked as resolved. You are told if it comes back.",
+      "manyTitle": "{count} errors resolved — {app}",
+      "many": "{count} errors of {app} are marked as resolved. You are told if one comes back."
+    },
+    "ignored": {
+      "title": "Error ignored — {app}",
+      "summary": "{error} is ignored from now on. There are no more alerts about it.",
+      "manyTitle": "{count} errors ignored — {app}",
+      "many": "{count} errors of {app} are ignored from now on. There are no more alerts about them."
+    },
+    "kind": { "error": "Error", "crash": "Crash", "freeze": "Freeze" },
+    "field": {
+      "kind": "Kind",
+      "where": "Where",
+      "service": "Service",
+      "release": "Release",
+      "today": "In one day",
+      "usual": "Usual in a day",
+      "among": "Among them",
+      "unacknowledged": "Nobody has taken it for"
+    },
+    "value": { "minutes": "{n} min" },
+    "link": { "one": "Open the error", "all": "Open the errors" }
+  },
   "summary": {
     "repeat": {
       "title": "{title} — {count} more",
@@ -354,7 +400,8 @@
     "backup": "Backup",
     "server": "Server",
     "security": "Security",
-    "updates": "Updates"
+    "updates": "Updates",
+    "errors": "Errors"
   },
   "agentRollout": {
     "halted": {

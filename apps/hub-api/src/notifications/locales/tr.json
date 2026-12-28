@@ -31,5 +31,52 @@
       "missed": "{monitor} zamanında ping göndermedi.",
       "lastPing": "Son ping"
     }
+  },
+  "category": { "errors": "Hatalar" },
+  "error": {
+    "unnamed": "Adsız bir uygulama",
+    "new": {
+      "title": "Yeni hata: {app}",
+      "summary": "{error} hatası {app} uygulamasında ilk kez oldu.",
+      "manyTitle": "{count} yeni hata: {app}",
+      "many": "{app} uygulamasında {count} hata, aşağı yukarı aynı anda ilk kez oldu."
+    },
+    "returned": {
+      "title": "Hata geri döndü: {app}",
+      "summary": "{error} hatası çözülmüştü, {app} uygulamasında yeniden oldu.",
+      "manyTitle": "{count} hata geri döndü: {app}",
+      "many": "{count} hata çözülmüştü, {app} uygulamasında yeniden oldu."
+    },
+    "rising": {
+      "title": "Hata sıklaştı: {app}",
+      "summary": "{error} hatası {app} uygulamasında her zamankinden çok daha sık oluyor.",
+      "manyTitle": "{count} hata sıklaştı: {app}",
+      "many": "{count} hata {app} uygulamasında her zamankinden çok daha sık oluyor."
+    },
+    "resolved": {
+      "title": "Hata çözüldü: {app}",
+      "summary": "{error} hatası çözüldü olarak işaretlendi. Geri dönerse haber verilir.",
+      "manyTitle": "{count} hata çözüldü: {app}",
+      "many": "{app} uygulamasının {count} hatası çözüldü olarak işaretlendi. Geri dönen olursa haber verilir."
+    },
+    "ignored": {
+      "title": "Hata yok sayılıyor: {app}",
+      "summary": "{error} hatası artık yok sayılıyor. Onun için başka uyarı gelmez.",
+      "manyTitle": "{count} hata yok sayılıyor: {app}",
+      "many": "{app} uygulamasının {count} hatası artık yok sayılıyor. Onlar için başka uyarı gelmez."
+    },
+    "kind": { "error": "Hata", "crash": "Çökme", "freeze": "Donma" },
+    "field": {
+      "kind": "Tür",
+      "where": "Yer",
+      "service": "Servis",
+      "release": "Sürüm",
+      "today": "Bir günde",
+      "usual": "Olağan günlük sayı",
+      "among": "Bunların arasında",
+      "unacknowledged": "Şu kadar süredir üstlenen yok"
+    },
+    "value": { "minutes": "{n} dk" },
+    "link": { "one": "Hatayı aç", "all": "Hataları aç" }
   }
 }

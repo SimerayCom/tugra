@@ -11,7 +11,7 @@ describe("NotificationsController.events", () => {
 
   it("serves the routing vocabulary: categories, each event's category, severities", () => {
     const r = ctrl.events();
-    expect(r.categories).toEqual(["uptime", "deploy", "backup", "server", "security", "updates"]);
+    expect(r.categories).toEqual(["uptime", "deploy", "backup", "server", "security", "updates", "errors"]);
     expect(r.severities).toEqual(["info", "warning", "critical"]);
     expect(r.eventCategories.deploy_failed).toBe("deploy");
     expect(Object.keys(r.eventCategories).sort()).toEqual([...EVENT_TYPES].sort());

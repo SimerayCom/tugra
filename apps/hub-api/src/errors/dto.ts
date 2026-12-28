@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REASONS } from "./alerts/alerts";
 import { CONNECTOR_ERRORS } from "./connector";
 import { KINDS } from "./core/sample";
 import { STATUSES } from "./core/state";
@@ -9,6 +10,12 @@ const allowedKeys = z
   .max(32)
   .describe("names of the values the app attaches to an error that may be kept; none by default, because they often say who had the error");
 const retentionDays = z.number().int().min(1).max(90).describe("how long examples of an error are kept; groups and their numbers stay 13 months");
+
+const escalation = z
+  .array(z.object({ channelId: z.string().min(1).max(64), afterMin: z.number().int().min(1).max(7 * 24 * 60) }))
+  .max(5)
+  .refine((l) => new Set(l.map((s) => s.channelId)).size === l.length, "a channel can only be listed once")
+  .describe("who else is told while nobody takes an error: each channel once, `afterMin` minutes after the first alert");
 
 export const CreateErrorSourceSchema = z.object({
   teamId: z.string().min(1).max(64),
@@ -27,6 +34,8 @@ export const UpdateErrorSourceSchema = z.object({
   enabled: z.boolean().optional(),
   allowedKeys: allowedKeys.optional(),
   retentionDays: retentionDays.optional(),
+  alertOn: z.array(z.enum(REASONS)).max(REASONS.length).optional().describe("what is announced: a new error, one that came back after it was resolved, one that happens much more often than usual"),
+  escalation: escalation.optional(),
 });
 export type UpdateErrorSourceInput = z.infer<typeof UpdateErrorSourceSchema>;
 
@@ -48,6 +57,8 @@ export const ErrorSourceSchema = z.object({
   /** Errors that were not kept because a limit was reached. */
   dropped: z.number(),
   open: z.number(),
+  alertOn: z.array(z.enum(REASONS)),
+  escalation: z.array(z.object({ channelId: z.string(), afterMin: z.number() })),
   createdAt: z.string(),
 });
 export type ErrorSourceView = z.infer<typeof ErrorSourceSchema>;
@@ -82,6 +93,8 @@ const group = {
   lastRelease: z.string().nullable(),
   /** When it came back after it was resolved. */
   returnedAt: z.string().nullable(),
+  /** When somebody took it. */
+  acknowledgedAt: z.string().nullable(),
   /** How many on each of the last 14 days, today last. */
   trend: z.array(z.number()),
 };
@@ -106,6 +119,18 @@ export const ErrorGroupDetailSchema = z.object({
   resolvedAt: z.string().nullable(),
   resolvedIn: z.string().nullable(),
   link: z.string().nullable(),
+  /** What people were told about it. Null when there was nothing to tell. */
+  alert: z
+    .object({
+      reason: z.enum(REASONS),
+      startedAt: z.string(),
+      announcedAt: z.string().nullable(),
+      told: z.number().describe("how many channels it was sent to; 0 also when none asked for it"),
+      waitsUntil: z.string().nullable().describe("it is not announced before the end of planned maintenance"),
+      acknowledgedBy: z.string().nullable(),
+      escalated: z.number().describe("how many further channels were told because nobody took it"),
+    })
+    .nullable(),
   /** The commit of the first and of the last one, and the deployment that brought it, where both are known. */
   first: deployment,
   last: deployment,

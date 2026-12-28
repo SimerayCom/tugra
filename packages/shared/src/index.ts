@@ -82,22 +82,25 @@ export const EVENT_TYPES = [
   "migration_run_stuck",
   "migration_run_completed",
   "migration_campaign_held",
+  "error_new",
+  "error_returned",
+  "error_rising",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /**
  * Notification routing vocabulary. Every event maps to ONE category; a channel rule selects categories
  * plus a minimum severity. Monitor up/down/warning are not in EVENT_TYPES (they fire through the monitor↔channel
- * link) but still belong to the "uptime" category, so they are keyed here too.
+ * link) but still belong to the "uptime" category, so they are keyed here too. error_resolved goes to whoever got the alert it ends.
  */
-export const NOTIFICATION_CATEGORIES = ["uptime", "deploy", "backup", "server", "security", "updates"] as const;
+export const NOTIFICATION_CATEGORIES = ["uptime", "deploy", "backup", "server", "security", "updates", "errors"] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
 /** Severity tiers a channel can filter on (ascending): info < warning < critical. */
 export const NOTIFICATION_SEVERITIES = ["info", "warning", "critical"] as const;
 export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
 
-export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down" | "monitor_warning", NotificationCategory> = {
+export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down" | "monitor_warning" | "error_resolved", NotificationCategory> = {
   monitor_up: "uptime",
   monitor_down: "uptime",
   monitor_warning: "uptime",
@@ -148,6 +151,10 @@ export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down" | 
   token_expiring: "security",
   image_update_available: "updates",
   agent_rollout_halted: "updates",
+  error_new: "errors",
+  error_returned: "errors",
+  error_rising: "errors",
+  error_resolved: "errors",
 };
 
 /** The category an event id belongs to, or undefined for an unknown id. */

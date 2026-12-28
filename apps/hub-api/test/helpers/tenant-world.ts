@@ -89,6 +89,10 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
   await put("savedView", "savedView", { userId: u.id, name: n("view") });
   await put("errorSource", "observeSource", { kind: "crashlytics", teamId, name: n("crashes"), externalApp: `1:1:android:${mark}${run}`, keyEnc: secret("error-key"), personKeyEnc: secret("person-key") });
   await put("errorGroup", "errorGroup", { sourceId: ids.errorSource, fingerprint: "x:1", kind: "crash", title: n("crash"), firstAt: new Date(), lastAt: new Date() });
+  const alert = { reason: "new", announcedAt: new Date(), ackedBy: u.id };
+  await prisma.errorAlert.upsert({ where: { groupId: ids.errorGroup }, create: { groupId: ids.errorGroup, ...alert }, update: { ...alert, ackedAt: null, closing: null } });
+  const further = { sourceId: ids.errorSource, channelId: ids.channel };
+  await prisma.errorEscalation.upsert({ where: { sourceId_channelId: further }, create: { ...further, afterMin: 15 }, update: { afterMin: 15 } });
   await put("apiToken", "apiToken", { userId: u.id, name: n("token"), tokenHash: id("hash"), prefix: "x" });
   await put("pushDevice", "pushSubscription", { userId: u.id, endpoint: `https://push.example.com/${mark}${run}`, p256dh: "x", authEnc: secret("push") });
   await put("passkey", "passkey", { userId: u.id, name: n("passkey"), origin: `https://${mark}.example.com`, credentialId: `${mark}${run}`, publicKey: "x" });

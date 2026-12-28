@@ -115,6 +115,7 @@ function Groups({ groups, withSource }: { groups: ErrorGroup[]; withSource: bool
                 <Link className="tg-link" href={`/errors/${g.id}`} style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{g.title}</Link>
                 {g.kind !== "error" && <Badge tone="danger">{t(`appErrors.kind.${g.kind}`)}</Badge>}
                 {g.status === "open" && g.returnedAt && <Badge tone="warn">{t("appErrors.returned")}</Badge>}
+                {g.status === "open" && g.acknowledgedAt && <Badge tone="lapis">{t("appErrors.alerts.badge")}</Badge>}
               </div>
               {g.detail && <div style={{ fontSize: 13, color: "var(--c-tx2)", overflowWrap: "anywhere" }}>{g.detail}</div>}
               {(g.culprit || g.service) && <div className="mono" style={muted}>{[g.service, g.culprit].filter(Boolean).join(" · ")}</div>}

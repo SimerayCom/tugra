@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import type { ErrorGroup, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import type { ExternalGroup } from "./connector";
+import { announce, settle } from "./alerts/alerts";
 import { culprit } from "./core/fingerprint";
 import type { Sample } from "./core/sample";
 import type { Status } from "./core/state";
@@ -73,7 +74,7 @@ export class ErrorStore {
           const { sample } = t.events[0]!;
           const [error] = sample.thrown;
           return {
-            fingerprint: t.fingerprint, kind: sample.kind, service: cleanTitle(t.scope, TITLE), title: cleanTitle(error?.type || error?.message || "Error", TITLE), detail: cleanTitle(error?.message ?? "", DETAIL),
+            fingerprint: t.fingerprint, kind: sample.kind, service: cleanTitle(t.scope, TITLE), title: cleanTitle(error?.type || error?.message || "Error", TITLE), named: Boolean(error?.type), detail: cleanTitle(error?.message ?? "", DETAIL),
             culprit: storable(culprit(sample.thrown)), firstAt: new Date(sample.at), lastAt: new Date(sample.at), firstRelease: sample.release, firstCommit: sample.commit,
           };
         }),
@@ -88,7 +89,7 @@ export class ErrorStore {
         }
         const after = counted(stateOfRow(row), t.events);
         const g = after.group;
-        await tx.errorGroup.update({ where: { id: row.id }, data: { ...g, count: int(g.count), firstAt: new Date(g.firstAt), lastAt: new Date(g.lastAt), resolvedAt: date(g.resolvedAt), returnedAt: date(g.returnedAt) } });
+        await tx.errorGroup.update({ where: { id: row.id }, data: { ...g, named: Boolean(t.events[0]!.sample.thrown[0]?.type), count: int(g.count), firstAt: new Date(g.firstAt), lastAt: new Date(g.lastAt), resolvedAt: date(g.resolvedAt), returnedAt: date(g.returnedAt) } });
         for (const [day, n] of after.days) {
           await tx.errorDay.upsert({ where: { groupId_day: { groupId: row.id, day: asDay(day) } }, create: { groupId: row.id, day: asDay(day), count: n }, update: { count: { increment: n } } });
         }
@@ -97,6 +98,7 @@ export class ErrorStore {
         await this.addSamples(tx, sourceId, row.id, keep.map((e) => ({ key: e.key, sample: e.sample })));
         if (after.returned) returned.push(row.id);
       }
+      await announce(tx, sourceId, { opened, returned }, now);
       return { opened, returned, dropped };
     }, TX);
     await this.note(sourceId, changes.dropped, now);
@@ -120,12 +122,13 @@ export class ErrorStore {
           const { first, last } = timesOf(x, now);
           const g = firstRow(x, now);
           return {
-            fingerprint, kind: x.kind, title: cleanTitle(x.title || x.detail || x.id, TITLE), detail: cleanTitle(x.detail, DETAIL), status: g.status, firstAt: new Date(first), lastAt: new Date(last), firstRelease: g.firstRelease,
+            fingerprint, kind: x.kind, title: cleanTitle(x.title || x.detail || x.id, TITLE), named: x.title !== "", detail: cleanTitle(x.detail, DETAIL), status: g.status, firstAt: new Date(first), lastAt: new Date(last), firstRelease: g.firstRelease,
             lastRelease: g.lastRelease, resolvedAt: date(g.resolvedAt), externalState: g.externalState, link: x.link,
           };
         }),
       );
       const returned: string[] = [];
+      const open: string[] = [];
       for (const [print, x] of byPrint) {
         const row = rows.get(print);
         if (!row) continue;
@@ -137,7 +140,7 @@ export class ErrorStore {
         await tx.errorGroup.update({
           where: { id: row.id },
           data: {
-            title: cleanTitle(x.title || x.detail || x.id, TITLE), detail: cleanTitle(x.detail, DETAIL), link: x.link, status: g.status, count: int(g.count), firstAt: new Date(g.firstAt), lastAt: new Date(g.lastAt),
+            title: cleanTitle(x.title || x.detail || x.id, TITLE), named: x.title !== "", detail: cleanTitle(x.detail, DETAIL), link: x.link, status: g.status, count: int(g.count), firstAt: new Date(g.firstAt), lastAt: new Date(g.lastAt),
             firstRelease: g.firstRelease, lastRelease: g.lastRelease, resolvedAt: date(g.resolvedAt), resolvedIn: g.resolvedIn, returnedAt: date(g.returnedAt), externalState: g.externalState,
             ...(wants ? { sampleRef: x.sample } : {}),
           },
@@ -147,7 +150,10 @@ export class ErrorStore {
           await tx.errorDay.upsert({ where: { groupId_day: { groupId: row.id, day: asDay(day) } }, create: { groupId: row.id, day: asDay(day), ...values }, update: values });
         }
         if (after.returned) returned.push(row.id);
+        else if (g.status !== row.status) await settle(tx, [row.id], g.status, now);
+        if (g.status === "open") open.push(row.id);
       }
+      await announce(tx, sourceId, { opened: opened.filter((id) => open.includes(id)), returned }, now);
       return { opened, returned, dropped: byPrint.size - rows.size };
     }, TX);
     // when there was one, not when it was read; how many were left out only the reader knows, they are the same at every read

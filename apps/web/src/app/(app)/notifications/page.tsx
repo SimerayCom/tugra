@@ -126,6 +126,9 @@ const EVENT_LABEL: Record<string, string> = {
   migration_run_stuck: "eventMigrationRunStuck",
   migration_run_completed: "eventMigrationRunCompleted",
   migration_campaign_held: "eventMigrationCampaignHeld",
+  error_new: "eventErrorNew",
+  error_returned: "eventErrorReturned",
+  error_rising: "eventErrorRising",
 };
 
 /** A push channel starts calm: the categories worth a buzz in a pocket (server down, deploys, uptime), warnings and up. */

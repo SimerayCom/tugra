@@ -1,4 +1,4 @@
-import { CreateChannelSchema, UpdateChannelSchema, WebhookConfigSchema, EVENT_TYPES, TestChannelSchema } from "./dto";
+import { CreateChannelSchema, UpdateChannelSchema, WebhookConfigSchema, EVENT_TYPES, NOTIFICATION_CATEGORIES, TestChannelSchema } from "./dto";
 
 describe("notification channel schemas — event types", () => {
   const base = { name: "ops", type: "slack", teamId: "t1", config: {} };
@@ -99,6 +99,10 @@ describe("notification channel schemas — routing rule", () => {
   it("accepts categories, a severity floor and a topic map", () => {
     const out = CreateChannelSchema.parse({ ...base, categories: ["deploy", "uptime"], minSeverity: "warning", topics: { deploy: 5, uptime: 9 } });
     expect(out.topics).toEqual({ deploy: 5, uptime: 9 });
+  });
+  it("has a topic for every category there is", () => {
+    const topics = Object.fromEntries(NOTIFICATION_CATEGORIES.map((c, i) => [c, i + 1]));
+    expect(CreateChannelSchema.parse({ ...base, topics }).topics).toEqual(topics);
   });
   it("rejects unknown categories, severities and bad topic ids", () => {
     expect(() => CreateChannelSchema.parse({ ...base, categories: ["nope"] })).toThrow();

@@ -24,17 +24,17 @@ vi.mock("../../../components/confirm", () => ({ useConfirm: () => nav.confirm })
 const team = (permissions: string[]) => [{ id: "t1", name: "Shop", role: "MEMBER", permissions }] as unknown as Team[];
 const source = (over: Partial<ErrorSource> = {}): ErrorSource => ({
   id: "s1", kind: "crashlytics", name: "Shop for Android", teamId: "t1", appId: null, app: "1:1234567890:android:0a1b2c3d4e5f", enabled: true, allowedKeys: [], retentionDays: 30, state: "ok", failure: null,
-  lastEventAt: "2026-12-28T06:00:00Z", syncedAt: "2026-12-28T07:00:00Z", nextAt: "2999-01-01T00:00:00Z", dropped: 0, open: 2, createdAt: "2026-12-01T00:00:00Z", ...over,
+  lastEventAt: "2026-12-28T06:00:00Z", syncedAt: "2026-12-28T07:00:00Z", nextAt: "2999-01-01T00:00:00Z", dropped: 0, open: 2, alertOn: ["new", "returned", "rising"], escalation: [], createdAt: "2026-12-01T00:00:00Z", ...over,
 });
 const group = (over: Partial<ErrorGroup> = {}): ErrorGroup => ({
   id: "g1", sourceId: "s1", sourceName: "Shop for Android", appId: null, kind: "crash", service: "", title: "IllegalStateException", detail: "cart is closed", culprit: "Cart.total", status: "open", count: 41,
-  firstAt: "2026-12-20T09:00:00Z", lastAt: "2026-12-28T06:00:00Z", firstRelease: "1.4.0", lastRelease: null, returnedAt: null, trend: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3], ...over,
+  firstAt: "2026-12-20T09:00:00Z", lastAt: "2026-12-28T06:00:00Z", firstRelease: "1.4.0", lastRelease: null, returnedAt: null, acknowledgedAt: null, trend: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3], ...over,
 });
 const sample = (over: Partial<ErrorSample> = {}): ErrorSample => ({
   at: Date.parse("2026-12-28T06:00:00Z"), kind: "crash", release: "1.4.0", commit: null, context: { os: "Android 16" }, keys: { cart: "3" }, steps: [{ at: Date.parse("2026-12-28T05:59:00Z"), name: "open_cart" }], person: null, trace: null,
   thrown: [{ type: "IllegalStateException", message: "cart is closed", frames: [{ fn: "Cart.total", file: "Cart.kt", line: 41, app: true }, { fn: "Handler.dispatch", file: "Handler.java", line: 106, app: false }] }], ...over,
 });
-const detail = (over: Partial<ErrorGroupDetail> = {}): ErrorGroupDetail => ({ ...group(), resolvedAt: null, resolvedIn: null, link: null, first: null, last: null, days: [], samples: [sample()], ...over });
+const detail = (over: Partial<ErrorGroupDetail> = {}): ErrorGroupDetail => ({ ...group(), resolvedAt: null, resolvedIn: null, link: null, alert: null, first: null, last: null, days: [], samples: [sample()], ...over });
 
 const inHub = (ms: number) => new Date(hubNow() + ms).toISOString();
 const show = (page: React.ReactNode) =>
@@ -47,6 +47,7 @@ beforeEach(() => {
   nav.id = "g1";
   nav.query = "";
   vi.spyOn(api, "listTeams").mockResolvedValue(team(["apps:config", "integrations"]));
+  vi.spyOn(api, "listChannels").mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();
@@ -173,6 +174,37 @@ describe("one error", () => {
     await waitFor(() => expect(set).toHaveBeenLastCalledWith("g1", "open", undefined));
   });
 
+  it("can be taken by one person, so that nobody else is told, and given back", async () => {
+    const alert = { reason: "returned" as const, startedAt: "2026-12-28T06:00:00Z", announcedAt: "2026-12-28T06:01:00Z", told: 2, waitsUntil: null, acknowledgedBy: null, escalated: 1 };
+    vi.spyOn(api, "getErrorGroup").mockResolvedValue(detail({ alert }));
+    const act = vi.spyOn(api, "acknowledgeError").mockResolvedValueOnce(detail({ alert: { ...alert, acknowledgedBy: "ann@example.com" }, acknowledgedAt: "2026-12-28T06:10:00Z" })).mockResolvedValue(detail({ alert }));
+    show(<ErrorPage />);
+    expect(await screen.findByText(/^Announced as back on/)).toBeTruthy();
+    expect(screen.getByText(/1 further channel was told\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: en.alerts.take }));
+    expect(await screen.findByText(/^ann@example\.com has been on it since/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: en.alerts.giveBack }));
+    expect(await screen.findByRole("button", { name: en.alerts.take })).toBeTruthy();
+    expect(act.mock.calls).toEqual([["g1", true], ["g1", false]]);
+  });
+
+  it("says that its alert waits for the end of maintenance, and offers nothing to take when nobody was told", async () => {
+    const waiting = { reason: "new" as const, startedAt: "2026-12-28T06:00:00Z", announcedAt: null, told: 0, waitsUntil: "2026-12-28T08:00:00Z", acknowledgedBy: null, escalated: 0 };
+    const get = vi.spyOn(api, "getErrorGroup").mockResolvedValue(detail({ alert: waiting }));
+    show(<ErrorPage />);
+    expect(await screen.findByText(/^Maintenance is planned\./)).toBeTruthy();
+    cleanup();
+    get.mockResolvedValue(detail({ alert: { ...waiting, announcedAt: "2026-12-28T06:01:00Z", waitsUntil: null } }));
+    show(<ErrorPage />);
+    expect(await screen.findByText(new RegExp(en.alerts.toldNobody))).toBeTruthy();
+    expect(screen.queryByText(/^Announced/)).toBeNull();
+    cleanup();
+    get.mockResolvedValue(detail());
+    show(<ErrorPage />);
+    expect(await screen.findByRole("button", { name: en.resolve })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.alerts.take })).toBeNull();
+  });
+
   it("says so when it is gone", async () => {
     vi.spyOn(api, "getErrorGroup").mockRejectedValue(new ApiError(404, "not found"));
     show(<ErrorPage />);
@@ -254,6 +286,27 @@ describe("sources", () => {
     expect(await screen.findByText(en.fix.auth)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
     expect(screen.getByRole("link", { name: en.showErrors })).toBeTruthy();
+  });
+
+  it("say who gets the alerts, and save which ones and who is told when nobody takes an error", async () => {
+    nav.id = "s1";
+    vi.spyOn(api, "listErrorSources").mockResolvedValue([source()]);
+    const channel = (id: string, over: object) => ({ id, name: id, type: "slack", teamId: "t1", enabled: true, eventTypes: [], categories: [], minSeverity: "info", topics: null, canWrite: true, ...over });
+    const channels = vi.spyOn(api, "listChannels").mockResolvedValue([channel("lead", {}), channel("theirs", { teamId: "t2", categories: ["errors"] })]);
+    const update = vi.spyOn(api, "updateErrorSource").mockResolvedValue(source({ alertOn: ["new", "returned"], escalation: [{ channelId: "lead", afterMin: 15 }] }));
+    show(<SourcePage />);
+    expect(await screen.findByText(new RegExp(en.alerts.toNobody))).toBeTruthy();
+    const save = screen.getByRole("button", { name: en.alerts.save });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(en.alerts.on.rising));
+    fireEvent.click(screen.getByRole("button", { name: "Add a step" }));
+    fireEvent.click(save);
+    await waitFor(() => expect(update).toHaveBeenCalledWith("s1", { alertOn: ["new", "returned"], escalation: [{ channelId: "lead", afterMin: 15 }] }));
+    await waitFor(() => expect(screen.getByRole("button", { name: en.alerts.save })).toBeDisabled());
+    cleanup();
+    channels.mockResolvedValue([channel("ops", { categories: ["errors"] }), channel("new-only", { eventTypes: ["error_new"] }), channel("night", { categories: ["errors"], minSeverity: "critical" }), channel("off", { categories: ["errors"], enabled: false })]);
+    show(<SourcePage />);
+    expect(await screen.findByText(/These channels get the alerts: ops, new-only, night \(only crashes and freezes\)\./)).toBeTruthy();
   });
 
   it("save only what was changed, forget a person and are deleted, each after a question", async () => {

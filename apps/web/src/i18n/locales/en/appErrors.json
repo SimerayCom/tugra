@@ -185,5 +185,35 @@
   "removed": "The source is deleted",
   "removeTitle": "Delete {name}?",
   "removeBody": "Its errors, their history and the stored key are deleted. This cannot be undone. Nothing changes in Firebase.",
-  "removeOwnBody": "Its errors and their history are deleted. This cannot be undone. If the app sends an error again, the source comes back. To stop that, turn the source off instead."
+  "removeOwnBody": "Its errors and their history are deleted. This cannot be undone. If the app sends an error again, the source comes back. To stop that, turn the source off instead.",
+  "alerts": {
+    "title": "Alerts",
+    "told": {
+      "new": "Announced as new on {time}.",
+      "returned": "Announced as back on {time}.",
+      "rising": "Announced on {time}, because it happens much more often than usual."
+    },
+    "waits": "Maintenance is planned. This is announced after {time}, if it is still open then.",
+    "soon": "It is announced within a minute.",
+    "nobody": "Nobody has taken it yet.",
+    "further": { "one": "{n} further channel was told.", "other": "{n} further channels were told." },
+    "taken": "Somebody has been on it since {time}.",
+    "takenBy": "{who} has been on it since {time}.",
+    "take": "I am on it",
+    "giveBack": "Give it back",
+    "badge": "Somebody is on it",
+    "when": "Tell us when",
+    "on": {
+      "new": "an error happens for the first time",
+      "returned": "a resolved error comes back",
+      "rising": "an error happens much more often than usual"
+    },
+    "to": "These channels get the alerts: {names}.",
+    "toNobody": "No channel gets these alerts yet.",
+    "toldNobody": "It was not sent to anybody, because no channel gets these alerts.",
+    "onlyCrashes": "{name} (only crashes and freezes)",
+    "choose": "Choose channels",
+    "ifNobody": "If nobody takes the error",
+    "save": "Save alerts"
+  }
 }

@@ -1340,6 +1340,7 @@ model NotificationChannel {
   policy      Json?
   monitors    MonitorChannel[]
   escalations MonitorEscalation[]
+  errorSteps  ErrorEscalation[]
   deliveries  NotificationDelivery[]
   digests     TeamDigest[]
   createdAt   DateTime               @default(now())
@@ -4326,9 +4327,11 @@ model ObserveSource {
   failure       String? // ConnectorErrorCode of the last read; null when it worked
   failures      Int          @default(0) // in a row
   dropped       Int          @default(0) // errors that were not kept because a limit was reached
+  alertOn       String[]     @default(["new", "returned", "rising"]) // what is announced (errors/alerts/alerts.ts)
   createdAt     DateTime     @default(now())
   groups        ErrorGroup[]
   seen          ErrorSeen[]
+  escalations   ErrorEscalation[]
 
   @@unique([teamId, kind, externalApp])
   @@index([nextAt])
@@ -4343,6 +4346,7 @@ model ErrorGroup {
   kind          String // error | crash | freeze
   service       String        @default("")
   title         String
+  named         Boolean       @default(false) // the title is a name (a type, a function), not the text of the error
   detail        String        @default("")
   culprit       String        @default("")
   status        String        @default("open") // open | resolved | ignored
@@ -4362,6 +4366,7 @@ model ErrorGroup {
   sampleDone    String? // the one that was asked for last
   days          ErrorDay[]
   samples       ErrorSample[]
+  alert         ErrorAlert?
 
   @@unique([sourceId, fingerprint])
   @@index([sourceId, status, lastAt])
@@ -4377,6 +4382,35 @@ model ErrorDay {
 
   @@id([groupId, day])
   @@index([day])
+}
+
+// What people are told about an open error, from its first news to the message that it is over.
+model ErrorAlert {
+  groupId     String     @id
+  group       ErrorGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  reason      String // new | returned | rising
+  startedAt   DateTime   @default(now())
+  announcedAt DateTime? // null: the news waits to be sent, or for the end of maintenance
+  ackedAt     DateTime?
+  ackedBy     String? // who took it
+  told        String[]   @default([]) // channels that got this news; "~<id>" while it is on the way
+  heard       String[]   @default([]) // channels that got earlier news of the same alert: its end goes to them too
+  closing     String? // resolved | ignored: the end waits to be sent, then the row goes
+  risenAt     DateTime? // since when it counts as often: `rising` is not told again for a week
+  nextAt      DateTime? // when there is something to send; null: nothing
+
+  @@index([nextAt])
+}
+
+// Further channels, told while nobody takes an error.
+model ErrorEscalation {
+  sourceId  String
+  source    ObserveSource       @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  channelId String
+  channel   NotificationChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  afterMin  Int // after the error was announced
+
+  @@id([sourceId, channelId])
 }
 
 // A few examples of a group, personal data and secrets hidden (errors/core/sample.ts).

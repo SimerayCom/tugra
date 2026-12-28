@@ -23,4 +23,9 @@ describe("errors i18n coverage", () => {
     expect(all.length).toBeGreaterThan(0);
     expect(all.filter((w) => !(texts[group] as Record<string, string>)[w])).toEqual([]);
   });
+  it("every reason of an alert has its texts", () => {
+    const all = words("alerts/alerts.ts", "REASONS");
+    expect(all.length).toBeGreaterThan(0);
+    for (const group of [texts.alerts.on, texts.alerts.told]) expect(Object.keys(group).sort()).toEqual([...all].sort());
+  });
 });

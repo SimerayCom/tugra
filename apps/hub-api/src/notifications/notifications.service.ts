@@ -408,25 +408,40 @@ export class NotificationsService {
 
   /**
    * {@link fireForEvent}, saying which channels could NOT be handed the alert (its delivery row or job could not be stored), so a caller
-   * that tries again sends it only to those (`only`), never a second time to the channels that took it.
+   * that tries again sends it only to those (`only`), never a second time to the channels that took it. `further`: channels of the team that
+   * get it although they are not subscribed. `closing`: it only closes incidents, so it waits for no quiet hours and no limit: folded into a
+   * summary it would close nothing.
    */
-  async fireForEventFailed(teamId: string, eventType: string, ctx: Record<string, unknown> = {}, opts: { only?: readonly string[] } = {}): Promise<string[]> {
+  async fireForEventFailed(teamId: string, eventType: string, ctx: Record<string, unknown> = {}, opts: { only?: readonly string[]; further?: readonly string[]; closing?: boolean } = {}): Promise<string[]> {
+    const failed: string[] = [];
+    for (const ch of await this.channelsFor(teamId, eventType, ctx, opts)) {
+      const event: NotificationEvent = { type: eventType, teamId, locale: ch.locale, ctx };
+      if (!(await this.queue.enqueueAccepted(ch.id, event, { channel: { type: ch.type, policy: ch.policy }, ...(opts.closing ? { bypassPolicy: true } : {}) }))) failed.push(ch.id);
+    }
+    return failed;
+  }
+
+  /** The channels a general event would go to now. */
+  async subscribed(teamId: string, eventType: string, ctx: Record<string, unknown> = {}): Promise<string[]> {
+    return (await this.channelsFor(teamId, eventType, ctx)).map((ch) => ch.id);
+  }
+
+  /** Of these channels the ones that open an incident for an alert, and close it only with news that has the same key (entity-key.ts). */
+  async incidentTools(channelIds: readonly string[]): Promise<string[]> {
+    return (await this.prisma.notificationChannel.findMany({ where: { id: { in: [...channelIds] }, type: { in: ["pagerduty", "opsgenie"] } }, select: { id: true } })).map((c) => c.id);
+  }
+
+  private async channelsFor(teamId: string, eventType: string, ctx: Record<string, unknown>, opts: { only?: readonly string[]; further?: readonly string[] } = {}) {
     // Subscribed by event id (legacy/fine-grained) or by the event's category (routing rule).
     const category = categoryOfEvent(eventType);
     const candidates = await this.prisma.notificationChannel.findMany({
       where: {
         teamId,
         enabled: true,
-        OR: [{ eventTypes: { has: eventType } }, ...(category ? [{ categories: { has: category } }] : [])],
+        OR: [{ eventTypes: { has: eventType } }, ...(category ? [{ categories: { has: category } }] : []), ...(opts.further?.length ? [{ id: { in: [...opts.further] } }] : [])],
       },
     });
     const severity: NotificationSeverity = eventSeverity({ type: eventType, teamId, ctx });
-    const channels = candidates.filter((ch) => (!opts.only || opts.only.includes(ch.id)) && channelWantsEvent(ch, eventType, severity));
-    const failed: string[] = [];
-    for (const ch of channels) {
-      const event: NotificationEvent = { type: eventType, teamId, locale: ch.locale, ctx };
-      if (!(await this.queue.enqueueAccepted(ch.id, event, { channel: { type: ch.type, policy: ch.policy } }))) failed.push(ch.id);
-    }
-    return failed;
+    return candidates.filter((ch) => (!opts.only || opts.only.includes(ch.id)) && (!!opts.further?.includes(ch.id) || channelWantsEvent(ch, eventType, severity)));
   }
 }

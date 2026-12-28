@@ -243,6 +243,23 @@ describe("NotificationsService", () => {
     expect(mockSend.mock.calls[0][0]).toBe("https://a");
   });
 
+  it("reaches a further channel of the team although it is not subscribed, and says who is", async () => {
+    const row = (id: string, eventTypes: string[]) => ({ id, teamId: "t1", type: "webhook", eventTypes, configEnc: `enc(${JSON.stringify({ url: `https://${id}` })})` });
+    const all = [row("asked", ["error_new"]), row("lead", [])];
+    const findMany = jest.fn().mockResolvedValue(all);
+    const svc = make({ notificationChannel: { findMany, findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => all.find((c) => c.id === where.id)) }, notificationDelivery: deliveryStub() } as unknown as PrismaService, {});
+    expect(await svc.subscribed("t1", "error_new", {})).toEqual(["asked"]);
+    mockSend.mockClear();
+    expect(await svc.fireForEventFailed("t1", "error_new", {}, { only: ["lead"], further: ["lead"] })).toEqual([]);
+    expect(mockSend.mock.calls.map((c) => c[0])).toEqual(["https://lead"]);
+    // what only closes an incident is not held back: folded into a summary it closes nothing
+    const accepted = jest.spyOn((svc as unknown as { queue: { enqueueAccepted: jest.Mock } }).queue, "enqueueAccepted");
+    await svc.fireForEventFailed("t1", "error_resolved", {}, { only: ["lead"], further: ["lead"], closing: true });
+    expect(accepted.mock.calls.map((c) => [c[0], (c[2] as { bypassPolicy?: boolean }).bypassPolicy])).toEqual([["lead", true]]);
+    // only of this team, whatever is asked for
+    expect(findMany).toHaveBeenLastCalledWith({ where: expect.objectContaining({ teamId: "t1", enabled: true }) });
+  });
+
   it("fireForEvent isolates a per-channel enqueue failure — the remaining channels still fire", async () => {
     const chA = { id: "cA", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://a" })})` };
     const chB = { id: "cB", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://b" })})` };

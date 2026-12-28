@@ -42,6 +42,7 @@ export const TopicsSchema = z
     server: TopicId.optional(),
     security: TopicId.optional(),
     updates: TopicId.optional(),
+    errors: TopicId.optional(),
   })
   .strict();
 
