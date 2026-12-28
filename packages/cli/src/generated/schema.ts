@@ -10140,6 +10140,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/servers/provision/offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ProvisioningController_offer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/servers/{id}/oob": {
         parameters: {
             query?: never;
@@ -37760,8 +37776,14 @@ export interface operations {
                     teamId: string;
                     name: string;
                     /** @enum {string} */
-                    provider: "cloudflare" | "digitalocean";
-                    apiToken: string;
+                    provider: "cloudflare" | "digitalocean" | "contabo";
+                    apiToken?: string;
+                    contabo?: {
+                        clientId: string;
+                        clientSecret: string;
+                        apiUser: string;
+                        apiPassword: string;
+                    };
                     cfAccountId?: string;
                 };
             };
@@ -37834,6 +37856,12 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     apiToken?: string;
+                    contabo?: {
+                        clientId: string;
+                        clientSecret: string;
+                        apiUser: string;
+                        apiPassword: string;
+                    };
                     cfAccountId?: string | null;
                 };
             };
@@ -74215,10 +74243,15 @@ export interface operations {
                     name: string;
                     cloudCredentialId: string;
                     /** @enum {string} */
-                    provider: "hetzner" | "digitalocean" | "vultr";
+                    provider: "hetzner" | "digitalocean" | "vultr" | "contabo";
                     location: string;
                     serverType: string;
                     image?: string;
+                    order?: {
+                        monthlyCents: number;
+                        currency: string;
+                        periodMonths: number;
+                    };
                 };
             };
         };
@@ -74236,6 +74269,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ProvisioningController_offer: {
+        parameters: {
+            query: {
+                provider: "contabo";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        provider: "contabo";
+                        periodMonths: number;
+                        currency: string;
+                        vatIncluded: boolean;
+                        priceDate: string;
+                        priceSource: string;
+                        locations: {
+                            value: string;
+                            label: string;
+                        }[];
+                        images: {
+                            value: string;
+                            label: string;
+                        }[];
+                        defaultImage: string;
+                        plans: {
+                            value: string;
+                            label: string;
+                            cores: number;
+                            memoryGb: number;
+                            diskGb: number | null;
+                            monthlyCents: number;
+                        }[];
+                    };
                 };
             };
             /** @description Missing or invalid authentication. */

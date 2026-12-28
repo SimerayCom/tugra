@@ -390,6 +390,17 @@ describe("OobService", () => {
       expect(ctx.api.requests).toHaveLength(0);
     });
 
+    it("a server ordered at Contabo whose number never came back can be linked, and stays Tugra's own", async () => {
+      const state = jest.spyOn(ContaboApiClient.prototype, "getServerState").mockResolvedValue({ providerServerId: "777", name: "vmi777", status: "running", locked: false, rescueEnabled: false, publicIpv4: "203.0.113.10", publicIpv6: null });
+      try {
+        ctx = make({ server: { provider: "contabo", providerServerId: null }, cred: { ...cred, provider: "contabo" } });
+        await ctx.svc.link("u1", "s1", { cloudCredentialId: "cc1", providerServerId: "777" });
+        expect(ctx.prisma.server.update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { provider: "contabo", providerServerId: "777", cloudCredentialId: "cc1", providerManualLink: false } });
+      } finally {
+        state.mockRestore();
+      }
+    });
+
     it("a Tugra-provisioned server whose credential was deleted can only have the SAME VM re-pointed to a new credential, and stays Tugra-owned", async () => {
       ctx = make({ server: { cloudCredentialId: null } });
       await expect(ctx.svc.link("u1", "s1", { cloudCredentialId: "cc1", providerServerId: "77", confirmProviderName: "db-1" })).rejects.toBeInstanceOf(ConflictException);

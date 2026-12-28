@@ -7,6 +7,7 @@ import { api } from "../../../lib/api";
 import { useT } from "../../../i18n/provider";
 import { providerName } from "../../../lib/costs";
 import type { ContaboLogin } from "../../../lib/types";
+import { CONTABO_FIELDS, ContaboFields, NO_CONTABO_LOGIN } from "../../../components/contabo-fields";
 import { useToast } from "../../../components/toast";
 import { Badge, Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
@@ -31,13 +32,13 @@ export default function CloudCredentialsPage() {
   const [name, setName] = useState("");
   const [provider, setProvider] = useState<"hetzner" | "contabo">("hetzner");
   const [apiToken, setApiToken] = useState("");
-  const [login, setLogin] = useState<ContaboLogin>(NO_LOGIN);
+  const [login, setLogin] = useState<ContaboLogin>(NO_CONTABO_LOGIN);
   const ready = provider === "contabo" ? CONTABO_FIELDS.every((f) => login[f].trim()) : !!apiToken;
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["cloudCredentials"] });
   const create = useMutation({
     mutationFn: () => api.createCloudCredential({ name, teamId: activeTeam, provider, ...(provider === "contabo" ? { contabo: login } : { apiToken }) }),
-    onSuccess: () => { setName(""); setApiToken(""); setLogin(NO_LOGIN); invalidate(); },
+    onSuccess: () => { setName(""); setApiToken(""); setLogin(NO_CONTABO_LOGIN); invalidate(); },
   });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteCloudCredential(id),
@@ -100,23 +101,6 @@ export default function CloudCredentialsPage() {
   );
 }
 
-const CONTABO_FIELDS = ["clientId", "clientSecret", "apiUser", "apiPassword"] as const;
-const NO_LOGIN: ContaboLogin = { clientId: "", clientSecret: "", apiUser: "", apiPassword: "" };
-
-/** The four values of a Contabo API login. */
-function ContaboFields({ idPrefix, value, onChange, required }: { idPrefix: string; value: ContaboLogin; onChange: (v: ContaboLogin) => void; required?: boolean }) {
-  const t = useT();
-  return (
-    <>
-      {CONTABO_FIELDS.map((f) => (
-        <Field key={f} label={t(`cloudCredentials.contabo.${f}`)} htmlFor={`${idPrefix}-${f}`}>
-          <TextInput id={`${idPrefix}-${f}`} type={f === "clientSecret" || f === "apiPassword" ? "password" : "text"} autoComplete="off" value={value[f]} onChange={(e) => onChange({ ...value, [f]: e.target.value })} required={required} />
-        </Field>
-      ))}
-    </>
-  );
-}
-
 function CredentialRow({
   id, name, provider, canWrite, onDelete, deleting,
 }: { id: string; name: string; provider: string; canWrite: boolean; onDelete: () => void; deleting?: boolean }) {
@@ -126,15 +110,15 @@ function CredentialRow({
   const [editing, setEditing] = useState(false);
   const [eName, setEName] = useState(name);
   const [eToken, setEToken] = useState("");
-  const [eLogin, setELogin] = useState<ContaboLogin>(NO_LOGIN);
+  const [eLogin, setELogin] = useState<ContaboLogin>(NO_CONTABO_LOGIN);
   const contabo = provider === "contabo";
   const typed = CONTABO_FIELDS.filter((f) => eLogin[f].trim()).length;
   const partial = contabo && typed > 0 && typed < CONTABO_FIELDS.length; // all four or none
-  const openEdit = () => { setEName(name); setEToken(""); setELogin(NO_LOGIN); setEditing(true); };
+  const openEdit = () => { setEName(name); setEToken(""); setELogin(NO_CONTABO_LOGIN); setEditing(true); };
   const update = useMutation({
     // apiToken is write-only: only send it when the operator typed a new one (blank keeps the current one).
     mutationFn: () => api.updateCloudCredential(id, { name: eName, ...(contabo ? (typed ? { contabo: eLogin } : {}) : eToken ? { apiToken: eToken } : {}) }),
-    onSuccess: () => { setEditing(false); setEToken(""); setELogin(NO_LOGIN); qc.invalidateQueries({ queryKey: ["cloudCredentials"] }); },
+    onSuccess: () => { setEditing(false); setEToken(""); setELogin(NO_CONTABO_LOGIN); qc.invalidateQueries({ queryKey: ["cloudCredentials"] }); },
   });
   return (
     <Card style={{ padding: 14 }}>

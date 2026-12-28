@@ -410,6 +410,7 @@ describe("ServersService.deleteForUser (destroy VM)", () => {
     expect((await del(provisioned, jest.fn().mockResolvedValue(false))).vmLeft).toEqual(left);
     expect((await del(provisioned, jest.fn().mockResolvedValue(true))).vmLeft).toBeNull();
     expect((await del(provisioned, jest.fn(), { destroyVm: false })).vmLeft).toBeNull(); // kept on purpose
+    expect((await del({ ...provisioned, provider: "contabo", providerServerId: null }, jest.fn())).vmLeft).toEqual({ provider: "contabo", id: "unknown" }); // an order that may have gone through
   });
 
   it("does NOT destroy a VM an operator linked by hand for out-of-band access (Tugra did not create it)", async () => {

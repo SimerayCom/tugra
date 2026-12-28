@@ -235,14 +235,14 @@ and Alpine images) and compares it on the hub with the public OSV data; no packa
 
 ## DNS auto-setup (custom domains)
 
-Point a custom domain at an app in one call, using a team DNS credential (Cloudflare or
-DigitalOcean). Store the credential first, then drive the app-domain routes. The API token is verified
+Point a custom domain at an app in one call, using a team DNS credential (Cloudflare,
+DigitalOcean or Contabo). Store the credential first, then drive the app-domain routes. The API token is verified
 before it is saved, stored encrypted, and never returned by any response.
 
 | Method & path | Scope | What it does |
 |---|---|---|
 | `GET /dns-credentials` | `read` | List the team's DNS credentials (never the token). |
-| `POST /dns-credentials` | `write` | Store a credential (`teamId`, `name`, `provider`: `cloudflare` or `digitalocean`, `apiToken`, optional `cfAccountId` for Cloudflare); needs the `integrations` team permission. |
+| `POST /dns-credentials` | `write` | Store a credential (`teamId`, `name`, `provider`: `cloudflare`, `digitalocean` or `contabo`, `apiToken`, optional `cfAccountId` for Cloudflare; Contabo takes `contabo` with `clientId`, `clientSecret`, `apiUser` and `apiPassword` instead of `apiToken`); needs the `integrations` team permission. |
 | `PUT /dns-credentials/:id` | `write` | Rename / replace the token. |
 | `POST /dns-credentials/:id/test` | `write` | Re-verify the stored token against its provider. |
 | `DELETE /dns-credentials/:id` | `admin` | Remove a credential. |

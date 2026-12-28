@@ -5,7 +5,7 @@ server that runs on a cloud VM, Tugra can still act **through the cloud provider
 credential: power it on or off, hard-reset it, arm the provider's rescue system and open the provider's console.
 
 This works for **Hetzner Cloud** (everything below) and for **Contabo** (power, snapshots, firewalls and
-upgrade offers; no rescue or console). DigitalOcean and Vultr credentials still provision servers only.
+upgrade offers; no rescue or console; ordering a server there is [described below](#ordering-a-server-at-contabo)). DigitalOcean and Vultr credentials still provision servers only.
 
 ## What you get
 
@@ -46,7 +46,8 @@ console tool, because their one-time secrets must not enter a model's context.
 A link is three things on the server: provider, the provider's server id and the cloud credential used.
 
 - **Provisioned by Tugra** (Servers, New, Hetzner): linked automatically at provision time. Deleting such a server can
-  also destroy the VM (opt-in checkbox), as before.
+  also destroy the VM (opt-in checkbox), as before. A server ordered at Contabo is linked the same way, but Tugra cannot
+  end its contract: deleting it in Tugra leaves it running, and billed, at Contabo.
 - **An existing server**: open its Out-of-band card, choose **Link to a cloud server**, pick the team's credential, then
   the cloud server it runs on. Tugra reads that cloud server first and compares its public IPv4 with the server's. If
   they match, linking is one click. If they do not match, or this server's IP is not known yet (for example behind a
@@ -58,7 +59,8 @@ A link is three things on the server: provider, the provider's server id and the
   be removed.
 - If the credential is later deleted, the server keeps its provider id but loses the credential: the card says so and
   offers the link again. For a server Tugra provisioned only its own cloud server can be re-attached (to a new
-  credential) and it stays Tugra-owned. A server still being provisioned cannot be linked by hand.
+  credential) and it stays Tugra-owned. A server still being provisioned cannot be linked by hand, except one
+  ordered at Contabo whose number never reached Tugra.
 
 ## The cloud API token
 
@@ -81,8 +83,26 @@ Endpoints used on `https://api.contabo.com/v1`: `GET /compute/instances`, `GET /
 `GET /firewalls/{id}`, and `POST` and `DELETE` on `/firewalls/{id}/instances/{instanceId}`; and
 `GET /compute/instances/{id}/products/available` for the upgrade offers. Contabo confirms that it took an order, not that it
 was carried out: read the state again after a moment. Rolling back also deletes every newer snapshot. A firewall's rules are
-created and edited in Contabo's control panel. Tugra never orders, upgrades or cancels a server at Contabo, because each
-changes a paid contract. Rescue and console are not offered: use Contabo's own control panel for them.
+created and edited in Contabo's control panel. Tugra never upgrades or cancels a server at Contabo, because each
+changes a paid contract, and it orders one only as described next. Rescue and console are not offered: use Contabo's own control panel for them.
+
+### Ordering a server at Contabo
+
+Under **Servers**, **New**, **Provision from cloud**, pick a Contabo credential. The page shows each plan with its monthly
+price, the date and source of that price and the length of the contract (one month, which goes on until you cancel it in
+Contabo's control panel). Nothing is ordered until you tick that you order the server at that price.
+
+- Contabo's API does not say what an order costs before it is placed. The price is the listed one for the European Union,
+  VAT included; the tax of your country can change it and a one-time setup fee can come on top. Only plans and locations
+  with a listed price are offered.
+- Over the API: `GET /servers/provision/offer?provider=contabo` returns the plans and prices, and
+  `POST /servers/provision` needs an `order` that repeats the price, currency and contract length. A price that no longer
+  matches is refused with a 409. The agreed price is kept in the audit log.
+- An order is sent once. If Contabo gives no clear answer, the server stays in Tugra as pending and you are told to look in
+  Contabo's control panel before you order again. A second order with the same name within ten minutes is refused.
+- The server connects by itself on its first boot. The enrollment code lasts one hour: if Contabo takes longer, run the
+  install command from the server's page on the machine.
+- Endpoints used: `GET /compute/images` and `POST /compute/instances`.
 
 ## Errors you may see
 

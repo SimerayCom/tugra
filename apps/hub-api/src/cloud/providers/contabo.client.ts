@@ -1,8 +1,12 @@
 import { Injectable } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
+import { contaboImageName, contaboProduct, contaboRegion, CONTABO_PERIOD_MONTHS } from "../contabo-catalog";
+import { OrderOutcomeUnknownError } from "./cloud-provider.interface";
 import type {
-  CloudAccount,
   CloudOobProvider,
+  CloudServerCreateOpts,
+  CloudServerCreateResult,
+  CloudServerCreator,
   OobPowerAction,
   ProviderActionResult,
   ProviderFirewall,
@@ -51,13 +55,13 @@ interface ContaboInstance {
 }
 
 /**
- * Contabo API client: the servers of an account, their power, snapshots and firewall assignment, and the upgrade offers (read only).
- * Ordering a server is left out on purpose (it starts a paid contract of at least a month and the API names no price beforehand), so are
- * upgrading and cancelling one. The credential is the JSON of a ContaboLogin, passed to every method and never kept: only the access
+ * Contabo API client: ordering a server, and the servers of an account with their power, snapshots and firewall assignment, and the
+ * upgrade offers (read only). An order starts a paid contract and the API names no price: ProvisioningService asks for the listed one to be
+ * confirmed first. Upgrading a server has no documented call and ending a contract is left to Contabo's control panel. The credential is the JSON of a ContaboLogin, passed to every method and never kept: only the access
  * token it was traded for is, under the credential's hash, until it runs out. Nothing of either is put into a thrown message.
  */
 @Injectable()
-export class ContaboApiClient implements CloudAccount, CloudOobProvider {
+export class ContaboApiClient implements CloudServerCreator, CloudOobProvider {
   readonly name = "contabo";
   readonly features = { rescue: false, console: false, snapshots: true, firewalls: true, upgradeOffers: true };
   private readonly tokens = new Map<string, { token: Promise<string>; until: number }>();
@@ -72,6 +76,36 @@ export class ContaboApiClient implements CloudAccount, CloudOobProvider {
       if (e instanceof ContaboApiError && (e.status === 401 || e.status === 403)) return { valid: false };
       throw e;
     }
+  }
+
+  /**
+   * Orders a server on the shortest contract. Sent once: Contabo has no way to repeat an order safely, so when its answer is missing or not
+   * clear, OrderOutcomeUnknownError says that the server may exist. Everything that can fail beforehand (the login, the image) fails first.
+   */
+  async createServer(credential: string, opts: CloudServerCreateOpts): Promise<CloudServerCreateResult> {
+    const [productId, region, imageName] = [contaboProduct(opts.serverType), contaboRegion(opts.location), contaboImageName(opts.image)];
+    if (!productId || !region || !imageName) throw new ContaboApiError("unknown contabo server type, location or image", 422);
+    const imageId = await this.standardImage(credential, imageName);
+    let res: { data?: ContaboInstance[] };
+    try {
+      res = await this.request("POST", "/compute/instances", credential, {
+        productId, region, imageId, period: CONTABO_PERIOD_MONTHS, displayName: opts.name.slice(0, 255), userData: opts.userData,
+      });
+    } catch (e) {
+      if (e instanceof ContaboApiError && (e.status === 0 || e.status >= 500)) throw new OrderOutcomeUnknownError("contabo gave no clear answer to the order");
+      throw e;
+    }
+    const created = res?.data?.[0];
+    if (!created?.instanceId) throw new OrderOutcomeUnknownError("contabo did not return the number of the new server");
+    // the address is assigned while the server is set up: the agent brings it when it connects
+    return { providerServerId: String(created.instanceId), publicIp: created.ipConfig?.v4?.ip || null, publicIpv6: created.ipConfig?.v6?.ip || null };
+  }
+
+  private async standardImage(credential: string, name: string): Promise<string> {
+    const rows = await this.pages<{ imageId?: unknown; name?: unknown }>("/compute/images", credential, { query: "standardImage=true" });
+    const found = rows.find((i) => typeof i?.name === "string" && i.name.toLowerCase() === name);
+    if (typeof found?.imageId !== "string" || !found.imageId) throw new ContaboApiError(`contabo offers no image called ${name}`, 404);
+    return found.imageId;
   }
 
   async getServerState(credential: string, providerServerId: string): Promise<ProviderServerState> {
@@ -144,18 +178,22 @@ export class ContaboApiClient implements CloudAccount, CloudOobProvider {
     return (Array.isArray(res?.data) ? res.data : []).map(toOffer).filter((o): o is ProviderUpgradeOffer => o !== null);
   }
 
-  /** Every page of a list, bounded. */
-  private async pages<T>(path: string, credential: string): Promise<T[]> {
+  /** Every page of a list, bounded. `whole`: a list past the bound is a failure instead of being cut. */
+  async pages<T>(path: string, credential: string, opts: { query?: string; maxPages?: number; whole?: boolean } = {}): Promise<T[]> {
     const out: T[] = [];
-    for (let page = 1; page <= LIST_MAX_PAGES; page++) {
-      const res = await this.request<{ data?: T[]; _pagination?: { totalPages?: number } }>("GET", `${path}?page=${page}&size=${LIST_PER_PAGE}`, credential);
+    const maxPages = opts.maxPages ?? LIST_MAX_PAGES;
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.request<{ data?: T[]; _pagination?: { totalPages?: number } }>("GET", `${path}?page=${page}&size=${LIST_PER_PAGE}${opts.query ? `&${opts.query}` : ""}`, credential);
       if (Array.isArray(res?.data)) out.push(...res.data);
-      if (page >= (res?._pagination?.totalPages ?? 1)) break;
+      else if (opts.whole) throw new ContaboApiError("contabo sent an answer that could not be read", 502);
+      if (page >= (res?._pagination?.totalPages ?? 1)) return out;
     }
+    if (opts.whole) throw new ContaboApiError("the list at contabo is too long to read", 413);
     return out;
   }
 
-  private async request<T = unknown>(method: string, path: string, credential: string, body?: object): Promise<T> {
+  /** One signed-in call. `path` is built by this class and ContaboDnsClient, never taken from a caller as it is. */
+  async request<T = unknown>(method: string, path: string, credential: string, body?: object): Promise<T> {
     const key = keyOf(credential);
     for (let attempt = 1; ; attempt++) {
       const token = await this.accessToken(credential, key);

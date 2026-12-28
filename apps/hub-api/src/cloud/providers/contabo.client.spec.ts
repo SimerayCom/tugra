@@ -1,3 +1,4 @@
+import { OrderOutcomeUnknownError } from "./cloud-provider.interface";
 import { ContaboApiClient, ContaboApiError, parseLogin } from "./contabo.client";
 
 const LOGIN = { clientId: "INT-1", clientSecret: "cl-secret", apiUser: "ops@example.com", apiPassword: "pw&=+ 1" };
@@ -119,6 +120,42 @@ describe("ContaboApiClient", () => {
   it("reads only a complete login", () => {
     expect(parseLogin(CRED)).toEqual(LOGIN);
     for (const bad of ["", "null", "[]", "{}", JSON.stringify({ ...LOGIN, clientId: 7 })]) expect(parseLogin(bad)).toBeNull();
+  });
+});
+
+describe("ContaboApiClient orders", () => {
+  const original = global.fetch;
+  afterEach(() => {
+    global.fetch = original;
+  });
+  const opts = { name: "web", location: "eu", serverType: "cloud-vps-4", image: "ubuntu-24.04", userData: "#!/bin/sh\necho hi" };
+  const images = { body: { data: [{ imageId: "img-1", name: "ubuntu-22.04" }, { imageId: "img-2", name: "Ubuntu-24.04" }] } };
+
+  it("orders the plan for the shortest contract, with the id of Contabo's own image", async () => {
+    const s = serve([images, { status: 201, body: { data: [{ instanceId: 777, status: "provisioning" }] } }]);
+    expect(await new ContaboApiClient().createServer(CRED, opts)).toEqual({ providerServerId: "777", publicIp: null, publicIpv6: null });
+    expect(new URL(s.api()[0].url).search).toBe("?page=1&size=100&standardImage=true");
+    expect([s.api()[1].method, new URL(s.api()[1].url).pathname, JSON.parse(s.api()[1].body!)]).toEqual([
+      "POST", "/v1/compute/instances", { productId: "V153", region: "EU", imageId: "img-2", period: 1, displayName: "web", userData: opts.userData },
+    ]);
+  });
+
+  it("orders nothing when the plan, the place or the image is not known", async () => {
+    const s = serve([{ body: { data: [] } }]);
+    const c = new ContaboApiClient();
+    for (const bad of [{ serverType: "cx22" }, { location: "moon" }, { image: "windows" }, {}]) await expect(c.createServer(CRED, { ...opts, ...bad })).rejects.toBeInstanceOf(ContaboApiError);
+    expect(s.api().filter((r) => r.method === "POST")).toHaveLength(0);
+  });
+
+  it.each([["no answer", new Error("socket hang up")], ["a server error", { status: 502 }], ["an answer without a number", { status: 201, body: { data: [] } }]] as const)("%s: the outcome is unknown, and the order is not sent again", async (_n, answer) => {
+    const s = serve([images, answer as Answer]);
+    await expect(new ContaboApiClient().createServer(CRED, opts)).rejects.toBeInstanceOf(OrderOutcomeUnknownError);
+    expect(s.api().filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+
+  it("a refusal is a refusal", async () => {
+    serve([images, { status: 402, body: { message: "payment method missing" } }]);
+    await expect(new ContaboApiClient().createServer(CRED, opts)).rejects.toMatchObject({ status: 402, message: "contabo: payment method missing" });
   });
 });
 

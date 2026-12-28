@@ -57,6 +57,23 @@ describe("DnsAutoSetup", () => {
     );
   });
 
+  it("connects Contabo with its four values instead of a token", async () => {
+    vi.spyOn(api, "listDnsCredentials").mockResolvedValue([]);
+    const createSpy = vi.spyOn(api, "createDnsCredential").mockResolvedValue({ ...CRED, provider: "contabo" } as never);
+    wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("DNS provider"), { target: { value: "contabo" } });
+    expect(screen.queryByLabelText("API token")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "co" } });
+    const save = () => screen.getByText("Save credential").closest("button") as HTMLButtonElement;
+    for (const [label, value] of [["Client ID", "a"], ["Client secret", "b"], ["API user", "c"]]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("API password"), { target: { value: "d" } });
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith({ teamId: "t1", name: "co", provider: "contabo", contabo: { clientId: "a", clientSecret: "b", apiUser: "c", apiPassword: "d" }, cfAccountId: undefined }),
+    );
+  });
+
   it("offers the team's credentials of every provider it can write to, and no other", async () => {
     vi.spyOn(api, "listDnsCredentials").mockResolvedValue([CRED, { ...CRED, id: "dc2", name: "do", provider: "digitalocean" }, { ...CRED, id: "dc3", name: "r53", provider: "route53" }]);
     wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);

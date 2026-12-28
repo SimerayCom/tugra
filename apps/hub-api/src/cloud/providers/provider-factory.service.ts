@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import type { CloudAccount, CloudOobProvider, CloudPlanProvider, CloudPriceReader, CloudProvider } from "./cloud-provider.interface";
+import type { CloudAccount, CloudOobProvider, CloudPlanProvider, CloudPriceReader, CloudProvider, CloudServerCreator } from "./cloud-provider.interface";
 import { HetznerApiClient } from "./hetzner.client";
 import { DigitalOceanApiClient } from "./digitalocean.client";
 import { VultrApiClient } from "./vultr.client";
@@ -23,7 +23,12 @@ export class CloudProviderFactory {
     throw new BadRequestException(`provider not yet supported: ${provider}`);
   }
 
-  /** The client that checks a credential: every provider an account can be linked to, also one that provisions no servers. */
+  /** The client that creates a server. Contabo can order one but not take it back: its servers are contracts, ended in its control panel. */
+  getCreator(provider: string): CloudServerCreator {
+    return provider === "contabo" ? this.contabo : this.get(provider);
+  }
+
+  /** The client that checks a credential: every provider an account can be linked to, also one that cannot delete a server. */
   getAccount(provider: string): CloudAccount {
     return provider === "contabo" ? this.contabo : this.get(provider);
   }

@@ -8,6 +8,7 @@ import { SwarmProxyService } from "../clusters/swarm-proxy.service";
 import { canonicalIpv6, isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { DnsCredentialsService } from "./dns-credentials.service";
 import { DnsLookupService } from "./dns-lookup.service";
+import { ContaboDnsClient } from "./contabo-dns.client";
 import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
 import { isDnsProvider, type DnsProviderClient, type DnsProviderName } from "./dns-provider";
 import { caaAllowsLetsEncrypt, stepAction, type LedgerRecord, type ProviderRec } from "../cutover/cutover.logic";
@@ -100,7 +101,7 @@ interface PreviewInput {
 const HOSTNAME_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
 /**
- * One-click custom-domain DNS auto-setup (Cloudflare or DigitalOcean). Resolves the app's reachable public IP(s) (the
+ * One-click custom-domain DNS auto-setup (Cloudflare, DigitalOcean or Contabo). Resolves the app's reachable public IP(s) (the
  * single server's, or a cluster's ingress pool — one A record per node for failover), finds the matching
  * zone with a team DNS credential, and creates DNS-only (proxied=false — avoids the Flexible-SSL
  * :80→:443 redirect loop) A/AAAA records for the apex plus an optional www CNAME. It is CONSERVATIVE with a
@@ -122,11 +123,13 @@ export class DnsAutomationService {
     private readonly creds: DnsCredentialsService,
     private readonly lookup: DnsLookupService,
     private readonly digitalocean: DigitalOceanDnsClient = new DigitalOceanDnsClient(),
+    private readonly contabo: ContaboDnsClient = new ContaboDnsClient(),
   ) {}
 
   private clientOf(provider: string): DnsProviderClient {
     if (provider === "cloudflare") return this.cf;
     if (provider === "digitalocean") return this.digitalocean;
+    if (provider === "contabo") return this.contabo;
     throw new BadRequestException("this DNS provider is not supported");
   }
 

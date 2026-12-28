@@ -7,10 +7,13 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
 import { roleLabel } from "../../../../lib/status";
+import { formatMoney } from "../../../../lib/format";
+import { formatDate } from "../../../../lib/format-time";
 import { useT } from "../../../../i18n/provider";
+import { CheckInput } from "@/components/native-controls";
 import { Button } from "@/components/shadcn/button";
 import { OpProgress } from "../../../../components/progress-view";
-import { BackLink, Btn } from "../../../../components/ui";
+import { BackLink, Btn, Spinner } from "../../../../components/ui";
 import { Field, Select, TextInput, fieldStyle } from "../../../../components/form";
 import { CopyBtn } from "../../../../components/copy-row";
 import { InstallTransportNote } from "../../../../components/install-transport-note";
@@ -176,6 +179,9 @@ function BulkForm() {
   );
 }
 
+/** The providers this form can create a server at. */
+const CLOUDS: readonly string[] = ["hetzner", "contabo"];
+
 function CloudForm() {
   const t = useT();
   const router = useRouter();
@@ -186,22 +192,40 @@ function CloudForm() {
   const [credentialId, setCredentialId] = useState("");
   const [location, setLocation] = useState(HETZNER_LOCATIONS[0].value);
   const [serverType, setServerType] = useState(HETZNER_SERVER_TYPES[0].value);
+  const [planValue, setPlanValue] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Only Hetzner credentials for the caller's chosen team can provision.
-  const teamCreds = creds.filter((c) => c.provider === "hetzner" && c.teamId === teamId);
+  // Only credentials of the caller's chosen team can provision.
+  const teamCreds = creds.filter((c) => CLOUDS.includes(c.provider) && c.teamId === teamId);
+  const contabo = teamCreds.find((c) => c.id === credentialId)?.provider === "contabo";
+  const offer = useQuery({ queryKey: ["orderOffer", "contabo"], queryFn: () => api.getOrderOffer("contabo"), enabled: contabo });
+  const plan = contabo ? (offer.data?.plans.find((p) => p.value === planValue) ?? offer.data?.plans[0]) : undefined;
+  const price = plan && offer.data ? formatMoney(plan.monthlyCents, offer.data.currency) : "";
+
+  // Whoever agreed did so to one price for one server.
+  useEffect(() => setAgreed(false), [credentialId, plan?.value, price, offer.data?.periodMonths, offer.data?.vatIncluded]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     setBusy(true);
     try {
-      const server = await api.provisionServer({ teamId, name, cloudCredentialId: credentialId, provider: "hetzner", location, serverType });
+      const base = { teamId, name, cloudCredentialId: credentialId };
+      const server = await api.provisionServer(
+        contabo && offer.data && plan
+          ? { ...base, provider: "contabo", location: offer.data.locations[0].value, serverType: plan.value, order: { monthlyCents: plan.monthlyCents, currency: offer.data.currency, periodMonths: offer.data.periodMonths } }
+          : { ...base, provider: "hetzner", location, serverType },
+      );
       router.replace(`/servers/${server.id}`); // falls straight into the PENDING→ONLINE poll
     } catch (e) {
       setErr(e instanceof Error ? e.message : t("servers.provisionFailed"));
       setBusy(false);
+      if (contabo) {
+        setAgreed(false); // a paid order is never one click away from being sent again
+        void offer.refetch();
+      }
     }
   };
 
@@ -223,15 +247,45 @@ function CloudForm() {
             <Select value={credentialId} onChange={setCredentialId} autoSelectFirst required placeholder={t("servers.pickCredential")}
               options={teamCreds.map((c) => ({ value: c.id, label: c.name }))} />
           </Field>
-          <Field label={t("servers.location")}>
-            <Select value={location} onChange={setLocation} options={HETZNER_LOCATIONS} />
-          </Field>
-          <Field label={t("servers.serverType")}>
-            <Select value={serverType} onChange={setServerType} options={HETZNER_SERVER_TYPES} />
-          </Field>
-          {err && <div style={{ color: "var(--c-r)", fontSize: 13 }}>{err}</div>}
+          {contabo ? (
+            <>
+              {offer.isLoading && <Spinner />}
+              {offer.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 13 }}>{(offer.error as Error).message}</div>}
+              {offer.data && plan && (
+                <>
+                  <Field label={t("servers.serverType")} htmlFor="cloud-plan">
+                    <Select id="cloud-plan" value={plan.value} onChange={setPlanValue}
+                      options={offer.data.plans.map((p) => ({ value: p.value, label: t("servers.order.plan", { name: p.label, cores: p.cores, memory: p.memoryGb, disk: p.diskGb ?? 0, price: formatMoney(p.monthlyCents, offer.data.currency) }) }))} />
+                  </Field>
+                  <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12, fontSize: 13, color: "var(--c-tx2)", display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: "var(--c-tx)" }}>{t(offer.data.vatIncluded ? "servers.order.priceVat" : "servers.order.price", { price })}</div>
+                    <div>{t("servers.order.contract", { n: offer.data.periodMonths })}</div>
+                    <div>
+                      {t("servers.order.source", { date: formatDate(`${offer.data.priceDate}T12:00:00Z`) })}{" "}
+                      <a href={offer.data.priceSource} target="_blank" rel="noopener noreferrer" className="tg-textlink" style={{ color: "var(--c-lapis)" }}>{t("servers.order.sourceLink")}</a>
+                    </div>
+                    <div>{t("servers.order.slow")}</div>
+                    <label style={{ display: "flex", gap: 8, alignItems: "flex-start", color: "var(--c-tx)" }}>
+                      <CheckInput checked={agreed} onChange={(e) => setAgreed(e.target.checked)} style={{ marginTop: 3 }} />
+                      <span>{t("servers.order.agree", { price })}</span>
+                    </label>
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <Field label={t("servers.location")}>
+                <Select value={location} onChange={setLocation} options={HETZNER_LOCATIONS} />
+              </Field>
+              <Field label={t("servers.serverType")}>
+                <Select value={serverType} onChange={setServerType} options={HETZNER_SERVER_TYPES} />
+              </Field>
+            </>
+          )}
+          {err && <div role="alert" style={{ color: "var(--c-r)", fontSize: 13 }}>{err}</div>}
           {busy && <OpProgress title={t("progressRun.orderRunning")} />}
-          <div><Btn type="submit" disabled={busy || !credentialId}>{busy ? "…" : t("servers.provision")}</Btn></div>
+          <div><Btn type="submit" disabled={busy || !credentialId || (contabo && (!plan || !agreed))}>{busy ? "…" : contabo ? t("servers.order.submit") : t("servers.provision")}</Btn></div>
         </>
       )}
     </form>

@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Order a server at Contabo:** the page for a new server shows each plan with its monthly price, the date and source of that price and the contract it starts, and orders nothing before you agree to it. An order that got no clear answer is never sent twice. Tugra cannot end the contract: that stays in Contabo's control panel.
+- **One-click DNS at Contabo:** a team can add its Contabo login as a DNS credential, and Tugra creates and switches records there. Certificates for wildcard names still need Cloudflare or DigitalOcean.
 - **Long app logs show their newest lines:** a log over 64 KiB lost its end, the part that says why an app fails, in the panel, the API and the MCP tools. It keeps the end now. The MCP log tools return `lines` with `truncated` instead of one text cut after 2,000 characters.
 - **MCP answers carry less that can harm:** credentials inside any text are hidden for a token without `read:secrets`, characters that cannot be seen are taken out, and a very long answer is shortened and says so. `setup_app_domain` with `overwrite` first shows the records it replaces and asks for the token of that preview; `set_env_var` asks for the app's name for a variable that decides which code runs. The call limit also holds while Redis is down.
 - **App logs hide more for a token without `read:secrets`:** passwords with a `/` in a URL, tokens used as the user of a URL, and the signature or token of a link.

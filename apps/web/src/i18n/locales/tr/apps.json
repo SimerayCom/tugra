@@ -70,6 +70,8 @@
   "registryUrl": "Kayıt deposu adresi (boşsa Docker Hub)",
   "registryUser": "Kayıt deposu kullanıcı adı",
   "registryToken": "Kayıt deposu belirteci ya da parolası",
+  "dnsAutoProviderContabo": "Contabo",
+  "dnsAutoContaboHint": "Dört değeri Contabo kontrol panelinde Account, Security, API altından kopyalayın. Alan adının DNS bölgesi orada hazır olmalı.",
   "depImage": {
     "title": "İmaj boyutu",
     "unpacked": "{size} açılmış",

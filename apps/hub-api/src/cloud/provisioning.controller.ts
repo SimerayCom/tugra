@@ -1,14 +1,14 @@
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
-import { Body, Controller, Post, UseGuards } from "@nestjs/common";
-import { ApiTags, ApiSecurity } from "@nestjs/swagger";
-import { ApiZodBody } from "../openapi/openapi";
+import { Body, Controller, Get, Post, Query, UseGuards } from "@nestjs/common";
+import { ApiQuery, ApiSecurity, ApiTags } from "@nestjs/swagger";
+import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ProvisioningService } from "./provisioning.service";
-import { ProvisionServerInput, ProvisionServerSchema } from "./dto";
+import { OrderOfferQuery, OrderOfferQuerySchema, OrderOfferSchema, ProvisionServerInput, ProvisionServerSchema } from "./dto";
 
 @ApiTags("servers")
 @ApiSecurity("pat")
@@ -23,5 +23,13 @@ export class ProvisioningController {
   @ApiZodBody(ProvisionServerSchema)
   provision(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(ProvisionServerSchema)) body: ProvisionServerInput) {
     return this.svc.provision(user.userId, body);
+  }
+
+  /** What a paid order at `provider` can choose from, with the listed price of each plan. Reads nothing from the provider. */
+  @Get("provision/offer")
+  @ApiQuery({ name: "provider", required: true, enum: ["contabo"] })
+  @ApiZodResponse(OrderOfferSchema)
+  offer(@Query(new ZodValidationPipe(OrderOfferQuerySchema)) _q: OrderOfferQuery) {
+    return this.svc.offer();
   }
 }

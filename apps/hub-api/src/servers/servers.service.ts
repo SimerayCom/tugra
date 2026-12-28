@@ -50,7 +50,7 @@ import { isIpv6, isPublicIp, reconcileObservedIp, reconcileReportedIp, type Host
 import { filterByQuery } from "../common/query-filter";
 import { dnsCredsIssue, trimDnsCreds } from "../common/dns-creds";
 import { dnsProviderEnvCreds } from "../deploy/panel-router";
-import { isDnsProvider } from "../dns/dns-provider";
+import { isDns01Provider } from "../dns/dns-provider";
 import type { ProxyService } from "../applications/proxy.service";
 import type { NetworkSettingsInput } from "./dto/servers.schemas";
 import { MAX_BULK_SERVERS } from "./dto/servers.schemas";
@@ -600,17 +600,22 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
             .catch(() => false)
         : false;
       if (destroyed === false) vmLeft = { provider: server.provider, id: server.providerServerId };
+    } else if (opts?.destroyVm && !server.providerManualLink && server.provider === "contabo") {
+      vmLeft = { provider: server.provider, id: "unknown" }; // an order whose number never came back: it may exist, and cost money
     }
-    // Remove the server's monitors (the auto disk monitor + any user-created METRIC monitors scoped to it):
-    // Monitor.serverId has no FK cascade, so without this they would dangle with a live scheduler timer.
-    // Best-effort + lazy token (mirrors the tunnel/VM cleanup above).
+    await this.removeMonitorsOf(id);
+    await this.prisma.server.delete({ where: { id } });
+    await this.audit.log({ actor: userId, action: "server.delete", target: id, meta: { destroyVm: !!opts?.destroyVm, ...(vmLeft ? { vmLeft: `${vmLeft.provider} ${vmLeft.id}` } : {}), ...(tunnelReleased === false ? { tunnelLeft: true } : {}) } });
+    return { vmLeft, tunnelLeft: tunnelReleased === false };
+  }
+
+  /** Removes a server's monitors (the automatic disk monitor and any user-created METRIC monitors scoped to it). Monitor.serverId has no FK
+   *  cascade, so a row deleted without this leaves them dangling with a live scheduler timer. Best effort; lazy token avoids a module cycle. */
+  async removeMonitorsOf(id: string): Promise<void> {
     await this.moduleRef
       .get<MonitorsService>(MONITORS_SERVICE, { strict: false })
       .removeForServer(id)
       .catch(() => undefined);
-    await this.prisma.server.delete({ where: { id } });
-    await this.audit.log({ actor: userId, action: "server.delete", target: id, meta: { destroyVm: !!opts?.destroyVm, ...(vmLeft ? { vmLeft: `${vmLeft.provider} ${vmLeft.id}` } : {}), ...(tunnelReleased === false ? { tunnelLeft: true } : {}) } });
-    return { vmLeft, tunnelLeft: tunnelReleased === false };
   }
 
   async setTags(userId: string, id: string, tags: string[]): Promise<void> {
@@ -884,7 +889,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       await this.access.requirePermission(userId, server.teamId, "integrations");
       const cred = await this.prisma.dnsCredential.findUnique({ where: { id: cfg.dnsFromCredentialId } });
       if (!cred || cred.teamId !== server.teamId) throw new BadRequestException("that DNS credential does not belong to this server's team");
-      if (!isDnsProvider(cred.provider)) throw new BadRequestException("only a cloudflare or digitalocean DNS credential can be used for DNS-01");
+      if (!isDns01Provider(cred.provider)) throw new BadRequestException("only a cloudflare or digitalocean DNS credential can be used for DNS-01");
       let token: string;
       try {
         token = this.crypto.decrypt(cred.apiTokenEnc);

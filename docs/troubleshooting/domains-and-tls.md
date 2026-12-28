@@ -135,10 +135,10 @@ seconds. Remove the line to go back to EC384, in the same way. Certificates that
 
 ## One-click DNS
 
-For custom domains on Cloudflare or DigitalOcean, Tugra can create the records for you.
+For custom domains on Cloudflare, DigitalOcean or Contabo, Tugra can create the records for you.
 
 1. Store a DNS credential for the team (`POST /dns-credentials`, provider `cloudflare` or `digitalocean`, an API
-   token that can edit DNS on the zone). The token is verified with the provider, encrypted, and never shown again.
+   token that can edit DNS on the zone; or `contabo` with its four login values). The credential is verified with the provider, encrypted, and never shown again.
    `POST /dns-credentials/:id/test` re-checks it.
 2. Preview, which writes nothing:
 

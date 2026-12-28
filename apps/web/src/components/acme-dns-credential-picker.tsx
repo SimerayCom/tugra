@@ -29,7 +29,7 @@ export function AcmeDnsCredentialPicker({
 }) {
   const t = useT();
   const { data: all = [] } = useQuery({ queryKey: ["dns-credentials"], queryFn: () => api.listDnsCredentials() });
-  const creds = all.filter((c) => c.teamId === teamId);
+  const creds = all.filter((c) => c.teamId === teamId && c.provider !== "contabo"); // certificates cannot be issued through DNS there
   const picked = creds.find((c) => c.id === value);
   const canReapply = !!linkedId && value === linkedId;
   return (

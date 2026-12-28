@@ -708,6 +708,20 @@ export interface OobProviderState {
   publicIpv4: string | null;
   publicIpv6: string | null;
 }
+/** What a paid server order can choose from, with the listed price of each plan. */
+export interface OrderOffer {
+  provider: "contabo";
+  periodMonths: number;
+  currency: string;
+  vatIncluded: boolean;
+  priceDate: string;
+  priceSource: string;
+  locations: { value: string; label: string }[];
+  images: { value: string; label: string }[];
+  defaultImage: string;
+  plans: { value: string; label: string; cores: number; memoryGb: number; diskGb: number | null; monthlyCents: number }[];
+}
+
 /** Contabo signs in with four values instead of one token. */
 export interface ContaboLogin {
   clientId: string;

@@ -1396,7 +1396,10 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
   // while the server is not online, because an online one can still have its archived copies purged the normal way.
   const canForget = server.status !== "ONLINE";
   // Only a VM Tugra provisioned can be destroyed with the server: a hand-linked one (out-of-band access) is never ours to delete.
-  const canDestroyVm = !!server.provider && !server.providerManualLink;
+  // A server ordered at Contabo is a contract, which only its control panel ends.
+  const ownVm = !!server.provider && !server.providerManualLink;
+  const contractStays = ownVm && server.provider === "contabo";
+  const canDestroyVm = ownVm && !contractStays;
   const qc = useQueryClient();
   const toast = useToast();
   const mounted = useRef(true);
@@ -1446,6 +1449,7 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
         <Modal onClose={() => { if (!del.isPending) setOpen(false); }} labelledBy="del-srv-title">
           <h3 id="del-srv-title" style={{ margin: "0 0 8px", fontSize: 15 }}>{t("servers.deleteServer")}</h3>
           <p style={{ fontSize: 13, color: "var(--c-tx2)", margin: "0 0 12px" }}>{t("servers.deleteConfirm", { name: server.name })}</p>
+          {contractStays && <p style={{ fontSize: 13, color: "var(--c-am)", margin: "0 0 14px" }}>{t("servers.contractStays")}</p>}
           {canDestroyVm && (
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 14 }}>
               <CheckInput checked={destroyVm} onChange={(e) => setDestroyVm(e.target.checked)} style={{ marginTop: 3 }} />

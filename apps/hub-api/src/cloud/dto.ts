@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** Contabo signs in with four values (its control panel, Account, Security, API) instead of one token. */
-const ContaboLoginSchema = z
+export const ContaboLoginSchema = z
   .object({
     clientId: z.string().trim().min(1).max(200),
     clientSecret: z.string().trim().min(1).max(500),
@@ -34,11 +34,31 @@ export type UpdateCloudCredentialInput = z.infer<typeof UpdateCloudCredentialSch
 
 export const ProvisionServerSchema = z.object({
   teamId: z.string().min(1),
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(100), // trimmed like the server row: a repeated order is recognised by it
   cloudCredentialId: z.string().min(1),
-  provider: z.enum(["hetzner", "digitalocean", "vultr"]), // must match the credential's provider
+  provider: z.enum(["hetzner", "digitalocean", "vultr", "contabo"]), // must match the credential's provider
   location: z.string().min(1),
   serverType: z.string().min(1),
   image: z.string().min(1).optional(),
+  // Contabo only, and required there: the order starts a paid contract, so it repeats the price the person was shown (GET /servers/provision/offer)
+  order: z.object({ monthlyCents: z.number().int().positive(), currency: z.string().length(3), periodMonths: z.number().int().positive() }).strict().optional(),
 });
 export type ProvisionServerInput = z.infer<typeof ProvisionServerSchema>;
+
+export const OrderOfferQuerySchema = z.object({ provider: z.enum(["contabo"]) });
+export type OrderOfferQuery = z.infer<typeof OrderOfferQuerySchema>;
+
+const OptionSchema = z.object({ value: z.string(), label: z.string() });
+/** What a paid order can choose from, with the price of each plan. */
+export const OrderOfferSchema = z.object({
+  provider: z.enum(["contabo"]),
+  periodMonths: z.number().int(),
+  currency: z.string(),
+  vatIncluded: z.boolean(),
+  priceDate: z.string(),
+  priceSource: z.string(),
+  locations: z.array(OptionSchema),
+  images: z.array(OptionSchema),
+  defaultImage: z.string(),
+  plans: z.array(OptionSchema.extend({ cores: z.number(), memoryGb: z.number(), diskGb: z.number().nullable(), monthlyCents: z.number().int() })),
+});

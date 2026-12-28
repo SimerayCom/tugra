@@ -51208,12 +51208,45 @@
                     "type": "string",
                     "enum": [
                       "cloudflare",
-                      "digitalocean"
+                      "digitalocean",
+                      "contabo"
                     ]
                   },
                   "apiToken": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "contabo": {
+                    "type": "object",
+                    "properties": {
+                      "clientId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "clientSecret": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "apiUser": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "apiPassword": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "clientId",
+                      "clientSecret",
+                      "apiUser",
+                      "apiPassword"
+                    ],
+                    "additionalProperties": false
                   },
                   "cfAccountId": {
                     "type": "string",
@@ -51223,8 +51256,7 @@
                 "required": [
                   "teamId",
                   "name",
-                  "provider",
-                  "apiToken"
+                  "provider"
                 ],
                 "additionalProperties": false
               }
@@ -51323,6 +51355,38 @@
                   "apiToken": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "contabo": {
+                    "type": "object",
+                    "properties": {
+                      "clientId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "clientSecret": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "apiUser": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "apiPassword": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "clientId",
+                      "clientSecret",
+                      "apiUser",
+                      "apiPassword"
+                    ],
+                    "additionalProperties": false
                   },
                   "cfAccountId": {
                     "nullable": true,
@@ -117498,7 +117562,8 @@
                     "enum": [
                       "hetzner",
                       "digitalocean",
-                      "vultr"
+                      "vultr",
+                      "contabo"
                     ]
                   },
                   "location": {
@@ -117512,6 +117577,32 @@
                   "image": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "order": {
+                    "type": "object",
+                    "properties": {
+                      "monthlyCents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      },
+                      "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                      },
+                      "periodMonths": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      }
+                    },
+                    "required": [
+                      "monthlyCents",
+                      "currency",
+                      "periodMonths"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -117537,6 +117628,197 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/provision/offer": {
+      "get": {
+        "operationId": "ProvisioningController_offer",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "contabo"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "contabo"
+                      ]
+                    },
+                    "periodMonths": {
+                      "type": "integer"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "vatIncluded": {
+                      "type": "boolean"
+                    },
+                    "priceDate": {
+                      "type": "string"
+                    },
+                    "priceSource": {
+                      "type": "string"
+                    },
+                    "locations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "label"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "images": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "label"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "defaultImage": {
+                      "type": "string"
+                    },
+                    "plans": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "cores": {
+                            "type": "number"
+                          },
+                          "memoryGb": {
+                            "type": "number"
+                          },
+                          "diskGb": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "monthlyCents": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "label",
+                          "cores",
+                          "memoryGb",
+                          "diskGb",
+                          "monthlyCents"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "periodMonths",
+                    "currency",
+                    "vatIncluded",
+                    "priceDate",
+                    "priceSource",
+                    "locations",
+                    "images",
+                    "defaultImage",
+                    "plans"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }

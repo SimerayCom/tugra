@@ -1,4 +1,6 @@
-import { BadGatewayException, BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { contaboOffer } from "./contabo-catalog";
+import { OrderOutcomeUnknownError } from "./providers/cloud-provider.interface";
 import { ProvisioningService, isPubliclyReachableUrl } from "./provisioning.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -19,10 +21,10 @@ function make(over: { createServer?: jest.Mock; access?: Partial<TeamAccessServi
     destroyServer: jest.fn().mockResolvedValue(undefined),
     verifyToken: jest.fn(),
   };
-  const providers = { get: jest.fn().mockReturnValue(client) } as unknown as CloudProviderFactory;
+  const providers = { get: jest.fn().mockReturnValue(client), getCreator: jest.fn().mockReturnValue(client) } as unknown as CloudProviderFactory;
   const prisma = {
     cloudCredential: { findUnique: jest.fn().mockResolvedValue("credRow" in over ? over.credRow : cred) },
-    server: { update: jest.fn(), delete: jest.fn().mockResolvedValue(undefined) },
+    server: { update: jest.fn(), findFirst: jest.fn().mockResolvedValue(null), delete: jest.fn().mockResolvedValue(undefined) },
   } as unknown as PrismaService;
   const access = over.access ?? ({ requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService);
   const servers = {
@@ -32,6 +34,7 @@ function make(over: { createServer?: jest.Mock; access?: Partial<TeamAccessServi
       installCommand: "curl -fsSL https://hub.example.com/install/agent.sh | sh -s -- --hub wss://hub.example.com/agent --token tugra_en_ABC",
     }),
     getForUser: jest.fn().mockResolvedValue({ id: "s1", name: "web", status: "PENDING" }),
+    removeMonitorsOf: jest.fn().mockResolvedValue(undefined),
   } as unknown as ServersService;
   const svc = new ProvisioningService(prisma as PrismaService, access as TeamAccessService, audit, crypto, servers, providers);
   return { svc, prisma, access, crypto, servers, providers, client, audit };
@@ -85,7 +88,7 @@ describe("ProvisioningService.provision", () => {
     const doCred = { id: "cc2", teamId: "t1", provider: "digitalocean", apiTokenEnc: "enc" };
     const { svc, providers, client, servers } = make({ credRow: doCred });
     await svc.provision("u1", { ...dto, cloudCredentialId: "cc2", provider: "digitalocean", location: "fra1", serverType: "s-2vcpu-4gb" });
-    expect(providers.get as jest.Mock).toHaveBeenCalledWith("digitalocean");
+    expect(providers.getCreator as jest.Mock).toHaveBeenCalledWith("digitalocean");
     expect((servers.createServer as jest.Mock).mock.calls[0][4]).toEqual({ provider: "digitalocean", cloudCredentialId: "cc2" });
     expect((client.createServer as jest.Mock).mock.calls[0]).toEqual([
       TOKEN,
@@ -97,7 +100,7 @@ describe("ProvisioningService.provision", () => {
     const vCred = { id: "cc3", teamId: "t1", provider: "vultr", apiTokenEnc: "enc" };
     const { svc, providers } = make({ credRow: vCred });
     await svc.provision("u1", { ...dto, cloudCredentialId: "cc3", provider: "vultr", location: "ewr", serverType: "vc2-1c-2gb" });
-    expect(providers.get as jest.Mock).toHaveBeenCalledWith("vultr");
+    expect(providers.getCreator as jest.Mock).toHaveBeenCalledWith("vultr");
   });
 
   it("validates keys per provider: a Hetzner key is rejected for a DO credential", async () => {
@@ -151,6 +154,75 @@ describe("ProvisioningService.provision", () => {
     expect(err!.message).not.toContain(TOKEN);
     expect((prisma.server!.delete as jest.Mock)).toHaveBeenCalledWith({ where: { id: "s1" } });
     expect(prisma.server!.update as jest.Mock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProvisioningService: a paid order at Contabo", () => {
+  const saved = process.env.HUB_PUBLIC_URL;
+  beforeEach(() => (process.env.HUB_PUBLIC_URL = "https://hub.example.com"));
+  afterEach(() => (saved === undefined ? delete process.env.HUB_PUBLIC_URL : (process.env.HUB_PUBLIC_URL = saved)));
+  const credRow = { id: "cc4", teamId: "t1", provider: "contabo", apiTokenEnc: "enc" };
+  const offer = contaboOffer()!;
+  const plan = offer.plans[0]!;
+  const order = { monthlyCents: plan.monthlyCents, currency: offer.currency, periodMonths: offer.periodMonths };
+  const buy = { teamId: "t1", name: "web", cloudCredentialId: "cc4", provider: "contabo" as const, location: "eu", serverType: plan.value, order };
+
+  it("every plan on offer has a price", () => {
+    expect(offer.plans.length).toBeGreaterThan(0);
+    for (const p of offer.plans) expect(p.monthlyCents).toBeGreaterThan(0);
+  });
+
+  it("goes out once the listed price is repeated, and the audit log keeps what was agreed to", async () => {
+    const { svc, client, audit } = make({ credRow });
+    await svc.provision("u1", buy);
+    expect((client.createServer as jest.Mock).mock.calls).toEqual([[TOKEN, expect.objectContaining({ name: "web", location: "eu", serverType: plan.value, image: offer.defaultImage })]]);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.provision", meta: expect.objectContaining({ provider: "contabo", order }) }));
+  });
+
+  it("nothing is ordered, and no row made, without the price or with another one", async () => {
+    const { svc, client, servers } = make({ credRow });
+    await expect(svc.provision("u1", { ...buy, order: undefined })).rejects.toBeInstanceOf(BadRequestException);
+    for (const other of [{ ...order, monthlyCents: order.monthlyCents - 1 }, { ...order, currency: "USD" }, { ...order, periodMonths: 12 }]) {
+      await expect(svc.provision("u1", { ...buy, order: other })).rejects.toBeInstanceOf(ConflictException);
+    }
+    expect(client.createServer).not.toHaveBeenCalled();
+    expect(servers.createServer).not.toHaveBeenCalled();
+  });
+
+  it("a second click does not order a second server", async () => {
+    const { svc, client, prisma, servers, audit } = make({ credRow });
+    (prisma.server!.findFirst as jest.Mock).mockResolvedValue({ id: "s0" });
+    await expect(svc.provision("u1", buy)).rejects.toBeInstanceOf(ConflictException);
+    expect(client.createServer).not.toHaveBeenCalled();
+    expect(servers.removeMonitorsOf).toHaveBeenCalledWith("s1");
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.provision.failed", meta: { provider: "contabo", stage: "repeated", sameNameAs: "s0" } }));
+    expect((prisma.server!.findFirst as jest.Mock).mock.calls[0][0].where).toMatchObject({ teamId: "t1", name: "web", provider: "contabo", id: { not: "s1" } });
+    expect(prisma.server!.delete as jest.Mock).toHaveBeenCalledWith({ where: { id: "s1" } });
+  });
+
+  it("an order without a clear answer keeps the row and says not to order again", async () => {
+    const { svc, prisma, audit } = make({ credRow, createServer: jest.fn().mockRejectedValue(new OrderOutcomeUnknownError("no answer")) });
+    await expect(svc.provision("u1", buy)).rejects.toThrow(/before you order again/);
+    expect(prisma.server!.delete as jest.Mock).not.toHaveBeenCalled();
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.provision.unknown" }));
+  });
+
+  it("a server whose number could not be saved is neither forgotten nor deleted", async () => {
+    const { svc, prisma, client } = make({ credRow });
+    (prisma.server!.update as jest.Mock).mockRejectedValue(new Error("db connection lost"));
+    await expect(svc.provision("u1", buy)).rejects.toThrow(/contabo number 42/);
+    expect(client.destroyServer).not.toHaveBeenCalled();
+    expect(prisma.server!.delete as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it("a refused order leaves nothing behind", async () => {
+    const { svc, prisma } = make({ credRow, createServer: jest.fn().mockRejectedValue(new Error("contabo: product not available")) });
+    await expect(svc.provision("u1", buy)).rejects.toThrow(/product not available/);
+    expect(prisma.server!.delete as jest.Mock).toHaveBeenCalledWith({ where: { id: "s1" } });
+  });
+
+  it("`order` is refused where nothing asks for it", async () => {
+    await expect(make().svc.provision("u1", { ...dto, order })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

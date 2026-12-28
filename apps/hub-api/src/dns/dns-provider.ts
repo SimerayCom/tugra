@@ -1,10 +1,13 @@
 import type { DnsRecord } from "../tunnel/cloudflare-api.client";
 
 /** The DNS providers Tugra can write records at. A credential of any other provider is refused before anything is asked of it. */
-export const DNS_PROVIDERS = ["cloudflare", "digitalocean"] as const;
+export const DNS_PROVIDERS = ["cloudflare", "digitalocean", "contabo"] as const;
 export type DnsProviderName = (typeof DNS_PROVIDERS)[number];
 
 export const isDnsProvider = (name: string): name is DnsProviderName => (DNS_PROVIDERS as readonly string[]).includes(name);
+
+/** Those of them a server's proxy can also prove a name at (DNS-01). */
+export const isDns01Provider = (name: string): boolean => name === "cloudflare" || name === "digitalocean";
 
 /**
  * What the domain setup, the cutover and the moves ask of a DNS provider. Names are whole hostnames without a trailing dot, `content` is the

@@ -19,13 +19,25 @@ export interface CloudAccount {
   verifyToken(token: string): Promise<{ valid: boolean }>;
 }
 
+/** A provider account that can create a server. */
+export interface CloudServerCreator extends CloudAccount {
+  createServer(token: string, opts: CloudServerCreateOpts): Promise<CloudServerCreateResult>;
+}
+
+/** The order was sent and no clear answer came back: the server may exist, and cost money. Never ordered again by itself. */
+export class OrderOutcomeUnknownError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OrderOutcomeUnknownError";
+  }
+}
+
 /**
  * A cloud provider (Hetzner in v1; DigitalOcean/Vultr later). Every method takes the API token
  * EXPLICITLY — it is never stored on the instance — and no method interpolates the token into a
  * thrown/logged message (a leaked exception must never reveal the credential from request headers).
  */
-export interface CloudProvider extends CloudAccount {
-  createServer(token: string, opts: CloudServerCreateOpts): Promise<CloudServerCreateResult>;
+export interface CloudProvider extends CloudServerCreator {
   /** Idempotent — an already-gone (404) VM resolves normally (best-effort teardown). */
   destroyServer(token: string, providerServerId: string): Promise<void>;
 }

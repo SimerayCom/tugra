@@ -257,9 +257,11 @@ export class OobService {
     // re-attached to a new credential, and the row stays Tugra-owned (providerManualLink false).
     const tugraOwned = !!server.provider && !server.providerManualLink;
     if (tugraOwned) {
-      if (!server.providerServerId) throw new ConflictException("this server is still being provisioned by Tugra; try again once it is created");
-      if (server.cloudCredentialId) throw new ConflictException("this server was provisioned by Tugra and is already linked to its cloud server");
-      if (body.providerServerId !== server.providerServerId) {
+      // An order at Contabo can end without its number (no clear answer, or it could not be saved): the row stays, and is linked here.
+      const numberless = !server.providerServerId && server.provider === "contabo";
+      if (!server.providerServerId && !numberless) throw new ConflictException("this server is still being provisioned by Tugra; try again once it is created");
+      if (server.cloudCredentialId && !numberless) throw new ConflictException("this server was provisioned by Tugra and is already linked to its cloud server");
+      if (!numberless && body.providerServerId !== server.providerServerId) {
         throw new ConflictException("this server was provisioned by Tugra; only its own cloud server can be linked again after its credential was deleted");
       }
     }

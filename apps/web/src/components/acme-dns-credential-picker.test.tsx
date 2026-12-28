@@ -26,7 +26,7 @@ function mount(props: Partial<React.ComponentProps<typeof AcmeDnsCredentialPicke
 
 describe("AcmeDnsCredentialPicker", () => {
   beforeEach(() => {
-    vi.spyOn(api, "listDnsCredentials").mockResolvedValue([cred({}), cred({ id: "c2", name: "Other team", teamId: "t2" }), cred({ id: "c3", name: "Read only", canWrite: false })] as never);
+    vi.spyOn(api, "listDnsCredentials").mockResolvedValue([cred({}), cred({ id: "c2", name: "Other team", teamId: "t2" }), cred({ id: "c3", name: "Read only", canWrite: false }), cred({ id: "c4", name: "Contabo", provider: "contabo" })] as never);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -34,6 +34,7 @@ describe("AcmeDnsCredentialPicker", () => {
     const { onChange } = mount();
     await screen.findByRole("option", { name: "CF main (cloudflare)" });
     expect(screen.queryByRole("option", { name: /Other team/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /Contabo/ })).toBeNull(); // no certificate can be issued through DNS there
     fireEvent.change(screen.getByLabelText("Use a team DNS credential"), { target: { value: "c1" } });
     expect(onChange).toHaveBeenCalledWith("c1");
   });

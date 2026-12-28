@@ -15,6 +15,8 @@ the reference for what each cutover action does.
 - **Proxied (orange-cloud) records, Cloudflare only:** TTL does not apply; the origin switches at the Cloudflare edge within seconds. A
   pre-issued origin certificate is what keeps *Full (strict)* valid. Tugra keeps the record proxied and checks the
   zone's SSL mode (Flexible/Off blocks the flip; Full only warns).
+- **Contabo zone:** Tugra switches the records, but cannot prove a name there, so choose HTTP-01 for its
+  hosts: the certificate is issued after the switch, with the short gap described next.
 - **Zones Tugra cannot write to (manual DNS):** Tugra never touches your DNS. It prints the records and the TTL
   guidance (measured at the zone's authoritative nameservers) and advances the host when public resolvers show the
   Tugra IP. Without a pre-issued certificate there is a bounded gap while HTTP-01 issues after the switch: the flip
@@ -44,12 +46,13 @@ the reference for what each cutover action does.
    env file; a rotated credential does not propagate until you re-apply it. Applying recreates the proxy (seconds of
    ingress drop), so do it before traffic, never just for the cutover on a busy server. The token needs Zone:Read and
    DNS:Edit on every zone you migrate (at DigitalOcean: the domain scopes); a token scoped per zone set is preferred.
-   A server proves names at one provider, so hosts at another one use HTTP-01. Set a **real ACME contact email**
+   A server proves names at one provider, so hosts at another one use HTTP-01. So do hosts at Contabo, whose DNS
+   credential changes records but cannot prove names. Set a **real ACME contact email**
    (Settings) - Let's Encrypt rejects placeholders and the flip refuses while it is one.
 2. **Deploy dark.** The imported app is deployed on Tugra while DNS still points at Coolify.
 3. **`init`** - derives the hostnames (primary, aliases, compose service domains, an evidenced www/bare sibling),
    resolves each zone through your team DNS credentials (`--credential` to pick one) and reads the current
-   records read-only. A DigitalOcean domain is used only while its nameservers are DigitalOcean's; otherwise the host is
+   records read-only. A DigitalOcean or Contabo domain is used only while its nameservers are that provider's; otherwise the host is
    switched by hand. Review: excluded/blocked hosts, `proxied`, `viaWildcard`, CAA warnings.
 4. **`prepare-certs --challenge dns01`** (or `http01`) - turns on per-host DNS-01 for the app; a host the server's
    credential cannot see, or a CAA policy that forbids Let's Encrypt, is blocked. It does not deploy: **redeploy** the

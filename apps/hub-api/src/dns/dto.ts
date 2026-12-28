@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ContaboLoginSchema } from "../cloud/dto";
 import { DNS_PROVIDERS } from "./dns-provider";
 
 /** Create a team-scoped DNS-provider credential (one-click custom-domain auto-setup, cutover, DNS-01).
@@ -7,8 +8,13 @@ export const CreateDnsCredentialSchema = z.object({
   teamId: z.string().min(1),
   name: z.string().min(1),
   provider: z.enum(DNS_PROVIDERS),
-  apiToken: z.string().min(1),
+  apiToken: z.string().min(1).optional(), // every provider but contabo
+  contabo: ContaboLoginSchema.optional(), // contabo only
   cfAccountId: z.string().min(1).optional(),
+}).superRefine((v, ctx) => {
+  const [needed, other] = v.provider === "contabo" ? (["contabo", "apiToken"] as const) : (["apiToken", "contabo"] as const);
+  if (v[needed] === undefined) ctx.addIssue({ code: "custom", path: [needed], message: `${needed} is required for ${v.provider}` });
+  if (v[other] !== undefined) ctx.addIssue({ code: "custom", path: [other], message: `${other} is not used for ${v.provider}` });
 });
 export type CreateDnsCredentialInput = z.infer<typeof CreateDnsCredentialSchema>;
 
@@ -16,6 +22,7 @@ export type CreateDnsCredentialInput = z.infer<typeof CreateDnsCredentialSchema>
 export const UpdateDnsCredentialSchema = z.object({
   name: z.string().min(1).optional(),
   apiToken: z.string().min(1).optional(),
+  contabo: ContaboLoginSchema.optional(), // the same for a contabo credential
   cfAccountId: z.string().min(1).nullable().optional(),
 });
 export type UpdateDnsCredentialInput = z.infer<typeof UpdateDnsCredentialSchema>;

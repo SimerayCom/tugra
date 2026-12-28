@@ -5,6 +5,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { CloudflareApiClient } from "../tunnel/cloudflare-api.client";
+import { ContaboDnsClient } from "./contabo-dns.client";
+import { CreateDnsCredentialSchema } from "./dto";
 import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
 
 const row = { id: "dc1", name: "cf", teamId: "t1", provider: "cloudflare", apiTokenEnc: "enc(TOKENVAL)", cfAccountId: null, lastVerifiedAt: null, createdAt: new Date() };
@@ -29,8 +31,9 @@ function make(over: { verifyValid?: boolean; access?: Partial<TeamAccessService>
       },
     } as unknown as PrismaService);
   const verifyDigitalocean = jest.fn().mockResolvedValue({ valid: over.verifyValid ?? true });
-  const svc = new DnsCredentialsService(prisma as PrismaService, access as TeamAccessService, audit, crypto, cf, { verifyToken: verifyDigitalocean } as unknown as DigitalOceanDnsClient);
-  return { svc, prisma, access, crypto, cf, verifyToken, verifyDigitalocean, audit };
+  const verifyContabo = jest.fn().mockResolvedValue({ valid: over.verifyValid ?? true });
+  const svc = new DnsCredentialsService(prisma as PrismaService, access as TeamAccessService, audit, crypto, cf, { verifyToken: verifyDigitalocean } as unknown as DigitalOceanDnsClient, { verifyToken: verifyContabo } as unknown as ContaboDnsClient);
+  return { verifyContabo, svc, prisma, access, crypto, cf, verifyToken, verifyDigitalocean, audit };
 }
 
 describe("DnsCredentialsService", () => {
@@ -144,5 +147,34 @@ describe("DnsCredentialsService", () => {
     await expect(svc.remove("u1", "nope")).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.update("u1", "nope", { name: "x" })).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.test("u1", "nope")).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe("DnsCredentialsService with Contabo", () => {
+  const contabo = { clientId: "a", clientSecret: "b", apiUser: "c", apiPassword: "d" };
+
+  it("checks and keeps its four values together, encrypted, and shows none of them", async () => {
+    const { svc, prisma, verifyContabo, verifyToken } = make();
+    const v = await svc.create("u1", { teamId: "t1", name: "co", provider: "contabo", contabo });
+    expect(verifyContabo).toHaveBeenCalledWith(JSON.stringify(contabo));
+    expect(verifyToken).not.toHaveBeenCalled();
+    expect((prisma.dnsCredential!.create as jest.Mock).mock.calls[0][0].data).toMatchObject({ provider: "contabo", apiTokenEnc: `enc(${JSON.stringify(contabo)})`, cfAccountId: null });
+    expect(JSON.stringify(v)).not.toContain("clientSecret");
+  });
+
+  it("an update takes only the kind of login the provider uses", async () => {
+    const { svc, prisma } = make();
+    await expect(svc.update("u1", "dc1", { contabo })).rejects.toThrow(BadRequestException); // the row is a Cloudflare one
+    (prisma.dnsCredential!.findUnique as jest.Mock).mockResolvedValue({ ...row, provider: "contabo" });
+    await expect(svc.update("u1", "dc1", { apiToken: "t" })).rejects.toThrow(BadRequestException);
+    expect(prisma.dnsCredential!.update as jest.Mock).not.toHaveBeenCalled();
+    await svc.update("u1", "dc1", { contabo });
+    expect((prisma.dnsCredential!.update as jest.Mock).mock.calls[0][0].data.apiTokenEnc).toBe(`enc(${JSON.stringify(contabo)})`);
+  });
+
+  it("the request names one kind of login, the provider's own", () => {
+    const ok = (v: object) => CreateDnsCredentialSchema.safeParse({ teamId: "t1", name: "x", ...v }).success;
+    expect([ok({ provider: "contabo", contabo }), ok({ provider: "cloudflare", apiToken: "t" })]).toEqual([true, true]);
+    for (const bad of [{ provider: "contabo", apiToken: "t" }, { provider: "cloudflare", contabo }, { provider: "cloudflare" }, { provider: "contabo", contabo, apiToken: "t" }]) expect(ok(bad)).toBe(false);
   });
 });

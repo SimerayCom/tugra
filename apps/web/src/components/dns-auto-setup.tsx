@@ -8,6 +8,7 @@ import { cleanDomain } from "../lib/domain";
 import { useT } from "../i18n/provider";
 import { Btn, Spinner } from "./ui";
 import { Field, TextInput, Select } from "./form";
+import { CONTABO_FIELDS, ContaboFields, NO_CONTABO_LOGIN } from "./contabo-fields";
 import { CopyBtn } from "./copy-row";
 import { useToast } from "./toast";
 import type { DnsAutoSetupResult, DnsManualRecords } from "../lib/types";
@@ -16,9 +17,10 @@ import { CheckInput } from "@/components/native-controls";
 
 const NEW = "__new__";
 /** The providers the hub writes DNS records at. */
-const PROVIDERS: Record<string, { label: string; tokenHint: string }> = {
+const PROVIDERS: Record<string, { label: string; tokenHint?: string }> = {
   cloudflare: { label: "apps.dnsAutoProviderCloudflare", tokenHint: "apps.dnsAutoApiTokenHint" },
   digitalocean: { label: "apps.dnsAutoProviderDigitalocean", tokenHint: "apps.dnsAutoApiTokenHintDigitalocean" },
+  contabo: { label: "apps.dnsAutoProviderContabo" }, // signs in with four values instead of a token
 };
 const errText: React.CSSProperties = { color: "var(--c-r)", fontSize: 12, marginTop: 6 };
 
@@ -56,6 +58,8 @@ export function DnsAutoSetup({
   const [cName, setCName] = useState("");
   const [cToken, setCToken] = useState("");
   const [cAccount, setCAccount] = useState("");
+  const [cLogin, setCLogin] = useState(NO_CONTABO_LOGIN);
+  const secretReady = cProvider === "contabo" ? CONTABO_FIELDS.every((f) => cLogin[f].trim()) : !!cToken.trim();
   const [includeWww, setIncludeWww] = useState(true);
   const [overwrite, setOverwrite] = useState(false);
   const [plan, setPlan] = useState<DnsAutoSetupResult | null>(null);
@@ -89,13 +93,14 @@ export function DnsAutoSetup({
         teamId: teamId as string,
         name: cName.trim(),
         provider: cProvider,
-        apiToken: cToken.trim(),
+        ...(cProvider === "contabo" ? { contabo: cLogin } : { apiToken: cToken.trim() }),
         cfAccountId: cProvider === "cloudflare" ? cAccount.trim() || undefined : undefined,
       }),
     onSuccess: (cred) => {
       setCToken("");
       setCName("");
       setCAccount("");
+      setCLogin(NO_CONTABO_LOGIN);
       qc.invalidateQueries({ queryKey: ["dnsCredentials"] });
       setCredentialId(cred.id);
     },
@@ -166,16 +171,23 @@ export function DnsAutoSetup({
           <Field label={t("apps.dnsAutoName")} htmlFor="dns-c-name">
             <TextInput id="dns-c-name" value={cName} placeholder={t("apps.dnsAutoNamePlaceholder")} onChange={(e) => setCName(e.target.value)} />
           </Field>
-          <Field label={t("apps.dnsAutoApiToken")} htmlFor="dns-c-token" hint={t(PROVIDERS[cProvider].tokenHint)}>
-            <TextInput id="dns-c-token" type="password" autoComplete="new-password" value={cToken} onChange={(e) => setCToken(e.target.value)} />
-          </Field>
+          {cProvider === "contabo" ? (
+            <>
+              <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("apps.dnsAutoContaboHint")}</p>
+              <ContaboFields idPrefix="dns-c" value={cLogin} onChange={setCLogin} required />
+            </>
+          ) : (
+            <Field label={t("apps.dnsAutoApiToken")} htmlFor="dns-c-token" hint={t(PROVIDERS[cProvider].tokenHint ?? "")}>
+              <TextInput id="dns-c-token" type="password" autoComplete="new-password" value={cToken} onChange={(e) => setCToken(e.target.value)} />
+            </Field>
+          )}
           {cProvider === "cloudflare" && (
             <Field label={t("apps.dnsAutoAccountId")} htmlFor="dns-c-acct">
               <TextInput id="dns-c-acct" value={cAccount} onChange={(e) => setCAccount(e.target.value)} />
             </Field>
           )}
           <div>
-            <Btn onClick={() => create.mutate()} disabled={create.isPending || !teamId || !cName.trim() || !cToken.trim()}>
+            <Btn onClick={() => create.mutate()} disabled={create.isPending || !teamId || !cName.trim() || !secretReady}>
               {create.isPending ? "…" : t("apps.dnsAutoSaveCredential")}
             </Btn>
           </div>

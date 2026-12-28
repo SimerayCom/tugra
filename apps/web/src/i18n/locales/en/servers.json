@@ -163,11 +163,25 @@
   "bulkCopyAll": "Copy all commands",
   "provision": "Provision server",
   "provisionFailed": "Could not provision the server",
+  "order": {
+    "plan": "{name}: {cores} vCPU, {memory} GB memory, {disk} GB disk, {price} a month",
+    "price": "{price} a month, before VAT",
+    "priceVat": "{price} a month, VAT included",
+    "contract": {
+      "one": "This starts a contract of {n} month at Contabo. It goes on until you cancel it in Contabo's control panel: Tugra cannot cancel it.",
+      "other": "This starts a contract of {n} months at Contabo. It goes on until you cancel it in Contabo's control panel: Tugra cannot cancel it."
+    },
+    "source": "Listed price of {date}. Contabo does not say what an order costs before it is placed: the tax of your country can change it, and a one-time setup fee can come on top.",
+    "sourceLink": "Contabo's price list",
+    "slow": "The server connects by itself once Contabo has set it up. If that takes longer than an hour, run the install command from the server's page on it.",
+    "agree": "I order this server for {price} a month",
+    "submit": "Order server"
+  },
   "credential": "Cloud provider",
   "pickCredential": "Choose a provider…",
   "location": "Location",
   "serverType": "Server type",
-  "noCloudCredential": "No Hetzner provider is set up for this team.",
+  "noCloudCredential": "No Hetzner or Contabo provider is set up for this team.",
   "addCloudCredential": "Add one →",
   "deleteServer": "Delete server",
   "deleting": "Deleting…",
@@ -177,6 +191,7 @@
   "deletedBack": "Go to servers",
   "deleteServerDesc": "Remove this server from Tugra. Its apps and metrics are dropped from the panel.",
   "deleteConfirm": "Delete {name}? This can't be undone.",
+  "contractStays": "The server stays at Contabo and goes on being billed until you cancel it in Contabo's control panel.",
   "destroyVmLabel": "Also destroy the VM at {provider}",
   "destroyVmHint": "Tugra created this VM — leave this checked to delete it at the provider and stop billing. Uncheck to keep the VM running.",
   "troubleshootTitle": "Still not connected?",
@@ -530,7 +545,7 @@
   "acmeDns": {
     "label": "Use a team DNS credential",
     "none": "None (use the credentials typed below)",
-    "noCredentials": "This team has no DNS credentials yet. Add one under DNS credentials.",
+    "noCredentials": "This team has no Cloudflare or DigitalOcean DNS credential yet. Add one under DNS credentials.",
     "coverageVerified": "Verified {date}. Make sure its token covers every zone this server serves certificates for.",
     "coverageUnverified": "Not verified yet. Test the credential first, and make sure its token covers every zone this server serves.",
     "readOnly": "This credential is read-only, so it cannot create the DNS-01 challenge records.",

@@ -28,12 +28,14 @@ describe("CloudProviderFactory", () => {
     expect(factory.getPlans("digitalocean")).toBeNull();
     expect(factory.getPlans("vultr")).toBeNull();
   });
-  it("contabo: an account and power, but nothing that orders, prices or deletes a server", () => {
+  it("contabo: an account, power and orders, but nothing that prices or deletes a server", () => {
     expect(factory.getAccount("contabo")).toBe(contabo);
     expect(factory.getAccount("hetzner")).toBe(hetzner);
     expect(factory.getOob("contabo")).toBe(contabo);
     expect(factory.getOob("vultr")).toBeNull();
     expect(() => factory.get("contabo")).toThrow(BadRequestException);
+    expect([factory.getCreator("contabo"), factory.getCreator("hetzner")]).toEqual([contabo, hetzner]);
+    expect(() => factory.getCreator("aws")).toThrow(BadRequestException);
     expect([factory.getPlans("contabo"), factory.getPrices("contabo")]).toEqual([null, null]);
   });
   it("BadRequest for an unknown provider", () => {

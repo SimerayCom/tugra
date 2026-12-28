@@ -23,7 +23,15 @@ describe("CreateCloudCredentialSchema", () => {
     expect(ok({ provider: "contabo", contabo, apiToken: "t" })).toBe(false);
     expect(ok({ provider: "contabo", contabo: { ...contabo, apiPassword: "" } })).toBe(false);
   });
-  it("no server can be ordered at Contabo", () => {
-    expect(ProvisionServerSchema.safeParse({ ...base, provider: "contabo" }).success).toBe(false);
+  it("a name is trimmed, so that the server ordered with it is found again under it", () => {
+    expect(ProvisionServerSchema.parse({ ...base, name: " web " }).name).toBe("web");
+    expect(ProvisionServerSchema.safeParse({ ...base, name: "   " }).success).toBe(false);
+  });
+
+  it("an order repeats a whole price", () => {
+    const order = { monthlyCents: 550, currency: "EUR", periodMonths: 1 };
+    const ok = (o: object) => ProvisionServerSchema.safeParse({ ...base, provider: "contabo", order: o }).success;
+    expect(ok(order)).toBe(true);
+    for (const bad of [{ ...order, monthlyCents: 0 }, { ...order, monthlyCents: 5.5 }, { ...order, currency: "" }, { monthlyCents: 550 }, { ...order, note: "x" }]) expect(ok(bad)).toBe(false);
   });
 });

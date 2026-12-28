@@ -5,6 +5,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CloudflareApiClient } from "../tunnel/cloudflare-api.client";
 import { filterByQuery } from "../common/query-filter";
+import { ContaboDnsClient } from "./contabo-dns.client";
 import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
 import { DNS_PROVIDERS } from "./dns-provider";
 import type { CreateDnsCredentialInput, UpdateDnsCredentialInput } from "./dto";
@@ -29,6 +30,10 @@ interface DnsCredentialRow {
   createdAt: Date;
 }
 
+/** What is stored for a provider: its token, or the four login values of Contabo as JSON. Null when the other kind (or none) was sent. */
+const secretOf = (provider: string, dto: Pick<UpdateDnsCredentialInput, "apiToken" | "contabo">): string | null =>
+  (provider === "contabo" ? dto.contabo && JSON.stringify(dto.contabo) : dto.apiToken) || null;
+
 /**
  * Team-scoped DNS-provider API credentials (mirrors CloudCredentialsService). The token is verified against
  * the provider BEFORE it is encrypted+persisted, is NEVER returned by any view, and is gated by the
@@ -43,6 +48,7 @@ export class DnsCredentialsService {
     private readonly crypto: CryptoService,
     private readonly cf: CloudflareApiClient,
     private readonly digitalocean: DigitalOceanDnsClient = new DigitalOceanDnsClient(),
+    private readonly contabo: ContaboDnsClient = new ContaboDnsClient(),
   ) {}
 
   private view(r: DnsCredentialRow, canWrite: boolean): DnsCredentialView {
@@ -70,13 +76,15 @@ export class DnsCredentialsService {
 
   async create(userId: string, dto: CreateDnsCredentialInput): Promise<DnsCredentialView> {
     await this.access.requirePermission(userId, dto.teamId, "integrations");
-    await this.verify(dto.provider, dto.apiToken, dto.cfAccountId); // verify BEFORE persisting anything
+    const secret = secretOf(dto.provider, dto);
+    if (!secret) throw new BadRequestException("this DNS provider needs its own kind of login"); // the schema has said so already
+    await this.verify(dto.provider, secret, dto.cfAccountId); // verify BEFORE persisting anything
     const r = await this.prisma.dnsCredential.create({
       data: {
         teamId: dto.teamId,
         name: dto.name,
         provider: dto.provider,
-        apiTokenEnc: this.crypto.encrypt(dto.apiToken),
+        apiTokenEnc: this.crypto.encrypt(secret),
         cfAccountId: dto.provider === "cloudflare" ? (dto.cfAccountId ?? null) : null,
         lastVerifiedAt: new Date(),
       },
@@ -90,13 +98,15 @@ export class DnsCredentialsService {
     if (!existing) throw new NotFoundException("dns credential not found");
     await this.access.requirePermission(userId, existing.teamId, "integrations");
     // Re-verify a new token before storing it, against the effective account id (incoming override else stored).
-    if (dto.apiToken) await this.verify(existing.provider, dto.apiToken, dto.cfAccountId !== undefined ? dto.cfAccountId : existing.cfAccountId);
+    const secret = secretOf(existing.provider, dto);
+    if (!secret && (dto.apiToken || dto.contabo)) throw new BadRequestException(existing.provider === "contabo" ? "a contabo credential needs its four login values" : "this DNS provider needs an API token");
+    if (secret) await this.verify(existing.provider, secret, dto.cfAccountId !== undefined ? dto.cfAccountId : existing.cfAccountId);
     const r = await this.prisma.dnsCredential.update({
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         // Only re-encrypt the token when a new one is supplied (write-only field); refresh lastVerifiedAt then.
-        ...(dto.apiToken ? { apiTokenEnc: this.crypto.encrypt(dto.apiToken), lastVerifiedAt: new Date() } : {}),
+        ...(secret ? { apiTokenEnc: this.crypto.encrypt(secret), lastVerifiedAt: new Date() } : {}),
         ...(dto.cfAccountId !== undefined ? { cfAccountId: dto.cfAccountId } : {}),
       },
     });
@@ -154,7 +164,7 @@ export class DnsCredentialsService {
   }
 
   private async verify(provider: string, token: string, accountId?: string | null): Promise<void> {
-    const { valid } = provider === "digitalocean" ? await this.digitalocean.verifyToken(token) : await this.cf.verifyToken(token, accountId ?? undefined);
+    const { valid } = provider === "contabo" ? await this.contabo.verifyToken(token) : provider === "digitalocean" ? await this.digitalocean.verifyToken(token) : await this.cf.verifyToken(token, accountId ?? undefined);
     if (!valid) throw new BadRequestException("the DNS provider rejected this API token");
   }
 }

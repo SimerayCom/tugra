@@ -543,7 +543,7 @@ writes are lost:
 4. **Cut over SSL and DNS with the cutover panel** (import wizard, once the import has settled), or the CLI
    `tugra import cutover <opId> ...`. It tracks every hostname through *certificate ready, DNS at source,
    switched, verified*, pre-issues the certificate on Tugra before DNS moves where it can, and switches
-   Cloudflare or DigitalOcean records in paced batches. Follow the order in the [cutover runbook](runbooks/cutover.md).
+   Cloudflare, DigitalOcean or Contabo records in paced batches. Follow the order in the [cutover runbook](runbooks/cutover.md).
    For a host you switch by hand (DNS at any other provider), the panel prints the exact records and the TTL
    guidance; `tugra apps domain <appId> <your-domain> --dry-run` remains available for single native apps.
 5. Verify the domain resolves and serves correctly, then **stop the Coolify app** (not just DNS-switch it)

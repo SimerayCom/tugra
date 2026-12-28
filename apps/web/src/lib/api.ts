@@ -146,6 +146,7 @@ import type {
   DiscoveredStack,
   CloudCredential,
   ContaboLogin,
+  OrderOffer,
   OobActionResult,
   OobCandidate,
   OobConsoleResult,
@@ -1816,7 +1817,7 @@ export const api = {
   listDnsCredentials() {
     return apiFetch<DnsCredential[]>("/dns-credentials");
   },
-  createDnsCredential(input: { teamId: string; name: string; provider: string; apiToken: string; cfAccountId?: string }) {
+  createDnsCredential(input: { teamId: string; name: string; provider: string; apiToken?: string; contabo?: ContaboLogin; cfAccountId?: string }) {
     return apiFetch<DnsCredential>("/dns-credentials", { method: "POST", body: JSON.stringify(input) });
   },
   testDnsCredential(id: string) {
@@ -1853,8 +1854,11 @@ export const api = {
     const q = new URLSearchParams({ domain, includeWww: String(includeWww) });
     return apiFetch<DnsManualRecords>(`/apps/${id}/domain/manual-records?${q.toString()}`);
   },
-  provisionServer(input: { teamId: string; name: string; cloudCredentialId: string; provider: "hetzner"; location: string; serverType: string; image?: string }) {
+  provisionServer(input: { teamId: string; name: string; cloudCredentialId: string; provider: "hetzner" | "contabo"; location: string; serverType: string; image?: string; order?: { monthlyCents: number; currency: string; periodMonths: number } }) {
     return apiFetch<ServerView>("/servers/provision", { method: "POST", body: JSON.stringify(input) });
+  },
+  getOrderOffer(provider: "contabo") {
+    return apiFetch<OrderOffer>(`/servers/provision/offer?provider=${provider}`);
   },
   getServerInstall(id: string) {
     return apiFetch<{ status: ServerStatus; installCommand: string | null; expiresAt: string | null }>(
