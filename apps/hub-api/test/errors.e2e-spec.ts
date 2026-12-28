@@ -92,8 +92,12 @@ describe("errors (e2e)", () => {
     expect([group!.count, group!.days.length, group!.days[0]!.people]).toEqual([4, 1, 3]);
     expect(await store.wanted(id, 10)).toEqual([{ groupId: group!.id, ref: "ref1" }]);
     await store.fill(id, [{ groupId: group!.id, ref: "ref1", sample: sample(Date.now(), "Cart.total", { kind: "crash", release: "1.1" }) }]);
-    await store.takeOver(id, [external({ lastAt: Date.now() })]);
+    const last = Date.now();
+    await store.takeOver(id, [external({ lastAt: last })]);
     expect(await store.wanted(id, 10)).toEqual([]);
+    // the time of the last error, not of the read, and an older answer does not turn it back
+    await store.takeOver(id, [external({ id: "i2", lastAt: last - 20 * DAY, days: [] })]);
+    expect((await prisma.observeSource.findUniqueOrThrow({ where: { id } })).lastEventAt).toEqual(new Date(last));
     const detail = await as(ann, "get", `/errors/groups/${group!.id}`).expect(200);
     expect(detail.body).toMatchObject({ title: "Cart.kt line 41", culprit: "Cart.total (app/cart.js)", samples: [{ context: { os: "Android 16" }, thrown: [{ type: "TypeError" }] }], first: null });
     expect(detail.body.trend).toHaveLength(14);
@@ -142,6 +146,13 @@ describe("errors (e2e)", () => {
     await prisma.observeSource.update({ where: { id: a.id }, data: { nextAt: new Date(Date.now() - 60_000) } });
     await hubs[0]!.tick();
     expect((await as(ann, "get", "/errors/sources").expect(200)).body.find((s: { id: string }) => s.id === a.id)).toMatchObject({ state: "failing", failure: "permission", open: 1 });
+  });
+
+  it("does not shorten a wait the service asked for when a source is turned off and on", async () => {
+    const nextAt = new Date(Date.now() + 3_600_000);
+    const { id } = await source(ann, { failure: "quota", failures: 1, nextAt });
+    for (const enabled of [false, true]) await as(ann, "patch", `/errors/sources/${id}`).send({ enabled }).expect(200);
+    expect(await prisma.observeSource.findUniqueOrThrow({ where: { id } })).toMatchObject({ enabled: true, failure: "quota", nextAt });
   });
 
   it("resolves an error, and opens it again when it is seen after the fix", async () => {

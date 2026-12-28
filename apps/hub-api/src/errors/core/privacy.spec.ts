@@ -8,6 +8,7 @@ describe("hidePersonal", () => {
     ["mail to ann.lee+shop@mail.example.org bounced", "mail to [email] bounced"],
     ["/reset?mail=ann%40example.com&x=1", "/reset?mail=[email]&x=1"],
     ["?next=%2Faccount%2Fsettings%2Fpreferences%2Fnotifications%2Fall%3Femail%3Dann.lee%40example.com", "?next=%2Faccount%2Fsettings%2Fpreferences%2Fnotifications%2Fall%3Femail%[email]"],
+    ["/reset?mail=ann.lee%2Btag%40example.com&x=1", "/reset?mail=[email]&x=1"],
     ["ömer@örnek.com girdi", "[email] girdi"],
     ["call +90 532 123 45 67 now", "call [phone] now"],
     ["tel=+442071838750", "tel=[phone]"],

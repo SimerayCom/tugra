@@ -178,6 +178,8 @@
   "person": "A person's id",
   "personHint": "The id your app gives this person. Every example they left is deleted. The counts stay.",
   "forget": "Delete their examples",
+  "forgetTitle": "Delete the examples of {person}?",
+  "forgetBody": "Every example this person left is deleted. This cannot be undone. The counts stay.",
   "forgotten": { "one": "{n} example deleted", "other": "{n} examples deleted" },
   "remove": "Delete the source",
   "removed": "The source is deleted",

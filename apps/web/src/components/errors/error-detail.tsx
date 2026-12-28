@@ -83,7 +83,7 @@ export function ErrorDetail({ id }: { id: string }) {
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <dt style={{ fontSize: 12, color: "var(--c-tx3)" }}>{label}</dt>
+      <dt style={{ fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{label}</dt>
       <dd style={{ margin: "2px 0 0", fontSize: 13, overflowWrap: "anywhere" }}>{children}</dd>
     </div>
   );
@@ -128,17 +128,17 @@ function Days({ g }: { g: ErrorGroupDetail }) {
   const sum = days.reduce((n, d) => n + d.count, 0);
   const people = Math.max(...days.map((d) => d.people));
   const top = days.find((d) => d.count === most);
-  const summary = sum && top ? t("appErrors.daysSummary", { n: sum, max: most, day: formatDate(`${top.day}T12:00:00Z`) }) : t("appErrors.daysNone");
+  const summary = sum && top ? t("appErrors.daysSummary", { n: formatNumber(sum), max: formatNumber(most), day: formatDate(`${top.day}T12:00:00Z`) }) : t("appErrors.daysNone");
   return (
     <SectionCard title={t("appErrors.days")}>
       <div role="img" aria-label={summary} style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 72, borderBottom: "1px solid var(--c-bd)" }}>
         {days.map((d) => (
-          <div key={d.day} title={t("appErrors.dayOf", { day: formatDate(`${d.day}T12:00:00Z`), n: d.count })} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", alignItems: "flex-end" }}>
+          <div key={d.day} title={t("appErrors.dayOf", { day: formatDate(`${d.day}T12:00:00Z`), n: formatNumber(d.count) })} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", alignItems: "flex-end" }}>
             <div style={{ width: "100%", height: d.count ? `${Math.max(4, (d.count / most) * 100)}%` : 0, background: "var(--c-r)", borderRadius: "2px 2px 0 0" }} />
           </div>
         ))}
       </div>
-      <p style={{ ...small, marginTop: 8 }}>{summary}{people > 0 && <> {t("appErrors.people", { n: people })}</>}</p>
+      <p style={{ ...small, marginTop: 8 }}>{summary}{people > 0 && <> {t("appErrors.people", { n: formatNumber(people) })}</>}</p>
     </SectionCard>
   );
 }

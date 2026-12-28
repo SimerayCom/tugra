@@ -6,7 +6,7 @@ import { isIPv6 } from "node:net";
  * What only looks like one stays readable: a card number and an IBAN must have the right check digits, a package `name@1.2.3` is no address,
  * and an address of a private network names a machine, not a person. The secrets of an app are hidden elsewhere, by whoever knows them.
  */
-const EMAIL = /(?<![\p{L}\p{N}._+'-]|:\/\/)(?!git@)[\p{L}\p{N}._+'-]{1,64}(?:@|%40)(?!\dx\.|\d+\.\d)(?:[\p{L}\p{N}-]{1,63}\.){1,8}(?!(?:service|socket|timer|mount|target|slice|scope)(?!\p{L}))\p{L}{2,24}(?![\p{L}\p{N}-])/gu;
+const EMAIL = /(?<![\p{L}\p{N}._+'-]|:\/\/)(?!git@)(?:[\p{L}\p{N}._+'-]|%2[Bb7DdEe]|%5[Ff]){1,64}(?:@|%40)(?!\dx\.|\d+\.\d)(?:[\p{L}\p{N}-]{1,63}\.){1,8}(?!(?:service|socket|timer|mount|target|slice|scope)(?!\p{L}))\p{L}{2,24}(?![\p{L}\p{N}-])/gu;
 const JWT = /(?<![\w-])eyJ[\w-]{8,}(?:\.[\w-]*){0,4}/g;
 /** Not the version of a product: `Chrome/120.0.0.0`, `Version: "1.2.3.4"`. */
 const IPV4 = /(?<![\w.]|\b[A-Z]\w{0,20}\/|\b[Vv]er(?:sion)?["']?[ :=]{1,2}["']?)\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)/g;
@@ -62,7 +62,7 @@ const isPublicV6 = (ip: string): boolean => /\d/.test(ip) && ip.split(":").filte
 
 /** What a cut left of an address, a token or a number: nobody can check it any more, so it goes. `…` is what the cut leaves behind. */
 const CUT: readonly [RegExp, string][] = [
-  [/[\p{L}\p{N}._+'-]{1,64}(?:@|%40)[\p{L}\p{N}.-]{0,100}…$/u, "[email]…"],
+  [/(?:[\p{L}\p{N}._+'-]|%2[Bb7DdEe]|%5[Ff]){1,64}(?:@|%40)[\p{L}\p{N}.-]{0,100}…$/u, "[email]…"],
   [/(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){1,8} ?[A-Z0-9]{0,3}…$/, "[iban]…"],
   [/(?<![\w.])\+?\d(?:[ .-]?\d){6,18}…$/, "[number]…"],
 ];

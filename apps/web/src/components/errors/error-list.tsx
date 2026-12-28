@@ -19,7 +19,7 @@ import { PageTitle } from "../page-header";
 import { SkeletonTable } from "../skeleton";
 import { useTeamScope } from "../team-scope";
 import { Badge, Btn, EmptyState, LinkBtn } from "../ui";
-import { SourceNotices } from "./source-state";
+import { SourceNotices, useMayConnect } from "./source-state";
 
 const muted = { fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" } as const;
 
@@ -28,7 +28,7 @@ export function ErrorList({ sourceId = "" }: { sourceId?: string }) {
   const t = useT();
   const { teamId } = useTeamScope();
   const mayRead = useCan("apps:config");
-  const mayConnect = useCan("integrations") && mayRead;
+  const mayConnect = useMayConnect();
   const [status, setStatus] = useState<ErrorStatus | "all">("open");
   const [source, setSource] = useState(sourceId);
   const [sort, setSort] = useState<ErrorSort>("last");
@@ -59,6 +59,7 @@ export function ErrorList({ sourceId = "" }: { sourceId?: string }) {
     body = (
       <>
         <SourceNotices sources={sources} />
+        {sourceId !== "" && !sources.some((s) => s.id === sourceId) && <p role="status" style={{ ...muted, fontSize: 13, margin: "0 0 14px" }}>{t("appErrors.sourceGone")}</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
           <div role="group" aria-label={t("appErrors.status")} style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {([...ERROR_STATUSES, "all"] as const).map((s) => (
@@ -68,7 +69,7 @@ export function ErrorList({ sourceId = "" }: { sourceId?: string }) {
           <div role="search" style={{ flex: "1 1 200px", minWidth: 0 }}>
             <TextInput type="search" aria-label={t("appErrors.search")} placeholder={t("appErrors.search")} value={typed} maxLength={200} onChange={(e) => setTyped(e.target.value)} />
           </div>
-          {sources.length > 1 && (
+          {(sources.length > 1 || chosen !== "") && (
             <Select ariaLabel={t("appErrors.source")} value={chosen} onChange={setSource} options={[{ value: "", label: t("appErrors.allSources") }, ...sources.map((s) => ({ value: s.id, label: s.name }))]} style={{ width: "auto", maxWidth: "100%" }} />
           )}
           <Select ariaLabel={t("appErrors.sort")} value={sort} onChange={(v) => setSort(v as ErrorSort)} options={(["last", "count", "first"] as const).map((s) => ({ value: s, label: t(`appErrors.sortBy.${s}`) }))} style={{ width: "auto" }} />
@@ -121,7 +122,7 @@ function Groups({ groups, withSource }: { groups: ErrorGroup[]; withSource: bool
           ),
         },
         ...(withSource ? [{ id: "source", label: t("appErrors.source"), cell: (g: ErrorGroup) => <span style={{ color: "var(--c-tx2)", overflowWrap: "anywhere" as const }}>{g.sourceName}</span> }] : []),
-        { id: "trend", label: t("appErrors.trend"), cell: (g) => <Sparkline data={g.trend} width={84} height={22} color="var(--c-r)" label={t("appErrors.trendOf", { n: g.trend.reduce((a, b) => a + b, 0) })} /> },
+        { id: "trend", label: t("appErrors.trend"), cell: (g) => <Sparkline data={g.trend} width={84} height={22} color="var(--c-r)" label={t("appErrors.trendOf", { n: formatNumber(g.trend.reduce((a, b) => a + b, 0)) })} /> },
         { id: "count", label: t("appErrors.count"), num: true, cell: (g) => formatNumber(g.count) },
         { id: "release", label: t("appErrors.lastRelease"), cell: (g) => <span style={{ color: "var(--c-tx2)", overflowWrap: "anywhere" }}>{g.lastRelease ?? "—"}</span> },
         { id: "last", label: t("appErrors.last"), cell: (g) => <span style={{ color: "var(--c-tx3)", whiteSpace: "nowrap" }}>{relativeTime(g.lastAt)}</span> },

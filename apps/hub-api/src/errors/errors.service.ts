@@ -120,8 +120,8 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     const connector = this.connectors.find((c) => c.kind === row.kind);
     if (dto.key !== undefined && !connector) throw new BadRequestException("this service is no longer known");
     const { key, ...values } = dto;
-    // a new key, or turning it on again, is a reason to try at once
-    const again = key !== undefined || (dto.enabled === true && !row.enabled);
+    // a new key, or turning it on again, is a reason to try at once; turning it off and on does not shorten a wait the service asked for
+    const again = key !== undefined || (dto.enabled === true && !row.enabled && !askedToWait(row));
     await this.prisma.observeSource.update({
       where: { id },
       data: { ...values, ...(key === undefined ? {} : { keyEnc: this.host.encrypt(accountOf(connector!, row.externalApp ?? "", key).key) }), ...(again && row.appId === null ? { nextAt: new Date(), failure: null, failures: 0 } : {}) },
@@ -142,8 +142,7 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     const row = await this.source(userId, id, "change");
     if (row.appId !== null) throw new BadRequestException("this source sends by itself, there is nothing to read");
     if (!row.enabled) throw new ConflictException("this source is turned off");
-    // the service said how long it wants to be left alone
-    if (!(row.failure === "quota" && row.nextAt && row.nextAt > new Date())) await this.prisma.observeSource.update({ where: { id }, data: { nextAt: new Date() } });
+    if (!askedToWait(row)) await this.prisma.observeSource.update({ where: { id }, data: { nextAt: new Date() } });
     return this.view(userId, id);
   }
 
@@ -248,6 +247,8 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
 }
 
 export const newPersonKey = (): string => randomBytes(32).toString("base64url");
+/** The service said how long it wants to be left alone. */
+const askedToWait = (row: ObserveSource): boolean => row.failure === "quota" && row.nextAt !== null && row.nextAt > new Date();
 const iso = (d: Date | null): string | null => d?.toISOString() ?? null;
 const nameOf = (s: ObserveSource, apps: Readable["apps"]): string => (s.appId === null ? s.name : (apps.get(s.appId)?.name ?? s.name));
 

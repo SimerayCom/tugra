@@ -8,6 +8,7 @@ import { useT } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { looksLikeKey, namesOf, wrongName, type ErrorSource, type UpdateErrorSource } from "../../lib/app-errors";
 import { hubNow } from "../../lib/clock-skew";
+import { formatNumber } from "../../lib/format";
 import { formatDateTime } from "../../lib/format-time";
 import { useConfirm } from "../confirm";
 import { ErrorState } from "../error-state";
@@ -29,6 +30,8 @@ export function SourceDetail({ id }: { id: string }) {
     // somebody who just connected it is waiting for the first answer
     refetchInterval: (q) => (q.state.data?.some((s) => s.id === id && s.enabled && s.appId === null && (s.state === "waiting" || reads(s))) ? 3_000 : 30_000),
   });
+  // whether it is being read depends on the clock: look again after every answer, also after one that changed nothing
+  void all.dataUpdatedAt;
   const source = all.data?.find((s) => s.id === id);
   if (!source) {
     return (
@@ -81,7 +84,7 @@ function Health({ s }: { s: ErrorSource }) {
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {s.enabled && s.failure && <p role="alert" style={{ ...text, color: "var(--c-r)" }}>{t(`appErrors.failure.${s.failure}`)}</p>}
         <p role="status" style={text}>{t(`appErrors.${line}`)}</p>
-        {s.dropped > 0 && <p style={{ ...text, color: "var(--c-am)" }}>{t("appErrors.dropped", { n: s.dropped })}</p>}
+        {s.dropped > 0 && <p style={{ ...text, color: "var(--c-am)" }}>{t("appErrors.dropped", { n: formatNumber(s.dropped) })}</p>}
         <p style={{ ...text, fontSize: 12, color: "var(--c-tx3)" }}>
           {s.appId === null && <>{s.syncedAt ? t("appErrors.syncedAt", { time: formatDateTime(s.syncedAt) }) : t("appErrors.notSynced")} {s.enabled && s.nextAt && !reading && t("appErrors.nextAt", { time: formatDateTime(s.nextAt) })} </>}
           {s.lastEventAt && t("appErrors.lastEventAt", { time: formatDateTime(s.lastEventAt) })}
@@ -176,7 +179,7 @@ function Remove({ s }: { s: ErrorSource }) {
     onSuccess: ({ removed }) => {
       setPerson("");
       void qc.invalidateQueries({ queryKey: ["error-groups"] });
-      toast(t("appErrors.forgotten", { n: removed }), "success");
+      toast(t("appErrors.forgotten", { n: formatNumber(removed) }), "success");
     },
     onError: failed,
   });
@@ -191,13 +194,16 @@ function Remove({ s }: { s: ErrorSource }) {
     onError: failed,
   });
   if (!mayChange) return null;
+  const askForget = async () => {
+    if (person.trim() && !forget.isPending && (await confirm({ title: t("appErrors.forgetTitle", { person: person.trim() }), body: t("appErrors.forgetBody"), confirmLabel: t("appErrors.forget"), danger: true }))) forget.mutate();
+  };
   const ask = async () => {
     if (await confirm({ title: t("appErrors.removeTitle", { name: s.name }), body: t(s.appId ? "appErrors.removeOwnBody" : "appErrors.removeBody"), confirmLabel: t("appErrors.remove"), danger: true })) remove.mutate();
   };
   return (
     <SectionCard title={t("appErrors.dataTitle")}>
       <div style={{ display: "flex", flexDirection: "column", gap: 14, alignItems: "flex-start" }}>
-        <form onSubmit={(e) => { e.preventDefault(); if (person.trim() && !forget.isPending) forget.mutate(); }} style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 8, width: "100%" }}>
+        <form onSubmit={(e) => { e.preventDefault(); void askForget(); }} style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 8, width: "100%" }}>
           <Field label={t("appErrors.person")} htmlFor={personId} hint={t("appErrors.personHint")} style={{ flex: "1 1 240px" }}>
             <TextInput id={personId} value={person} maxLength={300} autoComplete="off" onChange={(e) => setPerson(e.target.value)} />
           </Field>

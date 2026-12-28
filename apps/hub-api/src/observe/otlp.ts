@@ -75,6 +75,48 @@ const text = (v: unknown, max: number): string => (typeof v === "string" ? cut(v
 /** Cut without leaving half of a character that takes two units. */
 const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max).replace(/[\ud800-\udbff]$/, "")}…`);
 
+/** A line that says where a program was, in Node, Java, Python, Dart and Swift. */
+const PLACE = /^(?:[ \t]+at |[ \t]*File "|[ \t]*#?\d{1,4}[ \t]+\S[^\n]{0,400}(?:\)$|0x))/;
+/** `... 12 more` ends the places of one error in Java. */
+const MORE = /^\s*\.\.\. \d+ /;
+const CAUSE = "Caused by: ";
+/**
+ * Of a long stack trace both ends are kept, because Python writes last where it was thrown; and in Java the last cause with the places next
+ * to it. It is cut only between two places of the program: a message of several lines is there as a whole or not at all, so no half of a
+ * secret is left that nobody recognises.
+ */
+function cutStack(s: string): string {
+  if (s.length <= MAX_LONG) return s;
+  const half = MAX_LONG / 2;
+  let head = 0; // where the last place ends that fits in the first half
+  let tail = -1; // where the first place starts that fits in the second
+  let last: [number, number] | null = null;
+  let cause: { from: number; to: number } | null = null; // the last cause, and the end of the last place of it that fits
+  let after = false; // the line before is a place, or says how many more there are
+  for (let from = 0; from < s.length; ) {
+    const end = s.indexOf("\n", from);
+    const next = end < 0 ? s.length : end + 1;
+    const line = s.slice(from, Math.min(end < 0 ? s.length : end, from + 1_000));
+    const place = PLACE.test(line);
+    if (after && line.startsWith(CAUSE)) cause = { from, to: 0 };
+    if (place) {
+      if (next <= half) head = next;
+      if (tail < 0 && from >= s.length - half) tail = from;
+      if (cause && next - cause.from <= half) cause.to = next;
+      last = [from, Math.min(next, from + 1_000)];
+    }
+    after = place || MORE.test(line);
+    from = next;
+  }
+  const dots = "    …\n"; // indented like a line that belongs to the trace
+  if (!head) return cut(s, MAX_LONG);
+  // more of the last cause than fits: what is next to where it was thrown says more than how the program got there
+  if (cause && cause.to && cause.from >= head && (tail < 0 || cause.from < tail)) return `${s.slice(0, head)}${dots}${s.slice(cause.from, cause.to)}${dots}`;
+  if (tail > 0) return `${s.slice(0, head)}${dots}${s.slice(tail)}`;
+  // the message at the end is longer than all that fits; the error says it once more by itself
+  return last && last[0] >= head ? `${s.slice(0, head)}${dots}${s.slice(last[0], last[1])}` : cut(s, MAX_LONG);
+}
+
 /** Nanoseconds as a string, a number or a bigint; NaN when there is none. */
 function nanos(v: unknown): number {
   if (typeof v === "bigint") return v > 0n ? Number(v / 1000n) / 1000 : NaN;
@@ -118,7 +160,8 @@ export function attrs(v: unknown): Attrs | undefined {
     const key = text(obj(kv).key, MAX_KEY);
     if (!key) continue;
     if (n++ >= MAX_ATTRS) break;
-    out[key] = scalar(obj(kv).value, key === "exception.stacktrace" ? MAX_LONG : MAX_VALUE);
+    const value = scalar(obj(kv).value, key === "exception.stacktrace" ? Infinity : MAX_VALUE);
+    out[key] = key === "exception.stacktrace" && typeof value === "string" ? cutStack(value) : value;
   }
   return n ? { ...out } : undefined;
 }

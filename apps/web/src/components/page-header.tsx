@@ -35,7 +35,7 @@ export function PageHeader({
           {breadcrumb.map((b, i) => {
             const last = i === breadcrumb.length - 1;
             return (
-              <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0, overflowWrap: "anywhere" }}>
                 {b.href && !last ? (
                   <Link href={b.href} className="tg-link" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}>
                     <EntityDot color={b.color} size={7} />

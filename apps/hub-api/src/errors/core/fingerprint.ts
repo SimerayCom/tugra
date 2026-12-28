@@ -55,8 +55,8 @@ function telling(frames: readonly Frame[]): string[] {
   const own = frames.filter((f) => f.app);
   return [...new Set((own.length ? own : frames).filter(saysWhere).map(frameKey))].slice(0, OWN_FRAMES);
 }
-/** A binary without symbols gives only its own name and an address, which would be the same for every error in it. */
-const saysWhere = (f: Frame): boolean => f.line !== undefined || stableFunction(f.fn) !== "";
+/** A binary without symbols gives only its own name, once or twice, and an address: the same for every error in it. */
+const saysWhere = (f: Frame): boolean => f.line !== undefined || (stableFunction(f.fn) !== "" && f.fn !== f.file);
 
 export interface Fingerprint {
   rule: number;

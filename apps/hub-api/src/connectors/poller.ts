@@ -37,7 +37,10 @@ export class ConnectorPoller implements OnApplicationBootstrap, OnModuleDestroy 
     private readonly store: ErrorStore,
     @Inject(ERROR_HOST) private readonly host: ErrorHost,
     @Inject(CONNECTORS) private readonly connectors: readonly Connector[],
-  ) {}
+  ) {
+    // by the time of onModuleDestroy the database may be closed already
+    this.prisma.registerBeforeDisconnect?.(() => this.onModuleDestroy());
+  }
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === "test") return; // specs call tick() themselves
@@ -46,6 +49,7 @@ export class ConnectorPoller implements OnApplicationBootstrap, OnModuleDestroy 
   }
   /** Does not wait for a slow service: another hub may go on at once, and what is still under way here can no longer write its end. */
   async onModuleDestroy(): Promise<void> {
+    if (this.stopping) return; // Nest asks once more after the database is closed
     this.stopping = true;
     clearInterval(this.timer);
     await this.prisma.observeSource.updateMany({ where: { leaseBy: this.me }, data: FREE }).catch(() => undefined);

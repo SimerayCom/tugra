@@ -7,6 +7,7 @@ import { useT } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { FIREBASE_APP_ID, looksLikeKey } from "../../lib/app-errors";
 import { defaultTeamId, teamAllows } from "../../lib/team-scope";
+import { ErrorState } from "../error-state";
 import { Field, Textarea, TextInput, useFieldId } from "../form";
 import { PageHeader } from "../page-header";
 import { TeamPicker } from "../team-picker";
@@ -59,7 +60,7 @@ export function ConnectForm() {
   const router = useRouter();
   const qc = useQueryClient();
   const scope = useTeamScope();
-  const { data } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
+  const { data, isError, error, refetch } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
   const teams = (data ?? []).filter((x) => teamAllows(x, "integrations") && teamAllows(x, "apps:config"));
   const [picked, setPicked] = useState("");
   const teamId = picked || defaultTeamId(scope.teamId, teams);
@@ -83,7 +84,7 @@ export function ConnectForm() {
     if (ready && !connect.isPending) connect.mutate();
   };
   const header = <PageHeader breadcrumb={[{ label: t("appErrors.title"), href: "/errors" }, { label: t("appErrors.sources"), href: "/errors/sources" }, { label: t("appErrors.connect") }]} title={t("appErrors.connect")} />;
-  if (!data) return <div style={{ padding: "var(--page-pad)" }}>{header}<Spinner /></div>;
+  if (!data) return <div style={{ padding: "var(--page-pad)" }}>{header}{isError ? <ErrorState onRetry={() => void refetch()} error={error} /> : <Spinner />}</div>;
   if (!teams.length) return <div style={{ padding: "var(--page-pad)" }}>{header}<EmptyState title={t("appErrors.connectDeniedTitle")}>{t("appErrors.connectDenied")}</EmptyState></div>;
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 760 }}>

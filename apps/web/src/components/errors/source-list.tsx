@@ -14,14 +14,14 @@ import { PageHeader } from "../page-header";
 import { SkeletonTable } from "../skeleton";
 import { useTeamScope } from "../team-scope";
 import { EmptyState, LinkBtn } from "../ui";
-import { SourceState } from "./source-state";
+import { SourceState, useMayConnect } from "./source-state";
 
 /** Where errors come from, and whether each one works. */
 export function SourceList() {
   const t = useT();
   const { teamId } = useTeamScope();
   const mayRead = useCan("apps:config");
-  const mayConnect = useCan("integrations") && mayRead;
+  const mayConnect = useMayConnect();
   const all = useQuery({ queryKey: ["error-sources"], queryFn: () => api.listErrorSources(), refetchInterval: (q) => (q.state.data?.some((s) => s.state === "waiting") ? 5_000 : 30_000) });
   const sources = (all.data ?? []).filter((s) => !teamId || s.teamId === teamId);
   return (

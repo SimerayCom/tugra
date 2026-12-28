@@ -150,7 +150,9 @@ export class ErrorStore {
       }
       return { opened, returned, dropped: byPrint.size - rows.size };
     }, TX);
-    await this.note(sourceId, 0, now); // the same groups are left out at every read: only the reader knows how many there are
+    // when there was one, not when it was read; how many were left out only the reader knows, they are the same at every read
+    const last = new Date(Math.max(...[...byPrint.values()].map((x) => timesOf(x, now).last)));
+    await this.prisma.observeSource.updateMany({ where: { id: sourceId, OR: [{ lastEventAt: null }, { lastEventAt: { lt: last } }] }, data: { lastEventAt: last } });
     return changes;
   }
 

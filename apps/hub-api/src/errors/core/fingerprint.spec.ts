@@ -71,6 +71,8 @@ describe("fingerprint", () => {
     const bare = (reason: string, base: string) => `*** Terminating app due to uncaught exception 'NSRangeException', reason: '${reason}'\n0   CoreFoundation 0x1803a1b0c __exceptionPreprocess + 164\n1   Shop 0x104a3c1b0 ${base} + 49584`;
     expect(id(bare("no row", "0x104a30000"))).toBe(id(bare("no row", "0x102b10000")));
     expect(id(bare("no row", "0x104a30000"))).not.toBe(id(bare("no section", "0x104a30000")));
+    expect(id(bare("no row", "Shop"))).not.toBe(id(bare("no section", "Shop")));
+    expect(id(bare("no row", "Cart.total()"))).toBe(id(bare("no section", "Cart.total()")));
   });
 
   it("says which rule made it", () => expect(fingerprint(parseStack(node("x")))).toMatchObject({ rule: 1, id: expect.stringMatching(/^1:/) }));

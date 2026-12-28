@@ -54,7 +54,10 @@ export class AppErrors implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
     private readonly store: ErrorStore,
-  ) {}
+  ) {
+    // by the time of onModuleDestroy the database may be closed already
+    this.prisma.registerBeforeDisconnect?.(() => this.onModuleDestroy());
+  }
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === "test") return; // specs call flush() themselves

@@ -121,6 +121,19 @@ describe("the Crashlytics connector, against a server that answers like it", () 
     expect(JSON.stringify(session)).not.toMatch(/PRIVATE KEY|t0ken/);
   });
 
+  it("reads the examples that are there when one of them is gone and the service refuses all of them for it", async () => {
+    const ref = (i: number) => EVENT.replace(/e1$/, `x${i}`);
+    answer((_, query) => {
+      const names = query.getAll("names").map((n) => n.slice(n.lastIndexOf("/") + 1));
+      return names.includes("x3") ? { status: 404, body: { error: { status: "NOT_FOUND" } } } : { status: 200, body: { events: names.map((n) => ({ ...event, name: EVENT.replace(/e1$/, n), eventId: n })) } };
+    });
+    const refs = Array.from({ length: 8 }, (_, i) => ref(i));
+    const got = await open(21).samples(refs);
+    expect(refs.map((r) => (got.get(r) === null ? "gone" : got.has(r) ? "read" : "left"))).toEqual(["read", "read", "read", "gone", "read", "read", "read", "read"]);
+    // out of requests before it is found: nothing is called gone
+    expect([...(await open(3).samples(refs)).values()]).not.toContain(null);
+  });
+
   it("has nothing to say about an app without crashes", async () => {
     answer(() => ({ status: 200, body: {} }));
     expect(await all()).toEqual({ groups: [], more: false, calls: 2 });

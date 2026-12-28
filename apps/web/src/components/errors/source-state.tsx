@@ -6,6 +6,7 @@ import { useT } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { STATE_COLOR, type ErrorSource } from "../../lib/app-errors";
 import { teamAllows } from "../../lib/team-scope";
+import { useTeamScope } from "../team-scope";
 import { StatusPill } from "../ui";
 
 /** Whether to offer changing this source: who may see an app's errors may, for a connected service its own team has to let them. */
@@ -13,6 +14,15 @@ export function useMayChange(source: ErrorSource): boolean {
   const { data } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
   const team = data?.find((x) => x.id === source.teamId);
   return source.appId !== null || !team || teamAllows(team, "integrations");
+}
+
+/** Whether to offer connecting a service: one team in view has to allow both. Teams that are not read yet say nothing. */
+export function useMayConnect(): boolean {
+  const { teamId } = useTeamScope();
+  const { data: teams = [] } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
+  const own = teams.filter((x) => x.id === teamId);
+  const shown = own.length ? own : teams;
+  return !shown.length || shown.some((x) => teamAllows(x, "integrations") && teamAllows(x, "apps:config"));
 }
 
 export function SourceState({ source }: { source: ErrorSource }) {

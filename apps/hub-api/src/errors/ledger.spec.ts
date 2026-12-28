@@ -78,6 +78,14 @@ describe("taking over a group of a service", () => {
     expect(takenOver(resolved, { ...today, days: [{ day: "2026-12-28", count: 3, people: 2 }] }, had(today.days), T + HOUR)).toMatchObject({ returned: true, row: { count: 3, lastAt: T + HOUR } });
   });
 
+  it("does not take an event of yesterday that arrives late for one after the fix", () => {
+    const [yesterday, today] = ["2026-12-27", "2026-12-28"];
+    const before = x({ lastAt: null, days: [{ day: yesterday, count: 3, people: 1 }, { day: today, count: 5, people: 1 }] });
+    const resolved = { ...firstRow(before, T), count: 8, status: "resolved" as const, resolvedAt: T };
+    const late = { ...before, days: [{ day: yesterday, count: 4, people: 1 }, { day: today, count: 5, people: 1 }] };
+    expect(takenOver(resolved, late, had(before.days), T + HOUR)).toMatchObject({ returned: false, row: { status: "resolved", count: 9, lastAt: T } });
+  });
+
   it("manages with a service that does not say when, and never dates anything in the future", () => {
     expect(firstRow(x({ firstAt: null, lastAt: null }), T)).toMatchObject({ firstAt: Date.parse("2026-12-27T00:00:00Z"), lastAt: T });
     expect(firstRow(x({ firstAt: null, lastAt: null, days: [] }), T)).toMatchObject({ firstAt: T, lastAt: T });

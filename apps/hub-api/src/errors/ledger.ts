@@ -103,15 +103,17 @@ export function firstRow(x: ExternalGroup, now: number): ExternalRow {
  */
 export function takenOver(g: ExternalRow, x: ExternalGroup, had: ReadonlyMap<string, Omit<Day, "day">>, now: number): { row: ExternalRow; days: Day[]; returned: boolean } {
   let added = 0;
+  let grown = "";
   const days = x.days.flatMap(({ day, ...d }) => {
     const old = had.get(day) ?? { count: 0, people: 0 };
     const next = { day, count: Math.max(old.count, d.count), people: Math.max(old.people, d.people) };
     added += next.count - old.count;
+    if (next.count > old.count && day > grown) grown = day;
     return next.count === old.count && next.people === old.people ? [] : [next];
   });
   const { first, last: said } = timesOf(x, now);
-  // a service that does not say when gives today for today's events, also when there was none since the last read
-  const last = x.lastAt === null && !added ? Math.min(said, g.lastAt) : said;
+  // a service that does not say when: the last day with something new tells, and an event of yesterday that arrives late is not one of today
+  const last = x.lastAt !== null ? said : grown ? Math.min(asDay(grown).getTime() + DAY_MS - 1, now) : Math.min(said, g.lastAt);
   const event = { at: last, release: releaseName(x.lastRelease) };
   let row: ExternalRow = { ...g, count: g.count + added };
   if (first < g.firstAt) row = { ...row, firstAt: first, firstRelease: releaseName(x.firstRelease) };

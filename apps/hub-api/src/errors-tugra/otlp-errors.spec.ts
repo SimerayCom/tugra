@@ -53,6 +53,30 @@ describe("errors in OpenTelemetry data", () => {
     expect(inLogs([observed(NOW - 3), observed(NOW - 2)]).found).toHaveLength(2);
   });
 
+  it("keeps where it was thrown and what caused it when the trace is long", () => {
+    const frames = (n: number, name: string) => Array.from({ length: n }, (_, i) => `  File "/app/lib/${name}${i}.py", line ${i + 1}, in ${name}${i}\n    return ${name}(${i})`).join("\n");
+    const py = (fn: string) => `Traceback (most recent call last):\n${frames(150, "outer")}\n  File "/app/shop/cart.py", line 9, in ${fn}\n    x["id"]\nKeyError: 'id'`;
+    const read = (stack: string) => clean(inLogs([log({ "exception.type": "KeyError", "exception.message": "'id'", "exception.stacktrace": stack })]))[0]!;
+    expect(py("total").length).toBeGreaterThan(8192);
+    expect(read(py("total")).thrown[0]!.frames[0]).toMatchObject({ fn: "total", line: 9 });
+    const lines = (n: number, name: string) => Array.from({ length: n }, (_, i) => `\tat com.shop.${name}.f${i}(${name}.java:${i + 1})`).join("\n");
+    const java = `com.shop.Wrapped: no\n${lines(300, "Outer")}\nCaused by: com.shop.Root: gone\n${lines(3, "Inner")}\n\t... 290 more`;
+    expect(read(java).thrown.map((t) => [t.type, t.frames[0]!.fn])).toEqual([["KeyError", "com.shop.Outer.f0"], ["com.shop.Root", "com.shop.Inner.f0"]]);
+    // a cause with more places than fit keeps the ones next to where it was thrown
+    const deep = `com.shop.Wrapped: no\n${lines(300, "Outer")}\nCaused by: com.shop.Root: gone\n${lines(300, "Inner")}\n\t... 290 more`;
+    expect(read(deep).thrown.map((t) => [t.type, t.frames[0]!.fn])).toEqual([["KeyError", "com.shop.Outer.f0"], ["com.shop.Root", "com.shop.Inner.f0"]]);
+    // a last message longer than what is kept does not take the place away
+    expect(read(`${py("total")} ${"x".repeat(9_000)}`).thrown[0]).toMatchObject({ type: "KeyError", frames: expect.arrayContaining([expect.objectContaining({ fn: "total", line: 9 })]) });
+  });
+
+  it("cuts no message in the middle, where half of a secret could be left", () => {
+    const secret = Array.from({ length: 70 }, (_, i) => `part${i}`.padEnd(64, "x")).join("\n");
+    const frames = Array.from({ length: 200 }, (_, i) => `\tat com.shop.Outer.f${i}(Outer.java:${i + 1})`).join("\n");
+    const stack = `com.shop.Wrapped: no\n${frames}\nCaused by: com.shop.Root: ${secret}\n\tat com.shop.Inner.f(Inner.java:1)`;
+    const kept = inLogs([log({ "exception.type": "X", "exception.message": "x", "exception.stacktrace": stack })]).found[0]!.stack;
+    expect([kept.length <= 8300, kept.includes("part"), kept.includes("com.shop.Inner.f")]).toEqual([true, false, true]);
+  });
+
   it("is not stopped by a time that is none", () => {
     expect(inLogs([log(EXCEPTION, { traceId: "", timeUnixNano: { toString: null }, observedTimeUnixNano: [] })]).found).toHaveLength(1);
   });

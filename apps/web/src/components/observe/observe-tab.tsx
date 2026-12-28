@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useT } from "../../i18n/provider";
 import { api } from "../../lib/api";
+import { formatNumber } from "../../lib/format";
 import { OBSERVE_RANGES, type ObserveRange, type TraceRow } from "../../lib/observe";
 import type { Application } from "../../lib/types";
 import { ErrorState } from "../error-state";
@@ -47,7 +48,7 @@ export function ObserveTab({ app }: { app: Application }) {
             <Btn key={v} variant="ghost" aria-pressed={v === shown} style={v === shown ? { borderColor: "var(--c-a)", color: "var(--c-a)" } : undefined} onClick={() => setView(v)}>{t(`observe.view_${v}`)}</Btn>
           ))}
         </div>
-        {errors && <LinkBtn href={`/errors?source=${errors.id}`} variant="ghost">{t("appErrors.openOf", { n: errors.open })}</LinkBtn>}
+        {errors && <LinkBtn href={`/errors?source=${errors.id}`} variant="ghost">{t("appErrors.openOf", { n: formatNumber(errors.open) })}</LinkBtn>}
         {shown !== "settings" && (
           <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
             <Btn variant="ghost" onClick={() => void qc.invalidateQueries({ queryKey: [`observe-${shown}`, app.id] })}>{t("observe.refresh")}</Btn>

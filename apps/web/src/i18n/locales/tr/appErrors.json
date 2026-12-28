@@ -216,6 +216,8 @@
   "person": "Kişinin kimliği",
   "personHint": "Uygulamanızın bu kişiye verdiği kimlik. Bıraktığı bütün örnekler silinir. Sayılar kalır.",
   "forget": "Örneklerini sil",
+  "forgetTitle": "{person} kişisinin örnekleri silinsin mi?",
+  "forgetBody": "Bu kişinin bıraktığı bütün örnekler silinir. Bu işlem geri alınamaz. Sayılar kalır.",
   "forgotten": {
     "one": "{n} örnek silindi",
     "other": "{n} örnek silindi"

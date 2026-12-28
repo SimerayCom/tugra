@@ -96,6 +96,27 @@ describe("the list of errors", () => {
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ teamId: undefined, sourceId: "s9" }));
   });
 
+  it("names the source a link opened it for, and says so when that source is gone", async () => {
+    nav.query = "source=s1";
+    vi.spyOn(api, "listErrorSources").mockResolvedValue([source()]);
+    vi.spyOn(api, "listErrorGroups").mockResolvedValue({ groups: [group()], next: null });
+    show(<ErrorsPage />);
+    expect(await screen.findByLabelText(en.source)).toBeTruthy();
+    expect(screen.queryByText(en.sourceGone)).toBeNull();
+    cleanup();
+    nav.query = "source=gone";
+    show(<ErrorsPage />);
+    expect(await screen.findByText(en.sourceGone)).toBeTruthy();
+  });
+
+  it("does not offer connecting when no single team allows all of it", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ ...team(["integrations"])[0]!, id: "t7" }, { ...team(["apps:config"])[0]!, id: "t8" }]);
+    vi.spyOn(api, "listErrorSources").mockResolvedValue([]);
+    show(<ErrorsPage />);
+    expect(await screen.findByText(en.startServiceAsk)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: en.connect })).toBeNull();
+  });
+
   it("says what to do when nothing is connected, and offers connecting only to who may", async () => {
     vi.spyOn(api, "listErrorSources").mockResolvedValue([]);
     const list = vi.spyOn(api, "listErrorGroups");
@@ -235,7 +256,7 @@ describe("sources", () => {
     expect(screen.getByRole("link", { name: en.showErrors })).toBeTruthy();
   });
 
-  it("save only what was changed, forget a person and are deleted after a question", async () => {
+  it("save only what was changed, forget a person and are deleted, each after a question", async () => {
     nav.id = "s1";
     vi.spyOn(api, "listErrorSources").mockResolvedValue([source()]);
     const update = vi.spyOn(api, "updateErrorSource").mockResolvedValue(source({ allowedKeys: ["cart"], retentionDays: 7 }));
@@ -252,12 +273,16 @@ describe("sources", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith("s1", { retentionDays: 7, allowedKeys: ["cart"] }));
 
     fireEvent.change(screen.getByLabelText(en.person), { target: { value: " user-7 " } });
+    nav.confirm.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: en.forget }));
+    await waitFor(() => expect(nav.confirm).toHaveBeenCalledTimes(1));
+    expect(forget).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.forget }));
     await waitFor(() => expect(forget).toHaveBeenCalledWith("s1", "user-7"));
 
     nav.confirm.mockResolvedValueOnce(false);
     fireEvent.click(screen.getByRole("button", { name: en.remove }));
-    await waitFor(() => expect(nav.confirm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(nav.confirm).toHaveBeenCalledTimes(3));
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.remove }));
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/errors/sources"));

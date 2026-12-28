@@ -71,8 +71,10 @@ class Session implements ConnectorSession {
     const out = new Map<string, RawSample | null>();
     const names = [...new Set(refs)].filter((r) => EVENT_NAME.test(r));
     for (const r of refs) if (!EVENT_NAME.test(r)) out.set(r, null);
-    for (let i = 0; i < names.length && this.left() >= 1; i += API.eventsPerRequest) {
-      const asked = names.slice(i, i + API.eventsPerRequest);
+    const batches: string[][] = [];
+    for (let i = 0; i < names.length; i += API.eventsPerRequest) batches.push(names.slice(i, i + API.eventsPerRequest));
+    while (batches.length && this.left() >= 1) {
+      const asked = batches.shift()!;
       let answer: Obj = {};
       try {
         answer = await this.get(eventsPath(this.app, asked));
@@ -80,6 +82,14 @@ class Session implements ConnectorSession {
         // these ten cannot be read this time; the others may
         if (e instanceof ConnectorError && e.code === "format") continue;
         if (!(e instanceof ConnectorError && e.code === "notFound")) throw e;
+        // one that is gone may refuse all ten: they are asked for again in halves, behind those that wait
+        if (asked.length > 1) {
+          const half = Math.ceil(asked.length / 2);
+          // the last requests go to one half: spread over both they could end before anything is read
+          if (this.left() < asked.length) batches.unshift(asked.slice(0, half));
+          else batches.push(asked.slice(0, half), asked.slice(half));
+          continue;
+        }
       }
       for (const name of asked) out.set(name, null);
       for (const event of list(answer.events, "events")) {
