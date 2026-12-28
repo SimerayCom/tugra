@@ -479,3 +479,73 @@ describe("EnvCard — per-variable flags (flagsEnabled)", () => {
     expect((screen.getByLabelText("Multiline value") as HTMLInputElement).disabled).toBe(true);
   });
 });
+
+describe("EnvCard — write-only variables", () => {
+  const flags = (o: object = {}) => ({
+    flags: {}, writeOnly: ["PW"], history: { PW: { valueChangedAt: null, lastReadAt: null } }, applicable: { buildTime: false, literal: false },
+    limits: { multilineValueBytes: 1, multilineKeys: 1, multilineTotalBytes: 1, buildTotalBytes: 1 }, ...o,
+  });
+  const setup = async (o: object = {}, canWrite = true) => {
+    vi.spyOn(api, "getAppEnv").mockResolvedValue({ URL: "https://x" });
+    vi.spyOn(api, "getAppEnvFlags").mockResolvedValue(flags(o));
+    const set = vi.spyOn(api, "setAppEnv").mockResolvedValue({ ok: true });
+    wrap(<EnvCard id="a1" canWrite={canWrite} flagsEnabled />);
+    await screen.findByDisplayValue("https://x");
+    return set;
+  };
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const values = () => screen.getAllByLabelText("Value") as HTMLInputElement[];
+
+  it("names it, offers no way to show or copy it, and an untouched one is not a change", async () => {
+    await setup();
+    expect((screen.getAllByLabelText("Key") as HTMLInputElement[]).map((k) => k.value)).toEqual(["URL", "PW"]);
+    expect(values()[1].placeholder).toBe("Hidden. Type to replace it");
+    expect(screen.getAllByRole("button", { name: "Copy value" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Reveal value" })).toHaveLength(1);
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("saving something else leaves it out instead of sending an empty value", async () => {
+    const set = await setup();
+    fireEvent.change(values()[0], { target: { value: "https://y" } });
+    save();
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { URL: "https://y" }, {}));
+  });
+
+  it("a new value is sent and the mark is left to the hub", async () => {
+    const set = await setup();
+    fireEvent.change(values()[1], { target: { value: "next" } });
+    save();
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { URL: "https://x", PW: "next" }, {}));
+  });
+
+  it("deleting its row names it as removed", async () => {
+    const set = await setup();
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    save();
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { URL: "https://x" }, {}, { remove: ["PW"] }));
+  });
+
+  it("marking a readable one sends the full list of marks", async () => {
+    const set = await setup();
+    fireEvent.click(screen.getAllByRole("button", { name: "Variable options" })[0]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Write-only" }));
+    save();
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { URL: "https://x" }, {}, { writeOnly: ["PW", "URL"] }));
+  });
+
+  it("the text editor does not hold it, says so, and applying the text keeps it", async () => {
+    await setup();
+    fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+    expect(screen.getByTestId("env-bulk-held").textContent).toContain("1 write-only variable");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).not.toContain("PW");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect((screen.getAllByLabelText("Key") as HTMLInputElement[]).map((k) => k.value)).toEqual(["URL", "PW"]);
+  });
+
+  it("an older hub shows no such option", async () => {
+    await setup({ writeOnly: undefined, history: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Variable options" }));
+    expect(screen.queryByRole("checkbox", { name: "Write-only" })).toBeNull();
+  });
+});

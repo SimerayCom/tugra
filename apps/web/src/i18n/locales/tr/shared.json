@@ -1,0 +1,37 @@
+{
+  "title": "Ortak değişkenler",
+  "subtitle": "Dağıtımda uygulamalara eklenen ortam değişkenleri: önce takımın, sonra projenin, sonra ortamın değişkenleri. Uygulamanın kendi değeri her zaman geçerlidir.",
+  "team": "Takım",
+  "key": "ANAHTAR",
+  "value": "değer",
+  "add": "Ekle",
+  "emptyTitle": "Henüz ortak değişken yok",
+  "empty": "Her dağıtıma eklenecek, takım genelinde değişkenler tanımlayın.",
+  "delete": "Sil",
+  "reveal": "Değerleri göster",
+  "hide": "Değerleri gizle",
+  "scope": "Geçerli olduğu yer",
+  "scopeTeam": "Bütün takım",
+  "scopeProject": "{project} (bütün ortamlar)",
+  "scopeEnvironment": "{project} / {environment}",
+  "emptyProject": "Buraya eklenen değişkenler bu projedeki her uygulamaya gider.",
+  "emptyEnvironment": "Buraya eklenen değişkenler bu ortamdaki her uygulamaya gider.",
+  "writeOnly": "Yalnız yazılır",
+  "writeOnlyLabel": "Yalnız yazılır: dağıtımlar değeri kullanır, kimse geri okuyamaz",
+  "rotation": {
+    "title": "Değerlerin yaşı",
+    "desc": "Bu takımda belirleyebildiğiniz bütün değişkenler. En eski değer üstte, böylece neyi yenileyeceğinizi görürsünüz.",
+    "variable": "Değişken",
+    "place": "Bulunduğu yer",
+    "changed": "Değerin yazıldığı zaman",
+    "read": "Son okuma",
+    "unknown": "Kayıt başlamadan önce",
+    "never": "Okuma kaydı yok",
+    "empty": "Bu takımda belirleyebileceğiniz bir değişken yok.",
+    "unread": "Şu uygulamaların değişkenleri okunamadı ve listede yok: {apps}",
+    "showAll": {
+      "one": "{count} değişkeni göster",
+      "other": "{count} değişkenin hepsini göster"
+    }
+  }
+}

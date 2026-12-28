@@ -1661,6 +1661,9 @@ export interface AuditEntry {
   target: string | null;
   meta: unknown;
   createdAt: string;
+  /** More than one: the same thing repeated within the hour, the last time at `lastAt`. An older hub sends neither. */
+  count?: number;
+  lastAt?: string | null;
 }
 
 export interface AuditPage {
@@ -3104,8 +3107,28 @@ export interface SharedVariable {
   environmentId: string | null;
   key: string;
   value: string | null;
+  /** Deploys use the value and nobody gets it back. An older hub sends none of these three. */
+  writeOnly?: boolean;
+  valueChangedAt?: string | null;
+  lastReadAt?: string | null;
   canWrite: boolean;
   createdAt: string;
+}
+
+/** One variable of a team, for deciding what to renew. Never a value. */
+export interface VariableAge {
+  scope: "app" | "environment" | "project" | "team";
+  id: string;
+  name: string;
+  projectName: string | null;
+  key: string;
+  writeOnly: boolean;
+  valueChangedAt: string | null;
+  lastReadAt: string | null;
+}
+export interface VariableRotation {
+  items: VariableAge[];
+  unread: string[];
 }
 
 export type DestType = "LOCAL" | "S3" | "SFTP";

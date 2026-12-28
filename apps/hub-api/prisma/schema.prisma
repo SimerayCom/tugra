@@ -438,6 +438,10 @@ model SharedVariable {
   key       String
   valueEnc  String
   createdAt DateTime @default(now())
+  // The value is used by deploys and never returned; unset only together with a new value.
+  writeOnly      Boolean   @default(false)
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime? // when the value was last returned to somebody
 
   @@unique([teamId, key])
   @@index([teamId])
@@ -452,6 +456,10 @@ model ProjectVariable {
   key       String
   valueEnc  String
   createdAt DateTime @default(now())
+  // The value is used by deploys and never returned; unset only together with a new value.
+  writeOnly      Boolean   @default(false)
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime? // when the value was last returned to somebody
 
   @@unique([projectId, key])
 }
@@ -464,6 +472,10 @@ model EnvironmentVariable {
   key           String
   valueEnc      String
   createdAt     DateTime    @default(now())
+  // The value is used by deploys and never returned; unset only together with a new value.
+  writeOnly      Boolean   @default(false)
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime? // when the value was last returned to somebody
 
   @@unique([environmentId, key])
 }
@@ -1122,8 +1134,12 @@ model AuditLog {
   target    String?
   teamId    String? // the team it happened at, recorded when written; no relation, so the entry outlives the team
   meta      Json?
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) // of a counted entry: the first time
+  bucket    String? // a counted entry (secret reads, refused attempts): what is counted together; one row per bucket
+  count     Int      @default(1) // how many times it happened within the bucket
+  lastAt    DateTime? // a counted entry: the last time
 
+  // UNIQUE (bucket) WHERE bucket IS NOT NULL is a partial index, kept in its migration only (20261228080000_secret_safety)
   @@index([createdAt])
   // (teamId, createdAt) WHERE teamId IS NOT NULL is a partial index, kept in its migration only (20261222100000_audit_team), as Prisma cannot declare one
   @@index([target, createdAt]) // per-resource audit (GET /apps|servers|databases/:id/audit) filters by target
@@ -1886,6 +1902,10 @@ model Application {
   /// AES-GCM(JSON {"v":1,"flags":{"KEY":{"buildTime":true,"runtime":false,"literal":true,"multiline":true}}}).
   /// Sparse: only non-default flags. null = no flags (every variable runtime, single-line, default interpolation).
   envMetaEnc                   String?
+  // Names of the app's own variables whose value is used by deploys and never returned. A column of its own, not a flag in envMetaEnc: an
+  // earlier hub refuses a flag it does not know. Written in the same update as envEnc.
+  writeOnlyEnv                 String[]             @default([])
+  variableHistory              AppVariableHistory[]
   buildArgsEnc                 String?
   // Build-time SECRETS (encrypted JSON): mounted into `docker build` as BuildKit secrets (`--secret id=K,src=…`,
   // read in the Dockerfile via `RUN --mount=type=secret,id=K`), so unlike build args they never enter image
@@ -2303,6 +2323,17 @@ model Deployment {
   @@index([appId, status])
   @@index([status, phase])
   @@index([agentServerId])
+}
+
+// When the value of one of an app's own variables was last changed and last returned to somebody. Names and times only.
+model AppVariableHistory {
+  app            Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId          String
+  key            String
+  valueChangedAt DateTime? // null = not recorded (the value is from before this was kept)
+  lastReadAt     DateTime?
+
+  @@id([appId, key])
 }
 
 model Database {

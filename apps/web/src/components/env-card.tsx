@@ -12,6 +12,8 @@ import { copyText } from "../lib/clipboard";
 import { useAutoMask } from "../lib/use-auto-mask";
 import { parseDotenv, toDotenv, duplicateKeys, invalidKeys, envDirty } from "../lib/dotenv";
 import { DEFAULT_FLAGS, applyBulkFlags, budgetIssues, canonicalFlags, flagsPayload, hasLineBreak, lineCount, looksSensitiveKey, rowIssues, type EnvFlagView } from "../lib/env-flags";
+import { isUntouched, sendable, writeOnlyChange } from "../lib/write-only";
+import { relativeTime } from "../lib/fleet";
 import { Badge, Btn, SectionCard, Spinner } from "./ui";
 import { useOptionalConfirm } from "./confirm";
 import { ErrorState } from "./error-state";
@@ -34,8 +36,9 @@ const envField: CSSProperties = {
 };
 
 // `flags` and the options-panel state live IN the row object so they follow sort / delete / reindex.
-type Row = { key: string; value: string; flags: EnvFlagView; optsOpen: boolean };
-const newRow = (key = "", value = "", flags: EnvFlagView = DEFAULT_FLAGS): Row => ({ key, value, flags, optsOpen: false });
+// `writeOnly` and `held` (the hub has a value it does not send): lib/write-only.ts.
+type Row = { key: string; value: string; flags: EnvFlagView; optsOpen: boolean; writeOnly?: boolean; held?: boolean };
+const newRow = (key = "", value = "", flags: EnvFlagView = DEFAULT_FLAGS, hidden: Pick<Row, "writeOnly" | "held"> = {}): Row => ({ key, value, flags, optsOpen: false, ...hidden });
 
 /**
  * Edit an app's environment variables. Values are masked by default and auto-re-mask (30s / tab
@@ -93,6 +96,10 @@ export function EnvCard({
   const flagsCorrupt = flagsFailed && flagsQ.error instanceof ApiError && flagsQ.error.status === 409;
   const flagsUnavailable = flagsFailed && !flagsCorrupt;
   const flagsOn = flagsEnabled && !!flagsData; // per-row flag UI + the flags payload only exist when flags loaded
+  // React Query keeps these two by reference while they are equal; the dates next to them change with every read and must not replace edited rows
+  const storedFlags = flagsData?.flags;
+  const storedHidden = flagsData?.writeOnly;
+  const flagsLoaded = !!flagsData;
   const ctx = { applicable: flagsData?.applicable ?? { buildTime: false, literal: false } };
   const [rows, setRows] = useState<Row[]>([]);
   // The env object the rows were last seeded from. Rows are seeded in an effect, so the render in which a new env
@@ -118,23 +125,27 @@ export function EnvCard({
     // different row — re-mask to avoid showing a secret the user never revealed.
     // With flags enabled, wait for the flags query to SETTLE (loaded or failed): seeding rows before the flags
     // arrive and saving would send a present-but-empty `flags` that wipes every stored flag.
-    if (env && (!flagsEnabled || flagsData || flagsFailed)) {
+    if (env && (!flagsEnabled || flagsLoaded || flagsFailed)) {
       // With the flags unavailable a value that holds a line break is shown as a multiline block (a single-line
       // <input> would flatten it on display and on save); nothing about it is sent.
-      setRows(Object.entries(env).map(([key, value]) => newRow(key, value, canonicalFlags({ ...flagsData?.flags[key], ...(flagsFailed && hasLineBreak(value) ? { multiline: true } : {}) }))));
+      const seen = Object.entries(env).map(([key, value]) => newRow(key, value, canonicalFlags({ ...storedFlags?.[key], ...(flagsFailed && hasLineBreak(value) ? { multiline: true } : {}) })));
+      const held = (storedHidden ?? []).map((key) => newRow(key, "", canonicalFlags(storedFlags?.[key]), { writeOnly: true, held: true }));
+      setRows([...seen, ...held]);
       setSeededFrom(env);
       remask();
     }
-  }, [env, flagsData, flagsEnabled, flagsFailed, remask]);
+  }, [env, flagsLoaded, storedFlags, storedHidden, flagsEnabled, flagsFailed, remask]);
 
   const save = useMutation({
     mutationFn: (opts?: { resetFlags?: boolean }) => {
       const map: Record<string, string> = {};
-      for (const r of rows) if (r.key.trim()) map[r.key.trim()] = r.value;
+      const sent = sendable(rows);
+      for (const r of sent) if (r.key.trim()) map[r.key.trim()] = r.value;
       if (saveEnv) return saveEnv(map);
       // explicit flags object (empty unless a stored line-broken value must keep Multiline): the hub replaces the unreadable blob
-      if (opts?.resetFlags) return api.setAppEnv(id, map, flagsPayload(rows));
-      return flagsOn ? api.setAppEnv(id, map, flagsPayload(rows)) : api.setAppEnv(id, map);
+      if (opts?.resetFlags) return api.setAppEnv(id, map, flagsPayload(sent));
+      if (hiddenChange) return api.setAppEnv(id, map, flagsPayload(sent), hiddenChange);
+      return flagsOn ? api.setAppEnv(id, map, flagsPayload(sent)) : api.setAppEnv(id, map);
     },
     onSuccess: () => {
       // Returned so isPending covers the refetch (the card doesn't flash dirty against a stale cache).
@@ -158,7 +169,7 @@ export function EnvCard({
       return n;
     });
   };
-  const openBulk = () => { setBulkText(toDotenv(rows)); setBulk(true); };
+  const openBulk = () => { setBulkText(toDotenv(sendable(rows))); setBulk(true); };
   const applyBulk = () => {
     const parsed = parseDotenv(bulkText);
     if (parsed.some((r) => r.unterminated)) return; // the Apply button is disabled for this; never persist a swallowed file
@@ -166,7 +177,12 @@ export function EnvCard({
       // Keep the flags a key already had; auto-enable Multiline for values with line breaks. (With the flags
       // unavailable the Multiline state only drives how a line-broken value is DISPLAYED: nothing is sent.)
       const { rows: next, autoCount } = applyBulkFlags(parsed, rows);
-      setRows(next.map((r) => newRow(r.key, r.value, r.flags)));
+      const before = new Map(rows.map((r) => [r.key.trim(), r]));
+      const named = new Set(next.map((r) => r.key.trim()));
+      setRows([
+        ...next.map((r) => newRow(r.key, r.value, r.flags, { writeOnly: before.get(r.key.trim())?.writeOnly, held: before.get(r.key.trim())?.held })),
+        ...rows.filter((r) => isUntouched(r) && !named.has(r.key.trim())), // not in the text, so its absence there says nothing
+      ]);
       if (flagsOn && autoCount > 0) toast(t("apps.envMultilineAutoOn", { count: String(autoCount) }), "success");
     } else {
       setRows(parsed.map((r) => newRow(r.key, r.value)));
@@ -224,14 +240,16 @@ export function EnvCard({
   // (while loading/errored, rows is still [] and a click would PUT {} and wipe everything) and only
   // enable on a real change.
   const flagsLoaded = !flagsEnabled || !!flagsData || flagsFailed;
-  const dirty = flagsLoaded && seededFrom === env && envDirty(rows, env, flagsOn ? flagsData?.flags : undefined);
+  const hiddenChange = flagsOn ? writeOnlyChange(rows, flagsData?.writeOnly) : undefined;
+  const dirty = flagsLoaded && seededFrom === env && (!!hiddenChange || envDirty(sendable(rows), env, flagsOn ? flagsData?.flags : undefined));
+  const heldCount = rows.filter(isUntouched).length;
   // Flag problems block Save (same pattern as duplicate keys); the server still has the final say.
-  const issuesByRow = flagsOn ? rows.map((r) => rowIssues(r, ctx)) : rows.map(() => []);
-  const budget = flagsOn ? budgetIssues(rows) : [];
+  const issuesByRow = flagsOn ? rows.map((r) => (isUntouched(r) ? [] : rowIssues(r, ctx))) : rows.map(() => []);
+  const budget = flagsOn ? budgetIssues(sendable(rows)) : [];
   const flagBlocked = issuesByRow.some((x) => x.length > 0) || budget.length > 0;
   // Leave guard: the row edits, or a bulk-edit draft that hasn't been applied yet, are lost on navigation.
   // A save in flight is not "unsaved". Read-only viewers can't have edits.
-  useUnsavedChanges(canWrite && !save.isPending && (dirty || (bulk && !!env && bulkText !== toDotenv(rows))));
+  useUnsavedChanges(canWrite && !save.isPending && (dirty || (bulk && !!env && bulkText !== toDotenv(sendable(rows)))));
   const keyCount = rows.filter((r) => r.key.trim()).length;
   // A live count so a bulk paste never silently replaces the whole env with nothing (count 0 = wipe).
   const bulkParsedRows = useMemo(() => (bulk ? parseDotenv(bulkText) : []), [bulk, bulkText]);
@@ -284,6 +302,7 @@ export function EnvCard({
             <Btn variant="ghost" onClick={() => setBulk(false)}>{t("common.cancel")}</Btn>
             <Btn icon={Check} onClick={applyBulk} disabled={bulkCount === 0 || bulkUnterminated.length > 0 || bulkErrors > 0}>{t("apps.bulkApply")}</Btn>
           </div>
+          {heldCount > 0 && <div data-testid="env-bulk-held" style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("apps.envHeldNotInText", { count: String(heldCount) })}</div>}
           {bulkUnterminated.length > 0 && (
             <div role="alert" data-testid="env-bulk-unterminated" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>
               <AlertCircle size={13} aria-hidden style={{ flexShrink: 0 }} />
@@ -335,6 +354,8 @@ export function EnvCard({
                       ? { level: "warn" as const, msg: t("apps.envRowKeyRequired") }
                       : null;
                 const problemId = `env-row-${envId}-${i}-msg`;
+                const held = isUntouched(r);
+                const dates = flagsData?.history?.[trimmed];
                 return (
                   <div key={i} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                     <input
@@ -343,7 +364,7 @@ export function EnvCard({
                       aria-label={t("apps.envKey")}
                       value={r.key}
                       onChange={(e) => setRow(i, { key: e.target.value })}
-                      readOnly={!canWrite}
+                      readOnly={!canWrite || r.held}
                       aria-required={canWrite || undefined}
                       aria-invalid={!!problem}
                       aria-describedby={problem ? problemId : undefined}
@@ -351,12 +372,12 @@ export function EnvCard({
                       autoComplete="off"
                     />
                     {r.flags.multiline ? (
-                      shown ? (
+                      shown || (r.held && canWrite) ? (
                         <textarea
                           className="mono"
                           style={{ ...envField, flex: "2 1 200px", resize: "vertical" }}
                           rows={Math.min(8, lineCount(r.value) + 1)}
-                          placeholder={t("apps.envValue")}
+                          placeholder={held ? t("apps.envHeld") : t("apps.envValue")}
                           aria-label={t("apps.envValue")}
                           value={r.value}
                           onChange={(e) => setRow(i, { value: e.target.value })}
@@ -373,7 +394,7 @@ export function EnvCard({
                       <input
                         style={{ ...envField, flex: "2 1 200px" }}
                         type={shown ? "text" : "password"}
-                        placeholder={t("apps.envValue")}
+                        placeholder={held ? t(canWrite ? "apps.envHeld" : "apps.envHeldRead") : t("apps.envValue")}
                         aria-label={t("apps.envValue")}
                         value={r.value}
                         onChange={(e) => setRow(i, { value: e.target.value })}
@@ -396,19 +417,24 @@ export function EnvCard({
                         <SlidersHorizontal size={14} />
                       </Button>
                     )}
-                    <IconBtn label={shown ? t("apps.envHideValue") : t("apps.envRevealValue")} pressed={shown} onClick={() => toggleRow(i)}>
-                      {shown ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </IconBtn>
-                    <IconBtn label={t("apps.envCopy")} onClick={() => copyValue(r.value)}>
-                      <Copy size={14} />
-                    </IconBtn>
+                    {!held && (
+                      <>
+                        <IconBtn label={shown ? t("apps.envHideValue") : t("apps.envRevealValue")} pressed={shown} onClick={() => toggleRow(i)}>
+                          {shown ? <EyeOff size={14} /> : <Eye size={14} />}
+                        </IconBtn>
+                        <IconBtn label={t("apps.envCopy")} onClick={() => copyValue(r.value)}>
+                          <Copy size={14} />
+                        </IconBtn>
+                      </>
+                    )}
                     {canWrite && (
                       <IconBtn label={t("common.remove")} danger onClick={() => removeRow(i)}>
                         <X size={14} />
                       </IconBtn>
                     )}
-                    {flagsOn && (r.flags.buildTime || r.flags.literal || r.flags.multiline) && (
+                    {flagsOn && (r.writeOnly || r.flags.buildTime || r.flags.literal || r.flags.multiline) && (
                       <div data-testid="env-row-chips" style={{ flexBasis: "100%", display: "flex", gap: 4, flexWrap: "wrap" }}>
+                        {r.writeOnly && <Badge>{t("apps.envChipWriteOnly")}</Badge>}
                         {r.flags.buildTime && <Badge>{r.flags.runtime ? t("apps.envChipBuild") : t("apps.envChipBuildOnly")}</Badge>}
                         {r.flags.literal && <Badge>{t("apps.envChipLiteral")}</Badge>}
                         {r.flags.multiline && <Badge>{t("apps.envChipMultiline")}</Badge>}
@@ -416,21 +442,29 @@ export function EnvCard({
                     )}
                     {flagsOn && r.optsOpen && (
                       <div data-testid="env-row-options" style={{ flexBasis: "100%", display: "flex", flexDirection: "column", gap: 8, padding: "8px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
+                        {flagsData?.writeOnly && (
+                          <FlagOption label={t("apps.envWriteOnly")} hint={t(held ? "apps.envWriteOnlyHeldHint" : "apps.envWriteOnlyHint")} checked={!!r.writeOnly} disabled={!canWrite || held} onChange={(v) => setRow(i, { writeOnly: v })} />
+                        )}
                         {ctx.applicable.buildTime && (
-                          <FlagOption label={t("apps.envFlagBuild")} hint={t("apps.envFlagBuildHint")} checked={r.flags.buildTime} disabled={!canWrite} onChange={(v) => setFlags(i, v ? { buildTime: true } : { buildTime: false, runtime: true })} />
+                          <FlagOption label={t("apps.envFlagBuild")} hint={t("apps.envFlagBuildHint")} checked={r.flags.buildTime} disabled={!canWrite || held} onChange={(v) => setFlags(i, v ? { buildTime: true } : { buildTime: false, runtime: true })} />
                         )}
                         {ctx.applicable.buildTime && r.flags.buildTime && (
-                          <FlagOption label={t("apps.envFlagRuntime")} hint={t("apps.envFlagRuntimeHint")} checked={r.flags.runtime} disabled={!canWrite} onChange={(v) => setFlags(i, { runtime: v })} />
+                          <FlagOption label={t("apps.envFlagRuntime")} hint={t("apps.envFlagRuntimeHint")} checked={r.flags.runtime} disabled={!canWrite || held} onChange={(v) => setFlags(i, { runtime: v })} />
                         )}
                         {ctx.applicable.buildTime && r.flags.buildTime && looksSensitiveKey(trimmed) && (
                           <div style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.envBuildSensitiveWarn")}</div>
                         )}
                         {ctx.applicable.literal ? (
-                          <FlagOption label={t("apps.envFlagLiteral")} hint={t("apps.envFlagLiteralHint")} checked={r.flags.literal} disabled={!canWrite} onChange={(v) => setFlags(i, { literal: v })} />
+                          <FlagOption label={t("apps.envFlagLiteral")} hint={t("apps.envFlagLiteralHint")} checked={r.flags.literal} disabled={!canWrite || held} onChange={(v) => setFlags(i, { literal: v })} />
                         ) : (
                           <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.envFlagLiteralInert")}</div>
                         )}
-                        <FlagOption label={t("apps.envFlagMultiline")} hint={t("apps.envFlagMultilineHint")} checked={r.flags.multiline} disabled={!canWrite} onChange={(v) => setFlags(i, { multiline: v })} />
+                        <FlagOption label={t("apps.envFlagMultiline")} hint={t("apps.envFlagMultilineHint")} checked={r.flags.multiline} disabled={!canWrite || held} onChange={(v) => setFlags(i, { multiline: v })} />
+                        {dates && (
+                          <div data-testid="env-row-dates" style={{ fontSize: 12, color: "var(--c-tx3)" }}>
+                            {t("apps.envDates", { changed: dates.valueChangedAt ? relativeTime(dates.valueChangedAt, t) : t("apps.envDateUnknown"), read: dates.lastReadAt ? relativeTime(dates.lastReadAt, t) : t("apps.envDateNever") })}
+                          </div>
+                        )}
                       </div>
                     )}
                     {flagsOn &&

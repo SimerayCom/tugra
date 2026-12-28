@@ -18,5 +18,10 @@
   "exportFullJson": "Full log (JSON)",
   "exportProHint": "Full-trail export (all rows, CSV/JSON for SIEM) is a Pro feature. Activate a license in Settings.",
   "exportFailed": "Export failed — please try again.",
-  "exportTruncated": "Export capped at the row/size limit — narrow the date range to get older entries."
+  "exportTruncated": "Export capped at the row/size limit — narrow the date range to get older entries.",
+  "times": { "one": "{count} time", "other": "{count} times" },
+  "lastTime": "Last: {time}",
+  "token": "Token: {token}",
+  "valuesRead": { "one": "{count} value", "other": "{count} values" },
+  "moreAttempts": { "one": "and {count} other operation", "other": "and {count} other operations" }
 }

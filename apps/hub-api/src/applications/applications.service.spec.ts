@@ -1,3 +1,4 @@
+import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, HttpException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -136,6 +137,13 @@ function make(
       findMany: jest.fn().mockResolvedValue([]),
       ...(prisma as { volumeBackupPolicy?: object }).volumeBackupPolicy,
     },
+    // The variables an app inherits: the raw logs look there for write-only values. Default to none.
+    sharedVariable: { ...NO_ROWS, ...(prisma as { sharedVariable?: object }).sharedVariable },
+    projectVariable: { ...NO_ROWS, ...(prisma as { projectVariable?: object }).projectVariable },
+    environmentVariable: { ...NO_ROWS, ...(prisma as { environmentVariable?: object }).environmentVariable },
+    // When an app's values were set and read.
+    appVariableHistory: { ...NO_ROWS, deleteMany: jest.fn().mockResolvedValue({ count: 0 }), ...(prisma as { appVariableHistory?: object }).appVariableHistory },
+    $executeRaw: (prisma as { $executeRaw?: unknown }).$executeRaw ?? jest.fn().mockResolvedValue(0),
     // The private images deploys of other projects used: default to none recorded.
     privateImage: { ...NO_ROWS, ...(prisma as { privateImage?: object }).privateImage },
     // The secret values of earlier runs, for the log mask: default to none recorded.
@@ -10671,6 +10679,132 @@ describe("ApplicationsService — per-variable env flags", () => {
     it("is empty without flags and 409 on a corrupt blob", async () => {
       expect((await setEnvDeps(baseApp).svc.getEnvFlags("u1", "app1")).flags).toEqual({});
       await expect(setEnvDeps({ ...baseApp, envMetaEnc: "{" }).svc.getEnvFlags("u1", "app1")).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  describe("write-only variables", () => {
+    const hiddenApp = { ...baseApp, envEnc: JSON.stringify({ URL: "https://x", DB_PASSWORD: "nobody-reads-this" }), writeOnlyEnv: ["DB_PASSWORD"] };
+    const stored = (d: { update: jest.Mock }) => {
+      const data = d.update.mock.calls[0][0].data as { envEnc: string; envMetaEnc: string | null; writeOnlyEnv?: string[] };
+      return { env: JSON.parse(data.envEnc.slice(4, -1)) as Record<string, string>, names: data.writeOnlyEnv, meta: data.envMetaEnc };
+    };
+    const counted: CountedEntry[] = [];
+    beforeEach(() => {
+      counted.length = 0;
+      setCountedSink((e) => counted.push(e));
+    });
+    afterEach(() => setCountedSink(null));
+
+    it("an older client's full write keeps the value it never saw", async () => {
+      const d = setEnvDeps(hiddenApp);
+      const seen = await d.svc.readEnv("u1", "app1");
+      expect(seen).toEqual({ URL: "https://x" });
+      await d.svc.writeEnv("u1", "app1", { env: { ...seen, URL: "https://y" } }, {});
+      expect(stored(d)).toMatchObject({ env: { URL: "https://y", DB_PASSWORD: "nobody-reads-this" }, names: ["DB_PASSWORD"] });
+      expect(JSON.stringify(d.auditLog.mock.calls)).not.toMatch(/nobody-reads-this|https/);
+    });
+
+    it("the read is recorded with how many values went out; an app with only write-only ones returns nothing to record", async () => {
+      await setEnvDeps(hiddenApp).svc.readEnv("u1", "app1");
+      expect(counted).toEqual([expect.objectContaining({ action: "secret.read.app.env", target: "app1", meta: { names: 1 } })]);
+      counted.length = 0;
+      expect(await setEnvDeps({ ...hiddenApp, envEnc: JSON.stringify({ DB_PASSWORD: "x" }) }).svc.readEnv("u1", "app1")).toEqual({});
+      expect(counted).toEqual([]);
+    });
+
+    it("env-flags names them without a value", async () => {
+      const r = await setEnvDeps(hiddenApp).svc.getEnvFlags("u1", "app1");
+      expect(r.writeOnly).toEqual(["DB_PASSWORD"]);
+      expect(JSON.stringify(r)).not.toContain("nobody-reads-this");
+    });
+
+    it("deletes one only when it is named, and marks one in the same write as its value", async () => {
+      const gone = setEnvDeps(hiddenApp);
+      await gone.svc.writeEnv("u1", "app1", { env: { URL: "u" }, remove: ["DB_PASSWORD"] });
+      expect(stored(gone)).toMatchObject({ env: { URL: "u" }, names: [] });
+      const marked = setEnvDeps(baseApp);
+      await marked.svc.writeEnv("u1", "app1", { env: { A: "1", TOKEN: "t0ken" }, writeOnly: ["TOKEN"] });
+      expect(marked.update).toHaveBeenCalledTimes(1);
+      expect(stored(marked).names).toEqual(["TOKEN"]);
+      await expect(setEnvDeps(baseApp).svc.writeEnv("u1", "app1", { env: { A: "1" }, writeOnly: ["TYPO"] })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it("a kept variable keeps its flags also when the caller sends a full flags object", async () => {
+      const d = setEnvDeps({ ...hiddenApp, envEnc: JSON.stringify({ URL: "u", PEM: "l1\nl2" }), writeOnlyEnv: ["PEM"], envMetaEnc: meta({ PEM: { multiline: true } }) });
+      await d.svc.writeEnv("u1", "app1", { env: { URL: "v" } }, {});
+      expect(stored(d)).toMatchObject({ env: { URL: "v", PEM: "l1\nl2" }, meta: 'enc({"v":1,"flags":{"PEM":{"multiline":true}}})' });
+    });
+
+    it("refuses to lose a value it cannot read", async () => {
+      const values = setEnvDeps({ ...hiddenApp, envEnc: "not json" });
+      await expect(values.svc.writeEnv("u1", "app1", { env: { URL: "v" } }, {})).rejects.toThrow(/unreadable.*DB_PASSWORD/);
+      await values.svc.writeEnv("u1", "app1", { env: { URL: "v", DB_PASSWORD: "again" } }, {}); // sent anew: nothing is lost
+      expect(stored(values)).toMatchObject({ env: { URL: "v", DB_PASSWORD: "again" }, names: ["DB_PASSWORD"] }); // and it stays hidden
+    });
+
+    it("resetting unreadable flags keeps the hidden values, a multi-line one with the flag it needs", async () => {
+      const d = setEnvDeps({ ...hiddenApp, envEnc: JSON.stringify({ URL: "u", PEM: "l1\nl2", PW: "p" }), writeOnlyEnv: ["PEM", "PW"], envMetaEnc: "garbage" });
+      await d.svc.writeEnv("u1", "app1", { env: { URL: "v" } }, {});
+      expect(stored(d)).toMatchObject({ env: { URL: "v", PEM: "l1\nl2", PW: "p" }, names: ["PEM", "PW"], meta: 'enc({"v":1,"flags":{"PEM":{"multiline":true}}})' });
+    });
+
+    it("a write inside the hub (MCP, importer) keeps the mark, and drops it with the variable", async () => {
+      const d = setEnvDeps(hiddenApp);
+      const env = await d.svc.getEnv("u1", "app1");
+      await d.svc.setEnv("u1", "app1", { ...env, EXTRA: "1" });
+      expect(stored(d).names).toEqual(["DB_PASSWORD"]);
+      const e = setEnvDeps(hiddenApp);
+      await e.svc.setEnv("u1", "app1", { URL: "u" });
+      expect(stored(e).names).toEqual([]);
+    });
+
+    it("a stale mark does not hide a variable that is added later under the same name", async () => {
+      const d = setEnvDeps({ ...baseApp, writeOnlyEnv: ["LATER"] });
+      await d.svc.setEnv("u1", "app1", { A: "1", LATER: "visible" });
+      expect(stored(d).names).toEqual([]);
+    });
+
+    it("a preview hides what its app hides, also one made before the mark", async () => {
+      const preview = { ...hiddenApp, id: "pr1", writeOnlyEnv: [], isPreview: true, parentAppId: "app1" };
+      const findUnique = jest.fn(async ({ where }: { where: { id: string } }) => (where.id === "app1" ? hiddenApp : preview));
+      const svc = make({ application: { findUnique } } as unknown as PrismaService, accessWith({}), {} as AgentWsServer);
+      expect(await svc.readEnv("u1", "pr1")).toEqual({ URL: "https://x" });
+    });
+
+    it("a clone hides what its source hides", async () => {
+      const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", status: "NEW", createdAt: new Date() }));
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...hiddenApp, exposeMode: "none", domainKind: "none", hostPort: null, volumes: [], tags: [] }), create },
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", publicIp: null, publicIpv6: null, wildcardDomain: null, magicSuffix: null, certMode: "http", proxyBind: "public" }) },
+        appIcon: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+        scheduledTask: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+        volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+      } as unknown as PrismaService;
+      await make(prisma, accessWith({}), {} as AgentWsServer).clone("u1", "app1", {});
+      expect(create.mock.calls[0][0].data.writeOnlyEnv).toEqual(["DB_PASSWORD"]);
+    });
+
+    describe("in the logs of somebody who may read secrets", () => {
+      const build = (row: object, over: object = {}) => {
+        const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "at https://x with nobody-reads-this\n" });
+        return make({ application: { findUnique: jest.fn().mockResolvedValue(row) }, ...over } as unknown as PrismaService, accessWith({}), { sendCommand } as unknown as AgentWsServer);
+      };
+      it("only the write-only value is hidden", async () => {
+        expect((await build(hiddenApp).appLogs("u1", "app1", 10)).output.trim()).toBe("at https://x with ••••");
+        expect((await build({ ...hiddenApp, writeOnlyEnv: [] }).appLogs("u1", "app1", 10)).output).toContain("nobody-reads-this");
+      });
+      it("an inherited write-only value is hidden too", async () => {
+        const out = await build({ ...baseApp }, { sharedVariable: { findMany: jest.fn().mockResolvedValue([{ key: "S", valueEnc: "nobody-reads-this", writeOnly: true }]) } }).appLogs("u1", "app1", 10);
+        expect(out.output.trim()).toBe("at https://x with ••••");
+      });
+      it("a value from before the last change is hidden while a container may still print it", async () => {
+        const recorded = JSON.stringify([{ value: "nobody-reads-this", at: "2026-12-01T00:00:00Z" }]);
+        const row = { ...hiddenApp, envEnc: JSON.stringify({ URL: "https://x", DB_PASSWORD: "the-next-value" }) };
+        expect((await build(row, { appRunSecrets: { findUnique: jest.fn().mockResolvedValue({ valuesEnc: recorded }) } }).appLogs("u1", "app1", 10)).output).not.toContain("nobody-reads-this");
+      });
+      it("refuses when it cannot tell what to hide", async () => {
+        await expect(build({ ...hiddenApp, envEnc: "not json" }).appLogs("u1", "app1", 10)).rejects.toThrow(/write-only values/);
+      });
     });
   });
 

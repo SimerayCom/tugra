@@ -164,6 +164,11 @@ export const SetEnvSchema = z
     env: EnvRecordLooseSchema,
     // OMITTED = keep the stored flags (pruned to surviving keys); PRESENT = authoritative replace ({} clears all).
     flags: EnvFlagsInputSchema.optional(),
+    // Names of the variables whose value is never returned again. OMITTED = the marks stay; PRESENT = authoritative for the variables in `env`.
+    // A write-only variable missing from `env` keeps its value and its mark: the caller could not have sent it.
+    writeOnly: z.array(z.string().min(1).max(256)).max(1000).optional(),
+    // Write-only variables to delete (leaving one out of `env` does not delete it).
+    remove: z.array(z.string().min(1).max(256)).max(1000).optional(),
   })
   .strict()
   // With `flags` omitted the DTO layer cannot know the stored flags, so a line break in a value that is already
@@ -178,6 +183,8 @@ export type SetEnvInput = z.infer<typeof SetEnvSchema>;
 // GET /apps/:id/env-flags: sparse by key, FULL booleans per entry; `applicable` says which flags mean something for this app type.
 export const EnvFlagsResponseSchema = z.object({
   flags: z.record(z.string(), z.object({ buildTime: z.boolean(), runtime: z.boolean(), literal: z.boolean(), multiline: z.boolean() })),
+  writeOnly: z.array(z.string()), // names only: these are missing from GET env
+  history: z.record(z.string(), z.object({ valueChangedAt: z.date().nullable(), lastReadAt: z.date().nullable() })), // null: not known (older than the record) or never read
   applicable: z.object({ buildTime: z.boolean(), literal: z.boolean() }),
   limits: z.object({ multilineValueBytes: z.number(), multilineKeys: z.number(), multilineTotalBytes: z.number(), buildTotalBytes: z.number() }),
 });

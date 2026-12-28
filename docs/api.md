@@ -253,6 +253,17 @@ before it is saved, stored encrypted, and never returned by any response.
 
 The same flow is available from the CLI (`tugra apps domain`) and from the `setup_app_domain` / `verify_app_domain` MCP tools.
 
+## App variables
+
+| Method & path | Scope | What it does |
+|---|---|---|
+| `GET /apps/:id/env` | `read:secrets` | The app's variables with their values. A write-only variable is missing here; `env-flags` names it. The read is recorded in the audit log. |
+| `PUT /apps/:id/env` | `write` | Replace them. Body: `env` (every variable you can read), optional `flags`, optional `writeOnly` (names from now on write-only; left out, the marks stay) and optional `remove` (write-only variables to delete). A write-only variable that is in neither `env` nor `remove` keeps its value, so a client that reads, changes and writes back deletes nothing it did not see. |
+| `GET /apps/:id/env-flags` | `read:secrets` | The flags of each variable, the names of the write-only ones (`writeOnly`), and when each value was set and last read (`history`; `null` when that is not known). |
+| `GET /variable-rotation?teamId=` | `read:secrets` | Every variable you may set in the team, of apps and shared ones, with the age of its value and its last read, the oldest first. Names only. |
+
+`POST /shared-variables` takes `writeOnly` too. Such a variable has `value: null` in every answer.
+
 ## Database links
 
 Attach a managed database to an app so its connection URI is injected into the app's runtime env

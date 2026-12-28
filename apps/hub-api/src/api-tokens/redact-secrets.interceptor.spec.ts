@@ -1,9 +1,10 @@
 import { CallHandler, ExecutionContext } from "@nestjs/common";
 import { lastValueFrom, of } from "rxjs";
+import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 import { RedactSecretsInterceptor } from "./redact-secrets.interceptor";
 
 function ctxFor(scopes: string[]): ExecutionContext {
-  const req = { user: { scopes } };
+  const req = { user: { scopes, userId: "u1" } };
   return {
     getType: () => "http",
     switchToHttp: () => ({ getRequest: () => req }),
@@ -58,5 +59,32 @@ describe("RedactSecretsInterceptor", () => {
     const original = { id: "d1", password: "hunter2" };
     await run(interceptor, ["read"], original);
     expect(original.password).toBe("hunter2");
+  });
+});
+
+describe("RedactSecretsInterceptor with `reads`", () => {
+  const seen: CountedEntry[] = [];
+  const interceptor = new RedactSecretsInterceptor(["password"], { kind: "database.credentials", field: "password" });
+  beforeEach(() => {
+    seen.length = 0;
+    setCountedSink((e) => seen.push(e));
+  });
+  afterEach(() => setCountedSink(null));
+
+  it("notes a view that carried the value, and not the value", async () => {
+    await run(interceptor, ["*"], { id: "d1", teamId: "t1", password: "hunter2" });
+    expect(seen).toEqual([{ actor: "u1", action: "secret.read.database.credentials", target: "d1", teamId: "t1", meta: {} }]);
+  });
+
+  it("a list is one entry per team with how many it carried", async () => {
+    await run(interceptor, ["*"], [{ id: "a", teamId: "t1", password: "p" }, { id: "b", teamId: "t1", password: "p" }, { id: "c", teamId: "t2", password: null }]);
+    expect(seen.map((e) => [e.target, e.meta])).toEqual([["t1", { names: 2 }]]);
+  });
+
+  it("nothing is noted when nothing was returned: hidden from the token, a viewer's view, an answer without the field", async () => {
+    await run(interceptor, ["read"], { id: "d1", password: "hunter2" });
+    await run(interceptor, ["*"], { id: "d1", password: null });
+    await run(interceptor, ["*"], { ok: true });
+    expect(seen).toEqual([]);
   });
 });

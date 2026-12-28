@@ -514,7 +514,7 @@ export class ProjectsService {
     const base = env.name.length > 80 - suffix.length ? env.name.slice(0, 80 - suffix.length) : env.name;
     const name = (opts.name?.trim() || `${base}${suffix}`).slice(0, 80);
     // The environment's variables come along (ciphertext as it is): the cloned apps would otherwise start without them.
-    const variables = await this.prisma.environmentVariable.findMany({ where: { environmentId: envId }, select: { key: true, valueEnc: true } });
+    const variables = await this.prisma.environmentVariable.findMany({ where: { environmentId: envId }, select: { key: true, valueEnc: true, writeOnly: true, valueChangedAt: true } });
     const newEnv = await this.prisma.environment.create({ data: { projectId: env.projectId, name, ...(variables.length ? { variables: { create: variables } } : {}) } });
 
     // Keep a source-id → clone-id map per kind so we can re-wire the app→managed-DB links afterwards.

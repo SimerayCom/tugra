@@ -14,7 +14,7 @@ function harness(opts: {
   dbGetError?: boolean;
   permissionThrows?: boolean;
   setEnvFailIds?: string[]; // appIds whose setEnv rejects (to exercise partial-write / undo-retry paths)
-  appRows?: Record<string, { serverId?: string; clusterId?: string | null; source?: string; dockerOptions?: string | null; dbNetwork?: boolean }>; // per-app eligibility overrides
+  appRows?: Record<string, { serverId?: string; clusterId?: string | null; source?: string; dockerOptions?: string | null; dbNetwork?: boolean; writeOnlyEnv?: string[] }>; // per-app eligibility overrides
   serverDbEngines?: string[]; // engines of the DBs on the server (exposure disclosure); default one POSTGRES
   setDbNetworkFailIds?: string[]; // appIds whose setDbNetwork rejects (link-failure path)
   dbTaskResult?: Record<string, unknown>; // the database task's result flags (credentialsCarried, ...)
@@ -85,6 +85,7 @@ function harness(opts: {
             source: opts.appRows?.[id]?.source ?? "IMAGE",
             dockerOptions: opts.appRows?.[id]?.dockerOptions ?? null,
             dbNetwork: opts.appRows?.[id]?.dbNetwork ?? false,
+            writeOnlyEnv: opts.appRows?.[id]?.writeOnlyEnv ?? [],
           })),
         ),
       ),
@@ -160,6 +161,12 @@ describe("ImportExecutorService.remapEnvPlan", () => {
     // NEVER leak a raw password
     expect(JSON.stringify(plan)).not.toContain("S3cr3t");
     expect(JSON.stringify(plan)).not.toContain("NEWpw");
+  });
+
+  it("a write-only variable is rewritten like the others and shown by its name only", async () => {
+    const { svc } = harness({ appRows: { "app-1": { writeOnlyEnv: ["DATABASE_URL"] } } });
+    const plan = await svc.remapEnvPlan("user-1", "op-1");
+    expect(plan.apps[0].changes).toEqual([expect.objectContaining({ key: "DATABASE_URL", oldMasked: "***", newMasked: "***" })]);
   });
 
   it("preserve: when the Tugra DB already carries the app's old creds, only the host is swapped", async () => {

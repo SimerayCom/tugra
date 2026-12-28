@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards } from "@nestjs/common";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { ProjectTokenAccess } from "../api-tokens/project-token";
@@ -7,6 +7,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { AuthUser } from "../auth/strategies/jwt.strategy";
 import { RedisService } from "../redis/redis.service";
 import { teamConfinement } from "../common/team-confinement";
+import { requestClientIp } from "../common/observed-ip";
 import { McpService } from "./mcp.service";
 
 const BURST_WINDOW_SEC = 10;
@@ -40,8 +41,9 @@ export class McpController {
   @Post()
   @ProjectTokenAccess() // which tools: McpTool.projectToken
   @HttpCode(200)
-  async handle(@CurrentUser() user: AuthUser, @Body() body: unknown, @Res({ passthrough: true }) res: McpHttpResponse) {
-    const ctx = { userId: user.userId, scopes: user.scopes, tokenId: user.tokenId, ...(user.project ? { projectToken: true } : {}) };
+  async handle(@CurrentUser() user: AuthUser, @Body() body: unknown, @Res({ passthrough: true }) res: McpHttpResponse, @Req() req?: Parameters<typeof requestClientIp>[0]) {
+    const ip = req ? requestClientIp(req) : null;
+    const ctx = { userId: user.userId, scopes: user.scopes, tokenId: user.tokenId, ...(user.project ? { projectToken: true } : {}), ...(ip ? { ip } : {}) };
     // An OAuth grant is bound to the one team picked on the consent screen: every membership read below sees only
     // that team. PATs and sessions carry no team and run unconfined, exactly as before.
     if (user.oauthTeamId) return teamConfinement.run({ teamId: user.oauthTeamId }, () => this.dispatch(ctx, user, body, res));
@@ -49,7 +51,7 @@ export class McpController {
   }
 
   private async dispatch(
-    ctx: { userId: string; scopes: string[]; tokenId?: string; projectToken?: boolean },
+    ctx: { userId: string; scopes: string[]; tokenId?: string; projectToken?: boolean; ip?: string },
     user: AuthUser,
     body: unknown,
     res: McpHttpResponse,

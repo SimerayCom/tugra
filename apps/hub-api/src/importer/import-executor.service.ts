@@ -2306,6 +2306,7 @@ export class ImportExecutorService {
     // DONE app destinations → their decrypted env (writer-gated). Fetched first so a DB's mode can be
     // decided from the app URLs that reference it.
     const appEnvs: Array<{ itemRef: string; appId: string; name: string; env: Record<string, string> }> = [];
+    const hiddenOf = new Map<string, Set<string>>(); // app id to its write-only variables: rewritten like the others, shown as names
     for (const t of op.tasks) {
       if (t.status !== "DONE" || t.resourceType !== "application" || !t.resourceId || !t.itemRef) continue;
       let env: Record<string, string>;
@@ -2322,8 +2323,9 @@ export class ImportExecutorService {
     // The Tugra side of every migrated app and database (multi-host: which server each runs on; TLS state; whether the app can
     // join a private service network). One query each, read-only.
     const appRows = appEnvs.length
-      ? await this.prisma.application.findMany({ where: { id: { in: appEnvs.map((a) => a.appId) } }, select: { id: true, serverId: true, clusterId: true, source: true, composeAdopt: true, dockerOptions: true, dbNetwork: true, isPreview: true } })
+      ? await this.prisma.application.findMany({ where: { id: { in: appEnvs.map((a) => a.appId) } }, select: { id: true, serverId: true, clusterId: true, source: true, composeAdopt: true, dockerOptions: true, dbNetwork: true, isPreview: true, writeOnlyEnv: true } })
       : [];
+    for (const r of appRows) hiddenOf.set(r.id, new Set(r.writeOnlyEnv ?? []));
     const appRowById = new Map(appRows.map((r) => [r.id, r]));
     const dbRowIds = op.tasks.filter((t) => t.status === "DONE" && t.resourceType === "database" && !!t.resourceId).map((t) => t.resourceId as string);
     const dbRows = dbRowIds.length ? await this.prisma.database.findMany({ where: { id: { in: dbRowIds } }, select: { id: true, serverId: true, status: true, ssl: true, networkAliases: true } }) : [];
@@ -2478,8 +2480,7 @@ export class ImportExecutorService {
           targetItemRef: c.target.itemRef,
           targetName: c.target.name,
           targetKind: c.target.kind,
-          oldMasked: c.oldMasked,
-          newMasked: c.newMasked,
+          ...(hiddenOf.get(a.appId)?.has(c.key) ? { oldMasked: "***", newMasked: "***" } : { oldMasked: c.oldMasked, newMasked: c.newMasked }),
           confidence: c.confidence,
         })),
         unchangedCount,

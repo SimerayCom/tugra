@@ -71,6 +71,7 @@ import { SecretProvidersModule } from "./secret-providers/secret-providers.modul
 import { ApiTokensModule } from "./api-tokens/api-tokens.module";
 import { SavedViewsModule } from "./saved-views/saved-views.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
+import { SecretSafetyModule } from "./secret-safety/secret-safety.module";
 import { SharedVariablesModule } from "./shared-variables/shared-variables.module";
 import { GitSourcesModule } from "./git-sources/git-sources.module";
 import { RegistriesModule } from "./registries/registries.module";
@@ -170,6 +171,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     SavedViewsModule,
     DashboardModule,
     SharedVariablesModule,
+    SecretSafetyModule,
     GitSourcesModule,
     RegistriesModule,
     ProjectsModule,

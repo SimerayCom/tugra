@@ -15,6 +15,7 @@ import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
+import { canReadSecrets } from "../api-tokens/scopes";
 import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.interceptor";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -43,7 +44,7 @@ export class SharedVariablesController {
     @Query("environmentId") environmentId?: string,
   ) {
     const scope = new ZodValidationPipe(VariableScopeSchema).transform({ projectId: projectId || undefined, environmentId: environmentId || undefined }, { type: "query" }) as VariableScope;
-    return this.vars.list(user.userId, teamId, q, scope);
+    return this.vars.list(user.userId, teamId, q, scope, { valuesLeave: canReadSecrets(user.scopes ?? []) });
   }
 
   @Post()
@@ -53,7 +54,7 @@ export class SharedVariablesController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(SetSharedVarSchema)) body: SetSharedVarInput,
   ) {
-    return this.vars.upsert(user.userId, body.teamId, body.key, body.value, { projectId: body.projectId, environmentId: body.environmentId });
+    return this.vars.upsert(user.userId, body.teamId, body.key, body.value, { projectId: body.projectId, environmentId: body.environmentId }, body.writeOnly);
   }
 
   @Delete(":id")

@@ -12,6 +12,7 @@ import { TestProfilesController, TestRunsController, TestWorkersController } fro
 import { ApplicationsController } from "../applications/applications.controller";
 import { DomainDiagnosisController } from "../dns/domain-diagnosis.controller";
 import { ClustersController } from "../clusters/clusters.controller";
+import { RotationController } from "../secret-safety/rotation.controller";
 import { ObserveController } from "../observe/observe.controller";
 
 /**
@@ -67,6 +68,7 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["create a test profile (the command that runs on a server)", TestProfilesController, "create", ["deploy"]],
   ["change a test profile", TestProfilesController, "update", ["deploy"]],
   ["open a server to test runs", TestWorkersController, "save", ["admin"]],
+  ["names, ages and last reads of a team's variables", RotationController, "list", ["read:secrets"]],
   ["log download stays raw-only", ApplicationsController, "downloadLogs", ["read:secrets"]],
 ];
 

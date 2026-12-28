@@ -9,6 +9,9 @@ import { composeAppsByProject, ContainerMetricsService, resolveContainerLabel, t
 import { clampTail, normalizeSince, normalizeSearch } from "../common/log-filters";
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { sendFixed } from "./fixed-ops";
+import { CryptoService } from "../crypto/crypto.service";
+import { writeOnlyLogValues } from "../secret-safety/app-write-only";
+import { hideInLogStream } from "../secret-safety/log-hide";
 
 // A plain docker container name. The target is also matched against the server's live inventory before
 // use, so this is defence in depth against a name that would reach the shell-less docker/grep argv.
@@ -54,6 +57,7 @@ export class ContainerOpsService {
     private readonly agentWs: AgentWsServer,
     private readonly logStream: LogStreamService,
     private readonly containerMetrics: ContainerMetricsService,
+    private readonly crypto: CryptoService,
   ) {}
 
   /** Pre-flight access check (writer + agent online + the container really is on this host). Run from
@@ -66,12 +70,19 @@ export class ContainerOpsService {
     await this.assertKnownContainer(serverId, container);
   }
 
-  private async assertKnownContainer(serverId: string, container: string): Promise<void> {
+  /** The write-only values of the app a container belongs to: hidden here as in the app's own logs. Null for any other container. */
+  private async hiddenIn(serverId: string, container: string): Promise<string[] | null> {
+    const row = await this.assertKnownContainer(serverId, container);
+    const app = row.kind === "app" && row.resourceId ? await this.prisma.application.findUnique({ where: { id: row.resourceId } }) : null;
+    return app ? writeOnlyLogValues(this.prisma, this.crypto, app) : null;
+  }
+
+  private async assertKnownContainer(serverId: string, container: string): Promise<ContainerInventoryRow> {
     if (!CONTAINER_RE.test(container ?? "")) throw new BadRequestException("invalid container name");
     const inv = await this.containerMetrics.forServer(serverId);
-    if (!inv.containers.some((c) => c.name === container)) {
-      throw new BadRequestException("unknown container on this server");
-    }
+    const row = inv.containers.find((c) => c.name === container);
+    if (!row) throw new BadRequestException("unknown container on this server");
+    return row;
   }
 
   async streamLogs(
@@ -81,22 +92,21 @@ export class ContainerOpsService {
     opts: { tail?: number; follow?: boolean; since?: string; search?: string },
   ): Promise<Observable<LogStreamEvent>> {
     await this.assertLogAccess(userId, serverId, container);
+    const hide = await this.hiddenIn(serverId, container);
     await this.audit.log({ actor: userId, action: "server.container.logs.stream", target: serverId, meta: { container } });
-    return this.logStream.stream(serverId, container, {
-      tail: clampTail(opts.tail),
-      follow: opts.follow ?? true,
-      since: normalizeSince(opts.since),
-      search: normalizeSearch(opts.search),
-    });
+    const search = normalizeSearch(opts.search);
+    const stream = this.logStream.stream(serverId, container, { tail: clampTail(opts.tail), follow: opts.follow ?? true, since: normalizeSince(opts.since), search });
+    return hideInLogStream(stream, hide, search);
   }
 
   /** The whole log of one host container as a stream, for a file download (no line cap). */
   async downloadLogs(userId: string, serverId: string, container: string, opts: { since?: string }): Promise<{ stream: Observable<LogStreamEvent>; name: string }> {
     await this.assertLogAccess(userId, serverId, container);
     if (!this.agentWs.isOnline(serverId)) throw new ServiceUnavailableException("agent offline");
+    const hide = await this.hiddenIn(serverId, container);
     await this.audit.log({ actor: userId, action: "server.container.logs.download", target: serverId, meta: { container } });
     return {
-      stream: this.logStream.stream(serverId, container, { tail: LOG_TAIL_ALL, follow: false, since: normalizeSince(opts.since), search: "" }),
+      stream: hideInLogStream(this.logStream.stream(serverId, container, { tail: LOG_TAIL_ALL, follow: false, since: normalizeSince(opts.since), search: "" }), hide),
       name: logFileName(container),
     };
   }

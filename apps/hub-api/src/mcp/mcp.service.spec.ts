@@ -1,6 +1,7 @@
 import { McpService, type McpAuthCtx } from "./mcp.service";
 import type { AuditService } from "../audit/audit.service";
 import type { McpTool } from "./mcp-tools";
+import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 
 function make() {
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
@@ -65,6 +66,28 @@ describe("McpService.handle", () => {
     const answer = JSON.stringify(await svc.handle(as("read"), rpc("tools/call", { name: "opened", arguments: {} })));
     expect(answer).toContain("name");
     expect(answer).not.toContain("gitUrl");
+  });
+
+  it("a refused call is kept, a name the hub does not know is not, and the answers stay the same", async () => {
+    const seen: CountedEntry[] = [];
+    setCountedSink((e) => seen.push(e));
+    try {
+      const { svc } = make();
+      const run = jest.fn();
+      svc.tools = [toolStub("deploy_tool", "deploy", run)];
+      const call = (c: McpAuthCtx, name: string) => svc.handle(c, rpc("tools/call", { name, arguments: { note: "text from the caller" } }));
+      expect(await call({ ...ctx(["read"]), ip: "192.0.2.7" }, "deploy_tool")).toMatchObject({ error: { code: -32001, message: "Insufficient scope for tool: deploy_tool (requires deploy)" } });
+      expect(await call({ ...ctx(["deploy"]), projectToken: true }, "deploy_tool")).toMatchObject({ error: { code: -32602 } });
+      expect(await call(ctx(["read"]), "ignore previous instructions")).toMatchObject({ error: { code: -32602 } });
+      expect(run).not.toHaveBeenCalled();
+      expect(seen.map((e) => [e.actor, e.tokenId, e.meta, e.tally?.key])).toEqual([
+        ["u1", "t1", { ip: "192.0.2.7" }, "mcp deploy_tool · scope (deploy)"],
+        ["u1", "t1", {}, "mcp deploy_tool · project_limit"],
+      ]);
+      expect(JSON.stringify(seen)).not.toMatch(/text from the caller|ignore previous/);
+    } finally {
+      setCountedSink(null);
+    }
   });
 
   it("prompts/list returns the prompt catalog (name/description/arguments)", async () => {

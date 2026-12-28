@@ -73,7 +73,7 @@ export class AuditController {
   }
 }
 
-const CSV_COLUMNS: (keyof AuditView)[] = ["id", "createdAt", "actor", "action", "target", "meta"];
+const CSV_COLUMNS: (keyof AuditView)[] = ["id", "createdAt", "actor", "action", "target", "meta", "count", "lastAt"];
 
 /** Serialize audit views to CSV. Quotes any cell with a comma/quote/newline (doubling embedded quotes), and
  *  neutralizes spreadsheet formula injection by prefixing a cell that starts with =, +, -, @ or a control
@@ -85,7 +85,7 @@ export function toCsv(entries: AuditView[], truncated = false): string {
   }
   // In-band marker so a CSV consumer that ignores the X-Tugra-Audit-Truncated header still sees the result
   // was capped (prefixed with ' so it is inert as a spreadsheet formula, same as csvCell would do).
-  if (truncated) rows.push("'_truncated,,,,,result capped — narrow the date range for older rows");
+  if (truncated) rows.push("'_truncated,,,,,,,result capped — narrow the date range for older rows");
   return rows.join("\r\n") + "\r\n";
 }
 

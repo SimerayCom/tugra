@@ -12,6 +12,7 @@ import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetwork
 import { observeServerDate } from "./clock-skew";
 import { hubErrorText } from "../i18n/active";
 import { browserTimeZone } from "./time-zone";
+import type { WriteOnlyChange } from "./write-only";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
 import type { AdviceReport, CostsReport, CostSyncResult, RescaleView } from "./costs";
@@ -182,6 +183,7 @@ import type {
   ServerStatus,
   ServerView,
   SharedVariable,
+  VariableRotation,
   VariableScope,
   Team,
   TeamInvitation,
@@ -385,6 +387,9 @@ export function readCookie(name: string): string | null {
 export type EnvFlagView = { buildTime: boolean; runtime: boolean; literal: boolean; multiline: boolean };
 export type EnvFlagsResponse = {
   flags: Record<string, EnvFlagView>;
+  /** Names of the variables whose value the hub keeps to itself, and when each value was set and last returned (an older hub sends neither). */
+  writeOnly?: string[];
+  history?: Record<string, { valueChangedAt: string | null; lastReadAt: string | null }>;
   applicable: { buildTime: boolean; literal: boolean };
   limits: { multilineValueBytes: number; multilineKeys: number; multilineTotalBytes: number; buildTotalBytes: number };
 };
@@ -2559,10 +2564,11 @@ export const api = {
     return apiFetch<EnvFlagsResponse>(`/apps/${id}/env-flags`);
   },
   // `flags` is sent ONLY when provided: a present `flags` replaces every stored flag, an omitted one keeps them.
-  setAppEnv(id: string, env: Record<string, string>, flags?: Record<string, Partial<EnvFlagView>>) {
+  // `hidden` likewise: without it every write-only variable stays as it is, also one missing from `env`.
+  setAppEnv(id: string, env: Record<string, string>, flags?: Record<string, Partial<EnvFlagView>>, hidden: WriteOnlyChange = {}) {
     return apiFetch<{ ok: true }>(`/apps/${id}/env`, {
       method: "PUT",
-      body: JSON.stringify(flags === undefined ? { env } : { env, flags }),
+      body: JSON.stringify({ env, ...(flags === undefined ? {} : { flags }), ...hidden }),
     });
   },
   getAppDatabaseLinks(id: string) {
@@ -3663,11 +3669,14 @@ export const api = {
   listSharedVars(teamId: string, scope: VariableScope = {}) {
     return apiFetch<SharedVariable[]>(`/shared-variables?${new URLSearchParams({ teamId, ...scope })}`);
   },
-  setSharedVar(teamId: string, key: string, value: string, scope: VariableScope = {}) {
+  setSharedVar(teamId: string, key: string, value: string, scope: VariableScope = {}, writeOnly?: boolean) {
     return apiFetch<SharedVariable>("/shared-variables", {
       method: "POST",
-      body: JSON.stringify({ teamId, key, value, ...scope }),
+      body: JSON.stringify({ teamId, key, value, ...scope, ...(writeOnly === undefined ? {} : { writeOnly }) }),
     });
+  },
+  getVariableRotation(teamId: string) {
+    return apiFetch<VariableRotation>(`/variable-rotation?${new URLSearchParams({ teamId })}`);
   },
   deleteSharedVar(id: string) {
     return apiFetch<{ ok: true }>(`/shared-variables/${id}`, { method: "DELETE" });

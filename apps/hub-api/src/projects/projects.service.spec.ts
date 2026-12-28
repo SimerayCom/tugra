@@ -482,7 +482,7 @@ describe("ProjectsService - custom icon", () => {
       dbClone?: jest.Mock;
       links?: { appId: string; databaseId: string; envVar: string }[];
       linkCreate?: jest.Mock;
-      variables?: { key: string; valueEnc: string }[];
+      variables?: { key: string; valueEnc: string; writeOnly: boolean; valueChangedAt: Date | null }[];
     }) {
       const create = jest.fn().mockResolvedValue({ id: "e2", projectId: "p1", name: "production (copy)" });
       const linkCreate = opts.linkCreate ?? jest.fn().mockResolvedValue({});
@@ -564,8 +564,11 @@ describe("ProjectsService - custom icon", () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    it("carries the environment's own variables, ciphertext as it is", async () => {
-      const variables = [{ key: "REGION", valueEnc: "enc:eu" }];
+    it("carries the environment's own variables, ciphertext, mark and age as they are", async () => {
+      const variables = [
+        { key: "REGION", valueEnc: "enc:eu", writeOnly: false, valueChangedAt: null },
+        { key: "PW", valueEnc: "enc:x", writeOnly: true, valueChangedAt: new Date("2026-01-01T00:00:00Z") }, // stays hidden, and does not look new
+      ];
       const { svc, create } = setup({ variables });
       await svc.cloneEnvironment("u1", "e1", {});
       expect(create).toHaveBeenCalledWith({ data: { projectId: "p1", name: "production (copy)", variables: { create: variables } } });

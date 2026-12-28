@@ -2,6 +2,7 @@ import { ForbiddenException } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { ScheduledTasksService } from "./scheduled-tasks.service";
 import { PrismaService } from "../prisma/prisma.service";
+import type { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { ScheduledTasksSchedulerService } from "./scheduled-tasks.scheduler.service";
@@ -25,6 +26,7 @@ function make(
     audit,
     runner as ScheduledTaskRunnerService,
     { get: (slug: string) => TEMPLATES[slug] } as unknown as TemplateCatalogService,
+    { decrypt: (v: string) => v, encrypt: (v: string) => v } as unknown as CryptoService,
   );
 }
 
@@ -194,10 +196,15 @@ describe("ScheduledTasksService", () => {
 
   it("listRuns requires write, scopes the task to the app, and maps the history rows", async () => {
     const findMany = jest.fn().mockResolvedValue([
-      { id: "r1", status: "SUCCESS", trigger: "manual", exitCode: 0, output: "ok", error: null, startedAt: new Date(), finishedAt: new Date(), durationMs: 12 },
+      { id: "r1", status: "SUCCESS", trigger: "manual", exitCode: 0, output: "ok nobody-reads-this", error: null, startedAt: new Date(), finishedAt: new Date(), durationMs: 12 },
     ]);
+    const none = { findMany: jest.fn().mockResolvedValue([]) };
     const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(app) },
+      application: { findUnique: jest.fn().mockResolvedValue({ ...app, envEnc: JSON.stringify({ PW: "nobody-reads-this" }), writeOnlyEnv: ["PW"] }) },
+      sharedVariable: none,
+      projectVariable: none,
+      environmentVariable: none,
+      appRunSecrets: { findUnique: jest.fn().mockResolvedValue(null) },
       scheduledTask: { findFirst: jest.fn().mockResolvedValue({ id: "tk1", appId: "app1" }) },
       scheduledTaskRun: { findMany },
     } as unknown as PrismaService;
@@ -206,7 +213,7 @@ describe("ScheduledTasksService", () => {
     const runs = await make(prisma, access, scheduler).listRuns("u1", "app1", "tk1");
     expect(access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:config");
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { taskId: "tk1" } }));
-    expect(runs[0]).toMatchObject({ id: "r1", status: "SUCCESS", exitCode: 0 });
+    expect(runs[0]).toMatchObject({ id: "r1", status: "SUCCESS", exitCode: 0, output: "ok ••••" });
   });
 
   it("listRuns 404s a task that belongs to another app", async () => {

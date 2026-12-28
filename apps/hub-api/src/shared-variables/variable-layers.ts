@@ -5,6 +5,8 @@ import type { PrismaService } from "../prisma/prisma.service";
 export interface VariableRow {
   key: string;
   valueEnc: string;
+  /** Used by deploys, never returned: hidden in logs from everybody. */
+  writeOnly?: boolean;
 }
 
 /** The variables an app inherits, each layer sorted by key. A later layer wins over an earlier one; the app's own env wins over all three. */
@@ -29,7 +31,7 @@ export interface VariableTarget {
  * excludes from previews. Team variables are left as they always were: every preview gets them, and running previews may rely on that.
  */
 export async function loadVariableLayers(db: Db, app: VariableTarget): Promise<VariableLayers> {
-  const read = { select: { key: true, valueEnc: true }, orderBy: { key: "asc" } } as const;
+  const read = { select: { key: true, valueEnc: true, writeOnly: true }, orderBy: { key: "asc" } } as const;
   const [team, project, environment] = await Promise.all([
     db.sharedVariable.findMany({ where: teamRows(app), ...read }),
     db.projectVariable.findMany({ where: projectRows(app), ...read }),

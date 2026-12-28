@@ -2,6 +2,7 @@ import { ExecutionContext, ForbiddenException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { ScopesGuard } from "./scopes.guard";
 import type { Scope } from "./scopes";
+import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 
 /** Build an http ExecutionContext whose request carries the given scopes + method. */
 function ctxFor(scopes: string[] | undefined, method: string): ExecutionContext {
@@ -98,5 +99,24 @@ describe("ScopesGuard — the refusal names what is missing", () => {
     }
     expect(caught).toBeInstanceOf(ForbiddenException);
     expect(caught!.getResponse()).toMatchObject({ statusCode: 403, message: "insufficient token scope", requiredScopes: ["read:logs"], missingScopes: ["read:logs"] });
+  });
+});
+
+describe("ScopesGuard — a refused token leaves a trace", () => {
+  it("notes the token, the declared route and the missing scope; an allowed call notes nothing", () => {
+    const seen: CountedEntry[] = [];
+    setCountedSink((e) => seen.push(e));
+    try {
+      const guard = guardWithRequired(["read:secrets"]);
+      const ctx = ctxFor(["read"], "GET");
+      Object.assign(ctx.switchToHttp().getRequest(), { user: { scopes: ["read"], userId: "u1", tokenId: "tok1" }, route: { path: "/api/v1/apps/:id/env" }, url: "/api/v1/apps/private-name/env" });
+      expect(() => guard.canActivate(ctx)).toThrow(ForbiddenException);
+      expect(guard.canActivate(ctxFor(["read:secrets"], "GET"))).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ actor: "u1", tokenId: "tok1", action: "api_token.denied", tally: { key: "api GET /api/v1/apps/:id/env · scope (read:secrets)" } });
+      expect(JSON.stringify(seen)).not.toContain("private-name");
+    } finally {
+      setCountedSink(null);
+    }
   });
 });

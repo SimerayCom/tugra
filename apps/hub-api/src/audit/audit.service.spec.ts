@@ -257,3 +257,56 @@ describe("AuditService.log meta cap", () => {
     expect(create.mock.calls[0][0].data.meta).toEqual({ n: 1 });
   });
 });
+
+describe("AuditService.count", () => {
+  const setup = () => {
+    const run = jest.fn().mockResolvedValue(1);
+    const prisma = { $executeRaw: run, $queryRawUnsafe: jest.fn().mockResolvedValue([]), apiToken: { findUnique: jest.fn().mockResolvedValue({ name: "ci", prefix: "tugra_pat_ab" }) } };
+    return { run, prisma, svc: make(prisma as unknown as PrismaService) };
+  };
+  const entry = { actor: "u1", action: "api_token.denied", target: "tok1", teamId: "t1", tokenId: "tok1", tally: { name: "attempts", key: "mcp deploy_application · scope (deploy)" } };
+
+  it("the first one is written at once, names the token and adds itself to the hour's row", async () => {
+    const { run, svc } = setup();
+    await svc.count(entry);
+    const q = run.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(q.sql).toContain('ON CONFLICT ("bucket") WHERE "bucket" IS NOT NULL');
+    expect(q.sql).toContain('"count" = a."count" + EXCLUDED."count"');
+    const meta = JSON.parse(q.values.find((v) => typeof v === "string" && v.startsWith("{")) as string);
+    expect(meta).toEqual({ via: "pat", tokenId: "tok1", tokenName: "ci", tokenPrefix: "tugra_pat_ab", attempts: { "mcp deploy_application · scope (deploy)": 1 } });
+    await svc.onModuleDestroy();
+  });
+
+  it("repeats wait and are written as one with their number when the hub stops", async () => {
+    const { run, svc } = setup();
+    for (let i = 0; i < 200; i++) await svc.count(entry);
+    expect(run).toHaveBeenCalledTimes(1);
+    await svc.onModuleDestroy();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect((run.mock.calls[1][0] as { values: unknown[] }).values).toContain(199);
+  });
+
+  it("never throws: what it counts must go on", async () => {
+    const { run, svc } = setup();
+    run.mockRejectedValue(new Error("database is down"));
+    await expect(svc.count(entry)).resolves.toBeUndefined();
+    await svc.onModuleDestroy();
+  });
+
+  it("one row that cannot be written does not take the others with it", async () => {
+    const { run, svc } = setup();
+    const other = { ...entry, target: "tok2", tokenId: "tok2" };
+    for (const e of [entry, other, entry, other]) await svc.count(e);
+    run.mockReset().mockRejectedValueOnce(new Error("no")).mockResolvedValue(1);
+    await svc.onModuleDestroy();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the token and the way in from the request when the entry does not say", async () => {
+    const { run, svc } = setup();
+    await auditContext.run({ via: "session" }, () => svc.count({ actor: "u1", action: "secret.read.app.env", target: "a1", teamId: "t1", meta: { names: 2 } }));
+    const q = run.mock.calls[0][0] as { values: unknown[] };
+    expect(JSON.parse(q.values.find((v) => typeof v === "string" && v.startsWith("{")) as string)).toEqual({ names: 2, via: "session" });
+    await svc.onModuleDestroy();
+  });
+});
