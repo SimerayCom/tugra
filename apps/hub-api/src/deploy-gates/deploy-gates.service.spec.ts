@@ -21,6 +21,7 @@ function make(o: { app?: object; dep?: object | null; newer?: number; waiting?: 
     deploymentGate: { findMany: jest.fn(async (a: { where: { toldAt?: null } }) => ("toldAt" in a.where ? (o.tell ?? []) : (o.waiting ?? []))), updateMany: jest.fn().mockResolvedValue({ count: o.count ?? 1 }) },
     cluster: { findMany: jest.fn().mockResolvedValue([{ swarmManagerId: "m1" }]) },
   };
+  Object.assign(prisma, { $transaction: (run: (tx: unknown) => unknown) => run(prisma) });
   const access = { teamRole: jest.fn().mockResolvedValue("OWNER"), requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const apps = { redriveQueuedForServer: jest.fn().mockResolvedValue(undefined), redriveQueuedClusteredForServer: jest.fn().mockResolvedValue(undefined), deployPastGate: jest.fn().mockResolvedValue(undefined) };
@@ -39,6 +40,22 @@ describe("settings", () => {
     expect(w.apps.redriveQueuedForServer).toHaveBeenCalledWith("s1");
     await w.svc.set("u1", "a1", NO_GATE);
     expect(w.prisma.application.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { deployGate: Prisma.DbNull } });
+  });
+
+  it("what is asked for now is waited for from now on; what was asked for already keeps its time", async () => {
+    const restarted = async (before: object | null, after: object) => {
+      const w = make({ app: { deployGate: before && { ...NO_GATE, ...before } } });
+      await w.svc.set("u1", "a1", { ...NO_GATE, ...after });
+      return w.prisma.deploymentGate.updateMany.mock.calls as unknown as [{ where: object; data: { createdAt: Date } }][];
+    };
+    const freezes = [{ repeat: "once" as const, startsAt: "2026-12-20T00:00:00.000Z", endsAt: "2027-01-05T00:00:00.000Z" }];
+    for (const more of [{ approval: true }, { testProfileId: "p1" }]) {
+      const calls = await restarted({ freezes }, { freezes, ...more });
+      expect(calls).toEqual([[{ where: { appId: "a1", deployment: { status: "QUEUED" } }, data: { createdAt: expect.any(Date) } }]]);
+    }
+    expect(await restarted({ approval: true }, { approval: true, freezes })).toEqual([]);
+    expect(await restarted({ approval: true, testProfileId: "p1" }, { testProfileId: "p1" })).toEqual([]);
+    expect(await restarted({ approval: true }, {})).toEqual([]);
   });
 
   it("a profile of somebody else, tests without a repository and a preview are refused", async () => {

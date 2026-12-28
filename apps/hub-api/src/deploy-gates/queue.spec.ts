@@ -72,6 +72,17 @@ describe("the queue and the gate", () => {
     expect(w.gates.get("d1")).toMatchObject({ approvedAt: null, forcedAt: null, commitSha: null, commitState: "looking" });
   });
 
+  it("what the app deploys now gets all the time there is, however long the one before it waited", async () => {
+    const w = world({ testProfileId: "p1", testWaitMin: 30 }, { gates: [{ id: "g", deploymentId: "d1", target: "another", createdAt: min(-60) }] });
+    expect(await w.claim()).toBeNull();
+    expect(w.deployments[0]).toMatchObject({ status: "QUEUED" });
+    expect(waits(w.deployments[0])).toEqual(["commit"]);
+    // the same wait, for the same thing, is over by then
+    const late = world({ testProfileId: "p1", testWaitMin: 30 }, { gates: [{ id: "g", deploymentId: "d1", createdAt: min(-60) }] });
+    expect(await late.claim()).toBeNull();
+    expect(late.gates.get("d1")).toMatchObject({ stopped: "commit_unknown" });
+  });
+
   it("asks for the run of this team, this profile and this commit; a red one ends the deployment and the next gets its turn", async () => {
     const w = world({ testProfileId: "p1" }, { deployments: [{ trigger: "checks", commitSha: sha }], run: { id: "r1", state: "FINISHED", result: "FAILED", revisionMatch: null } });
     expect(await w.claim()).toBeNull();

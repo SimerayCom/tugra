@@ -83,8 +83,8 @@ export async function checkGate(tx: Db, appId: string, dep: Deployment, stored: 
   let row = await tx.deploymentGate.findUnique({ where: { deploymentId: dep.id } });
   const asksForCommit = settings.approval || !!settings.testProfileId;
   if (row && row.target !== target) {
-    // the app now deploys something else than what was looked at
-    row = await tx.deploymentGate.update({ where: { deploymentId: dep.id }, data: { ...fresh(app, dep, target), approvedBy: null, approvedAt: null, forcedBy: null, forcedAt: null, toldAt: null } });
+    // the app now deploys something else than what was looked at: it comes to the gate anew, with all the time there is for a test and an approval
+    row = await tx.deploymentGate.update({ where: { deploymentId: dep.id }, data: { ...fresh(app, dep, target), approvedBy: null, approvedAt: null, forcedBy: null, forcedAt: null, toldAt: null, createdAt: now } });
   }
   if (!row && asksForCommit) row = await tx.deploymentGate.create({ data: { deploymentId: dep.id, appId, createdAt: now, ...fresh(app, dep, target) } });
   const commit = row?.commitSha ?? null;

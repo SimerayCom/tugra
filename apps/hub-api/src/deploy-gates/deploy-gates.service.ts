@@ -112,7 +112,14 @@ export class DeployGatesService implements OnApplicationBootstrap {
       if (why === "kind") throw new BadRequestException({ statusCode: 400, code: "deploy_gate_scan_kind", message: "a compose stack and an app on a cluster have no single image that can be looked at before it starts" });
       if (why === "off") throw new BadRequestException({ statusCode: 400, code: "deploy_gate_scan_off", message: "image scanning is turned off on this instance; its owner can turn it on" });
     }
-    const saved = await this.prisma.application.update({ where: { id: appId }, data: { deployGate: open ? Prisma.DbNull : (input as unknown as Prisma.InputJsonValue) } });
+    const before = readSettings(app.deployGate);
+    const asksMore = (input.approval && !before?.approval) || (!!input.testProfileId && input.testProfileId !== before?.testProfileId);
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const after = await tx.application.update({ where: { id: appId }, data: { deployGate: open ? Prisma.DbNull : (input as unknown as Prisma.InputJsonValue) } });
+      // the time for a test or an approval begins when it is asked for, not when the deployment began to wait for something else
+      if (asksMore) await tx.deploymentGate.updateMany({ where: { appId, deployment: { status: "QUEUED" } }, data: { createdAt: new Date() } });
+      return after;
+    });
     await this.audit.log({ actor: userId, action: "app.deploy_gate.update", target: appId, meta: { approval: input.approval, tests: !!input.testProfileId, whenUnknown: input.whenUnknown, freezes: input.freezes.length, scan: input.scan ? { from: input.scan.from, onlyFixable: input.scan.onlyFixable, whenUnknown: input.scan.whenUnknown, ignored: input.scan.ignore.map((i) => i.id) } : null } });
     await this.askQueue([saved]); // what was waiting may go now
     return this.view(saved);
