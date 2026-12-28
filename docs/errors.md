@@ -23,9 +23,28 @@ To know in which release an error began, set these resource attributes, for exam
 
 Without them Tugra says that the release is unknown. It never guesses one.
 
+### A mobile app with Firebase Crashlytics
+
+Tugra can read the crashes, freezes (ANR) and non-fatal errors that Crashlytics already collected. The app itself does not change, and Tugra only reads.
+
+You need, in the Google Cloud project of the Firebase app:
+
+1. the **Firebase Crashlytics API** enabled;
+2. a service account with the role **Firebase Crashlytics Viewer** and nothing else;
+3. a JSON key of that account.
+
+Connect it with the app id of Firebase (`1:1234567890:android:0a1b2c3d4e5f`) and the key. The key is stored encrypted and never shown again. Connecting needs the permission for integrations.
+
+- The first read starts within a minute and goes back 30 days. Then Tugra reads every 15 minutes, and once a day the last 30 days again, because a phone reports a crash only when the app is next opened.
+- One read makes at most 21 requests. When there are more groups than fit in them, the rarest are left out.
+- Crashlytics decides what is the same error; Tugra takes its groups as they are, with the link to each.
+- When a group is closed or muted in Crashlytics, or opened again there, it changes in Tugra too, within a day and as long as it had an error in the last 30 days. What you resolve in Tugra stays in Tugra; nothing is written to Crashlytics.
+- Tugra keeps up to five examples of a group, not every event.
+- When a read fails, the source says why, such as a key that is no longer accepted, a missing role or too many requests. Tugra tries again later and waits longer each time, for as long as Google asked for. *Check now* tries at once, except when Google asked to wait.
+
 ## What makes two errors the same
 
-The type and the functions of your app it went through, not the message and not the line numbers. Code that only moved stays the same error. Two services are kept apart. Stack traces of JavaScript, Python, Java and Kotlin, Swift and Dart are read. For any other the type and the message are used, without the numbers and ids in them.
+For errors that an app sends by itself: the type and the functions of your app it went through, not the message and not the line numbers. Code that only moved stays the same error. Two services are kept apart. Stack traces of JavaScript, Python, Java and Kotlin, Swift and Dart are read. For any other the type and the message are used, without the numbers and ids in them.
 
 ## What is kept, and what is not
 

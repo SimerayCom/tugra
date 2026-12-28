@@ -52,8 +52,8 @@ export interface Account {
 export interface ConnectorSession {
   /** The groups that had errors in `[from, to)`, unix milliseconds; page by page. `more`: there were others than could be read. */
   groups(from: number, to: number): AsyncGenerator<{ groups: ExternalGroup[]; more: boolean }>;
-  /** Examples by ExternalGroup.sample. One that is gone or cannot be read is left out. */
-  samples(refs: readonly string[]): Promise<Map<string, RawSample>>;
+  /** Examples by ExternalGroup.sample; null for one that is gone. One that could not be read this time is left out. */
+  samples(refs: readonly string[]): Promise<Map<string, RawSample | null>>;
   /** Requests so far, the sign-in included. */
   readonly calls: number;
 }

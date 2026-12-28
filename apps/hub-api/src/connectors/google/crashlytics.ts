@@ -67,15 +67,21 @@ class Session implements ConnectorSession {
     }
   }
 
-  async samples(refs: readonly string[]): Promise<Map<string, RawSample>> {
-    const out = new Map<string, RawSample>();
+  async samples(refs: readonly string[]): Promise<Map<string, RawSample | null>> {
+    const out = new Map<string, RawSample | null>();
     const names = [...new Set(refs)].filter((r) => EVENT_NAME.test(r));
+    for (const r of refs) if (!EVENT_NAME.test(r)) out.set(r, null);
     for (let i = 0; i < names.length && this.left() >= 1; i += API.eventsPerRequest) {
-      const answer: Obj = await this.get(eventsPath(this.app, names.slice(i, i + API.eventsPerRequest))).catch((e) => {
-        // these ten cannot be read; the others may
-        if (e instanceof ConnectorError && (e.code === "format" || e.code === "notFound")) return {};
-        throw e;
-      });
+      const asked = names.slice(i, i + API.eventsPerRequest);
+      let answer: Obj = {};
+      try {
+        answer = await this.get(eventsPath(this.app, asked));
+      } catch (e) {
+        // these ten cannot be read this time; the others may
+        if (e instanceof ConnectorError && e.code === "format") continue;
+        if (!(e instanceof ConnectorError && e.code === "notFound")) throw e;
+      }
+      for (const name of asked) out.set(name, null);
       for (const event of list(answer.events, "events")) {
         const sample = toSample(event);
         // asked for under one name of the project, it may answer with the other: the id at the end is the same
@@ -93,12 +99,12 @@ function refused(status: number, body: unknown, waitMs: number | null): Connecto
   // of the answer only these fixed words are looked at
   const error = obj(obj(body).error);
   const reasons = [str(error.status), ...list(error.details, "details").map((d) => str(d.reason))];
-  if (status === 429 || reasons.includes("RESOURCE_EXHAUSTED") || reasons.includes("RATE_LIMIT_EXCEEDED")) return new ConnectorError("quota", "the service asked to wait: too many requests", waitMs);
+  if (status === 429 || (status >= 500 && waitMs !== null) || reasons.includes("RESOURCE_EXHAUSTED") || reasons.includes("RATE_LIMIT_EXCEEDED")) return new ConnectorError("quota", "the service asked to wait before the next request", waitMs);
   if (status === 401) return new ConnectorError("auth", "the service no longer accepts the key");
   if (status === 403 && reasons.includes("SERVICE_DISABLED")) return new ConnectorError("disabled", "the Crashlytics API is not enabled in the Google Cloud project");
   if (status === 403) return new ConnectorError("permission", "the service account may not read this app; it needs the role Firebase Crashlytics Viewer");
   if (status === 404) return new ConnectorError("notFound", "the service does not know this app");
-  if (status >= 500) return new ConnectorError("network", "the service does not work right now", waitMs);
+  if (status >= 500) return new ConnectorError("network", "the service does not work right now");
   return new ConnectorError("format", "the service answered in a form that is not known");
 }
 

@@ -46,8 +46,8 @@ export function assertion(a: ServiceAccount, scope: string, audience: string, no
 export async function accessToken(a: ServiceAccount, scope: string, audience: string, url: URL): Promise<string> {
   const form = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: assertion(a, scope, audience, Date.now()) });
   const { status, body, waitMs } = await ask(url, "POST", {}, form.toString());
-  if (status === 429) throw new ConnectorError("quota", "the service asked to wait before the next sign-in", waitMs);
-  if (status >= 500) throw new ConnectorError("network", "the sign-in of the service does not work right now", waitMs);
+  if (status === 429 || (status >= 500 && waitMs !== null)) throw new ConnectorError("quota", "the service asked to wait before the next sign-in", waitMs);
+  if (status >= 500) throw new ConnectorError("network", "the sign-in of the service does not work right now");
   if (status !== 200) throw new ConnectorError("auth", "the service refused the key; it may have been deleted, or the clock of this server is wrong");
   const token = (body as { access_token?: unknown } | null)?.access_token;
   if (typeof token !== "string" || !/^[\x21-\x7e]{1,8192}$/.test(token)) throw new ConnectorError("format", "the service answered the sign-in in a form that is not known");

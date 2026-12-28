@@ -3,7 +3,9 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { AppErrors } from "../src/errors-tugra/app-errors.service";
-import type { ExternalGroup } from "../src/errors/connector";
+import { ConnectorPoller } from "../src/connectors/poller";
+import { ConnectorError, type Connector, type ExternalGroup } from "../src/errors/connector";
+import type { ErrorHost } from "../src/errors/host";
 import type { Sample } from "../src/errors/core/sample";
 import { personKey } from "../src/errors/core/privacy";
 import type { Incoming } from "../src/errors/ledger";
@@ -96,6 +98,50 @@ describe("errors (e2e)", () => {
     expect(detail.body).toMatchObject({ title: "Cart.kt line 41", culprit: "Cart.total (app/cart.js)", samples: [{ context: { os: "Android 16" }, thrown: [{ type: "TypeError" }] }], first: null });
     expect(detail.body.trend).toHaveLength(14);
     expect(detail.body.trend[13]).toBe(4);
+  });
+
+  it("reads a service that is due once, however many hubs look, and not before its time", async () => {
+    const kind = `fake${run}`; // a kind of its own: nothing else in the database is read here
+    const opened: string[] = [];
+    let refuse = false;
+    const connector: Connector = {
+      kind,
+      historyDays: 90,
+      account: (typed) => typed,
+      open: (account) => ({
+        calls: 2,
+        async *groups() {
+          opened.push(account.app);
+          await new Promise((r) => setTimeout(r, 50));
+          if (refuse) throw new ConnectorError("permission", "no");
+          yield { groups: [external({ id: account.app.replace(/\W/g, "") })], more: false };
+        },
+        samples: async (refs) => new Map(refs.map((r) => [r, sample(Date.now(), "Cart.total")])),
+      }),
+    };
+    const crypto = app.get(CryptoService);
+    const host = { decrypt: (s: string) => crypto.decrypt(s) } as ErrorHost;
+    const hubs = [1, 2, 3].map(() => new ConnectorPoller(prisma, store, host, [connector]));
+    const [a, b, later] = [
+      await source(ann, { kind, keyEnc: crypto.encrypt("k"), nextAt: new Date(Date.now() - 60_000) }),
+      await source(ann, { kind, keyEnc: crypto.encrypt("k"), nextAt: new Date(Date.now() - 60_000) }),
+      await source(ann, { kind, keyEnc: crypto.encrypt("k"), nextAt: new Date(Date.now() + 3_600_000) }),
+    ];
+    await Promise.all(hubs.map((h) => h.tick()));
+    expect([...opened].sort()).toEqual(expect.arrayContaining([a.externalApp, b.externalApp]));
+    expect(opened).not.toContain(later.externalApp);
+    // each was opened for its groups by one hub only
+    expect(opened).toHaveLength(2);
+    const after = await prisma.observeSource.findUniqueOrThrow({ where: { id: a.id }, include: { groups: { include: { samples: true } } } });
+    expect(after).toMatchObject({ failure: null, failures: 0, leaseBy: null, leaseUntil: null, syncedAt: expect.any(Date), groups: [{ count: 4, sampleRef: null, samples: [{ key: "ref1" }] }] });
+    expect(after.nextAt!.getTime()).toBeGreaterThan(Date.now() + 10 * 60_000);
+
+    refuse = true;
+    await as(ann, "post", `/errors/sources/${a.id}/check`).expect(200);
+    // due by any clock: that of the database may be behind the hub's
+    await prisma.observeSource.update({ where: { id: a.id }, data: { nextAt: new Date(Date.now() - 60_000) } });
+    await hubs[0]!.tick();
+    expect((await as(ann, "get", "/errors/sources").expect(200)).body.find((s: { id: string }) => s.id === a.id)).toMatchObject({ state: "failing", failure: "permission", open: 1 });
   });
 
   it("resolves an error, and opens it again when it is seen after the fix", async () => {

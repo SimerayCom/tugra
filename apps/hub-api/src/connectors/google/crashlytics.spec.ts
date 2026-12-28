@@ -116,7 +116,8 @@ describe("the Crashlytics connector, against a server that answers like it", () 
     answer(() => (++n === 1 ? { status: 200, body: { events: [event] } } : { status: 200, body: "<html>" }));
     const session = open(3);
     const got = await session.samples([EVENT, ...Array.from({ length: 15 }, (_, i) => EVENT.replace(/e1$/, `x${i}`))]);
-    expect([[...got.keys()], session.calls, seen.filter((s) => s.path === "/token").length]).toEqual([[EVENT], 3, 1]);
+    // of the ten that were answered one is there and nine are gone; the six others were not read, and may still be there
+    expect([[...got].filter(([, s]) => s).map(([ref]) => ref), got.size, session.calls, seen.filter((s) => s.path === "/token").length]).toEqual([[EVENT], 10, 3, 1]);
     expect(JSON.stringify(session)).not.toMatch(/PRIVATE KEY|t0ken/);
   });
 
@@ -140,7 +141,9 @@ describe("the Crashlytics connector, against a server that answers like it", () 
   it("reads an example: what was thrown, where it ran and what came before", async () => {
     answer(() => ({ status: 200, body: { events: [event, { name: "x/gone" }, null] } }));
     const session = open();
-    const raw = (await session.samples([EVENT, EVENT, "not an event"])).get(EVENT)!;
+    const got = await session.samples([EVENT, EVENT, "not an event"]);
+    const raw = got.get(EVENT)!;
+    expect(got.get("not an event")).toBeNull();
     expect([session.calls, seen[1]!.path, seen[1]!.query.getAll("names")]).toEqual([2, `/v1alpha/projects/1234567890/apps/${APP}/events:batchGet`, [EVENT]]);
     expect(raw).toMatchObject({ kind: "crash", release: "1.4.2 (381)", commit: "3f2a1b9c".repeat(5), steps: [{ at: Date.parse("2026-12-28T09:29:00Z"), name: "open_cart" }] });
     expect(raw.thrown.map((t) => [t.type, t.frames.map((f) => [f.fn, f.line, f.app])])).toEqual([
@@ -163,7 +166,7 @@ describe("the Crashlytics connector, against a server that answers like it", () 
       ] },
     }));
     const got = await open().samples([EVENT, EVENT.replace(/e1$/, "e2")]);
-    expect([...got.values()].map((s) => [s.kind, s.thrown[0]!.type, s.thrown[0]!.frames[0]!.file, s.context!.thread])).toEqual([["error", "SIGABRT", "Shop", "worker"], ["error", "ShopError", "Shop", ""]]);
+    expect([...got.values()].map((s) => [s!.kind, s!.thrown[0]!.type, s!.thrown[0]!.frames[0]!.file, s!.context!.thread])).toEqual([["error", "SIGABRT", "Shop", "worker"], ["error", "ShopError", "Shop", ""]]);
   });
 
   it.each<[string, Reply, string, number | null]>([
@@ -173,6 +176,7 @@ describe("the Crashlytics connector, against a server that answers like it", () 
     ["404", { status: 404 }, "notFound", null],
     ["429", { status: 429, headers: { "retry-after": "120" } }, "quota", 120_000],
     ["503", { status: 503 }, "network", null],
+    ["503 that says how long", { status: 503, headers: { "retry-after": "3600" } }, "quota", 3_600_000],
     ["a redirect", { status: 302, headers: { location: "http://127.0.0.1:1/" } }, "format", null],
     ["no JSON", { status: 200, body: "<html>" }, "format", null],
     ["rows without an issue", { status: 200, body: { groups: [{ renamed: {} }] } }, "format", null],
