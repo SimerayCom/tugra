@@ -184,6 +184,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /fleet/updates/apply/start body.serverIds[]": BULK,
   "POST /fleet/updates/check body.serverIds[]": BULK,
   "POST /fleet/updates/check/start body.serverIds[]": BULK,
+  "POST /fleet/updates/window body.serverIds[]": BULK,
   "POST /fleet/backup-config body.databaseIds[]": BULK,
   "POST /backup-health/bulk body.databaseIds[]": "BackupHealthService.fix answers for each database on its own, through BackupsService.setSchedule; another team's database and an unknown id both read denied.",
   "POST /backup-health/bulk body.destinationId": "BackupsService.setSchedule: assertDestinationUsable for the database's team; another team's destination and an unknown id are refused in the same words.",

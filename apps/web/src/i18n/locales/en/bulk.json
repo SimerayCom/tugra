@@ -70,5 +70,20 @@
   "patchEngineLeft": "The container engine (Docker) was left out on purpose, so no app restarted; its updates are still pending. To install them, untick “Keep apps running” and apply again: Docker restarts and every app on those servers restarts with it.",
   "skippedOne": "Skipped",
   "servicesDown": "Updated, but these services are down and did not start again: {list}",
-  "servicesRestarted": "These services stopped during the update and were started again: {list}"
+  "servicesRestarted": "These services stopped during the update and were started again: {list}",
+  "updatesSecurity": { "one": "{n} for security", "other": "{n} for security" },
+  "securityTotal": "Security updates among them: {n}.",
+  "securityUnknown": { "one": "{n} server could not tell which of its updates are for security.", "other": "{n} servers could not tell which of their updates are for security." },
+  "windowOpen": "Nightly updates",
+  "windowTitle": { "one": "Nightly updates on {n} server", "other": "Nightly updates on {n} servers" },
+  "windowHint": "When the daily check found updates, they are installed at this hour, each server in its own time zone. Apps keep running: the container engine is left out.",
+  "windowReboot": "No server is restarted unless its own page allows it. A server that already allows it keeps that.",
+  "windowOff": "The nightly installation stops on these servers, and so does the restart after it where it was allowed.",
+  "windowApply": { "one": "Save for {n} server", "other": "Save for {n} servers" },
+  "windowResult": "{applied} saved · {skipped} left out",
+  "windowSaved": "Saved",
+  "windowNow": "Now at {hour} ({zone})",
+  "windowNone": "Now off",
+  "windowReadOnly": "Read-only, left out",
+  "windowProtected": "Protected from fleet-wide operations, left out"
 }

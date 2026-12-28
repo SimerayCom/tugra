@@ -732,6 +732,49 @@ describe("PatchService: the owner's nightly update window", () => {
     await make(prisma, access, {}).setWindow("u1", "s1", { enabled: true, hour: 4 });
     expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { patchAutoApply: true, patchAutoHour: 4 } });
   });
+
+  describe("on many servers at once", () => {
+    function fleet() {
+      const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+      const rows = [
+        { id: "s1", teamId: "t1", bulkProtected: false },
+        { id: "s2", teamId: "t1", bulkProtected: true },
+        { id: "s3", teamId: "t2", bulkProtected: false },
+        { id: "s4", teamId: "t1", bulkProtected: false },
+      ];
+      const prisma = { server: { findMany: jest.fn().mockResolvedValue(rows), updateMany } } as unknown as PrismaService;
+      const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(["servers:ops"])], ["t2", new Set(["servers:view"])]])) } as unknown as TeamAccessService;
+      const cancelWindowReboot = jest.fn().mockResolvedValue(undefined);
+      return { svc: make(prisma, access, {}, undefined, { request: jest.fn(), cancelWindowReboot }), updateMany, cancelWindowReboot };
+    }
+    const windowEntries = () => (audit.log as jest.Mock).mock.calls.map((c) => c[0]).filter((e) => e.action === "server.patch.window.update");
+    beforeEach(() => (audit.log as jest.Mock).mockClear());
+
+    it("sets the hour where the caller may, leaves protected and foreign servers out, and records each server", async () => {
+      const f = fleet();
+      const r = await f.svc.setWindowBulk("u1", ["s1", "s1", "s2", "s3", "s4", "gone"], { enabled: true, hour: 4 });
+      expect(r).toEqual({ applied: ["s1", "s4"], skipped: ["s3", "gone"], protected: ["s2"] });
+      expect(f.updateMany).toHaveBeenCalledTimes(1);
+      // the consent to restart is not part of it: it takes the server's name, on its own page
+      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: { in: ["s1", "s4"] } }, data: { patchAutoApply: true, patchAutoHour: 4 } });
+      expect(windowEntries().map((e) => e.target)).toEqual(["s1", "s4"]);
+      expect(f.cancelWindowReboot).not.toHaveBeenCalled();
+    });
+
+    it("turning it off keeps each server's hour, ends the consent to restart and calls off a restart that waits", async () => {
+      const f = fleet();
+      await f.svc.setWindowBulk("u1", ["s1", "s4"], { enabled: false });
+      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: { in: ["s1", "s4"] } }, data: { patchAutoApply: false, patchAutoReboot: false, patchAutoRebootBy: null } });
+      expect(f.cancelWindowReboot.mock.calls.map((c) => c[0])).toEqual(["s1", "s4"]);
+    });
+
+    it("writes nothing when no chosen server may be changed", async () => {
+      const f = fleet();
+      expect(await f.svc.setWindowBulk("u1", ["s3"], { enabled: true, hour: 4 })).toEqual({ applied: [], skipped: ["s3"], protected: [] });
+      expect(f.updateMany).not.toHaveBeenCalled();
+      expect(windowEntries()).toEqual([]);
+    });
+  });
 });
 
 describe("PatchService: the nightly window restarts a server when an update needs it (its own opt-in)", () => {

@@ -143,6 +143,24 @@ describe("Bulk ops (e2e)", () => {
     await prisma.team.deleteMany({ where: { id: otherTeam.id } }).catch(() => undefined);
   });
 
+  it("sets the nightly update window on writable servers only and refuses a window without an hour", async () => {
+    const mine = await request(app.getHttpServer()).post("/servers").set("Authorization", `Bearer ${token}`).send({ name: "window-1", teamId }).expect(201);
+    const mineId = mine.body.server.id;
+    const otherTeam = await prisma.team.create({ data: { name: "window-other" } });
+    const foreign = await prisma.server.create({ data: { name: "window-foreign", teamId: otherTeam.id } });
+    const send = (body: object) => request(app.getHttpServer()).post("/fleet/updates/window").set("Authorization", `Bearer ${token}`).send(body);
+
+    await send({ serverIds: [mineId], enabled: true }).expect(400);
+    const res = await send({ serverIds: [mineId, foreign.id], enabled: true, hour: 5 }).expect(200);
+    expect(res.body).toEqual({ applied: [mineId], skipped: [foreign.id], protected: [] });
+    expect(await prisma.server.findUnique({ where: { id: mineId } })).toMatchObject({ patchAutoApply: true, patchAutoHour: 5, patchAutoReboot: false });
+    expect(await prisma.server.findUnique({ where: { id: foreign.id } })).toMatchObject({ patchAutoApply: false });
+
+    await send({ serverIds: [mineId], enabled: false }).expect(200);
+    expect(await prisma.server.findUnique({ where: { id: mineId } })).toMatchObject({ patchAutoApply: false, patchAutoHour: 5 });
+    await prisma.team.deleteMany({ where: { id: otherTeam.id } }).catch(() => undefined);
+  });
+
   it("bulk-applies backup schedule to writable databases and skips foreign ones", async () => {
     const dbData = { serverId: "srv-x", name: "d", engine: "POSTGRES" as const, version: "16", image: "postgres:16-alpine", port: 5432, credentials: "x" };
     // Databases require an environment (FK). Reuse my team's default env; give the foreign team its own.

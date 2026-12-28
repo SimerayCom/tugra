@@ -266,6 +266,38 @@ export class PatchService {
     if (consent.patchAutoReboot === false) await this.reboots?.cancelWindowReboot(serverId);
   }
 
+  /**
+   * The same nightly window on many servers. The caller needs `servers:ops` in each server's own team; other ids (unknown ones too) are
+   * skipped, and a protected server is left out: its window would not run. Turning the window on or moving its hour leaves the consent to
+   * restart as each server has it; turning it off ends that consent, as on the server's own page.
+   */
+  async setWindowBulk(userId: string, serverIds: string[], cfg: { enabled: boolean; hour?: number }): Promise<{ applied: string[]; skipped: string[]; protected: string[] }> {
+    const ids = [...new Set(serverIds)];
+    const servers = await this.prisma.server.findMany({ where: { id: { in: ids } }, select: { id: true, teamId: true, bulkProtected: true } });
+    const plan = planTargets(ids, servers, await this.access.permissionsByTeam(userId), "servers:ops", { skipProtected: true });
+    const applied = plan.filter((p) => p.run).map((p) => p.serverId);
+    if (applied.length) {
+      await this.prisma.server.updateMany({
+        where: { id: { in: applied } },
+        data: {
+          patchAutoApply: cfg.enabled,
+          ...(cfg.hour !== undefined ? { patchAutoHour: cfg.hour } : {}),
+          ...(cfg.enabled ? {} : { patchAutoReboot: false, patchAutoRebootBy: null }),
+        },
+      });
+    }
+    // One entry per server: the change belongs to each server's own history.
+    for (const id of applied) {
+      await this.audit.log({ actor: userId, action: "server.patch.window.update", target: id, meta: { enabled: cfg.enabled, ...(cfg.hour !== undefined ? { hour: cfg.hour } : {}), servers: applied.length, ...(cfg.enabled ? {} : { reboot: false }) } });
+      if (!cfg.enabled) await this.reboots?.cancelWindowReboot(id);
+    }
+    return {
+      applied,
+      skipped: plan.filter((p) => !p.run && !p.protected).map((p) => p.serverId),
+      protected: plan.filter((p) => p.protected).map((p) => p.serverId),
+    };
+  }
+
   private async recordCheck(serverId: string, r: { updates?: PatchInfo; error?: string }): Promise<void> {
     const u = r.updates;
     // a check taken while an update runs sees a half-applied list: the last complete result stands

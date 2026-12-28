@@ -64,6 +64,15 @@ export const PatchWindowSchema = z
   .strict();
 export type PatchWindowInput = z.infer<typeof PatchWindowSchema>;
 
+/** One nightly window for many servers. Off needs no hour (each server keeps its own). The restart after an update takes each server's
+ *  name, so it is not turned on here: a server that already allows it keeps that while the window is on. */
+export const FleetPatchWindowSchema = FleetPatchSchema.extend({ enabled: z.boolean(), hour: z.number().int().min(0).max(23).optional() })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.enabled && v.hour === undefined) ctx.addIssue({ code: "custom", path: ["hour"], message: "hour is required to turn the window on" });
+  });
+export type FleetPatchWindowInput = z.infer<typeof FleetPatchWindowSchema>;
+
 export const FleetPatchApplySchema = FleetPatchSchema.extend({ scope: PatchScopeSchema.default("all") });
 export type FleetPatchApplyInput = z.infer<typeof FleetPatchApplySchema>;
 

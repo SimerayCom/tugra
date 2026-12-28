@@ -79,7 +79,8 @@ export function PatchBulkModal({
     if (!r.online) return { text: t("bulk.offline"), tone: "warn" };
     if (r.error || r.updates?.checkFailed) return { text: t("bulk.checkError"), tone: "warn", detail: r.error?.slice(0, 300) };
     const base = r.updates?.count ? t("bulk.updatesAvailable", { n: r.updates.count }) : t("bulk.upToDate");
-    const flags = [r.updates?.dpkgInterrupted ? t("bulk.dpkgInterrupted") : null, r.updates?.rebootRequired ? t("bulk.rebootRequired") : null].filter(Boolean);
+    const security = r.updates?.securityCount;
+    const flags = [security ? t("bulk.updatesSecurity", { n: security }) : null, r.updates?.dpkgInterrupted ? t("bulk.dpkgInterrupted") : null, r.updates?.rebootRequired ? t("bulk.rebootRequired") : null].filter(Boolean);
     return { text: flags.length ? [base, ...flags].join(" · ") : base, tone: r.updates?.dpkgInterrupted ? "warn" : r.updates?.count ? "ok" : "muted" };
   };
   const applyResult = (it: FleetJobItem<FleetPatchApplyRow>): RunResult => {
@@ -103,6 +104,8 @@ export function PatchBulkModal({
   const checkTotals = check?.finishedAt
     ? {
         updates: check.items.reduce((n, i) => n + (i.result?.updates?.count ?? 0), 0),
+        security: check.items.reduce((n, i) => n + (i.result?.updates?.securityCount ?? 0), 0),
+        securityUnknown: check.items.filter((i) => !!i.result?.updates?.count && i.result.updates.securityCount == null).length,
         reboot: check.items.filter((i) => i.result?.updates?.rebootRequired).length,
       }
     : null;
@@ -149,6 +152,8 @@ export function PatchBulkModal({
               {checkTotals && (
                 <div data-testid="patch-check-summary" style={{ fontSize: 12, marginTop: 8 }}>
                   {t("progressRun.patchSummary", { updates: checkTotals.updates, reboot: checkTotals.reboot })}
+                  {checkTotals.updates > 0 && (checkTotals.security > 0 || checkTotals.securityUnknown === 0) && <> {t("bulk.securityTotal", { n: checkTotals.security })}</>}
+                  {checkTotals.securityUnknown > 0 && <> {t("bulk.securityUnknown", { n: checkTotals.securityUnknown })}</>}
                 </div>
               )}
             </div>

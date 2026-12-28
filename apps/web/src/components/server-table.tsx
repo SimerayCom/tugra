@@ -23,6 +23,7 @@ import { TagChips } from "./tags";
 import { BulkRunModal } from "./bulk-run-modal";
 import { CleanupBulkModal } from "./cleanup-bulk-modal";
 import { PatchBulkModal } from "./patch-bulk-modal";
+import { PatchWindowBulkModal } from "./patch-window-bulk-modal";
 import { AgentUpdateBulkModal } from "./agent-update-bulk-modal";
 import { CapabilitiesBulkModal } from "./capabilities-bulk-modal";
 import { TeamMoveBulkModal } from "./team-move-bulk-modal";
@@ -89,6 +90,7 @@ export function ServerTable({
   const [showBulk, setShowBulk] = useState(false);
   const [showCleanup, setShowCleanup] = useState(false);
   const [showPatch, setShowPatch] = useState(false);
+  const [showWindow, setShowWindow] = useState(false);
   const [showAgentUpdate, setShowAgentUpdate] = useState(false);
   const [showCaps, setShowCaps] = useState(false);
   const [showTeamMove, setShowTeamMove] = useState(false);
@@ -438,6 +440,9 @@ export function ServerTable({
           <Btn variant="ghost" onClick={() => setShowPatch(true)} disabled={writable.length === 0}>
             {t("bulk.applyPatch")}
           </Btn>
+          <Btn variant="ghost" onClick={() => setShowWindow(true)} disabled={writable.length === 0}>
+            {t("bulk.windowOpen")}
+          </Btn>
           <Btn variant="ghost" onClick={() => setShowAgentUpdate(true)} disabled={writable.length === 0}>
             {t("bulk.applyAgentUpdate")}
           </Btn>
@@ -458,6 +463,9 @@ export function ServerTable({
       )}
       {showPatch && (
         <PatchBulkModal servers={servers} selectedIds={[...selected]} onClose={() => setShowPatch(false)} />
+      )}
+      {showWindow && (
+        <PatchWindowBulkModal servers={servers} selectedIds={[...selected]} onClose={() => setShowWindow(false)} />
       )}
       {showCaps && (
         <CapabilitiesBulkModal servers={servers} selectedIds={[...selected]} onClose={() => setShowCaps(false)} />

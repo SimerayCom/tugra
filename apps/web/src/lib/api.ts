@@ -1515,6 +1515,10 @@ export const api = {
   setPatchWindow(id: string, cfg: { enabled: boolean; hour: number; reboot: boolean; confirmName?: string }) {
     return apiFetch<{ ok: true }>(`/servers/${id}/updates/window`, { method: "PUT", body: JSON.stringify(cfg) });
   },
+  /** The same nightly window on many servers; a protected one is left out. Off needs no hour. */
+  bulkSetPatchWindow(serverIds: string[], cfg: { enabled: boolean; hour?: number }) {
+    return apiFetch<{ applied: string[]; skipped: string[]; protected: string[] }>(`/fleet/updates/window`, { method: "POST", body: JSON.stringify({ serverIds, ...cfg }) });
+  },
   checkUpdates(id: string) {
     return apiFetch<PatchInfo>(`/servers/${id}/updates`);
   },

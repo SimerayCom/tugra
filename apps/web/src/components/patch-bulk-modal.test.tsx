@@ -106,6 +106,28 @@ describe("PatchBulkModal", () => {
     expect(window.localStorage.getItem("tugra.fleetJob.patch-apply")).toBe("j1");
   });
 
+  it("counts the security updates of each server and of all, and says when a server could not tell", async () => {
+    const two = [...servers, { id: "s2", name: "old", teamId: "t1", canWrite: true }] as unknown as ServerView[];
+    const job = { id: "j2", kind: "patch-check", createdAt: new Date().toISOString(), total: 2, done: 0, failed: 0, skipped: [], items: [{ serverId: "s1", state: "pending" }, { serverId: "s2", state: "pending" }] };
+    const item = (serverId: string, updates: object) => ({ serverId, state: "done", startedAt: job.createdAt, finishedAt: job.createdAt, result: { serverId, online: true, updates } });
+    vi.spyOn(api, "startCheckUpdatesJob").mockResolvedValue(job as never);
+    vi.spyOn(api, "getFleetJob").mockResolvedValue({ ...job, done: 2, finishedAt: job.createdAt, items: [item("s1", { count: 5, securityCount: 2 }), item("s2", { count: 3, securityCount: null })] } as never);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider>
+          <ConfirmProvider>
+            <PatchBulkModal servers={two} selectedIds={["s1", "s2"]} onClose={() => {}} />
+          </ConfirmProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Check updates" }));
+    expect(await screen.findByText(/2 for security/)).toBeInTheDocument();
+    const summary = screen.getByTestId("patch-check-summary");
+    expect(summary).toHaveTextContent("Security updates among them: 2.");
+    expect(summary).toHaveTextContent("1 server could not tell");
+  });
+
   it("never shows a raw gateway error when the job cannot be started", async () => {
     const { ApiError } = await import("../lib/api");
     vi.spyOn(api, "startUpgradeAllJob").mockRejectedValue(new ApiError(524, "HTTP 524"));

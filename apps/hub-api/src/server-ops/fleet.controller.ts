@@ -16,7 +16,7 @@ import { CleanupService } from "./cleanup.service";
 import { PatchService } from "./patch.service";
 import { FleetJobsService } from "./fleet-jobs.service";
 import { FleetRunsService } from "./fleet-runs.service";
-import { CleanupConfigBulkInput, CleanupConfigBulkSchema, CleanupStartInput, CleanupStartSchema, FleetLatestRowSchema, FleetTrendRowSchema, FleetHottestContainerSchema, FleetPatchInput, FleetPatchSchema, FleetPatchApplyInput, FleetPatchApplySchema } from "./dto";
+import { CleanupConfigBulkInput, CleanupConfigBulkSchema, CleanupStartInput, CleanupStartSchema, FleetLatestRowSchema, FleetTrendRowSchema, FleetHottestContainerSchema, FleetPatchInput, FleetPatchSchema, FleetPatchApplyInput, FleetPatchApplySchema, FleetPatchWindowInput, FleetPatchWindowSchema } from "./dto";
 
 /** Fleet-wide bulk operations (cross-team, role-gated per server). */
 @ApiTags("servers")
@@ -155,6 +155,18 @@ export class FleetController {
     @Body(new ZodValidationPipe(FleetPatchApplySchema)) body: FleetPatchApplyInput,
   ) {
     return this.patch.startApplyJob(user.userId, body.serverIds, body.scope);
+  }
+
+  // The nightly update window of many servers at once: the same hour, in each server's own time zone (each role-gated; protected servers are left out).
+  @Post("updates/window")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(FleetPatchWindowSchema)
+  bulkPatchWindow(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(FleetPatchWindowSchema)) body: FleetPatchWindowInput,
+  ) {
+    return this.patch.setWindowBulk(user.userId, body.serverIds, body);
   }
 
   // Scan many servers as a background job; each report is stored as a single scan stores it. Non-writable servers are skipped.
