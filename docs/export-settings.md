@@ -8,7 +8,7 @@ It is no backup: it holds no data and no secret values. For those, see [backups 
 
 - **Panel:** open the project and choose *Export settings*.
 - **CLI:** `tugra projects export <project id> -o tugra.yaml`
-- **API:** `GET /api/v1/projects/<project id>/export`, which answers `{ "fileName", "yaml" }`
+- **API:** `GET /api/v1/projects/<project id>/export`, which answers `{ "fileName", "yaml" }`. A token needs the scope `read:secrets`, because the file holds the texts you wrote for your apps, such as a Dockerfile or labels.
 
 You need to have access to the project, and the rights to configure apps and to manage databases in its team. Each export is in the audit log.
 

@@ -81,7 +81,7 @@ export function register(program: Command): void {
 
   projects
     .command("export <id>")
-    .description("Write the settings of a project as one YAML file, to the terminal or with -o to a file. Values of variables and other secrets are not in it")
+    .description("Write the settings of a project as one YAML file, to the terminal or with -o to a file. Values of variables and other secrets are not in it. The token needs the scope read:secrets")
     .option("-o, --output <file>", "write to this file (an existing one is replaced)")
     .option("--json", "output as JSON")
     .action(async (id: string, opts: { output?: string; json?: boolean }) => {

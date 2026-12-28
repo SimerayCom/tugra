@@ -15,6 +15,8 @@ import { ClustersController } from "../clusters/clusters.controller";
 import { RotationController } from "../secret-safety/rotation.controller";
 import { ObserveController } from "../observe/observe.controller";
 import { ErrorsController } from "../errors/errors.controller";
+import { ProjectExportController } from "../blueprint/export/export.controller";
+import { ProjectFileController } from "../blueprint/apply/apply.controller";
 
 /**
  * The token-scope matrix of the routes that run code on a host, destroy data, spend money or hand out a secret. A personal access token
@@ -77,6 +79,9 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["change a test profile", TestProfilesController, "update", ["deploy"]],
   ["open a server to test runs", TestWorkersController, "save", ["admin"]],
   ["names, ages and last reads of a team's variables", RotationController, "list", ["read:secrets"]],
+  ["the settings of a project as a file (with the texts of its apps)", ProjectExportController, "export", ["read:secrets"]],
+  ["compare a project with a file", ProjectFileController, "plan", ["write", "read:secrets"]],
+  ["bring a project to a file", ProjectFileController, "apply", ["write", "deploy", "read:secrets"]],
   ["log download stays raw-only", ApplicationsController, "downloadLogs", ["read:secrets"]],
 ];
 
