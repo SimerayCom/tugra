@@ -112,7 +112,7 @@ describe("one customer against another's resources (e2e)", () => {
       await prisma.migrationRun.findMany(w), await prisma.migrationCampaign.findMany(w), await prisma.appMove.findMany(w), await prisma.projectMove.findMany(w),
       await prisma.rollout.findMany(w), await prisma.objectMigration.findMany(w), await prisma.coolifyTakeover.findMany(w), await prisma.coolifyCleanup.findMany(w),
       await prisma.objectBackupPolicy.findMany(w), await prisma.coolifyRetire.findMany(w), await prisma.coolifyHostGrant.findMany(w), await prisma.coolifyInventory.findMany(w), await prisma.importSession.findMany(w),
-      await prisma.importMapping.findMany(w), await prisma.costBaseline.findMany(w), await prisma.statusPage.findMany(w), await prisma.statusMaintenance.findMany({ where: { pageId: hers.statusPage } }),
+      await prisma.importMapping.findMany(w), await prisma.costBaseline.findMany(w), await prisma.statusPage.findMany(w), await prisma.maintenanceWindow.findMany(w), await prisma.statusMaintenance.findMany({ where: { pageId: hers.statusPage } }),
       await prisma.deployment.findMany(a), await prisma.scheduledTask.findMany(a), await prisma.secretRef.findMany(a), await prisma.appDatabaseLink.findMany(a), await prisma.volumeBackup.findMany(a),
       await prisma.volumeBackupPolicy.findMany(a), await prisma.policyException.findMany(a), await prisma.archivedDeployment.findMany(a), await prisma.domain.findMany({ where: { applicationId: hers.app } }),
       await prisma.backup.findMany(d), await prisma.baseBackup.findMany(d), await prisma.logDrain.findMany({ where: { serverId: hers.server } }), await prisma.environment.findMany({ where: { projectId: hers.project } }),

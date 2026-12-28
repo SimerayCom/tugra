@@ -33,6 +33,7 @@ Short, in-order guides with the steps, what each one changes, how to undo it and
 - [Log drains](log-drains.md) — ship container logs to HTTP, Loki, Datadog, syslog, GELF or fluentd, per server or per app; filters, egress policy, delivery status and guarantees.
 - [Test runs](test-runs.md) — run a project's tests in throwaway containers on a server you choose, from the panel, the API, the CLI or MCP; limits, queueing and what is verified afterwards.
 - [Traffic Analytics geo](traffic-analytics.md) — built-in country geolocation (DB-IP Lite), optional city database, and how to refresh it.
+- [Alerts](alerting.md) — planned maintenance, taking an outage, escalation and several status pages.
 - [Importing from Uptime Kuma](uptime-kuma-import.md) — bring monitors and alert links over from a Kuma backup file or straight from its database; preview first.
 - [Migrating from Coolify](coolify-migration.md) — the reference (start with [Move off Coolify](move-off-coolify.md)): the API token, one-command database-data migration (Postgres/MySQL/MariaDB/MongoDB/ClickHouse/Redis/KeyDB/Dragonfly) plus the manual runbook for apps, volumes and the other engines.
 

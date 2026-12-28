@@ -272,7 +272,7 @@
   "monitor": {
     "up": { "title": "Monitor recovered — {monitor}", "summary": "{monitor} ({target}) is back UP." },
     "down": { "title": "Monitor down — {monitor}", "summary": "{monitor} ({target}) is DOWN." },
-    "field": { "target": "Target", "type": "Type", "response": "Response", "detail": "Detail", "cloudflare": "Cloudflare <-> origin" },
+    "field": { "target": "Target", "type": "Type", "response": "Response", "detail": "Detail", "cloudflare": "Cloudflare <-> origin", "unacknowledged": "Not acknowledged for" },
     "cause": {
       "unknown_response": "Your server sent an empty or invalid answer to Cloudflare. Check the app logs.",
       "origin_down": "Cloudflare could not connect: the web server is stopped or not listening.",
@@ -282,7 +282,7 @@
       "ssl_handshake": "TLS handshake with your server failed. Check Cloudflare's SSL mode and the server certificate.",
       "ssl_invalid": "Your server's certificate was rejected by Cloudflare's Full (strict) mode."
     },
-    "value": { "ms": "{ms} ms" },
+    "value": { "ms": "{ms} ms", "minutes": "{n} min" },
     "warning": {
       "name_DISK": "disk",
       "name_CPU": "CPU",

@@ -47,7 +47,10 @@ import type {
   TelemetryStatus,
   ClientAccess,
   PublicStatus,
+  MaintenanceInput,
+  MaintenanceWindow,
   StatusPageInput,
+  StatusPageList,
   StatusPageManage,
   Branding,
   PanelTlsStatus,
@@ -1107,20 +1110,36 @@ export const api = {
     return apiFetch<TeamRole>(`/teams/${id}/roles/client`, { method: "POST", body: JSON.stringify({ access }) });
   },
   // Status page (owner side) + the public, unauthenticated read.
-  getStatusPage(teamId: string) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page`);
+  listStatusPages(teamId: string) {
+    return apiFetch<StatusPageList>(`/teams/${teamId}/status-pages`);
   },
-  saveStatusPage(teamId: string, input: StatusPageInput) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page`, { method: "PUT", body: JSON.stringify(input) });
+  getStatusPage(teamId: string, pageId: string) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}`);
   },
-  deleteStatusPage(teamId: string) {
-    return apiFetch<{ ok: true }>(`/teams/${teamId}/status-page`, { method: "DELETE" });
+  createStatusPage(teamId: string, input: StatusPageInput) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages`, { method: "POST", body: JSON.stringify(input) });
   },
-  addStatusMaintenance(teamId: string, input: { title: string; body: string | null; startsAt: string; endsAt: string }) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page/maintenance`, { method: "POST", body: JSON.stringify(input) });
+  saveStatusPage(teamId: string, pageId: string, input: StatusPageInput) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}`, { method: "PUT", body: JSON.stringify(input) });
   },
-  removeStatusMaintenance(teamId: string, id: string) {
-    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-page/maintenance/${encodeURIComponent(id)}`, { method: "DELETE" });
+  deleteStatusPage(teamId: string, pageId: string) {
+    return apiFetch<{ ok: true }>(`/teams/${teamId}/status-pages/${pageId}`, { method: "DELETE" });
+  },
+  addStatusMaintenance(teamId: string, pageId: string, input: { title: string; body: string | null; startsAt: string; endsAt: string; silence: boolean }) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}/maintenance`, { method: "POST", body: JSON.stringify(input) });
+  },
+  removeStatusMaintenance(teamId: string, pageId: string, id: string) {
+    return apiFetch<StatusPageManage>(`/teams/${teamId}/status-pages/${pageId}/maintenance/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+  // Planned maintenance: the alerts of what is chosen wait until it ends.
+  listMaintenance(teamId: string) {
+    return apiFetch<MaintenanceWindow[]>(`/maintenance-windows?teamId=${encodeURIComponent(teamId)}`);
+  },
+  createMaintenance(input: MaintenanceInput) {
+    return apiFetch<MaintenanceWindow>("/maintenance-windows", { method: "POST", body: JSON.stringify(input) });
+  },
+  deleteMaintenance(id: string) {
+    return apiFetch<{ ok: true }>(`/maintenance-windows/${id}`, { method: "DELETE" });
   },
   getPublicStatus(slug: string) {
     return apiFetch<PublicStatus>(`/public/status/${encodeURIComponent(slug)}`, {}, false);
@@ -1855,6 +1874,7 @@ export const api = {
       graceSec?: number;
       enabled?: boolean;
       channelIds?: string[];
+      escalation?: { channelId: string; afterMin: number }[];
     },
   ) {
     return apiFetch<Monitor>(`/monitors/${id}`, {
@@ -1871,6 +1891,13 @@ export const api = {
   },
   deleteMonitor(id: string) {
     return apiFetch<{ ok: true }>(`/monitors/${id}`, { method: "DELETE" });
+  },
+  /** Take an outage: no reminder and no escalation until it is over. */
+  acknowledgeMonitor(id: string) {
+    return apiFetch<Monitor>(`/monitors/${id}/acknowledge`, { method: "POST" });
+  },
+  unacknowledgeMonitor(id: string) {
+    return apiFetch<Monitor>(`/monitors/${id}/unacknowledge`, { method: "POST" });
   },
   checkMonitor(id: string) {
     return apiFetch<{ status: string; ms: number; msg: string; cause?: string | null }>(

@@ -1455,6 +1455,12 @@ export interface Monitor {
   role: Role;
   canWrite: boolean;
   createdAt: string;
+  /** Who else is told while nobody takes an outage. These three are absent from an older hub. */
+  escalation?: { channelId: string; afterMin: number }[];
+  /** The outage it is in now. */
+  outage?: { startedAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null; escalated: number } | null;
+  /** Its alerts wait for the end of this maintenance. */
+  silence?: { until: string; title: string } | null;
   /** HEARTBEAT only: when the scheduled job is expected to ping, and what its pings say now. */
   job?: {
     everySec: number | null;
@@ -4474,6 +4480,27 @@ export interface SnapshotView {
   destinations: Array<{ id: string; name: string; type: DestType }>;
 }
 
+// ── Planned maintenance: alerts wait for its end ────────────────────────────────────────────────────
+export interface MaintenanceWindow {
+  id: string;
+  title: string;
+  everything: boolean;
+  monitorIds: string[];
+  serverIds: string[];
+  repeat: "once" | "weekly";
+  weekdays: number[];
+  startTime: string | null;
+  durationMin: number | null;
+  timezone: string | null;
+  state: "scheduled" | "active" | "completed";
+  startsAt: string | null;
+  endsAt: string | null;
+}
+type MaintenanceTarget = { teamId: string; title: string; everything: boolean; monitorIds: string[]; serverIds: string[] };
+export type MaintenanceInput =
+  | (MaintenanceTarget & { repeat: "once"; startsAt: string; endsAt: string })
+  | (MaintenanceTarget & { repeat: "weekly"; weekdays: number[]; startTime: string; durationMin: number; timezone: string });
+
 // ── Public status page ──────────────────────────────────────────────────────────────────────────────
 export type StatusOverall = "operational" | "partial" | "outage" | "maintenance" | "unknown";
 export type StatusMonitorState = "up" | "down" | "checking" | "waiting" | "paused";
@@ -4502,18 +4529,23 @@ export interface PublicStatus {
 
 /** A team's status page settings (owner side). */
 export interface StatusPageSettings {
+  id: string;
   slug: string;
   title: string;
   description: string | null;
   enabled: boolean;
   monitors: { monitorId: string; label: string | null }[];
-  maintenance: StatusMaintenanceView[];
+  maintenance: (StatusMaintenanceView & { silence: boolean })[];
   subscribers: { confirmed: number; pending: number };
   url: string;
   rssUrl: string;
 }
 export interface StatusPageManage {
   page: StatusPageSettings | null;
+  emailAvailable: boolean;
+}
+export interface StatusPageList {
+  pages: { id: string; slug: string; title: string; enabled: boolean; url: string }[];
   emailAvailable: boolean;
 }
 export interface StatusPageInput {

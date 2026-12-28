@@ -1,5 +1,7 @@
 {
   "monitor": {
+    "field": { "unacknowledged": "Şu kadar süredir üstlenen yok" },
+    "value": { "minutes": "{n} dk" },
     "warning": {
       "name_DISK": "disk",
       "name_CPU": "işlemci",

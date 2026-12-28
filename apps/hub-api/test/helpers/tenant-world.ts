@@ -82,6 +82,7 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
   await put("backup", "backup", { databaseId: ids.database, filename: n("dump.gz"), path: "x", createdBy: u.id, status: "SUCCESS" });
   await put("statusPage", "statusPage", { teamId, slug: `${mark}${run}`.toLowerCase(), title: "status" });
   await put("maintenance", "statusMaintenance", { pageId: ids.statusPage, title: n("window"), startsAt: new Date(), endsAt: soon });
+  await put("maintenanceWindow", "maintenanceWindow", { teamId, title: n("maintenance"), monitorIds: [ids.monitor], startsAt: new Date(), endsAt: soon, createdBy: u.id });
   await put("costBaseline", "costBaseline", { teamId, label: n("cost"), monthlyCents: 1, createdBy: u.id });
   await put("archived", "archivedDeployment", { appId: ids.app, source: "coolify", sourceRef: "x", status: "finished", startedAt: new Date(), log: n("build-log") });
   await put("policyException", "policyException", { appId: ids.app, reason: n("reason"), grantedBy: u.id, expiresAt: soon });
@@ -108,7 +109,7 @@ const BY_NAME: Record<string, string> = {
   constraintServerId: "server", localServerId: "server", coolifyHostId: "server", monitorId: "monitor", channelId: "channel", destinationId: "destination", extraDestinationId: "destination", backupDestinationId: "destination",
   volumeBackupDestinationId: "destination", clusterId: "cluster", credentialId: "cloud", cloudCredentialId: "cloud", dnsCredentialId: "dns", dnsFromCredentialId: "dns", registryId: "registry", gitSourceId: "gitSource",
   providerId: "secretProvider", sessionId: "importSession", importSessionId: "importSession", sourceDatabaseId: "database", targetDatabaseId: "database", campaignId: "campaign", moveId: "appMove", backupId: "backup",
-  baseBackupId: "baseBackup", baseId: "baseBackup", taskId: "task", domainId: "domain", drainId: "logDrain", linkId: "databaseLink", refId: "secretRef", grantId: "hostGrant", profileId: "testProfile", depId: "archived", installationId: "installation",
+  pageId: "statusPage", baseBackupId: "baseBackup", baseId: "baseBackup", taskId: "task", domainId: "domain", drainId: "logDrain", linkId: "databaseLink", refId: "secretRef", grantId: "hostGrant", profileId: "testProfile", depId: "archived", installationId: "installation",
 };
 const BY_SEGMENT: Record<string, string> = {
   servers: "server", apps: "app", databases: "database", projects: "project", environments: "environment", teams: "team", monitors: "monitor", channels: "channel", "backup-destinations": "destination",
@@ -116,7 +117,7 @@ const BY_SEGMENT: Record<string, string> = {
   deployments: "deployment", roles: "role", invitations: "invitation", "migration-runs": "migrationRun", "migration-campaigns": "campaign", "app-moves": "appMove", "project-moves": "projectMove", rollouts: "rollout",
   "object-migrations": "objectMigration", "object-backups": "objectBackup", "coolify-cleanup": "cleanup", "coolify-takeover": "takeover", "coolify-inplace": "takeover", "coolify-retire": "retire", members: "user",
   bulk: "bulk", sessions: "importSession", "volume-backups": "volumeBackup", backups: "backup", "base-backups": "baseBackup", tasks: "task", domains: "domain", "log-drains": "logDrain", baselines: "costBaseline",
-  maintenance: "maintenance", "saved-views": "savedView", "api-tokens": "apiToken", devices: "pushDevice", passkeys: "passkey", exceptions: "policyException", policy: "app",
+  maintenance: "maintenance", "maintenance-windows": "maintenanceWindow", "saved-views": "savedView", "api-tokens": "apiToken", devices: "pushDevice", passkeys: "passkey", exceptions: "policyException", policy: "app",
   "test-runs": "testRun", "test-profiles": "testProfile", "test-workers": "server",
 };
 

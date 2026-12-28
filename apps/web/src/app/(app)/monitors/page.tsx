@@ -22,6 +22,7 @@ import { JobPingStatus } from "../../../components/job-ping-status";
 import { RecoveryChecksField } from "../../../components/recovery-checks-field";
 import { TeamPicker } from "../../../components/team-picker";
 import { MonitorFavicon } from "../../../components/monitor-favicon";
+import { OutageBadge } from "../../../components/outage-bar";
 import { MonitorChannelsBulkModal } from "../../../components/monitor-channels-bulk-modal";
 import { SkeletonTable } from "../../../components/skeleton";
 import { ListCard, ListRow } from "../../../components/list";
@@ -154,6 +155,7 @@ export default function MonitorsPage() {
         subtitle={t("monitors.subtitle")}
         actions={
           <>
+            <LinkBtn href="/monitors/maintenance" variant="ghost">{t("monitors.maint.title")}</LinkBtn>
             <LinkBtn href="/monitors/status" variant="ghost">{t("nav.statusPage")}</LinkBtn>
             <LinkBtn href="/monitors/import" variant="ghost">{t("monitors.importFromKuma")}</LinkBtn>
           </>
@@ -280,6 +282,7 @@ export default function MonitorsPage() {
                       : `${m.type} · ${m.target}${limitText(m)}`}
                   </div>
                 </div>
+                <OutageBadge monitor={m} />
                 {m.job ? <JobPingStatus status={jobStatus(m)} /> : <span style={{ fontSize: 12, color: monitorColor(m.status), fontWeight: 600 }}>{statusLabel(t, m.status)}</span>}
               </Link>
             </ListRow>

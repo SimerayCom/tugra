@@ -371,8 +371,8 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
    * c1..c3; a fire that resolves writes one delivery row per channel it handed the alert to (status `deliverAs`, stamped with the
    * alert's key) and reports each to `onHanded`, like the real notifications service; a fire that rejects writes nothing.
    */
-  function stateful(initial: Record<string, unknown>) {
-    const row = { ...initial };
+  function stateful(initial: Record<string, unknown>, alerting?: unknown) {
+    const row: Record<string, unknown> = { ...initial };
     // every read is a new sample from the agent: a strictly later timestamp (two reads in the same millisecond are still two samples)
     let clock = Date.now() - 1000;
     const tick = () => new Date(++clock);
@@ -436,7 +436,7 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
     const plan: Array<"u" | "d" | Record<string, unknown>> = []; // result of each held probe (or its exact sample), in the order the checks were begun
     let begun = 0;
     const crypto = { decrypt: (v: string) => v } as unknown as CryptoService;
-    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fireAccepted } as unknown as NotificationsService, crypto, { notifyMonitor } as never);
+    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fireAccepted } as unknown as NotificationsService, crypto, { notifyMonitor } as never, alerting as never);
     return {
       row,
       fire,
@@ -540,6 +540,125 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
     const t = stateful(monitor({ status: "DOWN", failCount: 3, downCount: 3 }));
     expect(await t.feed("uu")).toEqual(["DOWN", "UP"]);
     expect(t.fire).toHaveBeenCalledTimes(1);
+  });
+
+  describe("planned maintenance and outages somebody has taken", () => {
+    /** The outage row in memory; `quiet` turns maintenance on and off. */
+    const world = (over: Record<string, unknown> = {}) => {
+      const state = { quiet: false, outage: null as null | { announced: boolean; told: string[]; ackedAt: Date | null } };
+      const alerting = {
+        silence: jest.fn(async () => (state.quiet ? { until: new Date(Date.now() + 60_000), title: "Upgrade" } : null)),
+        outage: jest.fn(async () => state.outage),
+        open: jest.fn(async (_tx: unknown, _id: string, o: { announced: boolean; told?: string[] }) => void (state.outage = { announced: o.announced, told: o.told ?? [], ackedAt: null })),
+        close: jest.fn(async () => void (state.outage = null)),
+        announced: jest.fn(async () => void (state.outage && (state.outage.announced = true))),
+      };
+      const t = stateful(monitor({ recoveryChecks: 1, ...over }), alerting);
+      return { ...t, state, alerting, said: () => t.fire.mock.calls.map((c) => c[1].status), mailed: () => t.notifyMonitor.mock.calls.map((c) => c[1]) };
+    };
+
+    it("an outage inside maintenance that is over before it ends is told to nobody, but stays in the history", async () => {
+      const t = world();
+      t.state.quiet = true;
+      expect(await t.feed("ddu")).toEqual(["DOWN", "DOWN", "UP"]);
+      t.state.quiet = false;
+      await t.feed("uu");
+      expect([t.said(), t.mailed(), t.row.alertPending]).toEqual([[], [], Prisma.DbNull]);
+      const beats = (t.prisma.heartbeat.create as jest.Mock).mock.calls.map((c) => [c[0].data.status, c[0].data.important]);
+      expect(beats.slice(0, 3)).toEqual([["DOWN", true], ["DOWN", false], ["UP", true]]);
+    });
+
+    it("what is still down when maintenance ends is told then, once, to channels and subscribers", async () => {
+      const t = world();
+      t.state.quiet = true;
+      await t.feed("dd");
+      expect(t.row.alertPending).toMatchObject({ status: "DOWN", held: true });
+      expect(t.state.outage).toMatchObject({ announced: false });
+      t.state.quiet = false;
+      await t.feed("dd");
+      expect([t.said(), t.mailed()]).toEqual([["DOWN"], ["DOWN"]]);
+      expect(t.state.outage).toMatchObject({ announced: true });
+      await t.feed("u");
+      expect([t.said(), t.mailed()]).toEqual([["DOWN", "UP"], ["DOWN", "UP"]]);
+    });
+
+    it("a first good answer after maintenance waits for the second one instead of telling an outage that is ending", async () => {
+      const t = world({ recoveryChecks: 2 });
+      t.state.quiet = true;
+      await t.feed("d");
+      t.state.quiet = false;
+      expect(await t.feed("uu")).toEqual(["DOWN", "UP"]);
+      expect(t.said()).toEqual([]);
+    });
+
+    it("an outage from before maintenance: its recovery waits for the end and goes where the outage went", async () => {
+      const t = world();
+      await t.feed("d");
+      t.state.quiet = true;
+      await t.feed("u");
+      expect(t.said()).toEqual(["DOWN"]);
+      t.state.quiet = false;
+      await t.feed("u");
+      expect(t.said()).toEqual(["DOWN", "UP"]);
+      expect(t.fire.mock.calls[1][2]).toEqual({ only: ["c1", "c2", "c3"] });
+    });
+
+    it("down before, up and down again inside, up after: the channels hear of the end of the outage they know", async () => {
+      const t = world();
+      await t.feed("d");
+      t.state.quiet = true;
+      await t.feed("udu");
+      expect(t.said()).toEqual(["DOWN"]);
+      t.state.quiet = false;
+      await t.feed("u");
+      expect(t.said()).toEqual(["DOWN", "UP"]);
+    });
+
+    it("no reminder during maintenance, and none once somebody has taken the outage; the recovery is still told", async () => {
+      const t = world({ resendEvery: 1 });
+      await t.feed("dd");
+      expect(t.said()).toEqual(["DOWN", "DOWN"]);
+      t.state.quiet = true;
+      await t.feed("dd");
+      t.state.quiet = false;
+      t.state.outage!.ackedAt = new Date();
+      await t.feed("dd");
+      expect(t.said()).toEqual(["DOWN", "DOWN"]);
+      await t.feed("u");
+      expect(t.said()).toEqual(["DOWN", "DOWN", "UP"]);
+    });
+
+    it("a reminder that falls due before the held alert was sent does not take its place", async () => {
+      const t = world({ resendEvery: 1 });
+      t.state.quiet = true;
+      await t.feed("d");
+      t.state.quiet = false;
+      await t.feed("d");
+      expect(t.said()).toEqual(["DOWN"]);
+      expect(t.alerting.announced).toHaveBeenCalledTimes(1);
+    });
+
+    it("the recovery goes to the channels the outage was escalated to as well", async () => {
+      const t = world();
+      await t.feed("d");
+      t.state.outage!.told = ["boss"];
+      await t.feed("u");
+      expect(t.fire.mock.calls[1][2]).toEqual({ only: ["c1", "c2", "c3", "boss"], further: ["boss"] });
+      expect(t.state.outage).toBeNull();
+    });
+
+    it("when maintenance cannot be looked up the alert goes out", async () => {
+      const t = world();
+      t.alerting.silence.mockRejectedValue(new Error("database is away"));
+      await t.feed("d");
+      expect(t.said()).toEqual(["DOWN"]);
+    });
+
+    it("a healthy monitor asks for nothing", async () => {
+      const t = world();
+      await t.feed("uuu");
+      expect(t.alerting.silence).not.toHaveBeenCalled();
+    });
   });
 
   describe("overlapping checks (a manual check while a scheduled one is in flight)", () => {

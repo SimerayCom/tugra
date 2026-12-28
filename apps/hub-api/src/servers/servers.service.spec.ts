@@ -25,7 +25,7 @@ const crypto = {
   decrypt: (s: string) => Buffer.from(s.replace(/^enc:/, ""), "base64").toString(),
 } as unknown as import("../crypto/crypto.service").CryptoService;
 
-function svcWith(prisma: Partial<PrismaService>): ServersService {
+function svcWith(prisma: Partial<PrismaService>, maintenance?: { ofServer: jest.Mock }): ServersService {
   // A real TeamAccessService over the same prisma mock — the membership rows drive resolvePermissions
   // (OWNER/ADMIN → all permissions, VIEWER → none), so the existing role-based mocks still work.
   return new ServersService(
@@ -35,6 +35,8 @@ function svcWith(prisma: Partial<PrismaService>): ServersService {
     moduleRef,
     crypto,
     new TeamAccessService(prisma as PrismaService),
+    undefined,
+    maintenance as never,
   );
 }
 
@@ -631,6 +633,54 @@ describe("ServersService.markOffline (offline alert after a grace)", () => {
     status = ServerStatus.ONLINE; // written by another path (heal) without markOnline
     await jest.advanceTimersByTimeAsync(OFFLINE_ALERT_GRACE_MS + 1_000);
     expect(notifications.fireForEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("ServersService: a server that goes offline during planned maintenance", () => {
+  const world = () => {
+    const row: Record<string, unknown> = { id: "s1", name: "node-1", teamId: "teamA", hostname: "h1", publicIp: "1.2.3.4", lastSeenAt: null, status: ServerStatus.ONLINE, offlineHeldAt: null };
+    const prisma = {
+      server: {
+        findUnique: jest.fn(async () => ({ ...row })),
+        findMany: jest.fn(async () => (row.offlineHeldAt ? [{ ...row }] : [])),
+        update: jest.fn(async ({ data }: { data: object }) => ({ ...Object.assign(row, data) })),
+        updateMany: jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: object }) => (Object.entries(where).every(([k, v]) => row[k] === v) ? (Object.assign(row, data), { count: 1 }) : { count: 0 })),
+      },
+    } as unknown as PrismaService;
+    const ofServer = jest.fn().mockResolvedValue({ until: new Date(), title: "Kernel" });
+    return { row, prisma, ofServer, svc: svcWith(prisma, { ofServer }) };
+  };
+  const sent = () => (notifications.fireForEvent as jest.Mock).mock.calls.map((c) => c[1]);
+  beforeEach(() => {
+    jest.useFakeTimers();
+    (notifications.fireForEvent as jest.Mock).mockClear();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("is told when maintenance is over and it is still offline, also by a hub that was restarted in between", async () => {
+    const w = world();
+    await w.svc.markOffline("s1");
+    await jest.advanceTimersByTimeAsync(OFFLINE_ALERT_GRACE_MS + 1_000);
+    expect(sent()).toEqual([]);
+    expect(w.row.offlineHeldAt).toBeInstanceOf(Date);
+    const restarted = svcWith(w.prisma, { ofServer: w.ofServer });
+    expect(await restarted.releaseHeldOffline()).toBe(0);
+    w.ofServer.mockResolvedValue(null);
+    expect(await restarted.releaseHeldOffline()).toBe(1);
+    expect(await restarted.releaseHeldOffline()).toBe(0);
+    expect(sent()).toEqual(["server_offline"]);
+    await restarted.markOnline("s1");
+    expect(sent()).toEqual(["server_offline", "server_online"]);
+  });
+
+  it("back before the end: neither the outage nor the recovery is told", async () => {
+    const w = world();
+    await w.svc.markOffline("s1");
+    await jest.advanceTimersByTimeAsync(OFFLINE_ALERT_GRACE_MS + 1_000);
+    await w.svc.markOnline("s1");
+    w.ofServer.mockResolvedValue(null);
+    expect(await w.svc.releaseHeldOffline()).toBe(0);
+    expect([sent(), w.row.offlineHeldAt]).toEqual([[], null]);
   });
 });
 

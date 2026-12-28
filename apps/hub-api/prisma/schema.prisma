@@ -295,7 +295,8 @@ model Team {
   secretProviders    SecretProvider[]
   savedViews         SavedView[]
   customRoles        TeamRole[]
-  statusPage         StatusPage?
+  statusPages        StatusPage[]
+  maintenanceWindows MaintenanceWindow[]
   clusters           Cluster[]
   objectMigrations   ObjectMigration[]
   objBackupPolicies  ObjectBackupPolicy[]
@@ -559,6 +560,7 @@ model Server {
   cleanupVolumes           Boolean                   @default(false)
   lastCleanupAt            DateTime?
   lastSeenAt               DateTime?
+  offlineHeldAt            DateTime? // it went offline during planned maintenance: the alert waits for the end
   // Hub endpoint list (agents advertising hub_endpoints_v1): what the agent last reported. `hubEndpointActive` is the URL
   // its session is on right now, `hubEndpointPrimary` the primary of the list it holds, `hubEndpointRev` that list's
   // revision, `hubEndpointError` why it refused the last pushed list (null = accepted). "Moved" = active == the hub's
@@ -1212,9 +1214,58 @@ model Monitor {
   channels       MonitorChannel[]
   statusPages    StatusPageMonitor[]
   jobPing        JobPing?
+  escalations    MonitorEscalation[]
+  outage         MonitorOutage?
   createdAt      DateTime            @default(now())
 
   @@index([appId])
+}
+
+/// Who else is told, and when, while an outage of the monitor is acknowledged by nobody.
+model MonitorEscalation {
+  monitor   Monitor             @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId String
+  channel   NotificationChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  channelId String
+  afterMin  Int // minutes after the outage was first announced
+
+  @@id([monitorId, channelId])
+}
+
+/// The outage a monitor is in now: made when it goes down, gone when it recovers. History is in Heartbeat and in the audit log.
+model MonitorOutage {
+  monitor     Monitor   @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId   String    @id
+  startedAt   DateTime  @default(now())
+  announcedAt DateTime? // when its alert went out; null while planned maintenance holds it back
+  ackedAt     DateTime? // somebody has taken it: no reminder and no escalation any more
+  ackedBy     String? // user id
+  told        String[]  @default([]) // channels it was escalated to; they hear of the recovery too
+  nextAt      DateTime? // when to look whether it is time for the next step; null = nothing left to do
+
+  @@index([nextAt])
+}
+
+/// A planned time in which the alerts of some monitors and servers wait. `weekdays` empty: once, from startsAt to endsAt. Otherwise every
+/// week on those days (1 = Monday) from startTime for durationMin, read in `timezone`, from startsAt on and, when set, until endsAt.
+model MaintenanceWindow {
+  id          String    @id @default(cuid())
+  team        Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamId      String
+  title       String
+  everything  Boolean   @default(false) // every monitor and server of the team
+  monitorIds  String[]  @default([])
+  serverIds   String[]  @default([]) // the server's offline alert and the monitors of it and of its apps
+  startsAt    DateTime
+  endsAt      DateTime?
+  weekdays    Int[]     @default([])
+  startTime   String? // "HH:MM"
+  durationMin Int?
+  timezone    String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+
+  @@index([teamId])
 }
 
 /// A monitor that waits for a ping from a scheduled job (monitors/job-ping.ts). Its Monitor row is METRIC with metric "HEARTBEAT" and no
@@ -1269,6 +1320,7 @@ model NotificationChannel {
   // Delivery policy: { quietHours?: {from,to,tz,allowCritical}, rateLimitPerMin?, dedupeWindowSec? } (null = defaults).
   policy      Json?
   monitors    MonitorChannel[]
+  escalations MonitorEscalation[]
   deliveries  NotificationDelivery[]
   digests     TeamDigest[]
   createdAt   DateTime               @default(now())
@@ -3461,12 +3513,12 @@ model CoolifyInventory {
   @@index([teamId])
 }
 
-// A team's public status page, served unauthenticated at /status/<slug>. Only the chosen monitors' public label and
+// One of a team's public status pages, served unauthenticated at /status/<slug>. Only the chosen monitors' public label and
 // state, the incident history derived from their state changes and the maintenance notices ever leave the hub.
 model StatusPage {
   id          String              @id @default(cuid())
   team        Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  teamId      String              @unique
+  teamId      String
   slug        String              @unique
   title       String
   description String?
@@ -3476,6 +3528,8 @@ model StatusPage {
   subscribers StatusSubscriber[]
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
+
+  @@index([teamId])
 }
 
 model StatusPageMonitor {
@@ -3497,6 +3551,7 @@ model StatusMaintenance {
   body      String?
   startsAt  DateTime
   endsAt    DateTime
+  silence   Boolean    @default(false) // the alerts of the page's monitors wait while it lasts
   createdAt DateTime   @default(now())
 
   @@index([pageId, startsAt])

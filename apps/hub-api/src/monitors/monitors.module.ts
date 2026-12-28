@@ -9,15 +9,20 @@ import { MonitorRunnerService } from "./runner.service";
 import { JobPingController } from "./job-ping.controller";
 import { JobPingService } from "./job-ping.service";
 import { MonitorSchedulerService } from "./scheduler.service";
+import { MaintenanceModule } from "../maintenance/maintenance.module";
+import { AlertingService } from "./alerting/alerting.service";
+import { AlertingSchedulerService } from "./alerting/alerting.scheduler";
 
 @Module({
-  imports: [NotificationsModule, CryptoModule, StatusPageModule],
+  imports: [NotificationsModule, CryptoModule, StatusPageModule, MaintenanceModule],
   controllers: [MonitorsController, JobPingController],
   providers: [
     MonitorsService,
     MonitorRunnerService,
     MonitorSchedulerService,
     JobPingService,
+    AlertingService,
+    AlertingSchedulerService,
     // String-token alias so ServersService can resolve this lazily via ModuleRef (no static module edge).
     { provide: MONITORS_SERVICE, useExisting: MonitorsService },
   ],

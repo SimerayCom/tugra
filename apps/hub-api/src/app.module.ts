@@ -30,6 +30,7 @@ import { NotificationsModule } from "./notifications/notifications.module";
 import { PushModule } from "./push/push.module";
 import { MonitorsModule } from "./monitors/monitors.module";
 import { StatusPageModule } from "./status-page/status-page.module";
+import { MaintenanceModule } from "./maintenance/maintenance.module";
 import { KumaImportModule } from "./monitors/kuma/kuma-import.module";
 import { CoolifyTakeoverModule } from "./coolify-takeover/coolify-takeover.module";
 import { CoolifyInPlaceModule } from "./coolify-inplace/coolify-inplace.module";
@@ -129,6 +130,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     NotificationsModule,
     PushModule,
     MonitorsModule,
+    MaintenanceModule, // planned maintenance: alerts wait for its end
     StatusPageModule, // public per-team status pages + RSS/email subscribe
     KumaImportModule,
     CoolifyTakeoverModule,

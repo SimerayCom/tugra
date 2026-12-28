@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService, type MembershipAccess } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
+import { CreateMaintenanceSchema } from "./dto";
 import { StatusPageService } from "./status-page.service";
 import { StatusSubscribersService } from "./status-subscribers.service";
 
@@ -119,10 +120,10 @@ describe("StatusPageService management", () => {
   });
 
   it("creates the page with its ordered monitors, and reports a taken address", async () => {
-    const tx = { statusPage: { create: jest.fn() } };
+    const tx = { statusPage: { create: jest.fn().mockResolvedValue({ id: "p1" }) } };
     const prisma = {
       monitor: { count: jest.fn().mockResolvedValue(2) },
-      statusPage: { findUnique: jest.fn().mockResolvedValueOnce(null).mockResolvedValue(null) },
+      statusPage: { findFirst: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ ...page(), monitors: [] }).mockResolvedValue(null) },
       $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
     };
     await make(prisma).update("u1", "t1", input);
@@ -141,7 +142,7 @@ describe("StatusPageService management", () => {
   it("a member of some projects reads only the monitors of the page that they may see", async () => {
     const rows = [["m1", "a1"], ["m2", "a2"], ["m3", null], ["m4", "gone"]].map(([monitorId, appId]) => ({ monitorId, label: `label ${monitorId}`, monitor: { appId } }));
     const prisma = {
-      statusPage: { findUnique: jest.fn().mockResolvedValue({ id: "p1", slug: "acme", title: "Acme", description: null, enabled: false, monitors: rows, maintenance: [] }) },
+      statusPage: { findFirst: jest.fn().mockResolvedValue({ id: "p1", slug: "acme", title: "Acme", description: null, enabled: false, monitors: rows, maintenance: [] }) },
       application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1" }, { id: "a2", environmentId: "e2" }]) },
       environment: { findMany: jest.fn().mockResolvedValue([{ id: "e1", name: "production", project: { id: "pr1", name: "One" } }, { id: "e2", name: "production", project: { id: "pr2", name: "Two" } }]) },
     };
@@ -152,14 +153,54 @@ describe("StatusPageService management", () => {
   });
 
   it("maintenance needs an existing page and announces to subscribers when published", async () => {
-    const noPage = { statusPage: { findUnique: jest.fn().mockResolvedValue(null) } };
+    const noPage = { statusPage: { findFirst: jest.fn().mockResolvedValue(null) } };
     const w = { title: "Upgrade", startsAt: new Date(now + 1000).toISOString(), endsAt: new Date(now + 5000).toISOString() };
     await expect(make(noPage).addMaintenance("u1", "t1", w)).rejects.toThrow(NotFoundException);
     const prisma = {
-      statusPage: { findUnique: jest.fn().mockResolvedValue({ id: "p1", slug: "acme", title: "Acme", enabled: true, monitors: [], maintenance: [], description: null }) },
+      statusPage: { findFirst: jest.fn().mockResolvedValue({ id: "p1", slug: "acme", title: "Acme", enabled: true, monitors: [], maintenance: [], description: null }) },
       statusMaintenance: { create: jest.fn().mockResolvedValue({ id: "x1", title: "Upgrade", body: null, startsAt: new Date(now + 1000), endsAt: new Date(now + 5000) }) },
     };
     await make(prisma).addMaintenance("u1", "t1", w);
     expect(subscribers.notifyMaintenance).toHaveBeenCalled();
+  });
+
+  describe("several pages", () => {
+    const rows = [{ id: "p1", slug: "acme", title: "Acme", enabled: true }, { id: "p2", slug: "partners", title: "Partners", enabled: false }];
+    const find = () => jest.fn(async ({ where }: { where: { teamId: string; id?: string } }) => (where.teamId !== "t1" ? null : (rows.find((r) => !where.id || r.id === where.id) ?? null)) && { ...page(), monitors: [], maintenance: [], ...rows.find((r) => !where.id || r.id === where.id) });
+
+    it("the address without a page id means the first page, to read and to delete", async () => {
+      const prisma = { statusPage: { findFirst: find(), deleteMany: jest.fn() } };
+      const svc = make(prisma);
+      expect((await svc.get("u1", "t1")).page).toMatchObject({ id: "p1", slug: "acme" });
+      expect(prisma.statusPage.findFirst.mock.calls[0][0]).toMatchObject({ where: { teamId: "t1" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+      await svc.remove("u1", "t1");
+      expect(prisma.statusPage.deleteMany).toHaveBeenCalledWith({ where: { id: "p1", teamId: "t1" } });
+    });
+
+    it("a page is found by its id and the team together", async () => {
+      const prisma = { statusPage: { findFirst: find(), deleteMany: jest.fn() }, statusMaintenance: { create: jest.fn(), deleteMany: jest.fn() } };
+      const svc = make(prisma);
+      expect((await svc.get("u1", "t1", "p2")).page).toMatchObject({ id: "p2" });
+      const w = { title: "x", startsAt: new Date(now).toISOString(), endsAt: new Date(now + 1000).toISOString() };
+      for (const call of [svc.get("u1", "t2", "p2"), svc.get("u1", "t1", "nope"), svc.remove("u1", "t2", "p2"), svc.addMaintenance("u1", "t2", w, "p2"), svc.update("u1", "t2", { ...input, monitors: [] }, "p2")]) await expect(call).rejects.toThrow(NotFoundException);
+      expect(prisma.statusPage.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.statusMaintenance.create).not.toHaveBeenCalled();
+    });
+
+    it("a further page is made next to the first, up to a limit", async () => {
+      const tx = { statusPage: { create: jest.fn().mockResolvedValue({ id: "p2" }), update: jest.fn() } };
+      const prisma = { statusPage: { count: jest.fn().mockResolvedValue(1), findFirst: find() }, $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)) };
+      const made = await make(prisma).create("u1", "t1", { ...input, slug: "partners", monitors: [] });
+      expect(made.page).toMatchObject({ id: "p2" });
+      expect(tx.statusPage.update).not.toHaveBeenCalled();
+      prisma.statusPage.count.mockResolvedValue(20);
+      await expect(make(prisma).create("u1", "t1", { ...input, monitors: [] })).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  it("a notice holds alerts back only when it says so, and not for longer than a month", () => {
+    const w = (days: number, silence?: boolean) => CreateMaintenanceSchema.safeParse({ title: "x", startsAt: new Date(now).toISOString(), endsAt: new Date(now + days * 86_400_000).toISOString(), ...(silence === undefined ? {} : { silence }) });
+    expect(w(1).data).not.toHaveProperty("silence");
+    expect([w(31, true).success, w(32, true).success, w(32).success, w(32, false).success]).toEqual([true, false, true, true]);
   });
 });

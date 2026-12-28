@@ -356,18 +356,24 @@ export class NotificationsService {
    * out (a recovery is not sent where the outage itself never went out). A channel the routing rule declines is not a failure.
    * `track.alertKey` is stamped on every delivery row of this alert (the durable record of where it went, T7); `track.onHanded` is told
    * each channel right after it was handed the alert, so a hub that stops mid-fire leaves a record of how far it got.
+   * `further`: channels of the same team that get it although they are not linked to the monitor (an outage is escalated to them).
    */
   async fireForMonitorAccepted(
     monitorId: string,
     ctx: Record<string, unknown> = {},
-    opts: { only?: readonly string[]; except?: readonly string[] } = {},
+    opts: { only?: readonly string[]; except?: readonly string[]; further?: readonly string[] } = {},
     track?: { alertKey?: string; onHanded?: (channelId: string) => Promise<void> },
   ): Promise<string[]> {
     const links = await this.prisma.monitorChannel.findMany({
       where: { monitorId },
       include: { channel: true },
     });
-    const enabled = links.filter((l) => l.channel.enabled && (!opts.only || opts.only.includes(l.channelId)) && !opts.except?.includes(l.channelId));
+    const linked = new Set(links.map((l) => l.channelId));
+    const further = opts.further?.filter((c) => !linked.has(c)) ?? [];
+    const more = further.length ? await this.prisma.notificationChannel.findMany({ where: { id: { in: further }, teamId: String(ctx.teamId ?? "") } }) : [];
+    const enabled = [...links, ...more.map((channel) => ({ channelId: channel.id, channel }))].filter(
+      (l) => l.channel.enabled && (!opts.only || opts.only.includes(l.channelId)) && !opts.except?.includes(l.channelId),
+    );
     if (!enabled.length) return [];
     const status = String(ctx.status).toUpperCase();
     const type = status === "UP" ? "monitor_up" : status === "WARNING" ? "monitor_warning" : "monitor_down";

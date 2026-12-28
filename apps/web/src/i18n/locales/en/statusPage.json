@@ -92,6 +92,13 @@
     "maintRemove": "Remove",
     "maintNone": "Nothing planned.",
     "needPermission": "Ask a team admin to change the status page.",
-    "addressInvalid": "Use 3 to 40 lowercase letters, digits or dashes."
+    "addressInvalid": "Use 3 to 40 lowercase letters, digits or dashes.",
+    "maintSilence": "Hold back alerts of the monitors on this page while it lasts",
+    "maintSilent": "Alerts wait"
+  },
+  "pages": {
+    "pick": "Page",
+    "new": "New page",
+    "add": "Add another page"
   }
 }

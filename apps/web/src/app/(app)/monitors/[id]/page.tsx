@@ -17,6 +17,8 @@ import { RecoveryChecksField } from "../../../../components/recovery-checks-fiel
 import { useToast } from "../../../../components/toast";
 import { JobMonitorDetail } from "../../../../components/job-monitor";
 import { MonitorFavicon } from "../../../../components/monitor-favicon";
+import { OutageBar } from "../../../../components/outage-bar";
+import { EscalationSteps, stepDrafts, stepInput } from "../../../../components/escalation-steps";
 import { CheckInput } from "@/components/native-controls";
 
 export default function MonitorDetailPage() {
@@ -79,6 +81,7 @@ export default function MonitorDetailPage() {
       >
         <p className="mono" style={{ color: "var(--c-tx3)", fontSize: 13, margin: 0 }}>{m.type} · {m.target}</p>
       </PageHeader>
+      <OutageBar monitor={m} />
 
       <div style={{ display: "flex", gap: 14, marginBottom: 18, flexWrap: "wrap" }}>
         <Card style={{ padding: 16, flex: 1 }}>
@@ -138,6 +141,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
   const [limit, setLimit] = useState(lim ? String(lim.value) : "");
   const [enabled, setEnabled] = useState(monitor.enabled);
   const [channelIds, setChannelIds] = useState<string[]>(monitor.channelIds);
+  const [steps, setSteps] = useState(() => stepDrafts(monitor.escalation));
   // the app's own monitor follows the app; a metric monitor watches its server and has no address
   const followsApp = monitor.auto && !!monitor.appId;
   const addressEditable = monitor.type !== "METRIC" && !followsApp;
@@ -153,6 +157,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
         ...(lim && limit.trim() ? limitFields(lim.metric, limit) : {}),
         enabled,
         channelIds,
+        escalation: stepInput(steps),
         ...(addressEditable && target.trim() && target.trim() !== monitor.target ? { target: target.trim() } : {}),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["monitor", monitor.id] }),
@@ -213,7 +218,8 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
           </div>
         )}
       </div>
-      <Btn onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "…" : t("monitors.save")}</Btn>
+      {(teamChannels.length > 0 || steps.length > 0) && <div style={{ marginBottom: 16 }}><EscalationSteps channels={teamChannels} value={steps} onChange={setSteps} /></div>}
+      <Btn variant={monitor.outage && !monitor.outage.acknowledgedAt ? "ghost" : "primary"} onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "…" : t("monitors.save")}</Btn>
       {save.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(save.error as Error).message}</div>}
     </Card>
   );

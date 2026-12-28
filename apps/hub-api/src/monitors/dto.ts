@@ -39,6 +39,12 @@ const optionsShape = {
   dnsExpect: z.string().min(1).max(512).optional(),
 };
 
+/** Who else is told while nobody acknowledges an outage: each channel once, `afterMin` minutes after the first alert. */
+const escalation = z
+  .array(z.object({ channelId: z.string().min(1), afterMin: z.number().int().min(1).max(7 * 24 * 60) }))
+  .max(5)
+  .refine((l) => new Set(l.map((s) => s.channelId)).size === l.length, "a channel can only be listed once");
+
 /** When a scheduled job (type HEARTBEAT) is expected to ping. */
 const jobShape = {
   /** Expect a ping this often, in seconds; or give `cron`. */
@@ -76,6 +82,7 @@ export const CreateMonitorSchema = z
     timeoutMs: z.number().int().min(1000).optional(),
     resendEvery: z.number().int().min(0).optional(),
     channelIds: z.array(z.string()).optional(),
+    escalation: escalation.optional(),
     enabled: z.boolean().optional(),
     ...optionsShape,
     ...jobShape,
@@ -112,6 +119,7 @@ export const UpdateMonitorSchema = z.object({
   thresholdValue: z.number().positive().max(100_000).optional(),
   enabled: z.boolean().optional(),
   channelIds: z.array(z.string()).optional(),
+  escalation: escalation.optional(),
   ...optionsShape,
   ...jobShape,
 });

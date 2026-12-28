@@ -1,5 +1,19 @@
 {
+  "teamLabel": "Takım",
+  "noTeam": "Önce bir takım oluştur.",
   "state": {
     "waiting": "Henüz veri yok"
+  },
+  "settings": {
+    "maintName": "Ne yapılıyor",
+    "maintStarts": "Başlangıç",
+    "maintEnds": "Bitiş",
+    "maintSilence": "Bakım sürerken bu sayfadaki monitörlerin uyarılarını beklet",
+    "maintSilent": "Uyarılar bekliyor"
+  },
+  "pages": {
+    "pick": "Sayfa",
+    "new": "Yeni sayfa",
+    "add": "Bir sayfa daha ekle"
   }
 }

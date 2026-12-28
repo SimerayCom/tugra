@@ -1,4 +1,6 @@
 {
+  "inTimeZone": "Saat dilimi: {zone}",
+  "cancel": "Vazgeç",
   "severity": {
     "danger": "Sorun",
     "warn": "Uyarı",

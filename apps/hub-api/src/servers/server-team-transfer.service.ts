@@ -281,7 +281,10 @@ export class ServerTeamTransferService {
           const autos = await tx.monitor.findMany({ where: { serverId, auto: true }, select: { id: true } });
           if (autos.length) {
             await tx.monitorChannel.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
+            await tx.monitorEscalation.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
             await tx.statusPageMonitor.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
+            // nobody of the new team has taken an outage that is going on
+            await tx.monitorOutage.updateMany({ where: { monitorId: { in: autos.map((m) => m.id) } }, data: { ackedAt: null, ackedBy: null, told: [], nextAt: null } });
             await tx.monitor.updateMany({ where: { serverId, auto: true }, data: { teamId: toTeamId } });
           }
         },

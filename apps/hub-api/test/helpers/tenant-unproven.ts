@@ -169,6 +169,8 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "DELETE /teams/:id/invitations/:invId :invId": "TeamsService.revokeInvitation deletes by id and team together.",
   "DELETE /teams/:id/roles/:roleId :roleId": "TeamsService.deleteRole deletes by id and team together.",
   "DELETE /teams/:teamId/status-page/maintenance/:id :id": "StatusPageService.removeMaintenance deletes by id and team together.",
+  "DELETE /teams/:teamId/status-pages/:pageId/maintenance/:id :id": "StatusPageService.removeMaintenance deletes by id, page and team together.",
+  "DELETE /teams/:teamId/status-pages/:pageId/maintenance/:id :pageId": "StatusPageService.removeMaintenance deletes by id, page and team together, then reads the page by its id and team.",
   "POST /bulk body.serverIds[]": BULK,
   "POST /fleet/agent-update body.serverIds[]": BULK,
   "POST /fleet/cleanup-config body.serverIds[]": BULK,
