@@ -12,7 +12,9 @@
       "tests_failed": "the tests of this commit failed",
       "no_test_result": "there is no test result for this commit",
       "commit_unknown": "the commit could not be read from the repository",
-      "approval_expired": "nobody approved it in time"
+      "approval_expired": "nobody approved it in time",
+      "vulnerable": "its image has known vulnerabilities",
+      "not_scanned": "its image could not be judged"
     },
     "field": { "reason": "Reason", "project": "Project", "environment": "Environment", "duration": "Duration", "branch": "Branch", "commit": "Commit" },
     "link": { "openApp": "Open app", "viewInTugra": "View in Tugra" }

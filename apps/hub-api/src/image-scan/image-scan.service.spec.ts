@@ -66,6 +66,7 @@ function world(opts: { enabled?: boolean; output?: string; libs?: string; known?
   const feeds = {
     due: jest.fn(async (): Promise<{ etag: string | null } | null> => ({ etag: null })),
     refresh: jest.fn(async () => false),
+    alone: jest.fn(async (_feed: string, run: () => Promise<unknown>) => run()),
     coverage: jest.fn(async (): Promise<{ at: Date; known: boolean } | null> => ({ at: new Date(Date.now() - 3_600_000), known: opts.known ?? true })),
     harmfulNames: jest.fn(async (): Promise<ReadonlySet<string> | null> => new Set<string>()),
     lookup: jest.fn(async (eco: string) => new Map<string, Advisory[]>(eco === "npm" ? [["lodash", [lodash]]] : [["openssl", [adv]]])),

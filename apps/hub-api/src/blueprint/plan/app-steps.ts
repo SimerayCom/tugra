@@ -172,7 +172,9 @@ const STEPS: Step[] = [
       const g = n("deploy.gate");
       if (g === undefined) return NO_GATE;
       if (!isObj(g)) return g;
-      return only({ approval: g.approval, testProfileId: g.tests === undefined ? null : ctx.idOf("testProfile", String(g.tests)), testWaitMin: g.testWaitMinutes, whenUnknown: g.withoutResult, freezes: g.freezes });
+      // a name it does not know would be dropped without a word, and show as a difference for ever
+      if (hasOther(g, GATE_NAMES) || (isObj(g.scan) && hasOther(g.scan, SCAN_NAMES))) throw new PlanProblem("unknown", "deploy.gate");
+      return only({ approval: g.approval, testProfileId: g.tests === undefined ? null : ctx.idOf("testProfile", String(g.tests)), testWaitMin: g.testWaitMinutes, whenUnknown: g.withoutResult, freezes: g.freezes, scan: isObj(g.scan) ? only({ from: g.scan.from, onlyFixable: g.scan.onlyFixable, whenUnknown: g.scan.withoutResult, ignore: g.scan.ignore }) : g.scan });
     },
     (s, u, id, i) => s.gates.set(u, id, i),
   ),
@@ -247,17 +249,25 @@ const each = (f: (v: unknown) => unknown) => (v: unknown): unknown => (Array.isA
 const trimmed = (v: unknown): unknown => (typeof v === "string" ? v.trim() || null : v);
 const onlyTrue = (v: unknown): unknown => (v === false ? null : v);
 
+const GATE_NAMES = ["approval", "tests", "testWaitMinutes", "withoutResult", "freezes", "scan"];
+const SCAN_NAMES = ["from", "onlyFixable", "withoutResult", "ignore"];
+const hasOther = (o: Obj, names: readonly string[]): boolean => Object.keys(o).some((k) => !names.includes(k));
+
 /** The gate with its defaults written out, as the export writes it. */
 function gate(v: unknown): unknown {
   if (!isObj(v)) return v;
-  const { approval, tests, testWaitMinutes, withoutResult, freezes, ...others } = v;
+  const { approval, tests, testWaitMinutes, withoutResult, freezes, scan, ...others } = v;
   const out = {
     approval: approval ?? false,
     ...(unset(tests) ? {} : { tests, testWaitMinutes: testWaitMinutes ?? TEST_WAIT_MIN.default, withoutResult: withoutResult ?? "stop" }),
     ...(unset(freezes) ? {} : { freezes: ordered(freezes) }),
+    ...(unset(scan) ? {} : { scan: isObj(scan) ? scanOf(scan) : scan }),
     ...others,
   };
   return out.approval === false && Object.keys(out).length === 1 ? null : out;
+}
+function scanOf({ from, onlyFixable, withoutResult, ignore, ...others }: Record<string, unknown>): unknown {
+  return ordered({ from: from ?? "critical", onlyFixable: onlyFixable ?? false, withoutResult: withoutResult ?? "stop", ...(unset(ignore) ? {} : { ignore }), ...others });
 }
 function ports(v: unknown): unknown {
   const read = dto.SetExtraPortsSchema.safeParse({ ports: v });

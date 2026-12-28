@@ -1,6 +1,7 @@
 import { Prisma, type Application, type Deployment, type DeploymentGate } from "@prisma/client";
 import { isGitSourced } from "../applications/move-build";
 import { decideGate, verdictOf, type CommitState, type GateDecision, type GateStopCode, type GateWaitCode } from "./decide";
+import type { ScanRule, ScanStopCode } from "./scan/rule";
 import { frozenUntil, readSettings, targetOf, type GateSettings } from "./settings";
 
 /** The key of a deployment somebody started past the gate: `gate:<the stopped deployment>`. Only the hub makes such keys. */
@@ -40,6 +41,8 @@ export const STOP_LOGS: Record<GateStopCode, string> = {
   commit_unknown: "Not started: the commit could not be read from the repository, so its tests cannot be looked up.",
   approval_expired: "Not started: nobody approved it in time.",
 };
+/** Every reason a deployment can be stopped for at the gate. */
+export const STOP_CODES = ["tests_failed", "no_test_result", "commit_unknown", "approval_expired", "vulnerable", "not_scanned"] as const satisfies readonly (GateStopCode | ScanStopCode)[];
 export const REPLACED_LOG = "Replaced by a newer deployment while it waited at the gate.";
 
 /** The commit that is known without asking anybody: the one the deployment, or else the app, is pinned to. */
@@ -59,6 +62,11 @@ export interface GateCheck {
 /** Whether the gate concerns this deployment at all. Moves start what they stopped on another server; a preview follows its pull request. */
 export function isGated(dep: Pick<Deployment, "kind" | "trigger" | "pastGate">, app: { isPreview: boolean }): boolean {
   return dep.kind === "DEPLOY" && dep.trigger !== "move" && !app.isPreview && !dep.pastGate;
+}
+
+/** What the image of this deployment has to be free of; null = nobody asks. Judged once it is built (scan/scan-gate.service.ts). */
+export function scanRuleFor(dep: Pick<Deployment, "kind" | "trigger" | "pastGate">, app: { isPreview: boolean; deployGate: unknown }): ScanRule | null {
+  return isGated(dep, app) ? (readSettings(app.deployGate)?.scan ?? null) : null;
 }
 
 /**

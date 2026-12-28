@@ -182,6 +182,7 @@ function appNode(app: ExportApp, env: ExportEnvironment, input: ExportInput, hid
       approval: gate.approval,
       ...(testProfile !== undefined ? { tests: testProfile, testWaitMinutes: gate.testWaitMin, withoutResult: gate.whenUnknown } : {}),
       ...(gate.freezes.length ? { freezes: gate.freezes.map(ordered) } : {}),
+      ...(gate.scan ? { scan: ordered({ from: gate.scan.from, onlyFixable: gate.scan.onlyFixable, withoutResult: gate.scan.whenUnknown, ...(gate.scan.ignore.length ? { ignore: gate.scan.ignore } : {}) }) } : {}),
     },
   });
   put(out, "tasks", byName(app.scheduledTasks).map((x) => copy(x, TASK_FIELDS, names, hide)));

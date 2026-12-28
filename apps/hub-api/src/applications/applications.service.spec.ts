@@ -1886,6 +1886,69 @@ describe("ApplicationsService", () => {
     );
   });
 
+  describe("a gate that asks for a look into the image", () => {
+    const IMAGE_ID = `sha256:${"ab".repeat(32)}`;
+    const world = (look: jest.Mock, over: object = {}) => {
+      const gated = { ...app, deployGate: { approval: false, scan: { from: "high" } }, ...over };
+      const appUpdate = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(gated), update: appUpdate },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1", kind: "DEPLOY", trigger: "manual", pastGate: false }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "CANCELLED" }), findFirst: jest.fn().mockResolvedValue(null) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const sent: string[] = [];
+      const agentWs = { sendCommand: jest.fn(async (_s: string, script: string) => (sent.push(script), { exitCode: 0, output: "deployed" })) } as unknown as AgentWsServer;
+      const svc = make(prisma, { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService, agentWs);
+      const stop = jest.fn().mockResolvedValue(undefined);
+      const forget = jest.fn().mockResolvedValue(undefined);
+      (svc as unknown as { moduleRef: { get: () => unknown } }).moduleRef = { get: () => ({ look, stop, forget }) };
+      return { svc, sent, stop, forget, agentWs, appUpdate };
+    };
+
+    it("deploys nothing when it does not pass, and leaves the app as it is", async () => {
+      const out = { log: "TUGRA: not started", commit: null, stopped: { stop: "vulnerable", blocking: [], ignored: 0, gaps: [] } };
+      const look = jest.fn().mockResolvedValue(out);
+      const { svc, sent, stop, appUpdate } = world(look);
+      await svc.deploy("u1", "app1");
+      expect(look).toHaveBeenCalledWith(expect.objectContaining({ rule: { from: "high", onlyFixable: false, whenUnknown: "stop", ignore: [] } }));
+      expect(stop).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), expect.objectContaining({ id: "d1" }), out, expect.objectContaining({ logs: expect.stringContaining("not started") }));
+      expect(sent).toEqual([]);
+      expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+    });
+
+    it("starts the very image that was looked at when it passes", async () => {
+      const look = jest.fn(async (r: { spec: { checked?: unknown } }) => {
+        r.spec.checked = { version: "scan-d1", imageId: IMAGE_ID, commit: null };
+        return { log: "looked", commit: null, stopped: null };
+      });
+      const { svc, sent } = world(look as unknown as jest.Mock);
+      await svc.deploy("u1", "app1");
+      const main = sent.find((s) => s.includes("docker run"))!;
+      expect(main).toContain(IMAGE_ID);
+      expect(main).toContain("docker tag tugra_app1:scan-d1 tugra_app1:d1");
+      expect(main).not.toMatch(/docker pull /);
+    });
+
+    it("lets go of the image when the server goes away before it starts", async () => {
+      const look = jest.fn(async (r: { spec: { checked?: unknown } }) => {
+        r.spec.checked = { version: "scan-d1", imageId: IMAGE_ID, commit: null };
+        return { log: "looked", commit: null, stopped: null };
+      });
+      const { svc, forget, agentWs } = world(look as unknown as jest.Mock);
+      (agentWs.sendCommand as jest.Mock).mockRejectedValue(new Error("the agent is offline"));
+      await svc.deploy("u1", "app1");
+      expect(forget).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), expect.objectContaining({ id: "d1" }));
+    });
+
+    it("is not asked of an app without such a rule", async () => {
+      const look = jest.fn();
+      const { svc, sent } = world(look, { deployGate: null });
+      await svc.deploy("u1", "app1");
+      expect(look).not.toHaveBeenCalled();
+      expect(sent.some((s) => s.includes("docker run"))).toBe(true);
+    });
+  });
+
   describe("build server without a registry (build there, carry the image)", () => {
     const ID = "sha256:" + "a".repeat(64);
     function carryWorld(opts: { buildExit?: number; carryFails?: boolean; noCommit?: boolean } = {}) {

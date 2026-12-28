@@ -215,6 +215,16 @@ describe("comparing a file with its project", () => {
     expect(await written(auto)).toEqual([["apps.setHealthCheck", "u1", "a1", { type: null }]]);
   });
 
+  it("a look into the image at the gate is written with its defaults, and reads back the same", async () => {
+    const ignore = [{ id: "CVE-2026-1", until: "2027-01-01T00:00:00.000Z" }];
+    const gate = { approval: false, testProfileId: null, testWaitMin: 60, whenUnknown: "stop", freezes: [], scan: { from: "critical", onlyFixable: false, whenUnknown: "stop", ignore } };
+    const item = itemOf(planFile(here(), (f) => (firstApp(f).deploy = { ...firstApp(f).deploy, gate: { scan: { ignore } } })), "app", "web");
+    expect(await written(item)).toEqual([["gates.set", "u1", "a1", gate]]);
+    expect(itemOf(planFile(here([plain({ deployGate: gate })])), "app", "web")).toMatchObject({ action: "none", notes: [] });
+    const misnamed = itemOf(planFile(here(), (f) => (firstApp(f).deploy = { ...firstApp(f).deploy, gate: { scan: { whenUnknown: "pass" } } })), "app", "web");
+    expect([misnamed.notes, misnamed.work]).toEqual([[expect.objectContaining({ code: "unknown", path: "deploy.gate" })], []]);
+  });
+
   it("a service for commands needs a command", () => {
     const stack = here([plain({ source: "COMPOSE", image: null, composeFile: "services:\n  web: {}\n" })]);
     expect(itemOf(planFile(stack, (f) => (firstApp(f).compose.hookService = "web")), "app", "web").notes).toEqual([{ code: "not_for_this", path: "compose.hookService" }]);

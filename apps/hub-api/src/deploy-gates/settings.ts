@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { TimezoneSchema } from "../common/timezone-schema";
 import { MAX_ONCE_MS, MAX_WEEKLY_MIN, spanAt, type WindowTimes } from "../maintenance/window";
+import { ScanRuleSchema } from "./scan/rule";
 
 const Once = z.object({ repeat: z.literal("once"), startsAt: z.string().datetime(), endsAt: z.string().datetime() });
 const Weekly = z.object({
@@ -36,12 +37,14 @@ export const GateSettingsSchema = z.object({
   /** What happens when the test result cannot be learned: no run in time, a run that broke, a commit that could not be read. */
   whenUnknown: z.enum(["stop", "pass"]).default("stop"),
   freezes: z.array(FreezeSchema).max(MAX_FREEZES).default([]),
+  /** Its image must have no known vulnerability of some level. Judged when the image is there: after the build, before anything starts. */
+  scan: ScanRuleSchema.nullable().default(null),
 });
 export type GateSettings = z.infer<typeof GateSettingsSchema>;
 
-export const NO_GATE: GateSettings = { approval: false, testProfileId: null, testWaitMin: TEST_WAIT_MIN.default, whenUnknown: "stop", freezes: [] };
+export const NO_GATE: GateSettings = { approval: false, testProfileId: null, testWaitMin: TEST_WAIT_MIN.default, whenUnknown: "stop", freezes: [], scan: null };
 
-export const isOpenGate = (s: GateSettings): boolean => !s.approval && !s.testProfileId && !s.freezes.length;
+export const isOpenGate = (s: GateSettings): boolean => !s.approval && !s.testProfileId && !s.freezes.length && !s.scan;
 
 /** The stored settings. Null = the app has no gate. What cannot be read must not let everything through: then a person decides. */
 export function readSettings(stored: unknown): GateSettings | null {
@@ -51,7 +54,7 @@ export function readSettings(stored: unknown): GateSettings | null {
   return isOpenGate(read.data) ? null : read.data;
 }
 
-/** Would a deployment that comes now have to wait? */
+/** Would a deployment that comes now have to wait? A look into its image is no wait: it is part of the deployment. */
 export function holdsNow(stored: unknown, now = new Date()): boolean {
   const s = readSettings(stored);
   return !!s && (s.approval || !!s.testProfileId || !!frozenUntil(s.freezes, now));

@@ -28,6 +28,7 @@ export function unjudged(names: Iterable<string>, harmful: ReadonlySet<string> |
 /** The kept public advisories: one download per distribution, only the releases the fleet's images use. */
 @Injectable()
 export class VulnFeedService {
+  private readonly turns = new Map<Feed, Promise<unknown>>();
   private readonly logger = new Logger(VulnFeedService.name);
 
   constructor(private readonly prisma: PrismaService) {}
@@ -45,7 +46,21 @@ export class VulnFeedService {
   }
 
   /**
-   * Bring one feed up to date for the wanted releases. True when the kept list is newer or was confirmed to be the current one. Never throws.
+   * One user of a feed at a time. A refresh replaces the whole kept list with what its caller wants, so whoever wants something else keeps its
+   * turn until it has read what it came for. Do not take a second turn inside one.
+   */
+  async alone<T>(feed: Feed, run: () => Promise<T>): Promise<T> {
+    const mine = (this.turns.get(feed) ?? Promise.resolve()).then(run, run);
+    this.turns.set(feed, mine);
+    try {
+      return await mine;
+    } finally {
+      if (this.turns.get(feed) === mine) this.turns.delete(feed);
+    }
+  }
+
+  /**
+   * Bring one feed up to date for the wanted releases. Called in a turn ({@link alone}). True when the kept list is newer or was confirmed to be the current one. Never throws.
    * `names`: the packages in use. npm's file has some 200,000 records of packages published to do harm; only those of a name in use are kept,
    * and the names of all of them, so the file is fetched again at once for a new name that has one.
    */

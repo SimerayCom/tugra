@@ -228,7 +228,8 @@ import { imageMeasureOf, isMarkNonce, parseBuildPeak, parseFailureInfo, parseIma
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
-import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, STOP_LOGS, storedWait } from "../deploy-gates/claim";
+import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, scanRuleFor, STOP_LOGS, storedWait } from "../deploy-gates/claim";
+import { ScanGateService, type ScanOutcome } from "../deploy-gates/scan/scan-gate.service";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -2917,6 +2918,31 @@ export class ApplicationsService {
     });
   }
 
+  /** The app's gate and the image of this deployment (deploy-gates/scan/); null when nobody asks for a look. */
+  private async scanBeforeStart(app: Application, dep: Deployment, spec: AppSpec, noCache: boolean): Promise<ScanOutcome | null> {
+    const rule = scanRuleFor(dep, app);
+    if (!rule) return null;
+    try {
+      return await this.moduleRef.get(ScanGateService, { strict: false }).look({
+        app, dep, spec, rule, noCache,
+        timeoutMs: this.deployTimeoutMs(app),
+        say: (chunk) => this.deployLogs.push(app.id, chunk),
+        started: (serverId, reqId) => this.activeDeployCommands.set(dep.id, { serverId, reqId }),
+        cancelled: () => this.cancelRequested.has(dep.id),
+      });
+    } finally {
+      this.activeDeployCommands.delete(dep.id); // the main command registers its own: a cancel between the two must not be promised
+    }
+  }
+
+  /** Its image did not pass: the deployment ends as every other one the gate stops. Nothing was started, so the app stays as it is. */
+  private async stopAtScan(app: Application, dep: Deployment, out: ScanOutcome): Promise<Deployment | null> {
+    const stored = await this.logForStorage(app.id);
+    await this.moduleRef.get(ScanGateService, { strict: false }).stop(app, dep, out, { logs: stored(this.failedLog(app.id, false, out.log)), ...this.stageData(app.id), ...this.finishStamp(dep) });
+    this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
+    return this.prisma.deployment.findUnique({ where: { id: dep.id } });
+  }
+
   /**
    * Build the app's image on its build server and carry it to its run server (no registry): build-only script on the build server, the
    * image gets its Tugra-owned travel tag, ImageCarryService moves it (docker save → parts through the hub → docker load, identical image
@@ -3328,6 +3354,7 @@ export class ApplicationsService {
     // The agent the durable main command went to: app.serverId for the classic paths, the cluster MANAGER for a swarm
     // deploy (set by the swarm dispatch hook) — the lease-released hook must wake the adopter of THAT agent.
     let dispatchServerId = app.serverId;
+    let looked: AppSpec["checked"] = null; // its image passed the gate and is kept under a tag of its own until it starts
     try {
       // Fail-closed: re-validate the STORED dockerOptions against the app's CURRENT privileged flag on every
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
@@ -3381,6 +3408,10 @@ export class ApplicationsService {
         where: { id: dep.id },
         data: { configSnapshot: configSnapshot as object, ...(noCache !== noCacheRequested ? { noCache } : {}) },
       });
+      // The app's gate asks for a look into the image: it is made now, read without being started, and only what passes goes on (deploy-gates/scan/).
+      const scanned = await this.scanBeforeStart(app, dep, spec, noCache);
+      if (scanned?.stopped) return await this.stopAtScan(app, dep, scanned);
+      looked = spec.checked;
       // ── Swarm service deploy: the app targets a cluster's swarm, not a single server. Delegate
       // the command build + dispatch (to the manager) + async-rollout classification to SwarmDeployService,
       // then apply the SAME exit-code contract (0 converged / 3 auto-rolled-back / other failed). ──
@@ -3492,11 +3523,12 @@ export class ApplicationsService {
       const prev = recreate ? await this.fallbackDeployment(app, dep.id) : null;
       // Separate build server: build + push the image on it, then have the deploy server PULL
       // + run it (via registryPull). Registry is mandatory (the deploy server never builds).
-      let buildLog = "";
+      let buildLog = scanned?.log ?? "";
       if (!isCompose && app.buildServerId && app.buildServerId !== app.serverId && !spec.registryPush) {
         // A build server without a registry: build there, carry the image to the run server through the hub (as an app move
         // does), and deploy it there as a pre-built image. The run server never builds.
-        buildLog = await this.buildAndCarry(app, spec, dep, noCache);
+        const carried = await this.buildAndCarry(app, spec, dep, noCache);
+        buildLog = buildLog ? `${buildLog}\n${carried}` : carried;
       } else if (!isCompose && app.buildServerId) {
         if (!spec.registryPush) {
           throw new Error("a build server is set but no registry is configured — assign a registry to deploy");
@@ -3511,7 +3543,7 @@ export class ApplicationsService {
           undefined,
           { sensitive: true },
         );
-        buildLog = br.output;
+        buildLog = buildLog ? `${buildLog}\n${br.output}` : br.output;
         // Surface the real build error in the persisted record, not just a generic message.
         if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
         // The deploy server only pulls (no clone there), so hand it the built SHA for the runtime SOURCE_COMMIT env.
@@ -3805,6 +3837,7 @@ export class ApplicationsService {
           return this.prisma.deployment.findUnique({ where: { id: dep.id } });
         }
       }
+      if (looked) void this.moduleRef.get(ScanGateService, { strict: false }).forget(app, dep);
       // Best-effort: a build-server / git-compose failure throws with output that may still carry the commit
       // marker. Only an app with a repository, so a pasted IMAGE/COMPOSE/Dockerfile failure message can't forge one.
       const cc = isGitSourced(app) && e instanceof Error ? parseCommit(e.message) : null;

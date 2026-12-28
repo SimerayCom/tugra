@@ -41,7 +41,7 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
 ]);
 
 /** Spec fields that differ per invocation without changing what a deploy builds or runs. */
-const PER_INVOCATION_SPEC_FIELDS: ReadonlySet<string> = new Set(["markNonce", "buildDiskNeedBytes", "buildMemoryLimitMb", "gitToken", "customLabelsScrub", "prebuilt", "healthSilentAllowed"]);
+const PER_INVOCATION_SPEC_FIELDS: ReadonlySet<string> = new Set(["markNonce", "buildDiskNeedBytes", "buildMemoryLimitMb", "gitToken", "customLabelsScrub", "prebuilt", "checked", "healthSilentAllowed"]);
 
 /**
  * Whether the inline Dockerfile's COPY/ADD (or a bind-mounting RUN) can put the checkout's `.git` into the image or read it, or its use of

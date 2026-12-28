@@ -2417,7 +2417,8 @@ model DeploymentGate {
   approvedAt   DateTime?
   forcedBy     String? // "deploy anyway"
   forcedAt     DateTime?
-  stopped      String? // tests_failed | no_test_result | commit_unknown | approval_expired
+  stopped      String? // tests_failed | no_test_result | commit_unknown | approval_expired | vulnerable | not_scanned
+  scan         Json? // stopped by the look into its image: what was found (deploy-gates/scan/rule.ts StoredScan)
   toldAt       DateTime? // the team was told that it waits for an approval, or was stopped
   createdAt    DateTime   @default(now()) // when it came to the gate
 

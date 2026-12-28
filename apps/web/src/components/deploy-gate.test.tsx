@@ -14,9 +14,9 @@ afterEach(cleanup);
 beforeEach(() => void vi.restoreAllMocks());
 
 const sha = "abcdef1".padEnd(40, "0");
-const NONE: DeployGateSettings = { approval: false, testProfileId: null, testWaitMin: 60, whenUnknown: "stop", freezes: [] };
-const view = (over: Partial<DeployGateView> = {}): DeployGateView => ({ available: true, testsAvailable: true, settings: NONE, profiles: [{ id: "p1", name: "unit" }], deployments: [], ...over });
-const waiting = (over: Partial<GatedDeployment> = {}): GatedDeployment => ({ deploymentId: "d1", state: "waiting", since: "2026-12-28T10:00:00.000Z", commit: sha, target: "t1", commitState: "known", waits: [{ code: "approval", until: null }], stopped: null, approved: false, run: null, ...over });
+const NONE: DeployGateSettings = { approval: false, testProfileId: null, testWaitMin: 60, whenUnknown: "stop", freezes: [], scan: null };
+const view = (over: Partial<DeployGateView> = {}): DeployGateView => ({ available: true, testsAvailable: true, scanUnavailable: null, settings: NONE, profiles: [{ id: "p1", name: "unit" }], deployments: [], ...over });
+const waiting = (over: Partial<GatedDeployment> = {}): GatedDeployment => ({ deploymentId: "d1", state: "waiting", since: "2026-12-28T10:00:00.000Z", commit: sha, target: "t1", commitState: "known", waits: [{ code: "approval", until: null }], stopped: null, scan: null, approved: false, run: null, ...over });
 const show = (v: DeployGateView, ui: React.ReactElement) => {
   vi.spyOn(api, "getDeployGate").mockResolvedValue(v);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -71,6 +71,17 @@ describe("DeployGateBox", () => {
     await waitFor(() => expect(vi.mocked(api.getDeployGate).mock.calls.length).toBeGreaterThan(1));
   });
 
+  it("names what was found in the image, and what could not be judged", async () => {
+    const scan: GatedDeployment["scan"] = { total: 60, gaps: ["no_list", "from-a-newer-hub"], findings: [{ id: "CVE-2026-1234", severity: "critical", pkg: "openssl", version: "3.0.1", fixed: "3.0.2" }, { id: "x:1", severity: "high", pkg: "zlib", version: "1", fixed: null }] };
+    show(view({ deployments: [waiting({ state: "stopped", waits: [], stopped: "vulnerable", scan })] }), box());
+    expect(await screen.findByText(/Its image has known vulnerabilities/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "CVE-2026-1234" }).getAttribute("href")).toBe("https://nvd.nist.gov/vuln/detail/CVE-2026-1234");
+    expect(screen.getByText(/fixed in 3.0.2/)).toBeTruthy();
+    expect(screen.getByText("58 more")).toBeTruthy();
+    expect(screen.getByText("The public list of vulnerabilities is missing or too old.")).toBeTruthy();
+    expect(screen.queryByText(/newer-hub/)).toBeNull();
+  });
+
   it("on the page of a deployment it speaks of that one only", async () => {
     const { container } = show(view({ deployments: [waiting()] }), box({ only: "d9" }));
     await waitFor(() => expect(api.getDeployGate).toHaveBeenCalled());
@@ -118,6 +129,32 @@ describe("DeployGateCard", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { ...NONE, freezes: [{ repeat: "weekly", weekdays: [5], startTime: "18:00", durationMin: 720, timezone: "UTC" }] }));
+  });
+
+  it("stops at vulnerabilities from a level on, and ignores one until a day", async () => {
+    const set = vi.spyOn(api, "setDeployGate").mockImplementation(async (_id, settings) => view({ settings }));
+    show(view(), <DeployGateCard id="a1" />);
+    fireEvent.change(await screen.findByLabelText("Its image has no known vulnerabilities"), { target: { value: "high" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only when a fixed version of the package exists" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ignore a vulnerability" }));
+    const form = screen.getByRole("group", { name: "Ignore a vulnerability" });
+    const add = within(form).getByRole("button", { name: "Add" }) as HTMLButtonElement;
+    fireEvent.change(within(form).getByLabelText("Its id"), { target: { value: "CVE-2026-1" } });
+    fireEvent.change(within(form).getByLabelText("Until"), { target: { value: "2020-01-01T00:00" } });
+    expect(add.disabled).toBe(true); // over already
+    fireEvent.change(within(form).getByLabelText("Until"), { target: { value: "2099-01-01T00:00" } });
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { ...NONE, scan: { from: "high", onlyFixable: true, whenUnknown: "stop", ignore: [{ id: "CVE-2026-1", until: expect.stringMatching(/^(2098-12-31|2099-01-01)T.*Z$/) }] } }));
+  });
+
+  it("says why an image cannot be looked at; a rule that is there can still be taken away", async () => {
+    show(view({ scanUnavailable: "off" }), <DeployGateCard id="a1" />);
+    expect(((await screen.findByLabelText("Its image has no known vulnerabilities")) as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.getByText(/scanning is turned off on this instance/)).toBeTruthy();
+    cleanup();
+    show(view({ scanUnavailable: "kind", settings: { ...NONE, scan: { from: "low", onlyFixable: false, whenUnknown: "stop", ignore: [] } } }), <DeployGateCard id="a1" />);
+    expect(((await screen.findByLabelText("Its image has no known vulnerabilities")) as HTMLSelectElement).disabled).toBe(false);
   });
 
   it("asks for no tests on an app without a repository", async () => {

@@ -98,6 +98,9 @@ export interface AppSpec {
    *  `tugra_<id>:<version>`, from commit `sha`). The deploy retags it as its own version instead of cloning and
    *  building again; when that tag is gone it builds the pinned commit as usual. Never persisted on the app row. */
   prebuilt?: { version: string; sha: string; message?: string | null } | null;
+  /** The app's gate looked into this image, made on THIS host (tag `tugra_<id>:<version>`), before anything of it started. The deploy
+   *  retags exactly this image id; when it is gone the deploy fails, because what is built again may be something else. Never persisted. */
+  checked?: { version: string; imageId: string; commit: { sha: string; message: string | null } | null } | null;
   /** A per-deploy random hex nonce (hub-made, never persisted on the app): the markers a deploy script prints for the hub to trust
    *  (`TUGRA_TREE=`, `TUGRA_FAILURE=`) carry it, so build output cannot forge them; it also keeps a build's cgroup name unique. */
   markNonce?: string | null;
@@ -1457,6 +1460,20 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       ...(app.source === "IMAGE" && /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,200}@sha256:[a-f0-9]{64}$/.test(app.registryPull.ref) ? [`echo ${shq(`TUGRA_DIGEST=${app.registryPull.ref}`)}`] : []),
       `docker tag ${shq(app.registryPull.ref)} ${tag}`,
       ...registryLogoutSteps(app.registryPull.auth),
+    ];
+  }
+  if (app.checked) {
+    const { version: from, imageId, commit } = app.checked;
+    if (!/^sha256:[0-9a-f]{64}$/.test(imageId)) throw new Error("deploy-script: not an image id");
+    const pre = runTag(app, from);
+    return [
+      `[ "$(docker image inspect -f '{{.Id}}' ${pre} 2>/dev/null)" = '${imageId}' ] || { echo "TUGRA: the image that was looked at is gone; deploy again"; exit 1; }`,
+      ...(commit && app.source === "GIT" && /^[0-9a-fA-F]{7,64}$/.test(commit.sha)
+        ? [`TUGRA_C=${shq(commit.sha)}`, `echo "TUGRA_COMMIT=$TUGRA_C"`, `echo "TUGRA_COMMIT_MSG_B64=${Buffer.from(commit.message ?? "", "utf8").toString("base64")}"`]
+        : []),
+      `docker tag ${pre} ${tag}`,
+      `docker rmi ${pre} >/dev/null 2>&1 || true`,
+      ...pushSteps(app, tag),
     ];
   }
   const nc = noCache ? "--no-cache " : "";

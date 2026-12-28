@@ -6,7 +6,9 @@
       "tests_failed": "bu commit'in testleri başarısız oldu",
       "no_test_result": "bu commit için test sonucu yok",
       "commit_unknown": "commit depodan okunamadı",
-      "approval_expired": "süresi içinde kimse onaylamadı"
+      "approval_expired": "süresi içinde kimse onaylamadı",
+      "vulnerable": "imajında bilinen güvenlik açıkları var",
+      "not_scanned": "imajı değerlendirilemedi"
     },
     "field": { "reason": "Neden" }
   },

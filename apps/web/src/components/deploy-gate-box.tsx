@@ -6,6 +6,7 @@ import { Clock } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { api, ApiError } from "../lib/api";
 import { formatDateTime } from "../lib/format-time";
+import { advisoryUrl } from "../lib/image-scan";
 import type { DeployGateView, GatedDeployment, GateWait } from "../lib/types";
 import { useConfirm } from "./confirm";
 import { Btn } from "./ui";
@@ -48,7 +49,43 @@ export function DeployGateBox({ appId, canDeploy, canConfigure, locked, only }: 
 
 /** What is approved is the commit on the screen, so it has to be known first. */
 const asksApproval = (d: GatedDeployment): boolean => d.waits.some((w) => w.code === "approval") && !d.waits.some((w) => w.code === "commit");
-const isOn = (v: DeployGateView): boolean => v.settings.approval || !!v.settings.testProfileId || v.settings.freezes.length > 0;
+const isOn = (v: DeployGateView): boolean => v.settings.approval || !!v.settings.testProfileId || v.settings.freezes.length > 0 || !!v.settings.scan;
+
+const GAPS = ["off", "unsupported", "unreadable", "uncovered", "no_list", "too_many", "no_packages"];
+
+/** What was found in the image of a stopped version, and what could not be judged. */
+function Found({ scan }: { scan: NonNullable<GatedDeployment["scan"]> }) {
+  const t = useT();
+  const gaps = scan.gaps.filter((g) => GAPS.includes(g)); // a newer hub may know more
+  return (
+    <>
+      {gaps.length > 0 && (
+        <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
+          {gaps.map((g) => <li key={g}>{t(`deployGate.gap_${g}`)}</li>)}
+        </ul>
+      )}
+      {scan.findings.length > 0 && (
+        <details>
+          <summary style={{ cursor: "pointer", minHeight: 24 }}>{t("deployGate.found", { n: scan.total })}</summary>
+          <ul style={{ margin: "6px 0", padding: 0, listStyle: "none", display: "grid", gap: 4, maxHeight: 260, overflowY: "auto" }}>
+            {scan.findings.map((f, i) => {
+              const url = advisoryUrl(f.id);
+              return (
+                <li key={`${i}:${f.id}`} style={{ overflowWrap: "anywhere" }}>
+                  <span style={{ fontWeight: 600 }}>{t(`imageScan.${f.severity}`)}</span>{" "}
+                  {url ? <a href={url} target="_blank" rel="noreferrer noopener" style={{ textDecoration: "underline" }}>{f.id}</a> : f.id}{" "}
+                  <span className="mono">{f.pkg} {f.version}</span>
+                  {f.fixed && <> · {t("deployGate.fixedIn", { version: f.fixed })}</>}
+                </li>
+              );
+            })}
+            {scan.total > scan.findings.length && <li>{t("deployGate.foundMore", { n: scan.total - scan.findings.length })}</li>}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
 
 function Gated({ appId, d, canDeploy, canConfigure, linked, leads }: { appId: string; d: GatedDeployment; canDeploy: boolean; canConfigure: boolean; linked: boolean; leads: boolean }) {
   const t = useT();
@@ -70,6 +107,7 @@ function Gated({ appId, d, canDeploy, canConfigure, linked, leads }: { appId: st
       <div style={{ flex: 1, minWidth: 220, fontSize: 13, lineHeight: 1.5, color: "var(--c-tx2)" }}>
         <div style={{ fontWeight: 600, color: "var(--c-tx)" }}>{t(`deployGate.${d.state}Title`)}</div>
         {d.stopped && <div>{t(`deployGate.stopped_${d.stopped}`)} {t("deployGate.stillRuns")}</div>}
+        {d.scan && <Found scan={d.scan} />}
         {d.waits.length > 0 && (
           <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
             {d.waits.map((w) => <li key={w.code}>{waitText(t, w)}</li>)}

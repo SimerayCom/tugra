@@ -2999,12 +2999,22 @@ export type DeployFreeze =
   | { repeat: "once"; startsAt: string; endsAt: string }
   | { repeat: "weekly"; weekdays: number[]; startTime: string; durationMin: number; timezone: string };
 
+export type ScanLevel = "critical" | "high" | "medium" | "low";
+/** Known vulnerabilities in its image: what stops a deployment. `ignore`: these stop nothing until then. */
+export interface DeployScanRule {
+  from: ScanLevel;
+  onlyFixable: boolean;
+  whenUnknown: "stop" | "pass";
+  ignore: { id: string; until: string }[];
+}
+
 export interface DeployGateSettings {
   approval: boolean;
   testProfileId: string | null;
   testWaitMin: number;
   whenUnknown: "stop" | "pass";
   freezes: DeployFreeze[];
+  scan: DeployScanRule | null;
 }
 
 export interface GatedDeployment {
@@ -3015,7 +3025,9 @@ export interface GatedDeployment {
   target: string;
   commitState: "none" | "looking" | "known" | "unknown";
   waits: GateWait[];
-  stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | null;
+  stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | "vulnerable" | "not_scanned" | null;
+  /** What was found in the image it was stopped for: how many, and the worst of them. `gaps`: what could not be judged. */
+  scan: { total: number; findings: { id: string; severity: ScanLevel | "unknown"; pkg: string; version: string; fixed: string | null }[]; gaps: string[] } | null;
   approved: boolean;
   run: { id: string; state: string; result: string | null } | null;
 }
@@ -3023,6 +3035,8 @@ export interface GatedDeployment {
 export interface DeployGateView {
   available: boolean;
   testsAvailable: boolean;
+  /** Why the image cannot be looked at: scanning is off here, or the app has no single image on one server. */
+  scanUnavailable: "off" | "kind" | null;
   settings: DeployGateSettings;
   profiles: { id: string; name: string }[];
   deployments: GatedDeployment[];

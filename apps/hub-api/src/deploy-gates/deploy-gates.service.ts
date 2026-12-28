@@ -9,10 +9,12 @@ import { loadProjectCtx } from "../common/resource-project";
 import { TeamAccessService } from "../common/team-access.service";
 import { ReportError } from "../git-sources/commit-status/git-reporter";
 import { RepoApiService } from "../git-sources/commit-status/repo-api.service";
+import { ImageScanService } from "../image-scan/image-scan.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
-import { asGateWait, GATE_KEY_PREFIX, runOf } from "./claim";
+import { asGateWait, GATE_KEY_PREFIX, runOf, STOP_CODES } from "./claim";
+import { readStoredScan, ScanRuleSchema, StoredScanSchema } from "./scan/rule";
 import { GateSettingsSchema, isOpenGate, NO_GATE, readSettings, type GateSettings } from "./settings";
 
 const TICK_MS = 15_000;
@@ -27,6 +29,8 @@ export const DeployGateViewSchema = z.object({
   available: z.boolean(),
   /** Tests can be asked for: the app is built from a repository, so its deployments have a commit. */
   testsAvailable: z.boolean(),
+  /** Why the image cannot be looked at: scanning is off on this instance, or the app has no single image on one server. Null: it can. */
+  scanUnavailable: z.enum(["off", "kind"]).nullable(),
   settings: GateSettingsSchema,
   /** The test profiles that can be chosen. */
   profiles: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -42,7 +46,9 @@ export const DeployGateViewSchema = z.object({
       /** `none`: there is no commit. `unknown`: it could not be read; the newest one at the start is built. */
       commitState: z.enum(["none", "looking", "known", "unknown"]),
       waits: z.array(z.object({ code: z.enum(["commit", "tests", "approval", "freeze"]), until: z.string().nullable() })),
-      stopped: z.enum(["tests_failed", "no_test_result", "commit_unknown", "approval_expired"]).nullable(),
+      stopped: z.enum(STOP_CODES).nullable(),
+      /** What was found in the image that was stopped, worst first and at most 50, and which parts could not be judged. */
+      scan: StoredScanSchema.nullable(),
       approved: z.boolean(),
       /** The newest run of the chosen profile for this commit. */
       run: z.object({ id: z.string(), state: z.string(), result: z.string().nullable() }).nullable(),
@@ -51,7 +57,7 @@ export const DeployGateViewSchema = z.object({
 });
 export type DeployGateView = z.infer<typeof DeployGateViewSchema>;
 
-export const SetDeployGateSchema = GateSettingsSchema.strict();
+export const SetDeployGateSchema = GateSettingsSchema.extend({ scan: ScanRuleSchema.strict().nullable().default(null) }).strict();
 /** What the person saw, `target` and `commit` of the deployment as they were read, so that nobody approves something else than what is on the screen. */
 export const ApproveSchema = z.object({ target: z.string().max(64), commit: z.string().max(64).nullable() }).strict();
 export type Seen = z.infer<typeof ApproveSchema>;
@@ -73,6 +79,7 @@ export class DeployGatesService implements OnApplicationBootstrap {
     private readonly repos: RepoApiService,
     private readonly notifications: NotificationsService,
     private readonly ticks: TickSchedulerService,
+    private readonly scans: ImageScanService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -99,10 +106,21 @@ export class DeployGatesService implements OnApplicationBootstrap {
       if (!isGitSourced(app)) throw new BadRequestException({ statusCode: 400, code: "deploy_gate_not_git", message: "only an app built from a git repository can wait for a test: its deployments have a commit" });
       if (!(await this.profilesOf(app)).some((p) => p.id === input.testProfileId)) throw new BadRequestException({ statusCode: 400, code: "deploy_gate_profile", message: "unknown test profile" });
     }
+    // one that is set already may stay: what cannot be judged is answered by its own setting
+    if (input.scan && !readSettings(app.deployGate)?.scan) {
+      const why = await this.scanUnavailable(app);
+      if (why === "kind") throw new BadRequestException({ statusCode: 400, code: "deploy_gate_scan_kind", message: "a compose stack and an app on a cluster have no single image that can be looked at before it starts" });
+      if (why === "off") throw new BadRequestException({ statusCode: 400, code: "deploy_gate_scan_off", message: "image scanning is turned off on this instance; its owner can turn it on" });
+    }
     const saved = await this.prisma.application.update({ where: { id: appId }, data: { deployGate: open ? Prisma.DbNull : (input as unknown as Prisma.InputJsonValue) } });
-    await this.audit.log({ actor: userId, action: "app.deploy_gate.update", target: appId, meta: { approval: input.approval, tests: !!input.testProfileId, whenUnknown: input.whenUnknown, freezes: input.freezes.length } });
+    await this.audit.log({ actor: userId, action: "app.deploy_gate.update", target: appId, meta: { approval: input.approval, tests: !!input.testProfileId, whenUnknown: input.whenUnknown, freezes: input.freezes.length, scan: input.scan ? { from: input.scan.from, onlyFixable: input.scan.onlyFixable, whenUnknown: input.scan.whenUnknown, ignored: input.scan.ignore.map((i) => i.id) } : null } });
     await this.askQueue([saved]); // what was waiting may go now
     return this.view(saved);
+  }
+
+  private async scanUnavailable(app: Application): Promise<"off" | "kind" | null> {
+    if (app.source === "COMPOSE" || app.clusterId) return "kind";
+    return (await this.scans.enabled()) ? null : "off";
   }
 
   /** Test profiles of the team that belong to no project or to the app's own. */
@@ -114,10 +132,11 @@ export class DeployGatesService implements OnApplicationBootstrap {
   private async view(app: Application): Promise<DeployGateView> {
     const settings = readSettings(app.deployGate) ?? NO_GATE;
     const testsAvailable = !app.isPreview && isGitSourced(app);
-    const [profiles, newest, waiting] = await Promise.all([
+    const [profiles, newest, waiting, scanUnavailable] = await Promise.all([
       testsAvailable ? this.profilesOf(app) : [],
       this.prisma.deployment.findFirst({ where: { appId: app.id }, orderBy: { createdAt: "desc" }, include: { gate: true } }),
       this.prisma.deployment.findMany({ where: { appId: app.id, status: "QUEUED", gate: { isNot: null } }, orderBy: { createdAt: "asc" }, take: 20, include: { gate: true } }),
+      this.scanUnavailable(app),
     ]);
     const stopped = newest?.status === "CANCELLED" && newest.gate?.stopped ? [newest] : [];
     const deployments: DeployGateView["deployments"] = [];
@@ -134,11 +153,12 @@ export class DeployGatesService implements OnApplicationBootstrap {
         commitState: d.gate.commitState as DeployGateView["deployments"][number]["commitState"],
         waits,
         stopped: d.status === "QUEUED" ? null : (d.gate.stopped as DeployGateView["deployments"][number]["stopped"]),
+        scan: d.status === "QUEUED" ? null : readStoredScan(d.gate.scan),
         approved: !!d.gate.approvedAt,
         run: run && { id: run.id, state: run.state, result: run.result },
       });
     }
-    return { available: !app.isPreview, testsAvailable, settings, profiles, deployments };
+    return { available: !app.isPreview, testsAvailable, scanUnavailable, settings, profiles, deployments };
   }
 
   // ── a person decides ──

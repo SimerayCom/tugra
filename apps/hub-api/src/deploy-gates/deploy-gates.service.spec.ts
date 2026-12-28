@@ -10,7 +10,7 @@ const app = (over: object = {}) => ({ id: "a1", teamId: "t1", environmentId: "e1
 const wait = (...codes: string[]) => ({ code: "gate", waits: codes.map((code) => ({ code, until: null })) });
 const gate = (over: object = {}) => ({ deploymentId: "d1", appId: "a1", target: "t", commitSha: sha, commitState: "known", lookups: 0, lookAt: null, approvedAt: null, forcedAt: null, stopped: null, toldAt: null, createdAt: NOW, ...over });
 
-function make(o: { app?: object; dep?: object | null; newer?: number; waiting?: unknown[]; tell?: unknown[]; count?: number } = {}) {
+function make(o: { app?: object; dep?: object | null; newer?: number; waiting?: unknown[]; tell?: unknown[]; count?: number; scanning?: boolean } = {}) {
   const prisma = {
     application: { findUnique: jest.fn().mockResolvedValue(app(o.app)), update: jest.fn(async (a: { data: object }) => ({ ...app(o.app), ...a.data })) },
     environment: { findUnique: jest.fn().mockResolvedValue({ name: "production", project: { id: "pr1", name: "Shop" } }) },
@@ -26,7 +26,7 @@ function make(o: { app?: object; dep?: object | null; newer?: number; waiting?: 
   const apps = { redriveQueuedForServer: jest.fn().mockResolvedValue(undefined), redriveQueuedClusteredForServer: jest.fn().mockResolvedValue(undefined), deployPastGate: jest.fn().mockResolvedValue(undefined) };
   const repos = { commitOf: jest.fn().mockResolvedValue(sha) };
   const notifications = { fireForEvent: jest.fn().mockResolvedValue(undefined) };
-  const svc = new DeployGatesService(prisma as never, access as never, audit as never, apps as never, repos as never, notifications as never, {} as never);
+  const svc = new DeployGatesService(prisma as never, access as never, audit as never, apps as never, repos as never, notifications as never, {} as never, { enabled: async () => o.scanning ?? true } as never);
   return { svc, prisma, access, audit, apps, repos, notifications };
 }
 
@@ -49,6 +49,17 @@ describe("settings", () => {
     const w = make();
     await w.svc.get("u1", "a1");
     expect(w.prisma.testProfile.findMany.mock.calls[0][0].where).toEqual({ teamId: "t1", OR: [{ projectId: null }, { projectId: "pr1" }] });
+  });
+
+  it("a look into the image needs scanning on this instance and one image; a rule that is there already may stay", async () => {
+    const scan = { from: "high" as const, onlyFixable: true, whenUnknown: "stop" as const, ignore: [] };
+    const input = { ...NO_GATE, scan };
+    const w = make();
+    await w.svc.set("u1", "a1", input);
+    expect(w.prisma.application.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { deployGate: input } });
+    await expect(make({ scanning: false }).svc.set("u1", "a1", input)).rejects.toMatchObject({ response: { code: "deploy_gate_scan_off" } });
+    for (const over of [{ source: "COMPOSE" }, { clusterId: "c1" }]) await expect(make({ app: over }).svc.set("u1", "a1", input)).rejects.toMatchObject({ response: { code: "deploy_gate_scan_kind" } });
+    await expect(make({ scanning: false, app: { deployGate: input } }).svc.set("u1", "a1", { ...input, approval: true })).resolves.toMatchObject({ scanUnavailable: "off" });
   });
 
   it("need the permission to configure the app", async () => {

@@ -8,7 +8,7 @@ function commitText(sha: string, message: string): string {
   return first ? `${sha.slice(0, 7)} ${first}` : sha.slice(0, 7);
 }
 
-const STOP_REASONS = new Set(["tests_failed", "no_test_result", "commit_unknown", "approval_expired"]);
+const STOP_REASONS = new Set(["tests_failed", "no_test_result", "commit_unknown", "approval_expired", "vulnerable", "not_scanned"]);
 
 /** deploy_success | deploy_rolled_back | deploy_failed | deploy_waiting (for an approval) | deploy_stopped (by the app's gate) — one template, branches on ev.type. */
 export const deployTemplate: EventTemplate = {
