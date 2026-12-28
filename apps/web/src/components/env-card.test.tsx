@@ -519,6 +519,51 @@ describe("EnvCard — write-only variables", () => {
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { URL: "https://x", PW: "next" }, {}));
   });
 
+  it("after the save the new value is gone from the page and nothing is left to save", async () => {
+    await setup();
+    fireEvent.change(values()[1], { target: { value: "next" } });
+    save();
+    await waitFor(() => expect(values()[1].value).toBe(""));
+    expect(screen.queryByDisplayValue("next")).toBeNull();
+    expect(values()[1].placeholder).toBe("Hidden. Type to replace it");
+    expect(screen.getAllByRole("button", { name: "Copy value" })).toHaveLength(1);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true));
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("a row without a name is not saved, and keeps what was typed", async () => {
+    const set = await setup();
+    fireEvent.click(screen.getByRole("button", { name: "Add variable" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Variable options" })[2]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Write-only" }));
+    fireEvent.change(values()[2], { target: { value: "typed" } });
+    fireEvent.change(values()[1], { target: { value: "next" } });
+    save();
+    await waitFor(() => expect(values()[1].value).toBe(""));
+    expect(set.mock.calls[0][1]).toEqual({ URL: "https://x", PW: "next" });
+    expect(values()[2].value).toBe("typed");
+    expect((screen.getAllByLabelText("Key") as HTMLInputElement[])[2].readOnly).toBe(false);
+  });
+
+  it("a save that failed keeps the typed value, so that it can be tried again", async () => {
+    const set = await setup();
+    set.mockRejectedValue(new Error("away"));
+    fireEvent.change(values()[1], { target: { value: "next" } });
+    save();
+    await screen.findByText(/Couldn't save the environment variables/);
+    expect(values()[1].value).toBe("next");
+    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
+  });
+
+  it("one that has just become write-only is listed once, also while the variables read before are still there", async () => {
+    vi.spyOn(api, "getAppEnv").mockResolvedValue({ URL: "https://x" });
+    vi.spyOn(api, "getAppEnvFlags").mockResolvedValue(flags({ writeOnly: ["PW", "URL"] }));
+    wrap(<EnvCard id="a1" canWrite flagsEnabled />);
+    await waitFor(() => expect((screen.getAllByLabelText("Key") as HTMLInputElement[]).map((k) => k.value)).toEqual(["PW", "URL"]));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByDisplayValue("https://x")).toBeNull();
+  });
+
   it("deleting its row names it as removed", async () => {
     const set = await setup();
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);

@@ -99,7 +99,7 @@ export function EnvCard({
   // React Query keeps these two by reference while they are equal; the dates next to them change with every read and must not replace edited rows
   const storedFlags = flagsData?.flags;
   const storedHidden = flagsData?.writeOnly;
-  const flagsLoaded = !!flagsData;
+  const flagsArrived = !!flagsData;
   const ctx = { applicable: flagsData?.applicable ?? { buildTime: false, literal: false } };
   const [rows, setRows] = useState<Row[]>([]);
   // The env object the rows were last seeded from. Rows are seeded in an effect, so the render in which a new env
@@ -125,29 +125,34 @@ export function EnvCard({
     // different row — re-mask to avoid showing a secret the user never revealed.
     // With flags enabled, wait for the flags query to SETTLE (loaded or failed): seeding rows before the flags
     // arrive and saving would send a present-but-empty `flags` that wipes every stored flag.
-    if (env && (!flagsEnabled || flagsLoaded || flagsFailed)) {
+    if (env && (!flagsEnabled || flagsArrived || flagsFailed)) {
       // With the flags unavailable a value that holds a line break is shown as a multiline block (a single-line
       // <input> would flatten it on display and on save); nothing about it is sent.
-      const seen = Object.entries(env).map(([key, value]) => newRow(key, value, canonicalFlags({ ...storedFlags?.[key], ...(flagsFailed && hasLineBreak(value) ? { multiline: true } : {}) })));
+      // The two answers can arrive one after the other: a variable that has just become write-only may still be in the older env.
+      const seen = Object.entries(env).filter(([key]) => !storedHidden?.includes(key)).map(([key, value]) => newRow(key, value, canonicalFlags({ ...storedFlags?.[key], ...(flagsFailed && hasLineBreak(value) ? { multiline: true } : {}) })));
       const held = (storedHidden ?? []).map((key) => newRow(key, "", canonicalFlags(storedFlags?.[key]), { writeOnly: true, held: true }));
       setRows([...seen, ...held]);
       setSeededFrom(env);
       remask();
     }
-  }, [env, flagsLoaded, storedFlags, storedHidden, flagsEnabled, flagsFailed, remask]);
+  }, [env, flagsArrived, storedFlags, storedHidden, flagsEnabled, flagsFailed, remask]);
 
   const save = useMutation({
-    mutationFn: (opts?: { resetFlags?: boolean }) => {
+    mutationFn: async (opts?: { resetFlags?: boolean }) => {
       const map: Record<string, string> = {};
       const sent = sendable(rows);
       for (const r of sent) if (r.key.trim()) map[r.key.trim()] = r.value;
-      if (saveEnv) return saveEnv(map);
+      if (saveEnv) await saveEnv(map);
       // explicit flags object (empty unless a stored line-broken value must keep Multiline): the hub replaces the unreadable blob
-      if (opts?.resetFlags) return api.setAppEnv(id, map, flagsPayload(sent));
-      if (hiddenChange) return api.setAppEnv(id, map, flagsPayload(sent), hiddenChange);
-      return flagsOn ? api.setAppEnv(id, map, flagsPayload(sent)) : api.setAppEnv(id, map);
+      else if (opts?.resetFlags) await api.setAppEnv(id, map, flagsPayload(sent));
+      else if (hiddenChange) await api.setAppEnv(id, map, flagsPayload(sent), hiddenChange);
+      else await (flagsOn ? api.setAppEnv(id, map, flagsPayload(sent)) : api.setAppEnv(id, map));
+      return sent.filter((r) => r.key.trim()); // a row without a name was not saved
     },
-    onSuccess: () => {
+    onSuccess: (sent) => {
+      // What was saved as write-only is held by the hub from now on. It is in no answer, so when nothing else changed no refetch replaces its row.
+      setRows((rs) => rs.map((r) => (r.writeOnly && sent.some((x) => x.key === r.key && x.value === r.value) ? { ...r, value: "", held: true } : r)));
+      remask();
       // Returned so isPending covers the refetch (the card doesn't flash dirty against a stale cache).
       return Promise.all([
         qc.invalidateQueries({ queryKey: envKey }),
