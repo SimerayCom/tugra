@@ -417,6 +417,7 @@ export const RELATIONS: Record<"Project" | "Environment" | "Application" | "Data
     checksWait: STATE,
     previewComments: STATE,
     imageScans: STATE,
+    errorSource: skip("hangs on what is named for `observe`"),
   },
   Database: {
     team: PARENT,
