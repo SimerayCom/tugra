@@ -21,7 +21,7 @@ describe("what is hidden before telemetry is stored", () => {
   it("hides a number or a yes/no whose name says it is a secret, and leaves counts and ordinary numbers", () => {
     const a = {
       "user.password": 12345678, "session.token": 99887766, apiKey: 42, "http.request.header.cookie": 7, "auth.required": true, "db.password.set": false,
-      "gen_ai.usage.input_tokens": 12, "gen_ai.request.max_tokens": 4096, "llm.token_count.prompt": 3, maxTokens: 9, "password.length": 14, passwordLength: 14, "token.expires_at": 1_790_000_000,
+      "gen_ai.usage.input_tokens": 12, "gen_ai.request.max_tokens": 4096, "llm.token_count.prompt": 3, "token_usage.input": 12, maxTokens: 9, "password.length": 14, passwordLength: 14, "token.expires_at": 1_790_000_000,
       "http.response.status_code": 200, "retry.count": 0, cached: true, ratio: 0.5,
     };
     const hidden = { "user.password": MASK, "session.token": MASK, apiKey: MASK, "http.request.header.cookie": MASK, "auth.required": MASK, "db.password.set": MASK };
@@ -38,6 +38,7 @@ describe("what is hidden before telemetry is stored", () => {
     for (const name of ["api", "checkout-service", "auth:api", "token-service:8080", "s3-auth:v2", "key/worker", "Sipariş servisi", "api-5551234567", "shop@1.2.3", "node 10.0.0.4", "a.b.c:d"]) expect(service(name)).toBe(name);
     expect(service("api of jane.doe@example.com")).toBe("api of [email]");
     expect(service("worker-key password=abc123xyz")).toBe(`worker-key password=${MASK}`);
+    expect(service("password:letmein")).toBe(`password:${MASK}`);
     expect(service("https://bob:s3cr3t@example.com/api")).not.toContain("s3cr3t");
     expect(service("https://bob:s3cr…")).toBe(`https://bob:${MASK}…`);
     // every record goes through it

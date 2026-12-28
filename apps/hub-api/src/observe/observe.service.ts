@@ -466,9 +466,9 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   private async failed(appId: string, e: unknown): Promise<void> {
     this.logger.warn(`telemetry of app ${appId} not stored: ${reason(e)}`);
     await this.prisma.appObserve.updateMany({ where: { appId }, data: { error: reason(e) } }).catch(() => undefined);
-    // turned off: nobody will repair the store for what is left
-    const row = await this.prisma.appObserve.findUnique({ where: { appId }, select: { enabled: true } }).catch(() => undefined);
-    if (row && !row.enabled) for (const w of this.waiting.values()) if (w.appId === appId) this.giveUp(w);
+    // turned off: nobody will repair the store for what is left. Settings that are not valid are no word of anybody, so then it waits
+    const row = await this.prisma.appObserve.findUnique({ where: { appId }, select: { enabled: true, retentionDays: true, maxMb: true } }).catch(() => undefined);
+    if (row && !row.enabled && LimitsSchema.safeParse(row).success) for (const w of this.waiting.values()) if (w.appId === appId) this.giveUp(w);
   }
 
   // ---- cleaning up ----

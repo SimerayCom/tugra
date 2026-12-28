@@ -42,8 +42,8 @@ function remember(hide: (text: string) => string, max = Infinity): (text: string
   };
 }
 
-/** `auth:api`, `token-service:8080`, `key/worker:v2`: a name with a part, a port or a version behind it, and no secret with its name before it. */
-const PLAIN_SERVICE = /^[\p{L}\p{N}_./-]+(?::(?:[\p{L}_.-]+|v?\d{1,5}(?:\.\d{1,5}){0,3}))?$/u;
+/** `auth:api`, `token-service:8080`, `key/worker:v2`: a name with a part, a port or a version behind it. `password:letmein` is none. */
+const PLAIN_SERVICE = /^(?!.*(?:passw(?:or)?d|passphrase|secret|api[_.-]?key):)[\p{L}\p{N}_./-]+(?::(?:[\p{L}_.-]+|v?\d{1,5}(?:\.\d{1,5}){0,3}))?$/iu;
 /** Goes by the form alone: the values the app was started with hold the name of the service itself (`OTEL_SERVICE_NAME`). */
 function hideService(name: string): string {
   if (PLAIN_SERVICE.test(name)) return hidePersonal(name);
@@ -60,9 +60,9 @@ function strings(v: unknown, out: string[] = []): string[] {
 const hiddenName = (key: string): boolean => isSecretName(key) || /cookie/i.test(key);
 
 /** Names that hold a word like `token` and say how many, how long or until when: `gen_ai.usage.input_tokens`, `password.length`, `token.expires_at`. */
-const COUNTED = /tokens(?:$|[_.-])|[_.-]count(?:$|[_.-])|[_.-](?:total|limit|length|size|usage|used|remaining|attempts|retries|age|ttl|ms|seconds|bytes|expiry|expiration|expires(?:[_.-](?:in|at))?)$/i;
+const COUNTED = /tokens(?:$|[_.-])|[_.-](?:count|usage)(?:$|[_.-])|[_.-](?:total|limit|length|size|used|remaining|attempts|retries|age|ttl|ms|seconds|bytes|expiry|expiration|expires(?:[_.-](?:in|at))?)$/i;
 const COUNTED_CAMEL = /(?:Count|Total|Limit|Length|Size|Usage|Used|Remaining|Attempts|Retries|Age|Ttl|TTL|Ms|Seconds|Bytes|Expiry|Expiration|Expires(?:In|At)?)$/;
-/** Is this number or yes/no the secret its name speaks of? A PIN is, a number of tokens is not. */
+/** Is this number or yes/no the secret its name speaks of? `user.password` is, a number of tokens is not. */
 const secretScalar = (key: string, v: number | boolean): boolean => hiddenName(key) && (typeof v === "boolean" || !(COUNTED.test(key) || COUNTED_CAMEL.test(key)));
 
 function maskAttrs(a: Attrs, mask: Mask): Attrs {

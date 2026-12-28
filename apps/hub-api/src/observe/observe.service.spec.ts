@@ -168,6 +168,8 @@ describe("ObserveService: keeping data", () => {
     d.set({ ...good, retentionDays: 0 });
     expect(await next(6)).toBe(2);
     expect(d.settings()!.error).toMatch(/not valid/);
+    d.set({ ...good, enabled: false, maxMb: -1 });
+    expect(await next(6)).toBe(2);
     d.set(good);
     d.prisma.appObserve.findUnique.mockRejectedValueOnce(new Error("connection lost"));
     expect(await next(7)).toBe(2);
