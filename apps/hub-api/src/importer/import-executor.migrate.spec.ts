@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { teamConfinement } from "../common/team-confinement";
 import { ImportExecutorService } from "./import-executor.service";
 import { isMigrationToken } from "./migration-token";
 
@@ -174,5 +175,25 @@ describe("migration commands for the streamed volume copy", () => {
     } finally {
       delete process.env.MIGRATION_VX_ENABLED;
     }
+  });
+});
+
+describe("who may read an import operation", () => {
+  it("the creator, while they work on its team", async () => {
+    const h = harness();
+    expect(await h.svc.status("user-1", "op-1")).toBeTruthy();
+    expect(h.access.requirePermission).toHaveBeenCalledWith("user-1", "team-1", "apps:config");
+    await expect(harness({ permissionThrows: true }).svc.status("user-1", "op-1")).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(harness().svc.status("user-2", "op-1")).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("a call bound to one team sees no import of another team, nor one whose server is gone", async () => {
+    await teamConfinement.run({ teamId: "team-9" }, async () => {
+      for (const call of ["status", "cancel"] as const) await expect(harness().svc[call]("user-1", "op-1")).rejects.toBeInstanceOf(NotFoundException);
+      await expect(harness().svc.migrateCommand("user-1", "op-1", BASE)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(harness({ serverMissing: true }).svc.status("user-1", "op-1")).rejects.toBeInstanceOf(NotFoundException);
+    });
+    await teamConfinement.run({ teamId: "team-1" }, async () => expect(await harness().svc.status("user-1", "op-1")).toBeTruthy());
+    expect(await harness({ serverMissing: true }).svc.status("user-1", "op-1")).toBeTruthy(); // the creator's own session still reads the report
   });
 });

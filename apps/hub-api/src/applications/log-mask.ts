@@ -97,6 +97,13 @@ export function maskableValues(values: Iterable<string | null | undefined>, know
 // `scheme://user:password@` — the password part, whatever it is. The scheme is bounded (real ones are a few characters): an
 // unbounded `[a-z0-9+.-]*` rescans the whole run from every word boundary inside it, quadratic on a long `a.a.a.…` line.
 const URL_CREDENTIAL = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)[^\s@/]+@/gi;
+// The same for a password that itself holds a `/`, which ends a host but not every password. A port and its path (`host:443/@scope`) is not one.
+const URL_CREDENTIAL_SLASH = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@[]{0,256}:)(?!\d{1,5}(?:[/?#,]|$))[^\s@"']{1,256}@/gi;
+/** A token used as the user of a URL, without a password (`https://<token>@host`). */
+export const URL_TOKEN_USER = /\b(https?:\/\/)[^\s/@:]{8,}@/gi;
+// `?token=…`, `&X-Amz-Signature=…`: the value of a query parameter that signs a link in or opens it. A variable's name (`?token=${TOKEN}`) is no value.
+const QUERY_SECRET =
+  /([?&](?:access_token|refresh_token|id_token|auth_token|token|api[_-]?key|client_secret|secret|password|passwd|pwd|sig|signature|x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential))=)(?!\$\{?[A-Za-z_])[^\s&"'#<>]+/gi;
 // `Bearer <token>`, on one line: the next line of a log is not the token (its time would be hidden instead)
 const BEARER = /\b(Bearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}/g;
 
@@ -132,12 +139,13 @@ export function plainTextWith(text: string, values: readonly string[]): string {
 }
 
 /**
- * The log text with every known value (from {@link maskableValues}), URL credential and bearer token replaced by MASK. It comes back as plain
+ * The log text with every known value (from {@link maskableValues}), URL credential, secret query parameter and bearer token replaced by MASK. It comes back as plain
  * text: the codes go before the first value is hidden, or a short value would be hidden inside a longer one that a code splits.
  */
 export function maskLogText(text: string, values: readonly string[]): string {
   let out = plainTextWith(text, values);
   for (const v of values) out = replaceValue(out, v, MASK);
-  if (out.includes("://")) out = out.replace(URL_CREDENTIAL, `$1${MASK}@`);
+  if (out.includes("://") && out.includes("@")) out = out.replace(URL_CREDENTIAL, `$1${MASK}@`).replace(URL_CREDENTIAL_SLASH, `$1${MASK}@`).replace(URL_TOKEN_USER, `$1${MASK}@`);
+  if (/[?&]/.test(out)) out = out.replace(QUERY_SECRET, `$1${MASK}`);
   return out.replace(BEARER, `$1${MASK}`);
 }

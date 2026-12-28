@@ -109,4 +109,19 @@ describe("McpController", () => {
     expect(handle).toHaveBeenCalledTimes(2);
     expect(out).toHaveLength(1);
   });
+
+  it("keeps the burst limit while Redis does not answer, each user by themselves", async () => {
+    const { ctrl, handle } = make({ incrBy: jest.fn().mockRejectedValue(new Error("connection refused")) });
+    const ping = (who: AuthUser) => ctrl.handle(who, { jsonrpc: "2.0", id: 1, method: "ping" }, res()) as Promise<{ error?: { code: number } }>;
+    for (let n = 0; n < 30; n++) expect((await ping(user)).error).toBeUndefined();
+    expect((await ping(user)).error?.code).toBe(-32000);
+    expect(handle).toHaveBeenCalledTimes(30);
+    expect((await ping({ ...user, userId: "u2" })).error).toBeUndefined();
+    jest.spyOn(Date, "now").mockReturnValue(Date.now() + 10_001);
+    try {
+      expect((await ping(user)).error).toBeUndefined(); // the next window
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
 });

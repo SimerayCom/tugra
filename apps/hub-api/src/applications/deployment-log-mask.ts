@@ -2,7 +2,7 @@
  * What a token with `read:logs` but not `read:secrets` sees of an app's deployment (build and deploy) logs: the container-log mask
  * (log-mask.ts) plus what build output adds to it. A kept deployment log can be months old and hold a value that was rotated since, which
  * the hub no longer knows, so whatever is assigned to a secret-looking name (`KEY=…`, `password: …`, `--build-arg X_TOKEN=…`) is hidden
- * too, as are private key blocks and a token used as the user of a URL.
+ * too, as are private key blocks.
  */
 import { CAMEL_KEY, MASK, MIN_MASKED_LENGTH, SECRET_WORD, maskLogText, plainLogText, plainTextWith } from "./log-mask";
 
@@ -16,8 +16,7 @@ const FLAG = /(?<![A-Za-z0-9_-])(--[A-Za-z0-9-]+)[ \t]+(?!-)/g;
 const VALUE = /((?:(?:Basic|Bearer|Token|ApiKey)[ \t]+)?)("(?:\\.|[^"\\\n])*"?|'[^'\n]*'?|[^\s"'][^\s]*)/iy;
 /** Already hidden, or only the name of a variable: nothing to hide. */
 const HARMLESS = /^["']?(?:••••|•••|\*+|<redacted>|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)?["']?[,;]?$/;
-const PRIVATE_KEY = /-----BEGIN[A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]{0,40}PRIVATE KEY-----|$)/g;
-const URL_TOKEN_USER = /\b(https?:\/\/)[^\s/@:]{8,}@/gi;
+export const PRIVATE_KEY = /-----BEGIN[A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]{0,40}PRIVATE KEY-----|$)/g;
 
 /** Does a variable, header or field of this name hold a secret? */
 export const isSecretName = (name: string): boolean => SECRET_WORD.test(name) || CAMEL_KEY.test(name);
@@ -71,7 +70,7 @@ function maskCuts(text: string, values: readonly string[]): string {
 /** A deployment log, or any other free text of a deployment, as a caller without `read:secrets` may see it. */
 export function maskDeploymentText(text: string, values: readonly string[]): string {
   const known = maskLogText(maskCuts(text, values), values);
-  return maskSecretAssignments(known.replace(PRIVATE_KEY, MASK).replace(URL_TOKEN_USER, `$1${MASK}@`));
+  return maskSecretAssignments(known.replace(PRIVATE_KEY, MASK));
 }
 
 /**
@@ -81,7 +80,7 @@ export function maskDeploymentText(text: string, values: readonly string[]): str
  * the names have to do. A log with nothing to hide is stored as it is, with its colours.
  */
 export function storedDeploymentText(text: string, values: readonly string[] | null): string {
-  const hidden = values ? maskLogText(maskCuts(text, values), values).replace(PRIVATE_KEY, MASK).replace(URL_TOKEN_USER, `$1${MASK}@`) : maskDeploymentText(text, []);
+  const hidden = values ? maskLogText(maskCuts(text, values), values).replace(PRIVATE_KEY, MASK) : maskDeploymentText(text, []);
   return hidden === plainLogText(text) ? text : hidden;
 }
 

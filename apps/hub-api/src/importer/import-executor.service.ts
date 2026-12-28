@@ -4,6 +4,7 @@ import { DEPLOY_LOGS_PER_APP, type SourceDeployment } from "./sources/coolify-ma
 import { gitSourcesUsableBy } from "../git-sources/source-scope";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { teamConfinement, teamHiddenByConfinement } from "../common/team-confinement";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { assertEdition } from "../common/edition";
@@ -1820,12 +1821,26 @@ export class ImportExecutorService {
   /** Poll an operation's progress. Scoped to its creator. Returns a redacted view (no compensation blobs). */
   async status(userId: string, opId: string) {
     const op = await this.loadOwnedOp(userId, opId);
+    await this.assertOpTeam(userId, op);
     return toStatusView(op);
+  }
+
+  /**
+   * The creator still works on the team the import went to, and this call may see that team: a token given to one team reads nothing of an
+   * import into another one, and somebody who left the team reads no more of it. A server that is gone leaves only the creator's own report,
+   * which a call bound to one team cannot place and so does not get.
+   */
+  private async assertOpTeam(userId: string, op: { meta: unknown }): Promise<void> {
+    const serverId = typeof op.meta === "object" && op.meta ? (op.meta as { serverId?: string }).serverId : undefined;
+    const server = serverId ? await this.prisma.server.findUnique({ where: { id: serverId }, select: { teamId: true } }) : null;
+    if (server ? teamHiddenByConfinement(server.teamId) : !!teamConfinement.getStore()) throw new NotFoundException("import operation not found");
+    if (server) await this.access.requirePermission(userId, server.teamId, "apps:config");
   }
 
   /** Request cancellation: flip the cooperative flag and mark any not-yet-started tasks CANCELLED. */
   async cancel(userId: string, opId: string) {
     const op = await this.loadOwnedOp(userId, opId);
+    await this.assertOpTeam(userId, op);
     if (!op.cancelRequestedAt) {
       await this.prisma.bulkOperation.update({ where: { id: opId }, data: { cancelRequestedAt: new Date() } });
     }
@@ -1973,7 +1988,7 @@ export class ImportExecutorService {
     }
     await this.audit.log({ actor: userId, action: "import.rollback", target: opId, meta: { serverId, count: done.length + doneDbs.length } });
     await cleanupOpStaging(opId).catch(() => undefined); // the imported resources are gone → drop any staged artifacts
-    return this.status(userId, opId);
+    return toStatusView(await this.loadOwnedOp(userId, opId)); // authorized above
   }
 
   /**
@@ -2024,6 +2039,7 @@ export class ImportExecutorService {
    *  captures the real command from the mint/reissue response once, then shows active/expiresAt + Reissue. */
   async migrateCommand(userId: string, opId: string, base: string, opts: { certs?: boolean } = {}) {
     const op = await this.loadOwnedOp(userId, opId);
+    await this.assertOpTeam(userId, op);
     const meta = typeof op.meta === "object" && op.meta ? (op.meta as { rolledBackAt?: string }) : {};
     const expiresAt = op.migrationTokenExpiresAt;
     const active = !!op.migrationTokenHash && !!expiresAt && expiresAt.getTime() > Date.now() && !op.cancelRequestedAt && !meta.rolledBackAt;

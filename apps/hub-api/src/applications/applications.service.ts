@@ -194,6 +194,7 @@ import { COMPOSE_PROFILES } from "../deploy/compose-profiles";
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { knownSecrets, maskLogText, maskableValues, urlPasswords } from "./log-mask";
+import { AGENT_CUT_MARK, newestOutputScript, wholeLines } from "./newest-output";
 import { observeEnv, secretValuesOf } from "../observe/observe-env";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets, rememberedValues } from "./run-secrets";
@@ -4872,16 +4873,22 @@ export class ApplicationsService {
     const hide = opts.mask ? await this.logSecretValues(app) : await this.writeOnlyLogValues(app);
     // Swarm app: aggregate logs across replicas from the manager (`docker service logs`).
     if (app.clusterId) {
-      const r = await this.swarmDeploy.logs(app, clampTail(tail));
-      return { output: masked(r.output, hide).slice(0, 65536) };
+      let lines = clampTail(tail);
+      let r = await this.swarmDeploy.logs(app, lines);
+      // too much for one answer: the agent kept its beginning, so fewer lines are asked for until the newest one is in it
+      while (r.output.endsWith(AGENT_CUT_MARK) && lines > 10) {
+        lines = Math.floor(lines / 4);
+        r = await this.swarmDeploy.logs(app, lines);
+      }
+      return { output: masked(r.output, hide).slice(-65536) };
     }
     const r = await this.agentWs.sendCommand(
       app.serverId,
-      buildLogsScript(app.source === "COMPOSE" ? await this.composeOpSpec(app) : this.toSpec(app), tail),
+      newestOutputScript(buildLogsScript(app.source === "COMPOSE" ? await this.composeOpSpec(app) : this.toSpec(app), tail)),
       "deploy",
       60_000,
     );
-    return { output: masked(r.output, hide).slice(0, 65536) };
+    return { output: masked(wholeLines(r.output), hide).slice(-65536) };
   }
 
   /**

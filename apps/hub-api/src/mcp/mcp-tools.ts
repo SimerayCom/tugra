@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { normalizeTags } from "../common/tags";
-import { ENV_KEY_RE, ENV_KEY_DENY } from "../common/env-key";
+import { ENV_KEY_RE, ENV_KEY_DENY, envKeyRunsCode } from "../common/env-key";
 import type { ProjectTokenAccess } from "../api-tokens/project-token";
 import { canReadSecrets, scopeSatisfies, type Scope } from "../api-tokens/scopes";
 import type { ApplicationsService } from "../applications/applications.service";
 import { SetCustomLabelsSchema, SetExtraDomainsSchema, SetServiceDomainsSchema } from "../applications/dto";
+import { newestLines } from "../applications/newest-output";
+import { PRIVATE_KEY } from "../applications/deployment-log-mask";
+import { MASK } from "../applications/log-mask";
 import { toPublicDeployment } from "../applications/deployment-view";
 import type { AppDatabaseLinksService } from "../applications/app-database-links.service";
 import type { AppSecretRefsService } from "../applications/app-secret-refs.service";
@@ -211,6 +214,15 @@ function fleetToken(action: string, clusterId: string, ids: string[]): string {
   return createHash("sha256").update(`${action}|${clusterId}|${[...ids].sort().join(",")}`).digest("hex").slice(0, 16);
 }
 
+/** The lines of a log for a caller that may not read secrets: a private key runs over many lines, so it is hidden before they are taken apart. */
+const logLines = (output: string, scopes: readonly Scope[] | undefined) => newestLines(canReadSecrets(scopes ?? []) ? output : output.replace(PRIVATE_KEY, MASK));
+
+/** The same for replacing DNS records: it binds the app, the choices of the call and the records as the preview showed them. A record somebody
+ *  changed since, or another domain, gives another token. */
+function dnsToken(appId: string, input: { domain: string; credentialId?: string; includeWww?: boolean }, records: unknown): string {
+  return createHash("sha256").update(JSON.stringify([appId, input.domain, input.credentialId ?? null, input.includeWww ?? null, records])).digest("hex").slice(0, 16);
+}
+
 /** Cap on the apps returned by the fleet_list_apps overview — bounds the payload; `truncated` flags above it. */
 const MAX_FLEET_LIST = 200;
 /** Valid Application statuses (mirrors the Prisma AppStatus enum) — fleet_list_apps validates its status filter. */
@@ -310,29 +322,31 @@ export const MCP_TOOLS: McpTool[] = [
     name: "get_app_logs",
     projectToken: { logs: true },
     description:
-      "Tail the running application's aggregated container logs. Requires write access + read:logs; without read:secrets the app's known secret values (env, shared variables, linked database URLs, build and registry credentials) and URL credentials are shown as ••••.",
+      "The newest lines of the running application's aggregated container logs, oldest first (`tail`, default 200, max 1000; `truncated` says that older ones of them did not fit). Requires write access + read:logs; without read:secrets the app's known secret values (env, shared variables, linked database URLs, build and registry credentials) and URL credentials are shown as ••••.",
     scope: "read:logs",
     inputSchema: { type: "object", properties: { id: { type: "string" }, tail: { type: "integer", minimum: 1, maximum: 1000 } }, required: ["id"] },
-    execute: (d, userId, a, ctx) => d.apps.appLogs(userId, reqStr(a, "id"), clampInt(a.tail, 1, 1000, 200), { mask: !canReadSecrets(ctx?.scopes ?? []) }),
+    execute: async (d, userId, a, ctx) => logLines((await d.apps.appLogs(userId, reqStr(a, "id"), clampInt(a.tail, 1, 1000, 200), { mask: !canReadSecrets(ctx?.scopes ?? []) })).output, ctx?.scopes),
   },
   {
     name: "search_app_logs",
     projectToken: { logs: true },
     description:
-      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:logs; without read:secrets the app's known secret values are shown as ••••, and a search for `q` may leave out older lines of a very busy log.",
+      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000; `truncated` says that older ones of them did not fit). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:logs; without read:secrets the app's known secret values are shown as ••••, and a search for `q` may leave out older lines of a very busy log.",
     scope: "read:logs",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" }, since: { type: "string" }, until: { type: "string" }, q: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 5000 } },
       required: ["id"],
     },
-    execute: (d, userId, a, ctx) =>
-      d.apps.appLogHistory(
+    execute: async (d, userId, a, ctx) => {
+      const { stored, output } = await d.apps.appLogHistory(
         userId,
         reqStr(a, "id"),
         { since: optStr(a, "since"), until: optStr(a, "until"), q: optStr(a, "q"), limit: clampInt(a.limit, 1, 5000, 500) },
         { mask: !canReadSecrets(ctx?.scopes ?? []) },
-      ),
+      );
+      return { stored, ...logLines(output, ctx?.scopes) };
+    },
   },
   {
     name: "list_containers",
@@ -686,7 +700,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "setup_app_domain",
     description:
-      "One-click custom-domain DNS setup for an application via Cloudflare: create the apex A (+AAAA) and optional www CNAME records (DNS-only) and wire the app's domain over HTTPS. Set dryRun:true to PREVIEW the plan without writing. A record that already points elsewhere is a conflict only replaced when overwrite:true. Needs a team Cloudflare DNS credential (credentialId optional when the team has exactly one).",
+      "One-click custom-domain DNS setup for an application via Cloudflare: create the apex A (+AAAA) and optional www CNAME records (DNS-only) and wire the app's domain over HTTPS. Set dryRun:true to PREVIEW the plan without writing. A record that already points elsewhere is a conflict only replaced when overwrite:true: that call first returns the plan with a confirmToken and changes nothing; re-call with the token once the user agreed to the records it replaces. Needs a team Cloudflare DNS credential (credentialId optional when the team has exactly one).",
     scope: "deploy",
     inputSchema: {
       type: "object",
@@ -697,18 +711,31 @@ export const MCP_TOOLS: McpTool[] = [
         includeWww: { type: "boolean" },
         overwrite: { type: "boolean" },
         dryRun: { type: "boolean" },
+        confirmToken: { type: "string", description: "With overwrite: the token of the preview." },
       },
       required: ["id", "domain"],
     },
-    execute: async (d, userId, a) =>
-      d.apps.autoSetupDomain(userId, reqStr(a, "id"), {
+    execute: async (d, userId, a) => {
+      const id = reqStr(a, "id");
+      const input = {
         domain: reqStr(a, "domain"),
         credentialId: optStr(a, "credentialId"),
         // tri-state: omitted/non-boolean → undefined (backend default true); only an explicit boolean overrides.
         includeWww: typeof a.includeWww === "boolean" ? a.includeWww : undefined,
         overwrite: optBool(a, "overwrite"),
         dryRun: optBool(a, "dryRun"),
-      }),
+      };
+      if (input.overwrite && !input.dryRun) {
+        // it takes somebody's live DNS records away: only what a preview showed is replaced
+        // planned without overwrite: only then does the plan name the records in the way, with what they hold today
+        const plan = await d.apps.autoSetupDomain(userId, id, { ...input, overwrite: false, dryRun: true });
+        const token = dnsToken(id, input, plan.records);
+        const provided = optStr(a, "confirmToken");
+        if (!provided) return { ...plan, confirmToken: token, confirmHint: `nothing was changed yet: re-call with confirmToken="${token}" to write these records, replacing the ones marked as a conflict` };
+        if (provided !== token) throw new Error("stale or mismatched confirmation — the records or the choices changed since the preview; re-run without confirmToken to see the current plan, then confirm");
+      }
+      return d.apps.autoSetupDomain(userId, id, input);
+    },
   },
   {
     name: "verify_app_domain",
@@ -875,15 +902,16 @@ export const MCP_TOOLS: McpTool[] = [
   // mirrors the REST PUT :id/env default. Note: read-modify-write is not atomic across concurrent calls.
   {
     name: "set_env_var",
-    description: "Set (create or update) a SINGLE environment variable on an application, merging it into the existing env (other vars are preserved). Values are write-only here — never returned. Takes effect on the next deploy/restart.",
+    description: "Set (create or update) a SINGLE environment variable on an application, merging it into the existing env (other vars are preserved). Values are write-only here — never returned. Takes effect on the next deploy/restart. A variable that decides which code runs in the app (PATH, NODE_OPTIONS, LD_PRELOAD, BASH_ENV, …) also needs `confirmName`: the application's exact name.",
     scope: "write",
-    inputSchema: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, value: { type: "string" } }, required: ["id", "key", "value"] },
+    inputSchema: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, value: { type: "string" }, confirmName: { type: "string" } }, required: ["id", "key", "value"] },
     sensitiveArgs: ["value"], // the value is a secret the caller supplies — never persist it to the audit log
 
     execute: async (d, userId, a) => {
       const id = reqStr(a, "id");
       const key = reqEnvKey(a);
       const value = reqStrAllowEmpty(a, "value");
+      if (envKeyRunsCode(key)) requireConfirmName(a, (await d.apps.get(userId, id)).name, "application");
       const env = await d.apps.getEnv(userId, id);
       await d.apps.setEnv(userId, id, { ...env, [key]: value });
       return { ok: true, action: "set_env_var", key }; // never echo the value
@@ -918,14 +946,16 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "bind_env_secret",
     description:
-      "Read ONE variable of an application from a connected secret store at each deploy instead of keeping its value in Tugra (Pro). Needs a store of the app's team (list_secret_providers). Args: id (application), key (variable name), providerId, remoteKey (Vault: path#field; Infisical: the secret's location), onlyIfSame (true: bind only when the store holds the value the app uses today, so the next deploy changes nothing). The value is never returned. Takes effect on the next deploy.",
+      "Read ONE variable of an application from a connected secret store at each deploy instead of keeping its value in Tugra (Pro). Needs a store of the app's team (list_secret_providers). Args: id (application), key (variable name), providerId, remoteKey (Vault: path#field; Infisical: the secret's location), onlyIfSame (true: bind only when the store holds the value the app uses today, so the next deploy changes nothing). The value is never returned. Takes effect on the next deploy. A variable that decides which code runs (PATH, NODE_OPTIONS, LD_PRELOAD and the like) also needs confirmName, the application's exact name.",
     scope: "write",
-    inputSchema: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, providerId: { type: "string" }, remoteKey: { type: "string" }, onlyIfSame: { type: "boolean" } }, required: ["id", "key", "providerId", "remoteKey"] },
+    inputSchema: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, providerId: { type: "string" }, remoteKey: { type: "string" }, onlyIfSame: { type: "boolean" }, confirmName: { type: "string" } }, required: ["id", "key", "providerId", "remoteKey"] },
     sensitiveArgs: ["remoteKey"], // where a secret lives is not written to the audit log, as on the REST route
     execute: async (d, userId, a) => {
       assertEdition("pro");
       const input = CreateSecretRefSchema.parse({ providerId: reqStr(a, "providerId"), remoteKey: reqStr(a, "remoteKey"), envVar: reqEnvKey(a), ...(a.onlyIfSame === true ? { onlyIfSame: true } : {}) });
-      return { ok: true, action: "bind_env_secret", secretRef: await d.secretRefs.create(userId, reqStr(a, "id"), input) };
+      const id = reqStr(a, "id");
+      if (envKeyRunsCode(input.envVar)) requireConfirmName(a, (await d.apps.get(userId, id)).name, "application");
+      return { ok: true, action: "bind_env_secret", secretRef: await d.secretRefs.create(userId, id, input) };
     },
   },
   {

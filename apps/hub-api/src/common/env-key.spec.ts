@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isValidEnvKey, isLinkEnvKeyAllowed, isValidUserEnvKey, isSafeEnvValue, isHostExportSafeKey, isSafeMultilineValue, ML_VALUE_MAX_BYTES, ENV_KEY_MAX } from "./env-key";
+import { envKeyRunsCode, isValidEnvKey, isLinkEnvKeyAllowed, isValidUserEnvKey, isSafeEnvValue, isHostExportSafeKey, isSafeMultilineValue, ML_VALUE_MAX_BYTES, ENV_KEY_MAX } from "./env-key";
 
 describe("isValidEnvKey", () => {
   it("accepts POSIX-ish names", () => {
@@ -77,5 +77,12 @@ describe("isSafeMultilineValue", () => {
     expect(isSafeMultilineValue("a".repeat(ML_VALUE_MAX_BYTES + 1))).toBe(false);
     expect(isSafeMultilineValue("\u00e9".repeat(ML_VALUE_MAX_BYTES / 2))).toBe(true); // 2 bytes each
     expect(isSafeMultilineValue("\u00e9".repeat(ML_VALUE_MAX_BYTES / 2 + 1))).toBe(false);
+  });
+});
+
+describe("envKeyRunsCode", () => {
+  it("names that load code into the process, whatever their case, and not the ones that only look alike", () => {
+    for (const k of ["LD_PRELOAD", "ld_library_path", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "PYTHONSTARTUP", "BASH_ENV", "PATH", "GIT_SSH_COMMAND"]) expect(envKeyRunsCode(k)).toBe(true);
+    for (const k of ["NODE_ENV", "APP_PATH", "PATH_PREFIX", "ENVIRONMENT", "OLD_KEY", "JAVA_HOME"]) expect(envKeyRunsCode(k)).toBe(false);
   });
 });

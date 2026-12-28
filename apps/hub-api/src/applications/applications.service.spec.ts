@@ -1,3 +1,4 @@
+import { LOG_OUTPUT_BYTES } from "./newest-output";
 import { NOT_AT_GATE } from "../deploy-gates/claim";
 import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, HttpException } from "@nestjs/common";
@@ -2638,6 +2639,26 @@ describe("ApplicationsService", () => {
     const out = await make(prisma, access, { sendCommand } as unknown as AgentWsServer).appLogs("u1", "app1", 50);
     expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("docker logs --tail 50 tugra_app1"), "deploy", expect.any(Number));
     expect(out.output).toBe("log line");
+  });
+
+  it("appLogs keeps the newest lines of a long log: only the end is sent, and a half first line is dropped", async () => {
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: `lf of a value\n${"x".repeat(LOG_OUTPUT_BYTES - 25)}\nthe last line` });
+    const out = await make(prisma, access, { sendCommand } as unknown as AgentWsServer).appLogs("u1", "app1", 1000);
+    expect(sendCommand.mock.calls[0][1]).toMatch(new RegExp(`\\| tail -c ${LOG_OUTPUT_BYTES}$`));
+    expect(out.output).not.toContain("lf of a value");
+    expect(out.output.endsWith("the last line")).toBe(true);
+  });
+
+  it("appLogs of a swarm app asks for fewer lines when the answer was cut, so the newest line is in it", async () => {
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, clusterId: "cl1" }) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    const logs = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "old lines\n…(truncated)" }).mockResolvedValue({ exitCode: 0, output: "the last line" });
+    (svc as unknown as { swarmDeploy: unknown }).swarmDeploy = { logs };
+    expect(await svc.appLogs("u1", "app1", 1000)).toEqual({ output: "the last line" });
+    expect(logs.mock.calls.map((c) => c[1])).toEqual([1000, 250]);
   });
 
   describe("appLogs / appLogHistory for a token that may read logs but not secrets", () => {

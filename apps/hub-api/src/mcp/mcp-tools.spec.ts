@@ -47,7 +47,7 @@ describe("MCP_TOOLS catalog", () => {
   describe("variables read from a secret store", () => {
     it("bind_env_secret goes through the same service as a hand binding and needs Pro", async () => {
       const secretRefs = { create: jest.fn().mockResolvedValue({ refId: "r1", envVar: "API_KEY" }) };
-      const deps = { secretRefs } as unknown as McpDeps;
+      const deps = { secretRefs, apps: { get: jest.fn().mockResolvedValue({ name: "shop-web" }) } } as unknown as McpDeps;
       const args = { id: "a1", key: "API_KEY", providerId: "sp1", remoteKey: "secret/app#API_KEY", onlyIfSame: true };
       const call = (a: Record<string, unknown> = args) => Promise.resolve().then(() => tool("bind_env_secret").execute(deps, "u1", a));
       await expect(call()).rejects.toThrow(/pro/);
@@ -56,6 +56,10 @@ describe("MCP_TOOLS catalog", () => {
         expect(await call()).toEqual({ ok: true, action: "bind_env_secret", secretRef: { refId: "r1", envVar: "API_KEY" } });
         expect(secretRefs.create).toHaveBeenCalledWith("u1", "a1", { providerId: "sp1", remoteKey: "secret/app#API_KEY", envVar: "API_KEY", onlyIfSame: true });
         await expect(call({ ...args, key: "LD_PRELOAD" })).rejects.toThrow();
+        await expect(call({ ...args, key: "NODE_OPTIONS" })).rejects.toThrow(/confirmName/); // it decides which code runs
+        expect(secretRefs.create).toHaveBeenCalledTimes(1);
+        await call({ ...args, key: "NODE_OPTIONS", confirmName: "shop-web" });
+        expect(secretRefs.create).toHaveBeenCalledTimes(2);
       } finally {
         setLicensedEdition(null);
       }
@@ -670,6 +674,18 @@ describe("MCP_TOOLS catalog", () => {
     expect(appLogs).toHaveBeenLastCalledWith("u1", "app1", 200, { mask: true });
     await tool("search_app_logs").execute(deps, "u1", { id: "app1" }, { scopes: ["read:logs"] });
     expect(appLogHistory).toHaveBeenLastCalledWith("u1", "app1", expect.objectContaining({ limit: 500 }), { mask: true });
+  });
+
+  it("the log tools give lines, the newest ones when not all fit", async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `${i} ${"x".repeat(100)}`);
+    const deps = { apps: { appLogs: jest.fn().mockResolvedValue({ output: `${lines.join("\n")}\n` }), appLogHistory: jest.fn().mockResolvedValue({ stored: true, output: "a\nb\n" }) } } as unknown as McpDeps;
+    const tail = (await tool("get_app_logs").execute(deps, "u1", { id: "app1", tail: 1000 })) as { lines: string[]; truncated: boolean };
+    expect(tail.truncated).toBe(true);
+    expect(tail.lines.at(-1)).toBe(lines.at(-1));
+    expect(await tool("search_app_logs").execute(deps, "u1", { id: "app1" })).toEqual({ stored: true, lines: ["a", "b"], truncated: false });
+    const key = ["-----BEGIN PRIVATE KEY-----", "MIIEabc", "-----END PRIVATE KEY-----"].join("\n"); // over several lines, and hidden as one
+    const withKey = { apps: { appLogs: jest.fn().mockResolvedValue({ output: `start\n${key}\nend\n` }) } } as unknown as McpDeps;
+    expect(await tool("get_app_logs").execute(withKey, "u1", { id: "app1" })).toEqual({ lines: ["start", "••••", "end"], truncated: false });
   });
 
   it("get_deployment_log needs read:logs, bounds the tail and masks for a token without read:secrets", async () => {

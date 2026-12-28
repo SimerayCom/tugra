@@ -137,4 +137,18 @@ describe("masking a hostile log line", () => {
     );
     expect(maskLogText("no scheme here: user:pass@host and a bearer-free line", [])).toBe("no scheme here: user:pass@host and a bearer-free line");
   });
+
+  it("a password with a slash in it, a token as the user of a URL and a signed link are hidden too; a port with a path is not a password", () => {
+    expect(maskLogText("connect postgres://app:p/w-1234@db:5432/main ok", [])).toBe(`connect postgres://app:${MASK}@db:5432/main ok`);
+    expect(maskLogText("clone https://abcdef1234567890@git.example.com/a.git", [])).toBe(`clone https://${MASK}@git.example.com/a.git`);
+    expect(maskLogText("GET https://s3.example.com/b/k?X-Amz-Expires=60&X-Amz-Signature=0123abcd&x=1", [])).toBe(`GET https://s3.example.com/b/k?X-Amz-Expires=60&X-Amz-Signature=${MASK}&x=1`);
+    expect(maskLogText("POST /login?next=/a&token=abc123 200", [])).toBe(`POST /login?next=/a&token=${MASK} 200`);
+    for (const text of ["see http://localhost:5173/@vite/client", "https://registry.example.com:443/@scope/pkg", "mail a@b.example about http://web:3000", "GET /?page=2&sort=asc", "curl http://app:3000/health?token=${TOKEN}"]) expect(maskLogText(text, [])).toBe(text);
+  });
+
+  it.each([`a://b:${"c".repeat(262144)} @`, `${"a://b:".repeat(43691)} @`, `${"?token=".repeat(37450)}`, `https://${"a".repeat(262144)} @`].map((t, i) => [i, t] as const))("a hostile line with an @ (#%i) masks in well under a second", (_i, text) => {
+    const t0 = performance.now();
+    maskLogText(text, []);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
 });

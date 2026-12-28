@@ -360,10 +360,11 @@ returns `405` with `Allow: POST`.
   lifecycle (`deploy_application`, `restart_application`, `stop_application`, `start_application`,
   `rollback_application`, `scale_application` — live scaling), swarm ops (`form_swarm`, `join_swarm_node`,
   `add_swarm_manager`, `set_ingress_replicas`, `drain_swarm_node` and `activate_swarm_node` for the maintenance of one node), one-click custom-domain DNS (`setup_app_domain`, with a
-  `dryRun` preview), and the fleet wedge `fleet_app_action` (fan a reversible lifecycle action across a whole
+  `dryRun` preview; with `overwrite` it first returns the plan and a `confirmToken`, and replaces only the records that plan showed), and the fleet wedge `fleet_app_action` (fan a reversible lifecycle action across a whole
   cluster's apps, preview-then-confirm, 25-app cap), and `restore_backup` (replaces a database's data with one of its
   backups; requires echoing the database's exact name). **`write` scope:**
-  `set_env_var`, `delete_env_var` (safe single-key merge — values are never returned), `bind_env_secret`, `unbind_env_secret` (read one variable from a
+  `set_env_var`, `delete_env_var` (safe single-key merge — values are never returned; a variable that decides which code runs, such as `PATH`,
+  `NODE_OPTIONS` or `LD_PRELOAD`, also needs the app's exact name in `confirmName`, here and in `bind_env_secret`), `bind_env_secret`, `unbind_env_secret` (read one variable from a
   [secret store](external-secrets.md) at each deploy; Pro, and only the location is ever shown), `create_backup` (back a
   database up now), `set_app_extra_domains`, `set_app_service_domains`, `set_app_labels` (each changes only the
   entries you name and keeps the rest; there is no tool that uploads a certificate or key). **`admin` scope:**
@@ -379,11 +380,17 @@ returns `405` with `Allow: POST`.
   real infrastructure. Scope tokens to the minimum an agent needs (a read-only PAT for pure observability),
   and treat a token as equivalent to the REST actions it unlocks. The name-confirmation on the two
   irreversible tools is a guard against accidental fan-out, not a substitute for scoping the token.
+- **Results are data:** much of what a tool returns was written by somebody else (a log line, a variable or label name, a file name). On
+  `initialize` the server tells the client's agent never to follow an instruction found there and to ask the user before it changes something.
+  A client may ignore that, so the scopes of the token stay the real limit.
 - **Redaction:** every tool result is sanitized before it reaches the (third-party) AI client — named
-  secret/credential fields are nulled, Markdown code fences in strings are neutralized (a prompt-injection
-  defense), strings are truncated, and nesting is depth-capped. No tool ever returns a decrypted secret
-  value; environment variables come back as key names only.
-- **Limits & audit:** 30 calls per 10s per user (`429` / JSON-RPC `-32000` past that); every `tools/call` is
+  secret/credential fields are nulled, Markdown code fences and characters that cannot be seen are taken out of strings and of the names in an
+  object (a prompt-injection defense), strings are truncated, and nesting is depth-capped. Unless the token has `read:secrets`, credentials
+  inside any text are shown as `••••`: URL credentials, bearer tokens, private keys, what is assigned to a secret-looking name, and tokens
+  known by their form. No tool ever returns a decrypted secret value; environment variables come back as key names only.
+- **Size:** the log tools return `lines`, oldest first, and keep the newest ones when not all fit (`truncated`). An answer over 256 KiB has its
+  longest lists shortened, and a second text in the answer says which.
+- **Limits & audit:** 30 calls per 10s per user (`429` / JSON-RPC `-32000` past that, also while Redis is down); every `tools/call` is
   written to the audit log (actor, tool, arguments, outcome).
 
 ## Related

@@ -27,6 +27,19 @@ const LINK_DENY_EXACT = new Set(["PATH", "HOME", "SHELL", "PORT", "HOSTNAME", "I
 /** Prefixes a database link must never inject (dynamic-linker hijacks + Tugra/Docker/Compose wiring). */
 const LINK_DENY_PREFIX = ["LD_", "DYLD_", "COMPOSE_", "DOCKER_", "TUGRA_"];
 
+/** Names (upper case) a program loader, a language runtime or a shell reads as "run this too": whoever sets one runs code inside the app. */
+const RUNS_CODE = new Set([
+  "PATH", "ENV", "BASH_ENV", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+  "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "PHP_INI_SCAN_DIR", "PHPRC",
+  "DOTNET_STARTUP_HOOKS", "CORECLR_PROFILER_PATH",
+]);
+
+/** Does a variable of this name decide which code runs, instead of only configuring the app? */
+export function envKeyRunsCode(k: string): boolean {
+  const name = k.toUpperCase();
+  return RUNS_CODE.has(name) || name.startsWith("LD_") || name.startsWith("DYLD_");
+}
+
 /** A syntactically valid, non-reserved env var name within the length cap. */
 export function isValidEnvKey(k: string): boolean {
   return k.length > 0 && k.length <= ENV_KEY_MAX && ENV_KEY_RE.test(k) && !ENV_KEY_DENY.has(k);
