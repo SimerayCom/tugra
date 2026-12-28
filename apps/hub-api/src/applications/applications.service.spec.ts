@@ -1821,9 +1821,9 @@ describe("ApplicationsService", () => {
     inner.requireWrite = jest.fn().mockResolvedValue(app);
     const submit = (inner.submitDeploy = jest.fn().mockResolvedValue(running));
     expect(await svc.deploy("u1", "app1", { detach: true })).toBe(running);
-    expect(submit).toHaveBeenLastCalledWith(app, "u1", false, null, { detach: true });
+    expect(submit).toHaveBeenLastCalledWith(app, "u1", false, null, { detach: true, pastGate: false });
     await svc.deploy("u1", "app1");
-    expect(submit).toHaveBeenLastCalledWith(app, "u1", false, null, { detach: false });
+    expect(submit).toHaveBeenLastCalledWith(app, "u1", false, null, { detach: false, pastGate: false });
   });
 
   it("rejects a submit when the per-app queue is full (409)", async () => {
@@ -1893,7 +1893,7 @@ describe("ApplicationsService", () => {
       const appUpdate = jest.fn().mockResolvedValue({});
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(gated), update: appUpdate },
-        deployment: { create: jest.fn().mockResolvedValue({ id: "d1", kind: "DEPLOY", trigger: "manual", pastGate: false }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "CANCELLED" }), findFirst: jest.fn().mockResolvedValue(null) },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1", kind: "DEPLOY", trigger: "manual", pastGate: false }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "CANCELLED", kind: "DEPLOY", trigger: "manual", pastGate: false }), findFirst: jest.fn().mockResolvedValue(null) },
         projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const sent: string[] = [];
