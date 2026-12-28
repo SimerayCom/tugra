@@ -86,6 +86,8 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
   await put("archived", "archivedDeployment", { appId: ids.app, source: "coolify", sourceRef: "x", status: "finished", startedAt: new Date(), log: n("build-log") });
   await put("policyException", "policyException", { appId: ids.app, reason: n("reason"), grantedBy: u.id, expiresAt: soon });
   await put("savedView", "savedView", { userId: u.id, name: n("view") });
+  await put("errorSource", "observeSource", { kind: "crashlytics", teamId, name: n("crashes"), externalApp: `1:1:android:${mark}${run}`, keyEnc: secret("error-key"), personKeyEnc: secret("person-key") });
+  await put("errorGroup", "errorGroup", { sourceId: ids.errorSource, fingerprint: "x:1", kind: "crash", title: n("crash"), firstAt: new Date(), lastAt: new Date() });
   await put("apiToken", "apiToken", { userId: u.id, name: n("token"), tokenHash: id("hash"), prefix: "x" });
   await put("pushDevice", "pushSubscription", { userId: u.id, endpoint: `https://push.example.com/${mark}${run}`, p256dh: "x", authEnc: secret("push") });
   await put("passkey", "passkey", { userId: u.id, name: n("passkey"), origin: `https://${mark}.example.com`, credentialId: `${mark}${run}`, publicKey: "x" });
@@ -117,7 +119,7 @@ const BY_SEGMENT: Record<string, string> = {
   "object-migrations": "objectMigration", "object-backups": "objectBackup", "coolify-cleanup": "cleanup", "coolify-takeover": "takeover", "coolify-inplace": "takeover", "coolify-retire": "retire", members: "user",
   bulk: "bulk", sessions: "importSession", "volume-backups": "volumeBackup", backups: "backup", "base-backups": "baseBackup", tasks: "task", domains: "domain", "log-drains": "logDrain", baselines: "costBaseline",
   maintenance: "maintenance", "saved-views": "savedView", "api-tokens": "apiToken", devices: "pushDevice", passkeys: "passkey", exceptions: "policyException", policy: "app",
-  "test-runs": "testRun", "test-profiles": "testProfile", "test-workers": "server",
+  sources: "errorSource", groups: "errorGroup", "test-runs": "testRun", "test-profiles": "testProfile", "test-workers": "server",
 };
 
 /** The same name means something else after some segments. */
@@ -132,6 +134,7 @@ const BY_ROUTE: [RegExp, Record<string, string>][] = [
   [/^migration_campaign_status$/, { id: "campaign" }],
   [/^project_move_status$/, { moveId: "projectMove" }],
   [/^\/object-backups\//, { runId: "objectRun" }],
+  [/^\/errors\//, { sourceId: "errorSource" }],
   [/^\/apps\/.*\/log-drains\//, { drainId: "appDrain" }],
 ];
 

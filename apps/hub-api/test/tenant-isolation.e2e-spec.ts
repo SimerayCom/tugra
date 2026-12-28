@@ -118,6 +118,7 @@ describe("one customer against another's resources (e2e)", () => {
       await prisma.backup.findMany(d), await prisma.baseBackup.findMany(d), await prisma.logDrain.findMany({ where: { serverId: hers.server } }), await prisma.environment.findMany({ where: { projectId: hers.project } }),
       await prisma.gitSourceInstallation.findMany({ where: { sourceId: hers.gitSource } }), await prisma.bulkOperation.findMany({ where: { actorId: ann.id } }),
       await prisma.savedView.findMany({ where: { userId: ann.id } }), await prisma.apiToken.findMany({ where: { userId: ann.id } }), await prisma.pushSubscription.findMany({ where: { userId: ann.id } }), await prisma.passkey.findMany({ where: { userId: ann.id } }),
+      await prisma.observeSource.findMany(w), await prisma.errorGroup.findMany({ where: { sourceId: hers.errorSource } }),
       await prisma.team.findUnique({ where: { id: ann.teamId } }), await prisma.user.findUnique({ where: { id: ann.id } }),
     ], (_k, v) => (typeof v === "bigint" ? String(v) : v));
   };

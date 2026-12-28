@@ -13,6 +13,7 @@ import { ApplicationsController } from "../applications/applications.controller"
 import { DomainDiagnosisController } from "../dns/domain-diagnosis.controller";
 import { ClustersController } from "../clusters/clusters.controller";
 import { ObserveController } from "../observe/observe.controller";
+import { ErrorsController } from "../errors/errors.controller";
 
 /**
  * The token-scope matrix of the routes that run code on a host, destroy data, spend money or hand out a secret. A personal access token
@@ -51,6 +52,11 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["one trace of an app (masked when stored)", ObserveController, "trace", ["read:logs"]],
   ["OpenTelemetry logs of an app (masked when stored)", ObserveController, "logs", ["read:logs"]],
   ["metrics of an app", ObserveController, "metrics", ["read:logs"]],
+  ["errors of apps (masked when stored)", ErrorsController, "groups", ["read:logs"]],
+  ["stack traces of an error (masked when stored)", ErrorsController, "group", ["read:logs"]],
+  ["resolve an error (the answer has its stack traces)", ErrorsController, "setStatus", ["write", "read:logs"]],
+  ["where errors come from", ErrorsController, "sources", ["read:logs"]],
+  ["delete the examples one person left", ErrorsController, "forget", ["admin"]],
   ["stored logs (masked unless the token reads secrets)", ApplicationsController, "appLogHistory", ["read:logs"]],
   ["container logs (masked unless the token reads secrets)", ApplicationsController, "appLogs", ["read:logs"]],
   ["deployment list with its logs (masked unless the token reads secrets)", ApplicationsController, "deployments", ["read:logs"]],

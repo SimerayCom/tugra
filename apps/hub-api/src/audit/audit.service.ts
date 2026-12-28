@@ -40,7 +40,7 @@ const TEAM_TABLES = [
   "Server", "Application", "Database", "Project", "Monitor", "NotificationChannel", "BackupDestination", "GitSource", "DnsCredential",
   "Registry", "CloudCredential", "StatusPage", "Cluster", "SecretProvider", "SharedVariable", "TeamRole", "TeamInvitation",
   "MigrationRun", "MigrationCampaign", "AppMove", "ProjectMove", "ObjectMigration", "Rollout", "ImportSession", "CoolifyTakeover",
-  "CoolifyCleanup", "CoolifyRetire", "TestProfile", "TestRun",
+  "CoolifyCleanup", "CoolifyRetire", "TestProfile", "TestRun", "ObserveSource",
 ];
 /** One round trip of primary-key lookups: the team that owns `$1`, whatever kind of thing it is. */
 const TEAM_OF_SQL = [
@@ -170,6 +170,7 @@ export class AuditService {
       p.cluster.findMany(where),
       p.testProfile.findMany(where),
       p.testRun.findMany(where),
+      p.observeSource.findMany(where),
     ]);
     const envs = await p.environment.findMany({ where: { project: { teamId } }, select: { id: true } });
     return [teamId, ...lists.flat().map((r) => r.id), ...envs.map((e) => e.id)];

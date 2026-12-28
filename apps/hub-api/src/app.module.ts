@@ -53,6 +53,7 @@ import { DestinationsModule } from "./destinations/destinations.module";
 import { ServerOpsModule } from "./server-ops/server-ops.module";
 import { ImageScanModule } from "./image-scan/image-scan.module";
 import { ObserveModule } from "./observe/observe.module";
+import { ErrorsTugraModule } from "./errors-tugra/errors-tugra.module";
 import { TestRunsModule } from "./test-runs/test-runs.module";
 import { MigratorModule } from "./migrator/migrator.module";
 import { Pm2MoveModule } from "./pm2-move/pm2-move.module";
@@ -152,6 +153,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     ServerOpsModule,
     ImageScanModule,
     ObserveModule, // OpenTelemetry data of the apps, kept in the team's S3 destination
+    ErrorsTugraModule, // errors of apps, grouped: from that data, and from services that collect them
     TestRunsModule,
     MigratorModule,
     Pm2MoveModule,

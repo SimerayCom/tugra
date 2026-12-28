@@ -306,6 +306,7 @@ model Team {
   testWorkers        TestWorker[]
   testProfiles       TestProfile[]
   testRuns           TestRun[]
+  observeSources     ObserveSource[]
   // Scheduled restore tests of the databases that make no choice of their own (Database.restoreTestMode null). On for a new team; the teams that
   // existed when this came were written as off, with one notice (restoreTestNotice) that offers to turn it on. restoreTestCron null = weekly, spread.
   restoreTestEnabled Boolean               @default(true)
@@ -2036,6 +2037,7 @@ model Application {
   createdAt                    DateTime             @default(now())
   imageScans ImageScan[]
   observe    AppObserve?
+  errorSource ObserveSource?
 
   @@unique([serverId, containerAlias])
   @@unique([registryId, pushImageName])
@@ -4126,4 +4128,110 @@ model HubLeader {
   epoch     Int // goes up with every change of leader
   expiresAt DateTime @db.Timestamptz(3)
   claimedAt DateTime @db.Timestamptz(3)
+}
+
+// Where errors come from: an app of this hub (its team is the app's), or an app elsewhere that a service collects them for (its team is
+// `teamId`). One of the two is set.
+model ObserveSource {
+  id            String       @id @default(cuid()) // the key rotation pages by it
+  kind          String // app, or the name of a connector (crashlytics)
+  teamId        String?
+  team          Team?        @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  appId         String?      @unique
+  app           Application? @relation(fields: [appId], references: [id], onDelete: Cascade)
+  name          String // empty for an app of this hub, which has its own
+  externalApp   String? // the app at the service
+  keyEnc        String? // what signs in there
+  personKeyEnc  String // people are only kept as a digest made with it
+  allowedKeys   String[]     @default([]) // names of the values an app attaches that may be kept
+  retentionDays Int          @default(30) // of the examples; groups and numbers stay 13 months
+  enabled       Boolean      @default(true)
+  lastEventAt   DateTime? // when something last came in
+  syncedAt      DateTime? // the last complete read from the service
+  syncedTo      DateTime? // up to when that read went: the next one goes on from there
+  nextAt        DateTime? // not before
+  leaseUntil    DateTime?    @db.Timestamptz(3) // one hub at a time reads it
+  leaseBy       String?
+  failure       String? // ConnectorErrorCode of the last read; null when it worked
+  failures      Int          @default(0) // in a row
+  dropped       Int          @default(0) // errors that were not kept because a limit was reached
+  createdAt     DateTime     @default(now())
+  groups        ErrorGroup[]
+  seen          ErrorSeen[]
+
+  @@unique([teamId, kind, externalApp])
+  @@index([nextAt])
+}
+
+// Errors that are the same (errors/core/fingerprint.ts), or that the service they come from says are the same.
+model ErrorGroup {
+  id            String        @id @default(cuid())
+  sourceId      String
+  source        ObserveSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  fingerprint   String // <rule>:<digest>, or x:<id at the service>
+  kind          String // error | crash | freeze
+  service       String        @default("")
+  title         String
+  detail        String        @default("")
+  culprit       String        @default("")
+  status        String        @default("open") // open | resolved | ignored
+  count         Int           @default(0)
+  firstAt       DateTime
+  lastAt        DateTime
+  firstRelease  String?
+  lastRelease   String?
+  firstCommit   String?
+  lastCommit    String?
+  resolvedAt    DateTime?
+  resolvedIn    String?
+  returnedAt    DateTime?
+  externalState String? // what the service last said, in our words
+  link          String? // its page there
+  sampleRef     String? // an example that is still to be read there
+  sampleDone    String? // the one that was asked for last
+  days          ErrorDay[]
+  samples       ErrorSample[]
+
+  @@unique([sourceId, fingerprint])
+  @@index([sourceId, status, lastAt])
+  @@index([lastAt])
+}
+
+model ErrorDay {
+  groupId String
+  group   ErrorGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  day     DateTime   @db.Date
+  count   Int
+  people  Int        @default(0) // where the source counts them
+
+  @@id([groupId, day])
+  @@index([day])
+}
+
+// A few examples of a group, personal data and secrets hidden (errors/core/sample.ts).
+model ErrorSample {
+  id       String     @id @default(cuid())
+  groupId  String
+  group    ErrorGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sourceId String
+  key      String // names the event at its source, so that it is kept once
+  at       DateTime
+  release  String?
+  person   String? // a digest, see ObserveSource.personKeyEnc
+  data     Bytes // gzip of the example as JSON
+
+  @@unique([groupId, key])
+  @@index([sourceId, person])
+  @@index([at])
+}
+
+// Events counted lately: one that is sent again is not counted again.
+model ErrorSeen {
+  sourceId String
+  source   ObserveSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  key      String
+  at       DateTime      @default(now())
+
+  @@id([sourceId, key])
+  @@index([at])
 }

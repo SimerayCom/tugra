@@ -31,6 +31,7 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<{ model: string; columns: string[]
   { model: "application", columns: ["gitTokenEnc", "gitSshKeyEnc", "registryAuthEnc", "envEnc", "envMetaEnc", "buildArgsEnc", "buildSecretsEnc", "certKeyEnc", "webhookSecret"] },
   { model: "appRunSecrets", columns: ["valuesEnc"] },
   { model: "appObserve", columns: ["tokenEnc"] },
+  { model: "observeSource", columns: ["keyEnc", "personKeyEnc"] },
   { model: "secretProvider", columns: ["tokenEnc"] },
   { model: "database", columns: ["credentials", "envEnc", "configFileEnc", "runSpecEnc"] },
   { model: "hubDeadmanConfig", columns: ["urlEnc"] },

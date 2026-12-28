@@ -70,7 +70,7 @@ export function occurred(g: GroupState, o: Occurrence): { state: GroupState; ret
 }
 
 /** Somebody decides about a group. `release`: the one that has the fix; it only means something for `resolved`. */
-export function decide<T extends GroupState>(g: T, status: Status, now: number, release: string | null = null): T {
+export function decide<T extends Pick<GroupState, "status" | "resolvedAt" | "resolvedIn">>(g: T, status: Status, now: number, release: string | null = null): T {
   if (status !== "resolved") return { ...g, status, resolvedAt: null, resolvedIn: null };
   return { ...g, status, resolvedAt: now, resolvedIn: release };
 }
