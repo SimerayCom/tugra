@@ -80,11 +80,7 @@ export function scheduleProblem(localValue: string, nowMs: number): ScheduleProb
 }
 
 /** "2026-11-27 12:30 UTC" — the instant as the hub stores it. */
-export function formatUtc(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "";
-  return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-}
+export { formatUtc } from "./format-time";
 
 /** The instant in the panel's time zone. */
 export function formatLocal(iso: string): string {

@@ -8,7 +8,7 @@ import { useT } from "../i18n/provider";
 import { codeText, detailVars } from "../lib/app-move";
 import { MOVE_ACKS, ackBody, blockersOf, imageCarryStats, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, projectMoveProgress, warningVars, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
 import { fmtBytes } from "../lib/fleet";
-import { formatDateTime } from "../lib/format-time";
+import { formatDateTime, formatUtcDay } from "../lib/format-time";
 import { formatBytes, formatDuration } from "../lib/import";
 import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
@@ -90,7 +90,7 @@ function EarlierMoves({ moves, serverName }: { moves: ProjectMoveView[]; serverN
         {moves.map((m) => (
           <li key={m.id} style={{ borderTop: "1px solid var(--c-bd)", padding: "8px 0" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
-              <span className="mono" style={dim}>{m.createdAt.slice(0, 10)}</span>
+              <span className="mono" style={dim}>{formatUtcDay(m.createdAt)}</span>
               <span>{t("projectMove.earlierRoute", { from: serverName(m.sourceServerId), to: serverName(m.targetServerId) })}</span>
               <Badge tone={PHASE_TONE[m.phase]}>{t(`projectMove.phase.${m.phase}`)}</Badge>
             </div>
@@ -128,7 +128,7 @@ function MoveRecord({ move }: { move: ProjectMoveView }) {
     <div data-testid="project-move-record" style={{ marginTop: 4, display: "grid", gap: 4 }}>
       {(move.completedAt || move.note) && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12 }}>
-          {move.completedAt && <Badge tone="ok">{t("projectMove.record.doneOn", { date: move.completedAt.slice(0, 10) })}</Badge>}
+          {move.completedAt && <Badge tone="ok">{t("projectMove.record.doneOn", { date: formatUtcDay(move.completedAt) })}</Badge>}
           {move.note && <span style={{ color: "var(--c-tx2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{move.note}</span>}
         </div>
       )}

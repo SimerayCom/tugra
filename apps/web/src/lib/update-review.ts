@@ -1,3 +1,4 @@
+import { formatFixed } from "./format";
 import type { InstanceUpdateRun, UpdateAffectedApps } from "./types";
 import type { ProgressData } from "../components/progress-view";
 
@@ -10,7 +11,7 @@ export function formatElapsed(ms: number): string {
 /** Bytes as the "19.6 GB" / "512 MB" the update helper prints (binary units), so the panel and the server log agree. */
 export function formatBytes(bytes: number): string {
   const gib = 1024 ** 3;
-  return bytes >= gib ? `${(bytes / gib).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+  return bytes >= gib ? `${formatFixed(bytes / gib, 1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
 }
 
 export const updateReviewHref = (runId?: string) => (runId ? `/settings/update?run=${encodeURIComponent(runId)}` : "/settings/update");

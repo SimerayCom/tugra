@@ -34,6 +34,12 @@ export function formatUtc(ts: Input, opts: { seconds?: boolean; dateOnly?: boole
   return `${date} ${iso.slice(11, opts.seconds ? 19 : 16)} UTC`;
 }
 
+/** The UTC calendar day alone: "2026-11-15". Empty string for an invalid date. */
+export function formatUtcDay(ts: Input): string {
+  const d = toDate(ts);
+  return valid(d) ? d.toISOString().slice(0, 10) : "";
+}
+
 /** `local` plus ` · <utc>` when the preference asks for UTC too. */
 export function withUtc(local: string, ts: Input, mode: ChartTimes, opts: { seconds?: boolean; dateOnly?: boolean } = {}): string {
   if (mode !== "localUtc") return local;

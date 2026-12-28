@@ -1,6 +1,13 @@
 {
   "inTimeZone": "Saat dilimi: {zone}",
   "cancel": "Vazgeç",
+  "units": {
+    "day": "{n} gün",
+    "hour": "{n} sa",
+    "minute": "{n} dk",
+    "second": "{n} sn",
+    "ms": "{n} ms"
+  },
   "severity": {
     "danger": "Sorun",
     "warn": "Uyarı",

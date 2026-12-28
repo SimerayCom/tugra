@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
-import { formatClock, formatDate, formatDateTime, formatMedium, formatUtc, formatWithOptions, withUtc } from "./format-time";
+import { formatClock, formatDate, formatDateTime, formatMedium, formatUtc, formatUtcDay, formatWithOptions, withUtc } from "./format-time";
 import { resolveTimeZone, setCurrentTimeZone } from "./time-zone";
 import { KEYS } from "./appearance";
 
@@ -16,6 +16,7 @@ describe("format-time", () => {
     expect(formatUtc(T, { seconds: true })).toBe("2026-11-15 14:05:09 UTC");
     expect(formatUtc(new Date(T).toISOString(), { dateOnly: true })).toBe("2026-11-15 UTC");
     expect(formatUtc("not a date")).toBe("");
+    expect([formatUtcDay(T), formatUtcDay("not a date")]).toEqual(["2026-11-15", ""]);
   });
 
   it("withUtc only suffixes in localUtc mode", () => {

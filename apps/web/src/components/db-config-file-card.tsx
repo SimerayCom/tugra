@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { DB_CONFIG_FILES, DB_CONFIG_MAX_BYTES } from "../lib/databases";
+import { formatFixed } from "../lib/format";
 import { Btn, SectionCard, Spinner } from "./ui";
 import { useOptionalConfirm } from "./confirm";
 import { ErrorState } from "./error-state";
@@ -134,7 +135,7 @@ export function DbConfigFileCard({
           <div id={`${fieldId}-hint`} style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 12, color: "var(--c-tx3)" }}>
             <span>{t(`databases.configFileHint${def.hint}`)}</span>
             <span style={tooLarge ? { color: "var(--c-r)" } : undefined}>
-              {tooLarge ? t("databases.configFileTooLarge", { max: DB_CONFIG_MAX_BYTES / 1024 }) : t("databases.configFileSize", { used: (size / 1024).toFixed(1), max: DB_CONFIG_MAX_BYTES / 1024 })}
+              {tooLarge ? t("databases.configFileTooLarge", { max: DB_CONFIG_MAX_BYTES / 1024 }) : t("databases.configFileSize", { used: formatFixed(size / 1024, 1), max: DB_CONFIG_MAX_BYTES / 1024 })}
             </span>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

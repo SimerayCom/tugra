@@ -4,11 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setActiveLocale } from "../i18n/active";
 import en from "../i18n/locales/en";
 import { fmtSeconds } from "./app-move";
+import { formatDuration, formatSize } from "./backups";
 import { fmtBytes, formatUptime } from "./fleet";
 import { dateLocale, formatFixed, formatMoney, formatNumber, formatPercent, formatUnit } from "./format";
 import { formatWithOptions } from "./format-time";
+import { uptimeText } from "./monitors";
+import { formatBytes } from "./update-review";
 
-const TR = { common: { units: { day: "{n} gün", hour: "{n} sa", minute: "{n} dk", second: "{n} sn" } } };
+const TR = { common: { units: { day: "{n} gün", hour: "{n} sa", minute: "{n} dk", second: "{n} sn", ms: "{n} ms" } } };
 const browser = (...tags: string[]) => vi.spyOn(window.navigator, "languages", "get").mockReturnValue(tags);
 afterEach(() => {
   setActiveLocale("en", en);
@@ -33,6 +36,9 @@ describe("numbers", () => {
     expect(formatMoney(599, "EUR")).toBe("€5,99");
     expect(fmtBytes(1.5 * 2 ** 30)).toBe("1,5 GB");
     expect(formatUptime(90061)).toBe("1 gün 1 sa");
+    expect([formatSize("1572864"), formatBytes(1.5 * 2 ** 30)]).toEqual(["1,5 MB", "1,5 GB"]);
+    expect([formatDuration(420), formatDuration(42_000), formatDuration(200_000)]).toEqual(["420 ms", "42 sn", "3 dk 20 sn"]);
+    expect([uptimeText(100), uptimeText(99.9)]).toEqual(["%100", "%99,90"]);
   });
 
   it("an unknown currency is written with its code", () => {
@@ -52,12 +58,23 @@ describe("dates", () => {
   });
 });
 
+const root = join(__dirname, "..");
+/** The source files (tests aside) that hold `pattern`, as paths under src/. */
+const filesWith = (pattern: RegExp): string[] =>
+  readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+    .filter((f) => pattern.test(readFileSync(join(root, f), "utf8")))
+    .map((f) => relative(root, join(root, f)).split("\\").join("/"))
+    .sort();
+
 // A bare toLocaleString() or Intl formatter writes in the browser's language, next to texts in another one.
 it("nothing else formats what it shows by itself", () => {
-  const root = join(__dirname, "..");
-  const own = ["lib/format.ts", "lib/time-zone.ts"];
-  const left = ["components/object-backups/bucket-results.tsx", "components/object-backups/run-panel.tsx"]; // to be moved with the backup screens
-  const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
-  const bare = files.filter((f) => /\.toLocale(String|DateString|TimeString)\(|new Intl\.(NumberFormat|DateTimeFormat|RelativeTimeFormat|ListFormat)\b/.test(readFileSync(join(root, f), "utf8")));
-  expect(bare.map((f) => relative(root, join(root, f)).split("\\").join("/")).sort()).toEqual([...left, ...own].sort());
+  const bare = /\.toLocale(String|DateString|TimeString)(\?\.)?\(|\bIntl\.(NumberFormat|DateTimeFormat|RelativeTimeFormat|ListFormat|DurationFormat)\s*\(/;
+  expect(filesWith(bare)).toEqual(["lib/format.ts", "lib/time-zone.ts"]);
+});
+
+// A day or a minute cut out of an ISO stamp is written by lib/format-time.ts. The other three make day keys and file names.
+it("nothing else cuts a date out of a timestamp", () => {
+  const cut = /(toISOString\(\)|At!?|\biso)\??\.(slice|substring)\(0, ?(10|16|19)\)/;
+  expect(filesWith(cut)).toEqual(["lib/app-errors.ts", "lib/format-time.ts", "lib/log-search.ts", "lib/recovery-codes-file.ts"]);
 });

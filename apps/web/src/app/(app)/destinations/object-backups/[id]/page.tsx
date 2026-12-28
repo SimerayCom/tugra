@@ -13,7 +13,7 @@ import { PolicyForm } from "../../../../../components/object-backups/policy-form
 import { RunPanel } from "../../../../../components/object-backups/run-panel";
 import { RestorePanel } from "../../../../../components/object-backups/restore-panel";
 import { scheduleText } from "../../../../../components/object-backups/policy-card";
-import { isRunning, statusKey } from "../../../../../lib/object-backup";
+import { isRunning, statusKey, utcStamp } from "../../../../../lib/object-backup";
 import type { ObkPolicyView, ObkRunView } from "../../../../../lib/types";
 
 /** Poll fast while a run is going (live progress), not at all otherwise. */
@@ -104,7 +104,7 @@ export default function ObjectBackupPage() {
             {history.map((r) => (
               <details key={r.id} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 10px" }}>
                 <summary style={{ cursor: "pointer", fontSize: 13 }}>
-                  {t(statusKey(r.status))} · {r.kind === "RESTORE" ? t("objectBackups.detail.kind.RESTORE") : t("objectBackups.detail.kind.BACKUP")} · {r.startedAt.slice(0, 16).replace("T", " ")} UTC
+                  {t(statusKey(r.status))} · {r.kind === "RESTORE" ? t("objectBackups.detail.kind.RESTORE") : t("objectBackups.detail.kind.BACKUP")} · {utcStamp(r.startedAt)}
                 </summary>
                 <div style={{ marginTop: 10 }}>
                   <RunPanel run={r} />

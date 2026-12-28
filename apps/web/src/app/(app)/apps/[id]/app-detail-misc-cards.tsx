@@ -28,6 +28,7 @@ import { type Application, type ComposePreviewResult, type Deployment, type PrPr
 import { linkKindText } from "./app-links-menu";
 import { AUTO_COMPOSE_PATH, envField, taskRunColor } from "./app-detail-shared";
 import { formatDateTime } from "../../../../lib/format-time";
+import { formatFixed } from "../../../../lib/format";
 import { CheckInput } from "@/components/native-controls";
 
 /** At-a-glance summary for a non-compose app's Overview tab: the live URL plus a compact stat grid
@@ -37,7 +38,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
   const t = useT();
   const last = deployments[0] ?? null;
   const resourceParts: string[] = [];
-  if (app.memoryMb) resourceParts.push(`${app.memoryMb} MB`);
+  if (app.memoryMb) resourceParts.push(`${formatFixed(app.memoryMb, 0)} MB`);
   if (app.cpus) resourceParts.push(`${app.cpus} CPU`);
   if (app.memorySwapMb != null) resourceParts.push(app.memorySwapMb === -1 ? t("apps.ovSwapUnlimited") : t("apps.ovSwap", { n: app.memorySwapMb }));
   if (app.pidsLimit != null) resourceParts.push(app.pidsLimit === -1 ? t("apps.ovPidsUnlimited") : t("apps.ovPids", { n: app.pidsLimit }));

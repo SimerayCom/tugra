@@ -26,7 +26,7 @@ export function dailyTime(cron: string): string | null {
 }
 
 /** "2026-12-03T01:00:00.000Z" -> "2026-12-03 01:00 UTC". */
-export const utcStamp = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")} UTC`;
+export { formatUtc as utcStamp } from "./format-time";
 
 /** 0..100 progress of the bucket the helper is on, or null when nothing measurable has been reported yet. */
 export function progressPct(stats: ObkRunStats | null | undefined): number | null {

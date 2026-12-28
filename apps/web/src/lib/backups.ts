@@ -1,3 +1,4 @@
+import { formatFixed, formatUnit } from "./format";
 import type { BackupStatus, RestoreStatus } from "./types";
 
 export function backupColor(s: BackupStatus): string {
@@ -26,15 +27,15 @@ export function formatSize(bytes: string | null): string {
     n /= 1024;
     i++;
   }
-  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+  return `${n >= 10 || i === 0 ? Math.round(n) : formatFixed(n, 1)} ${units[i]}`;
 }
 
 /** "—" for unknown, "420 ms" under a second, "42s" under a minute, else "3m 20s". */
 export function formatDuration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
-  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+  if (ms < 1000) return formatUnit(Math.round(ms), "ms");
+  if (ms < 60_000) return formatUnit(Math.round(ms / 1000), "second");
+  return `${formatUnit(Math.floor(ms / 60_000), "minute")} ${formatUnit(Math.round((ms % 60_000) / 1000), "second")}`;
 }
 
 /** The last non-empty line of a failure's output — the one-line reason shown inline on a FAILED row. */

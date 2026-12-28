@@ -2,6 +2,7 @@
 
 import { useT } from "../../i18n/provider";
 import { relativeTime } from "../../lib/fleet";
+import { formatNumber } from "../../lib/format";
 import { errorKey, issueKey, progressPct, statusKey, statusTone } from "../../lib/object-backup";
 import type { ObkRunView } from "../../lib/types";
 import { BucketResults } from "./bucket-results";
@@ -30,8 +31,8 @@ export function RunPanel({ run }: { run: ObkRunView }) {
         <div role="status" aria-live="polite">
           {prog ? (
             <>
-              <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })}</div>
-              <ProgressBar value={pct ?? 0} max={100} color="var(--c-run)" fillTestId="obk-progress-bar" label={t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })} />
+              <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.detail.progress", { bucket: prog.bucket, done: formatNumber(prog.done), total: formatNumber(prog.total) })}</div>
+              <ProgressBar value={pct ?? 0} max={100} color="var(--c-run)" fillTestId="obk-progress-bar" label={t("objectBackups.detail.progress", { bucket: prog.bucket, done: formatNumber(prog.done), total: formatNumber(prog.total) })} />
             </>
           ) : (
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.detail.progressWaiting")}</div>
@@ -51,7 +52,7 @@ export function RunPanel({ run }: { run: ObkRunView }) {
           </div>
         ) : null;
       })}
-      {restore && <div style={{ fontSize: 12, color: restore.failed > 0 ? "var(--c-am)" : "var(--c-g)" }}>{t("objectBackups.restore.result", { restored: restore.restored.toLocaleString(), skipped: restore.skipped.toLocaleString(), failed: restore.failed.toLocaleString(), total: restore.total.toLocaleString() })}</div>}
+      {restore && <div style={{ fontSize: 12, color: restore.failed > 0 ? "var(--c-am)" : "var(--c-g)" }}>{t("objectBackups.restore.result", { restored: formatNumber(restore.restored), skipped: formatNumber(restore.skipped), failed: formatNumber(restore.failed), total: formatNumber(restore.total) })}</div>}
       <BucketResults buckets={run.stats?.buckets ?? []} />
     </div>
   );

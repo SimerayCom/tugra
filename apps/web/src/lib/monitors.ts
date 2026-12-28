@@ -1,3 +1,4 @@
+import { formatPercent } from "./format";
 import type { Heartbeat, KumaPlan, MonitorStatus } from "./types";
 
 /** Up/down/total counts across a heartbeat window (drives the screen-reader summary). */
@@ -14,7 +15,7 @@ export function monitorColor(status: MonitorStatus): string {
 }
 
 export function uptimeText(percent: number): string {
-  return `${percent % 1 === 0 ? percent.toFixed(0) : percent.toFixed(2)}%`;
+  return formatPercent(percent, percent % 1 === 0 ? 0 : 2);
 }
 
 /** Config fields each channel type needs (drives the add-channel form). */

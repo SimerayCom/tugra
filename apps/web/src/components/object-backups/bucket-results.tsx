@@ -2,6 +2,7 @@
 
 import { useT } from "../../i18n/provider";
 import { fmtBytes } from "../../lib/fleet";
+import { formatNumber } from "../../lib/format";
 import { bucketStatusKey, bucketVerdict, countsMatch, issueKey, mcErrorKey } from "../../lib/object-backup";
 import type { ObkBucketStat } from "../../lib/types";
 
@@ -26,14 +27,14 @@ export function BucketResults({ buckets }: { buckets: ObkBucketStat[] }) {
               <span style={{ fontSize: 12, fontWeight: 700, color: tone(v), marginLeft: "auto" }}>{t(bucketStatusKey(v))}</span>
             </div>
             <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>
-              {t("objectBackups.table.source")}: {t("objectBackups.table.objects", { n: b.srcObjects.toLocaleString() })} · {fmtBytes(b.srcBytes)}
+              {t("objectBackups.table.source")}: {t("objectBackups.table.objects", { n: formatNumber(b.srcObjects) })} · {fmtBytes(b.srcBytes)}
             </div>
             <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>
-              {t("objectBackups.table.backup")}: {t("objectBackups.table.objects", { n: b.manifestObjects.toLocaleString() })} · {fmtBytes(b.manifestBytes)}
+              {t("objectBackups.table.backup")}: {t("objectBackups.table.objects", { n: formatNumber(b.manifestObjects) })} · {fmtBytes(b.manifestBytes)}
               {countsMatch(b) && <span style={{ color: "var(--c-g)" }}> · {t("objectBackups.table.countsMatch")}</span>}
             </div>
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-              {t("objectBackups.table.uploaded")} {b.uploaded.toLocaleString()} ({fmtBytes(b.uploadedBytes)}) · {t("objectBackups.table.removed")} {b.deleted.toLocaleString()} · {t("objectBackups.table.failed")} {b.failed.toLocaleString()}
+              {t("objectBackups.table.uploaded")} {formatNumber(b.uploaded)} ({fmtBytes(b.uploadedBytes)}) · {t("objectBackups.table.removed")} {formatNumber(b.deleted)} · {t("objectBackups.table.failed")} {formatNumber(b.failed)}
             </div>
             <div style={{ fontSize: 12, color: b.verified.sampled > 0 && b.verified.ok === b.verified.sampled ? "var(--c-g)" : "var(--c-tx3)" }}>
               {b.verified.sampled > 0 ? t("objectBackups.table.sample", { ok: b.verified.ok, n: b.verified.sampled }) : t("objectBackups.table.noSample")}
