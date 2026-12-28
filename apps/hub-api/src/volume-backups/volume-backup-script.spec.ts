@@ -647,7 +647,7 @@ describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () 
     );
     installFlockStandIn(dir); // a run that stops containers needs the lock
     const script = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", o.dest ?? plain, RUN, "snapshot").replaceAll("/etc/tugra/volume-backups/a1", `${store}/a1`);
-    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:${process.env.PATH}`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
     const log = fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").filter(Boolean);
     const markers = fs.existsSync(path.join(dir, "q")) ? fs.readdirSync(path.join(dir, "q")) : [];
     const at = (part: string) => log.findIndex((l) => l.includes(part));
