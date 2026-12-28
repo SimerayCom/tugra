@@ -27,6 +27,7 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/keys"
 	"github.com/SimerayCom/tugra/agent/internal/migrate"
 	"github.com/SimerayCom/tugra/agent/internal/opcatalog"
+	"github.com/SimerayCom/tugra/agent/internal/pid1"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/SimerayCom/tugra/agent/internal/scan"
 	"github.com/SimerayCom/tugra/agent/internal/testrun"
@@ -105,6 +106,10 @@ func main() {
 		log.Println("no --hub provided; nothing to do")
 		return
 	}
+
+	// From here on this process runs for as long as the container does. As the container's PID 1 it hands over to a child
+	// that does everything below; the short-lived subcommands above stay as they are.
+	pid1.Supervise()
 
 	// "all" is an explicit escape hatch that disables the fail-closed allowlist; any other value is
 	// a pre-handshake bootstrap list (the hub pushes the authoritative set on connect).
