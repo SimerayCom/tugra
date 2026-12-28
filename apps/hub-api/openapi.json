@@ -67638,6 +67638,30 @@
                       "errorTail": {
                         "nullable": true,
                         "type": "string"
+                      },
+                      "copyExitCode": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "appRestart": {
+                        "nullable": true,
+                        "type": "string",
+                        "enum": [
+                          "WAITING",
+                          "STARTED",
+                          "DOWN",
+                          "CLOSED",
+                          "SKIPPED"
+                        ]
+                      },
+                      "restartTriedAt": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "runServerId": {
+                        "nullable": true,
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -67656,7 +67680,11 @@
                       "completedAt",
                       "exitCode",
                       "durationMs",
-                      "errorTail"
+                      "errorTail",
+                      "copyExitCode",
+                      "appRestart",
+                      "restartTriedAt",
+                      "runServerId"
                     ],
                     "additionalProperties": false
                   }
@@ -67804,6 +67832,30 @@
                       "errorTail": {
                         "nullable": true,
                         "type": "string"
+                      },
+                      "copyExitCode": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "appRestart": {
+                        "nullable": true,
+                        "type": "string",
+                        "enum": [
+                          "WAITING",
+                          "STARTED",
+                          "DOWN",
+                          "CLOSED",
+                          "SKIPPED"
+                        ]
+                      },
+                      "restartTriedAt": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "runServerId": {
+                        "nullable": true,
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -67822,7 +67874,11 @@
                       "completedAt",
                       "exitCode",
                       "durationMs",
-                      "errorTail"
+                      "errorTail",
+                      "copyExitCode",
+                      "appRestart",
+                      "restartTriedAt",
+                      "runServerId"
                     ],
                     "additionalProperties": false
                   }

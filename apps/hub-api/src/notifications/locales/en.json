@@ -232,7 +232,8 @@
       "destination": "Destination",
       "bucket": "Bucket",
       "size": "Size",
-      "failedVolumes": "Failed volumes"
+      "failedVolumes": "Failed volumes",
+      "notStarted": "App stopped for the copy and not known to be running again (volumes)"
     },
     "link": { "openApp": "Open app" }
   },

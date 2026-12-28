@@ -315,5 +315,15 @@
   "configFileRedeployConfirm": "Redeploy",
   "configFileUnsaved": "Unsaved changes",
   "pitrNotCountedBinlog": "Stored binary log files are not counted in the backup sizes.",
-  "pitrNotCountedOplog": "Stored oplog files are not counted in the backup sizes."
+  "pitrNotCountedOplog": "Stored oplog files are not counted in the backup sizes.",
+  "runCopy": "Copy",
+  "runCopyStored": "Stored",
+  "runCopyFailed": "Not stored (exit code {code})",
+  "runApp": "App",
+  "runAppTried": "Last start attempt",
+  "runAppStarted": "Running again after the copy",
+  "runAppWaiting": "Stopped for the copy, and the server has not confirmed that it runs again. Tugra checks once the server can be reached",
+  "runAppDown": "A container stopped for the copy did not start again. Start or redeploy the app",
+  "runAppClosed": "The server has nothing left to start for this backup",
+  "runAppSkipped": "Left as it is: the app was stopped, deployed again or moved after this backup"
 }

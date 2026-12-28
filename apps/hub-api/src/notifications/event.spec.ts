@@ -288,6 +288,9 @@ describe("renderEvent — typed per-event templates", () => {
     expect(m.critical).toBe(true);
     expect(fieldVal(m, "Size")).toBeUndefined();
     expect(fieldVal(m, "Failed volumes")).toBe("data");
+    expect(m.fields.some((f) => f.label.startsWith("App stopped for the copy"))).toBe(false);
+    const down = render("volume_backup_failed", { appId: "app1", appName: "blog", volumes: "1", failedVolumes: "", notStarted: "data" });
+    expect(down.fields.find((f) => f.label.startsWith("App stopped for the copy"))?.value).toBe("data");
   });
 
   it("scheduled_task_success: success, exit code 0, output dropped", () => {

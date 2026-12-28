@@ -265,8 +265,8 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         // the containers that mount the volume stop for the overwrite and start again whatever happens (tested in real bash below)
         'TUGRA_KEEP=""',
         ...quiesceLines("tugra_appv_app1_data", "rid1").map((l) =>
-          l === "trap tugra_quiesce_back EXIT"
-            ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`
+          l === "trap 'TUGRA_RC=$?; tugra_quiesce_back' EXIT"
+            ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; for f in $(find "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}" -maxdepth 1 -name "tugra_appv_app1_data.*.ids" 2>/dev/null); do case "\${f##*/}" in tugra_appv_app1_data.*.*.ids) ;; *) rm -f "$f" ;; esac; done; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`
             : l,
         ),
         `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( for x in $TUGRA_HELD_FDS; do eval "exec $x>&-"; done; while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null 9>&- & TUGRA_KEEP=$!; fi`,
@@ -426,7 +426,7 @@ describe("a compose service's database dump", () => {
 });
 
 describe("volume backup: stop-copy-start (quiesce: stop)", () => {
-  const { quiesceLines, buildQuiesceRecoverScript, buildVolumeBackupScript: buildBackup } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+  const { quiesceLines, buildQuiesceForgetScript, buildQuiesceRecoverScript, parseQuiesce, buildVolumeBackupScript: buildBackup } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
   const RUN = "0123456789abcdef";
   const MARKER = `shop_data.${RUN}.ids`;
   /** Age a marker past the stale limit (a run that ended long ago). */
@@ -478,6 +478,39 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     expect(r.out).toContain("TUGRA_QUIESCE started=1");
     expect(r.out).toContain("did not start again");
     expect(fs.readFileSync(path.join(r.qdir, MARKER), "utf8")).toContain("c1 c2");
+  });
+
+  it("a copy that fails and a container that does not start are two results: the copy's own code is kept beside exit 75", () => {
+    const both = run("c1\n", true, { failStart: ["c1"], script: ["set -e", ...quiesceLines("shop_data", RUN), "exit 2"].join("\n") });
+    expect(both.code).toBe(75);
+    expect(parseQuiesce(both.out)).toMatchObject({ stopped: 1, copyExitCode: 2 });
+    const stored = run("c1\n", true, { failStart: ["c1"] });
+    expect(stored.code).toBe(75);
+    expect(parseQuiesce(stored.out).copyExitCode).toBe(0);
+    const copyOnly = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data", RUN), "exit 2"].join("\n") });
+    expect(copyOnly.code).toBe(2);
+    expect(parseQuiesce(copyOnly.out).copyExitCode).toBe(2);
+  });
+
+  it("the recovery says which run it settled, up or not; one whose containers are to be left alone is forgotten and nothing is started", () => {
+    const kill = () => run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data", RUN), "trap - EXIT", "kill -9 $$"].join("\n") });
+    const killed = kill();
+    const down = run("", true, { dir: killed.dir, failStart: ["c1"], script: buildQuiesceRecoverScript("shop_data", RUN) });
+    expect([...parseQuiesce(down.out).recovered]).toEqual([[RUN, false]]);
+    const up = run("", true, { dir: killed.dir, script: buildQuiesceRecoverScript("shop_data", RUN) });
+    expect([...parseQuiesce(up.out).recovered]).toEqual([[RUN, true]]);
+    const other = kill();
+    const forgot = run("", true, { dir: other.dir, script: buildQuiesceForgetScript("shop_data", RUN) });
+    expect(forgot.code).toBe(0);
+    expect(forgot.log).not.toContain("start c1");
+    expect(fs.existsSync(path.join(other.qdir, MARKER))).toBe(false);
+  });
+
+  it("the recovery only starts containers that are there: one that is gone is never made again", () => {
+    const killed = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data", RUN), "trap - EXIT", "kill -9 $$"].join("\n") });
+    const r = run("", true, { dir: killed.dir, gone: ["c1"], script: buildQuiesceRecoverScript("shop_data", RUN) });
+    expect(parseQuiesce(r.out).recovered.get(RUN)).toBe(true);
+    expect(r.log).not.toMatch(/^(run|create|compose) /m);
   });
 
   it("a run killed mid-copy (SIGKILL: no EXIT trap) leaves its marker; the hub's recovery script and the next run start what it stopped", () => {
@@ -569,7 +602,7 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     const enc = { type: "LOCAL" as const, encryption: { enabled: true, key: "k" } };
     const s = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc, undefined, "stop");
     const traps = s.split("\n").filter((l) => /^\s*trap .* EXIT$/.test(l));
-    expect(traps[traps.length - 1]).toMatch(/^trap 'rm -f .*\.part 2>\/dev\/null \|\| true; tugra_quiesce_back' EXIT$/);
+    expect(traps[traps.length - 1]).toMatch(/^trap 'TUGRA_RC=\$\?; rm -f .*\.part 2>\/dev\/null \|\| true; tugra_quiesce_back' EXIT$/);
     // and without stop-copy-start the cleanup trap stays as it was
     const plain = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc);
     expect(plain).toMatch(/trap 'rm -f [^']*\.part' EXIT/);
@@ -707,7 +740,7 @@ describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () 
     expect(r.log.filter((l) => l.startsWith("start "))).toEqual(["start c1", "start c2"]);
     expect(r.log.at(-1)).toBe(`volume rm ${COPY}`);
     const enc = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", ENC, RUN, "snapshot").split("\n");
-    expect(enc.filter((l) => /^trap .* EXIT$/.test(l)).at(-1)).toMatch(/^trap 'rm -f .*\.part 2>\/dev\/null \|\| true; tugra_copy_exit' EXIT$/);
+    expect(enc.filter((l) => /^trap .* EXIT$/.test(l)).at(-1)).toMatch(/^trap 'TUGRA_RC=\$\?; rm -f .*\.part 2>\/dev\/null \|\| true; tugra_copy_exit' EXIT$/);
   });
 
   it("a container that does not start again fails the run (75) and leaves its marker for the hub", () => {
@@ -806,15 +839,18 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     expect(swarm).not.toContain("tugra_quiesce_back");
   });
 
-  it("an overwrite whose rollback also failed (70) leaves the app stopped over the volume, and drops the marker so no scan starts it", () => {
+  it("an overwrite whose rollback also failed (70) leaves the app stopped over the volume, and drops the markers of the volume so nothing starts it", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vb70-"));
+    // what an earlier backup of this volume left stopped must not be started over the half-written data either; another volume's stays
+    fs.mkdirSync(path.join(dir, "q"));
+    for (const m of ["shop_data.earlier.ids", "shop_data.old.earlier.ids"]) fs.writeFileSync(path.join(dir, "q", m), "c9\n");
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) exit 1 ;; *"cp -a /src/. /data/"*) exit 1 ;; esac\nexit 0\n`, { mode: 0o755 });
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
     const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
     expect(r.status).toBe(70);
     expect(r.stdout).toContain("TUGRA_QUIESCE left stopped");
-    expect(fs.readFileSync(path.join(dir, "log"), "utf8")).not.toContain("start c1");
-    expect(fs.readdirSync(path.join(dir, "q"))).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, "log"), "utf8")).not.toMatch(/start c[19]/);
+    expect(fs.readdirSync(path.join(dir, "q"))).toEqual(["shop_data.old.earlier.ids"]);
   });
 
   it("the marker loop ends when the restore's shell alone is killed (it never keeps a dead restore's marker fresh)", async () => {

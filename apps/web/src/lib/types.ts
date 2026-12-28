@@ -2842,7 +2842,15 @@ export interface VolumeBackup {
   exitCode: number | null;
   durationMs: number | null; // run start → completedAt
   errorTail: string | null; // scrubbed failure output; null for read-only members (writer-only server-side)
+  // A run that stops the app has a second result; absent or null: it stopped nothing, or an older row or hub.
+  copyExitCode?: number | null; // how the copy, storing it included, ended
+  appRestart?: AppRestart | null;
+  restartTriedAt?: string | null; // when the hub tried once more to start the app's containers
+  runServerId?: string | null;
 }
+
+/** Are the containers a volume backup stopped up again? */
+export type AppRestart = "WAITING" | "STARTED" | "DOWN" | "CLOSED" | "SKIPPED";
 
 export type DeploymentStatus = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "CANCELLED";
 

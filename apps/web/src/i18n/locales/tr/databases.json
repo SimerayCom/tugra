@@ -30,5 +30,15 @@
   "pitrBaseScheduleHintBinlog": "Otomatik olarak yeni bir temel yedek alınır. En yeni 3 tanesi saklanır ve en eski yedekten önceki log dosyaları silinir; böylece hem geri dönüş aralığı hem de depolama sınırlı kalır. Her çalışmada sunucudaki tüm veritabanlarının dökümü alınır; en sık 6 saatte bir.",
   "pitrBaseScheduleHintOplog": "Otomatik olarak yeni temel yedek alınır. En yeni 3 tanesi saklanır ve saklanan en eski temel yedekten önceki oplog silinir; böylece hem geri dönüş aralığı hem de depolama sınırlı kalır. Her çalıştırma sunucudaki tüm veritabanlarını döker, en fazla 6 saatte bir.",
   "pitrNotCountedBinlog": "Saklanan binary log dosyaları yedek boyutlarına dahil değildir.",
-  "pitrNotCountedOplog": "Kaydedilen oplog dosyaları yedek boyutlarına dahil edilmez."
+  "pitrNotCountedOplog": "Kaydedilen oplog dosyaları yedek boyutlarına dahil edilmez.",
+  "runCopy": "Kopya",
+  "runCopyStored": "Kaydedildi",
+  "runCopyFailed": "Kaydedilemedi (çıkış kodu {code})",
+  "runApp": "Uygulama",
+  "runAppTried": "Son başlatma denemesi",
+  "runAppStarted": "Kopyadan sonra yeniden çalışıyor",
+  "runAppWaiting": "Kopya için durduruldu, sunucu yeniden çalıştığını henüz doğrulamadı. Sunucuya ulaşılınca Tugra kontrol eder",
+  "runAppDown": "Kopya için durdurulan bir konteyner yeniden başlamadı. Uygulamayı başlatın ya da yeniden dağıtın",
+  "runAppClosed": "Sunucuda bu yedek için başlatılacak bir şey kalmadı",
+  "runAppSkipped": "Olduğu gibi bırakıldı: bu yedekten sonra uygulama durduruldu, yeniden dağıtıldı ya da taşındı"
 }

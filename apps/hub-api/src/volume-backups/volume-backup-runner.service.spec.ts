@@ -142,7 +142,7 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
       for (const b of backups) {
         const run = marker(String(b[1]).split("\n").find((l) => l.includes("printf '%s\\n' \"$TUGRA_Q\" >")) ?? "");
         expect(run).toBeTruthy();
-        const recovery = send.mock.calls.map((c) => String(c[1])).filter((sc) => sc.startsWith("set -e\nf=") && sc.includes(`/${run![1]}.`));
+        const recovery = send.mock.calls.map((c) => String(c[1])).filter((sc) => sc.includes("\nf=") && !sc.includes("docker stop") && sc.includes(`/${run![1]}.`));
         expect(recovery).toHaveLength(1);
         expect(marker(recovery[0])![2]).toBe(run![2]);
       }
@@ -197,6 +197,71 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
     );
     return { svc, update, fireForEvent, alerts };
   }
+
+  describe("a run that stops the app has two results", () => {
+    beforeEach(() => void Object.assign(app, { volumeBackupQuiesce: "stop" }));
+    afterEach(() => void delete (app as Record<string, unknown>).volumeBackupQuiesce);
+    const runIdOf = (script: string) => /\/tugra_appv_app1_data\.([A-Za-z0-9_-]+)\.ids/.exec(script)![1];
+    /** The backup answers `backup`, the recovery that follows a failed one `recovery` (by the run's id). */
+    const agent = (backup: { exitCode: number; output: string } | Error, recovery: ((id: string) => { exitCode: number; output: string }) | Error) =>
+      jest.fn(async (_s: string, script: string) => {
+        const [r, isBackup] = script.includes("docker stop -t 30") ? [backup, true] : [recovery, false];
+        if (r instanceof Error) throw r;
+        return isBackup ? (r as { exitCode: number; output: string }) : (r as (id: string) => { exitCode: number; output: string })(runIdOf(script));
+      });
+    const only = { only: ["data"] };
+
+    it("the copy fails (2) and a container does not start (75): both are on the row, and the alert names the app that is down", async () => {
+      const { svc, update, fireForEvent } = makeCapture(agent({ exitCode: 75, output: "TUGRA_QUIESCE stopped=1\nTUGRA_QUIESCE copy=2\nTUGRA_QUIESCE started=0\n" }, (id) => ({ exitCode: 0, output: `TUGRA_QUIESCE recovery incomplete run=${id}\n` })));
+      await svc.runBackup("app1", "u1", only);
+      expect(update.mock.calls.at(-1)![0].data).toMatchObject({ status: "FAILED", exitCode: 75, copyExitCode: 2, appRestart: "DOWN" });
+      expect(fireForEvent).toHaveBeenCalledWith("t1", "volume_backup_failed", expect.objectContaining({ failedVolumes: "data", notStarted: "data" }));
+    });
+
+    it("the copy fails and the app is up again: the second result says so", async () => {
+      const { svc, update } = makeCapture(agent({ exitCode: 2, output: "TUGRA_QUIESCE stopped=1\nTUGRA_QUIESCE copy=2\nTUGRA_QUIESCE started=1\n" }, () => ({ exitCode: 0, output: "" })));
+      await svc.runBackup("app1", "u1", only);
+      expect(update.mock.calls.at(-1)![0].data).toMatchObject({ exitCode: 2, copyExitCode: 2, appRestart: "STARTED" });
+    });
+
+    it("the run is written down before it is sent; when the connection is lost it stays open for a later look", async () => {
+      const lost = new Error("agent disconnected");
+      const { svc, update, create, send } = (() => {
+        const s = agent(lost, lost);
+        const c = makeCapture(s);
+        return { ...c, send: s, create: (c.svc as unknown as { prisma: { volumeBackup: { create: jest.Mock } } }).prisma.volumeBackup.create };
+      })();
+      await svc.runBackup("app1", "u1", only);
+      expect(create.mock.calls[0][0].data).toMatchObject({ appRestart: "WAITING", runServerId: "s1", runVolume: "tugra_appv_app1_data", runId: runIdOf(String(send.mock.calls[0][1])) });
+      expect(create.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]);
+      expect(update.mock.calls.at(-1)![0].data).toMatchObject({ status: "FAILED", appRestart: "WAITING" });
+    });
+
+    it("a run that ended before it stopped anything has no second result, and nothing is sent after it", async () => {
+      const send = agent({ exitCode: 76, output: "TUGRA_VOLUME_BUSY: x" }, () => ({ exitCode: 0, output: "" }));
+      const { svc, update } = makeCapture(send);
+      await svc.runBackup("app1", "u1", only);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(update.mock.calls.at(-1)![0].data).toMatchObject({ exitCode: 76, appRestart: null, runId: null });
+    });
+
+    it("a good backup that could not start what an EARLIER run left stopped does not close that: the earlier row is DOWN, or this one keeps it", async () => {
+      const good = () => agent({ exitCode: 0, output: "TUGRA_QUIESCE recovery incomplete run=earlier1\nTUGRA_QUIESCE stopped=1\nTUGRA_QUIESCE copy=0\nTUGRA_QUIESCE started=1\n" }, () => ({ exitCode: 0, output: "" }));
+      const withRows = (count: number) => {
+        const c = makeCapture(good());
+        const updateMany = jest.fn().mockResolvedValue({ count });
+        Object.assign((c.svc as unknown as { prisma: { volumeBackup: object } }).prisma.volumeBackup, { updateMany });
+        return { ...c, updateMany };
+      };
+      const known = withRows(1);
+      await known.svc.runBackup("app1", "u1", only);
+      expect(known.updateMany).toHaveBeenCalledWith({ where: { runId: "earlier1", runServerId: "s1" }, data: { appRestart: "DOWN" } });
+      expect(known.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", copyExitCode: 0, appRestart: "STARTED" });
+      const unknown = withRows(0);
+      await unknown.svc.runBackup("app1", "u1", only);
+      expect(unknown.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", appRestart: "DOWN", runId: "earlier1", runServerId: "s1" });
+    });
+  });
 
   it("a run with no room for the local copy says how much it needs, and that the app was not stopped", async () => {
     Object.assign(app, { volumeBackupQuiesce: "snapshot" });

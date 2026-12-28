@@ -13,6 +13,7 @@ import { resolveDestinationSpec } from "../backups/destination-resolver";
 import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
 import { newSizeNonce, resolveRunSize, type ResolvedSize } from "../backups/backup-size";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention, type RetentionRow } from "../backups/retention";
+import { restartAfterRecovery, restartAfterSuccess, type AppRestart } from "./app-restart";
 import { SHARED_POOL, isCarvedOut, policyAlertId, poolBudgetGb, poolKeyOf } from "./policy";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { sweepVolumeParts } from "../backups/sftp-parts";
@@ -26,9 +27,11 @@ import {
   buildVolumeBackupScript,
   buildVolumeDeleteScript,
   dumpBackupFilename,
+  NOTHING_STOPPED_EXITS,
   VOLUME_BUSY_EXIT,
   VOLUME_LOCK_UNAVAILABLE_EXIT,
   VOLUME_MISSING_EXIT,
+  parseQuiesce,
   parseVolumeEmpty,
   VOL_BACKUP_DIR,
   VOLUME_NO_SPACE_EXIT,
@@ -68,6 +71,10 @@ export function overwriteTarget(appId: string, v: { name: string; dockerName: st
 }
 
 class NoDataServerError extends Error {}
+
+/** The part of a row that says what became of the containers a run stopped (see app-restart.ts). */
+type RestartFields = { runId?: string | null; runServerId?: string | null; runVolume?: string | null; copyExitCode?: number | null; appRestart?: AppRestart | null };
+const NOTHING_STOPPED: RestartFields = { runId: null, runServerId: null, runVolume: null, appRestart: null };
 
 @Injectable()
 export class VolumeBackupRunnerService {
@@ -210,6 +217,7 @@ export class VolumeBackupRunnerService {
     // not one per volume). Any per-volume failure downgrades the run to failed (conservative).
     let anyFail = false;
     const failedVols: string[] = [];
+    const downVols: string[] = []; // the volumes for whose copy the app was stopped and is not known to be up again
     let totalSize = 0n;
     // Everything the run was handed that must never reach the persisted/notified output.
     const secrets = destinationSecrets(dest);
@@ -219,8 +227,12 @@ export class VolumeBackupRunnerService {
       const filename = v.dump ? dumpBackupFilename(ts, dest) : volumeBackupFilename(ts, dest);
       const path = volumeBackupPath(app.id, v.name, filename);
       const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, `${app.id}/${v.name}`, filename) : null;
+      const sizeNonce = newSizeNonce();
+      // written down before anything is sent: a hub or a connection that goes away leaves the containers of this very run to be looked after
+      const stops = quiesce !== "none" && !v.dump && !destError && !!home;
       const row = await this.prisma.volumeBackup.create({
         data: {
+          ...(stops ? { runId: sizeNonce, runServerId: home, runVolume: v.dockerName, appRestart: "WAITING" satisfies AppRestart } : {}),
           appId: app.id,
           volumeName: v.name,
           status: "RUNNING",
@@ -233,13 +245,14 @@ export class VolumeBackupRunnerService {
         },
       });
       const startedAt = Date.now();
-      const sizeNonce = newSizeNonce();
+      let sent = false;
       try {
         if (destError) throw new Error(destError);
         if (!home) throw new NoDataServerError(NO_DATA_SERVER);
         // a restore that started while an earlier volume of this run was copied
         if (this.isOverwriting(app, v)) throw new Error(VOLUME_BUSY_BACKUP);
         const expectFiles = !v.dump && (await this.hadFiles(app.id, v.name));
+        sent = true;
         const r = await this.agentWs.sendCommand(
           home,
           v.dump
@@ -267,8 +280,9 @@ export class VolumeBackupRunnerService {
         } else {
           anyFail = true;
           failedVols.push(v.name);
-          await this.recoverQuiesce(app, v, sizeNonce);
         }
+        const restart: RestartFields = v.dump ? {} : await this.restartResult(home, v.dockerName, stops ? sizeNonce : null, r);
+        if (restart.appRestart === "DOWN" || restart.appRestart === "WAITING") downVols.push(v.name);
         const completedAt = new Date();
         await this.prisma.volumeBackup.update({
           where: { id: row.id },
@@ -281,12 +295,14 @@ export class VolumeBackupRunnerService {
             errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? (quiesce === "none" || v.dump ? VOLUME_BUSY_BACKUP : VOLUME_BUSY_STOP_BACKUP) : r.exitCode === VOLUME_LOCK_UNAVAILABLE_EXIT && !v.dump ? VOLUME_LOCK_UNAVAILABLE_BACKUP : r.exitCode === VOLUME_NO_SPACE_EXIT ? volumeNoSpaceText(r.output) : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
             durationMs: completedAt.getTime() - startedAt,
             completedAt,
+            ...restart,
           },
         });
       } catch (e) {
         anyFail = true;
         failedVols.push(v.name);
-        await this.recoverQuiesce(app, v, sizeNonce);
+        const restart: RestartFields = !stops ? {} : sent ? { appRestart: await this.recoverQuiesce(home!, v.dockerName, sizeNonce) } : NOTHING_STOPPED;
+        if (restart.appRestart === "DOWN" || restart.appRestart === "WAITING") downVols.push(v.name);
         const completedAt = new Date();
         await this.prisma.volumeBackup.update({
           where: { id: row.id },
@@ -296,6 +312,7 @@ export class VolumeBackupRunnerService {
             errorTail: scrubRunOutput(e instanceof Error ? e.message : String(e), secrets),
             durationMs: completedAt.getTime() - startedAt,
             completedAt,
+            ...restart,
           },
         });
       }
@@ -318,6 +335,7 @@ export class VolumeBackupRunnerService {
         // success (the template drops empty fields).
         sizeBytes: anyFail ? "" : totalSize.toString(),
         failedVolumes: failedVols.join(", "),
+        notStarted: downVols.join(", "),
       };
       if (anyFail) {
         // Throttled: first failure, then at most daily while it keeps failing; recovery is announced on the
@@ -339,14 +357,38 @@ export class VolumeBackupRunnerService {
    * size pool, every other volume shares the app pool. The newest SUCCESS of each volume is never removed.
    */
   /**
-   * After a failed run that stops containers ("stop", "snapshot"): start the ones it stopped, if it could not itself (the agent killed it at the timeout, on
-   * a cancel or a restart). Reads the run's marker on the host; nothing to do when the run cleaned up. Never throws: a server that cannot
-   * be reached now is handled by the next run, which recovers before it stops anything.
+   * How the app came out of a run that answered, apart from how the copy did. `runId`: the run stops containers (null: it copies the live
+   * volume). Every run also starts what an earlier, killed run on the volume left stopped, and says so per run: the rows of those runs are
+   * settled here. One of them that is still down and has no row (a restore, a deleted backup) is kept on this row, whose own containers are up.
    */
-  private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }, runId: string): Promise<void> {
-    const home = dataServerOf(app);
-    if (app.clusterId || volumeQuiesceOf(app.volumeBackupQuiesce) === "none" || v.dump || !home) return; // a clustered app is never stopped for its backup
-    await this.agentWs.sendCommand(home, buildQuiesceRecoverScript(v.dockerName, runId), "backup", 120_000).catch(() => undefined);
+  private async restartResult(serverId: string, dockerVolume: string, runId: string | null, r: { exitCode: number; output: string }): Promise<RestartFields> {
+    const said = parseQuiesce(r.output);
+    const own: RestartFields = {};
+    if (runId) {
+      own.copyExitCode = said.copyExitCode;
+      own.appRestart = r.exitCode === 0 ? restartAfterSuccess(said) : NOTHING_STOPPED_EXITS.includes(r.exitCode) && !said.stopped ? null : await this.recoverQuiesce(serverId, dockerVolume, runId, r.output);
+      if (own.appRestart === null) Object.assign(own, NOTHING_STOPPED);
+    }
+    for (const [other, up] of said.recovered) {
+      if (other === runId) continue;
+      const appRestart: AppRestart = up ? "STARTED" : "DOWN";
+      const known = await this.prisma.volumeBackup.updateMany({ where: { runId: other, runServerId: serverId }, data: { appRestart } });
+      if (!up && known.count === 0 && own.appRestart !== "DOWN" && own.appRestart !== "WAITING") Object.assign(own, { runId: other, runServerId: serverId, runVolume: dockerVolume, appRestart });
+    }
+    return own;
+  }
+
+  /**
+   * After a failed run that stops containers ("stop", "snapshot"): start the ones it stopped, if it could not itself (the agent killed it at the timeout, on
+   * a cancel or a restart). Reads the run's marker on the host; nothing to do when the run cleaned up. Never throws: on a server that cannot
+   * be reached now, or where the volume is in use, they stay WAITING (VolumeAppRestartService looks after them when the agent is back, and
+   * the next run recovers before it stops anything). `output`: what the run said; not given: it did not answer, so nobody knows what it did.
+   */
+  private async recoverQuiesce(serverId: string, dockerVolume: string, runId: string, output?: string): Promise<AppRestart | null> {
+    const r = await this.agentWs.sendCommand(serverId, buildQuiesceRecoverScript(dockerVolume, runId), "backup", 120_000).catch(() => null);
+    if (!r || r.exitCode !== 0) return "WAITING";
+    const state = restartAfterRecovery(parseQuiesce(output ?? ""), parseQuiesce(r.output), runId);
+    return output === undefined && state === null ? "CLOSED" : state;
   }
 
   /** Does an earlier backup of this volume hold files? */

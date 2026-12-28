@@ -23,6 +23,7 @@ import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { GIB, planRetention } from "../backups/retention";
 import { nextRuns } from "../common/cron";
 import type { VolumeBackupConfigInput, VolumeImportFromUrlInput, VolumePolicyInput } from "./dto";
+import { APP_RESTART, appRestartOf } from "./app-restart";
 import { SHARED_POOL, policyAlertId, poolBudgetGb, poolKeyOf } from "./policy";
 import { RunProgressService, withProgress } from "../run-progress/run-progress.service";
 
@@ -45,6 +46,11 @@ export const VolumeBackupViewSchema = z.object({
   exitCode: z.number().nullable(),
   durationMs: z.number().nullable(),
   errorTail: z.string().nullable(),
+  // A run that stops the app has a second result (all null when it stopped nothing, and on older rows).
+  copyExitCode: z.number().nullable(), // how the copy, storing it included, ended
+  appRestart: z.enum(APP_RESTART).nullable(), // are the containers it stopped up again
+  restartTriedAt: z.date().nullable(), // when the hub tried once more to start them
+  runServerId: z.string().nullable(), // the server they are on
 });
 export type VolumeBackupView = z.infer<typeof VolumeBackupViewSchema>;
 
@@ -527,6 +533,10 @@ export class VolumeBackupsService {
       exitCode: b.exitCode,
       durationMs: b.durationMs,
       errorTail: canWrite ? b.errorTail : null,
+      copyExitCode: b.copyExitCode ?? null,
+      appRestart: appRestartOf(b.appRestart),
+      restartTriedAt: b.restartTriedAt ?? null,
+      runServerId: b.runServerId ?? null,
     };
   }
 

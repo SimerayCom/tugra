@@ -86,6 +86,17 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
     await waitFor(() => expect((screen.getByLabelText("Stop the app while a volume is copied") as HTMLInputElement).checked).toBe(true));
   });
 
+  it("a stored copy whose app did not come back says both on the row; an app that is up again says nothing there", async () => {
+    const b = { volumeName: "data", filename: "f.tar", sizeBytes: null, destinationId: null, destinationType: null, createdBy: "u", createdAt: "2026-11-15T00:00:00Z", completedAt: "2026-11-15T00:01:00Z", durationMs: 1, errorTail: null };
+    vi.spyOn(api, "listVolumeBackups").mockResolvedValue([
+      { ...b, id: "b1", status: "FAILED", exitCode: 75, copyExitCode: 0, appRestart: "DOWN" },
+      { ...b, id: "b2", status: "FAILED", exitCode: 2, copyExitCode: 2, appRestart: "STARTED" },
+    ] as never);
+    show();
+    expect(await screen.findByText(/^Stored\. A container stopped for the copy did not start again/)).toBeTruthy();
+    expect(screen.queryByText(/Running again after the copy/)).toBeNull();
+  });
+
   it("a clustered app is not offered a stop for the copy, and a restore says to stop it first", async () => {
     vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ id: "b1", volumeName: "data", status: "SUCCESS", filename: "f.tar", sizeBytes: "10", destinationId: null, destinationType: null, createdBy: "u", createdAt: "2026-11-15T00:00:00Z", completedAt: null, exitCode: 0, durationMs: 1, errorTail: null }] as never);
     show(true);

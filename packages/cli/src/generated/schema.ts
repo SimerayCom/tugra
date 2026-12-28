@@ -46849,6 +46849,12 @@ export interface operations {
                         exitCode: number | null;
                         durationMs: number | null;
                         errorTail: string | null;
+                        copyExitCode: number | null;
+                        /** @enum {string|null} */
+                        appRestart: "WAITING" | "STARTED" | "DOWN" | "CLOSED" | "SKIPPED" | null;
+                        /** Format: date-time */
+                        restartTriedAt: string | null;
+                        runServerId: string | null;
                     }[];
                 };
             };
@@ -46934,6 +46940,12 @@ export interface operations {
                         exitCode: number | null;
                         durationMs: number | null;
                         errorTail: string | null;
+                        copyExitCode: number | null;
+                        /** @enum {string|null} */
+                        appRestart: "WAITING" | "STARTED" | "DOWN" | "CLOSED" | "SKIPPED" | null;
+                        /** Format: date-time */
+                        restartTriedAt: string | null;
+                        runServerId: string | null;
                     }[];
                 };
             };

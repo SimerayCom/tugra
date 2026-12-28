@@ -195,16 +195,26 @@ export function quiesceLines(dockerVolume: string, runId: string): string[] {
   return [...quiesceRecoverLines(dockerVolume), ...quiesceStopLines(dockerVolume, runId)];
 }
 
+/** The EXIT trap of a run that stops containers. The code the run came to its end with is kept first: a container that does not start again
+ *  ends the run with 75, and what became of the copy would be lost behind it. */
+const exitTrap = (fn: string): string => `trap 'TUGRA_RC=$?; ${fn}' EXIT`;
+const QUIESCE_TRAP = exitTrap("tugra_quiesce_back");
+/** Says how the copy (storing it included) ended; nothing while the run goes on. */
+const SAY_COPY = `[ -z "\${TUGRA_RC:-}" ] || echo "TUGRA_QUIESCE copy=$TUGRA_RC"`;
+
 function quiesceStopLines(dockerVolume: string, runId: string): string[] {
   const marker = quiesceMarker(dockerVolume, runId);
   return [
     `TUGRA_Q=$(docker ps -q --filter volume=${shq(dockerVolume)} | tr '\\n' ' ')`,
-    `tugra_quiesce_back() { n=0; for c in $TUGRA_Q; do docker start "$c" >/dev/null 2>&1 && n=$((n+1)); done; echo "TUGRA_QUIESCE started=$n"; if [ "$n" -eq "$(echo $TUGRA_Q | wc -w)" ]; then rm -f ${marker}; else echo "TUGRA: a container stopped for the backup did not start again"; exit 75; fi; }`,
-    "trap tugra_quiesce_back EXIT",
+    `tugra_quiesce_back() { ${SAY_COPY}; n=0; for c in $TUGRA_Q; do docker start "$c" >/dev/null 2>&1 && n=$((n+1)); done; echo "TUGRA_QUIESCE started=$n"; if [ "$n" -eq "$(echo $TUGRA_Q | wc -w)" ]; then rm -f ${marker}; else echo "TUGRA: a container stopped for the backup did not start again"; exit ${RESTART_FAILED_EXIT}; fi; }`,
+    QUIESCE_TRAP,
     `if [ -n "$TUGRA_Q" ]; then mkdir -p ${QUIESCE_DIR} && printf '%s\\n' "$TUGRA_Q" > ${marker}; docker stop -t 30 $TUGRA_Q >/dev/null; fi`,
     `echo "TUGRA_QUIESCE stopped=$(echo $TUGRA_Q | wc -w | tr -d ' ')"`,
   ];
 }
+
+/** Exit code of a run after which a container it had stopped did not start again. */
+export const RESTART_FAILED_EXIT = 75;
 
 /** Exit code of a "snapshot" run whose server has no room for the local copy: it ended before anything was stopped. */
 export const VOLUME_NO_SPACE_EXIT = 74;
@@ -233,13 +243,13 @@ function localCopyLines(dockerVolume: string, runId: string, keptHere: boolean):
     `find /data -type f -exec stat -c %s {} + 2>/dev/null | awk '{ s += $1; n++ } END { printf "%.0f ", (s + n * 1536) / 1024 }'; ` +
     `df -Pk /copy | tail -n 1 | awk '{ print $4 }'`;
   const q = quiesceStopLines(dockerVolume, runId);
-  const at = q.indexOf("trap tugra_quiesce_back EXIT");
+  const at = q.indexOf(QUIESCE_TRAP);
   if (at < 0) throw new Error("quiesce lines without their trap");
   q[at] = 'TUGRA_COPY_UP=""'; // from here on containers may be stopped: the trap below starts them again
   return [
     "TUGRA_COPY_UP=1",
-    `tugra_copy_exit() { r=0; [ -n "$TUGRA_COPY_UP" ] || ( tugra_quiesce_back ) || r=75; docker volume rm ${copy} >/dev/null 2>&1 || true; [ "$r" -eq 0 ] || exit "$r"; }`,
-    "trap tugra_copy_exit EXIT",
+    `tugra_copy_exit() { r=0; if [ -n "$TUGRA_COPY_UP" ]; then ${SAY_COPY}; else ( tugra_quiesce_back ) || r=75; fi; docker volume rm ${copy} >/dev/null 2>&1 || true; [ "$r" -eq 0 ] || exit "$r"; }`,
+    exitTrap("tugra_copy_exit"),
     `docker volume create --label tugra.volcopy=1 --label "tugra.volcopy-at=$(date +%s)" ${copy} >/dev/null`,
     `TUGRA_ROOM=$(docker run --rm -v ${vol}:/data:ro -v ${copy}:/copy ${BACKUP_HELPER_IMAGE} sh -c ${shq(measure)})`,
     'TUGRA_NEED="${TUGRA_ROOM%% *}"; TUGRA_FREE="${TUGRA_ROOM##* }"',
@@ -277,7 +287,7 @@ function quiesceMarker(dockerVolume: string, runId: string): string {
  * next recovery tries again.
  */
 // no pipeline here: the backup script runs with pipefail, where `inspect | grep` would fail on inspect's own exit code
-const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || case "$(docker container inspect "$c" 2>&1)" in *"o such"*) ;; *) ok=0 ;; esac; done; if [ "$ok" = 1 ]; then rm -f "$f"; echo "TUGRA_QUIESCE recovered"; else echo "TUGRA_QUIESCE recovery incomplete"; fi`;
+const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || case "$(docker container inspect "$c" 2>&1)" in *"o such"*) ;; *) ok=0 ;; esac; done; TUGRA_R="\${f%.ids}"; TUGRA_R="\${TUGRA_R##*.}"; if [ "$ok" = 1 ]; then rm -f "$f"; echo "TUGRA_QUIESCE recovered run=$TUGRA_R"; else echo "TUGRA_QUIESCE recovery incomplete run=$TUGRA_R"; fi`;
 
 /**
  * Start what an earlier stop-copy-start run on this volume left stopped: with `runId`, that run's own marker (the hub, right after the run
@@ -290,10 +300,64 @@ function quiesceRecoverLines(dockerVolume: string, runId?: string): string[] {
   return [`for f in $(find ${QUIESCE_DIR} -maxdepth 1 -name '${safe(dockerVolume)}.*.ids' -mmin +${QUIESCE_STALE_MIN} 2>/dev/null); do case "\${f##*/}" in '${safe(dockerVolume)}'.*.*.ids) continue ;; esac; ${RECOVER_ONE}; done`];
 }
 
-/** Sent by the hub after a failed run that stops containers: starts the ones that run had stopped if it could not (it was killed), and
- *  removes its local copy ("snapshot"; a no-op otherwise), with the helper container the daemon may still run on it. */
+/** Drop every marker of the volume (never those of `<volume>.old`), inside a trap: no single quotes. */
+const quiesceForgetAll = (dockerVolume: string): string =>
+  `for f in $(find ${QUIESCE_DIR} -maxdepth 1 -name "${safe(dockerVolume)}.*.ids" 2>/dev/null); do case "\${f##*/}" in ${safe(dockerVolume)}.*.*.ids) ;; *) rm -f "$f" ;; esac; done`;
+
+/**
+ * Sent by the hub for one run that stops containers: starts the ones that run had stopped if it could not (it was killed), and removes its
+ * local copy ("snapshot"; a no-op otherwise), with the helper container the daemon may still run on it. It holds the volume and the containers
+ * that use it while it does so, as a backup and a restore do: one that runs now ends this with VOLUME_BUSY_EXIT and nothing is started. A run
+ * the agent has just killed may need a moment to let go, so it is asked for a few seconds.
+ */
 export function buildQuiesceRecoverScript(dockerVolume: string, runId: string): string {
-  return ["set -e", ...quiesceRecoverLines(dockerVolume, runId), `for c in $(docker ps -aq --filter volume=${localCopyVolume(runId)} 2>/dev/null || true); do docker rm -f "$c" >/dev/null 2>&1 || true; done`, `docker volume rm ${localCopyVolume(runId)} >/dev/null 2>&1 || true`].join("\n");
+  return ["set -e", ...quiesceHoldLines(dockerVolume), ...quiesceRecoverLines(dockerVolume, runId), ...localCopyRemoveLines(runId)].join("\n");
+}
+
+/** Forget what a run left stopped: its containers are not to be started any more (the app was stopped, deployed again or moved since). */
+export function buildQuiesceForgetScript(dockerVolume: string, runId: string): string {
+  return ["set -e", ...quiesceHoldLines(dockerVolume), `rm -f ${quiesceMarker(dockerVolume, runId)}`, ...localCopyRemoveLines(runId)].join("\n");
+}
+
+const localCopyRemoveLines = (runId: string): string[] => [
+  `for c in $(docker ps -aq --filter volume=${localCopyVolume(runId)} 2>/dev/null || true); do docker rm -f "$c" >/dev/null 2>&1 || true; done`,
+  `docker volume rm ${localCopyVolume(runId)} >/dev/null 2>&1 || true`,
+];
+
+/** How often a held volume is asked for again, one second apart. */
+const HOLD_TRIES = 10;
+function quiesceHoldLines(dockerVolume: string): string[] {
+  const busy = `{ echo "TUGRA_VOLUME_BUSY: a backup, restore or import is running on it" >&2; exit ${VOLUME_BUSY_EXIT}; }`;
+  return [
+    `if command -v flock >/dev/null 2>&1 && mkdir -p ${VOLUME_LOCK_DIR} 2>/dev/null && { exec 9>>${VOLUME_LOCK_DIR}/${safe(dockerVolume)}.lock; } 2>/dev/null; then n=0; until flock -x -n 9; do [ $? -eq 1 ] || break; n=$((n+1)); [ "$n" -lt ${HOLD_TRIES} ] || ${busy}; sleep 1; done; fi`,
+    ...containerLockLines(dockerVolume, false),
+  ];
+}
+
+/** Codes a backup script ends with before it stops anything: there is nothing to start again. */
+export const NOTHING_STOPPED_EXITS: readonly number[] = [VOLUME_LOCK_UNAVAILABLE_EXIT, VOLUME_NO_SPACE_EXIT, VOLUME_BUSY_EXIT, ...DATA_GONE_EXITS];
+
+/** What a backup or recovery script said about the containers that were stopped for a copy. */
+export interface QuiesceReport {
+  /** How many containers the run stopped; null: it did not say. */
+  stopped: number | null;
+  /** The code the copy (storing it included) ended with; null: not said, or the run ended because a container did not start again before the upload. */
+  copyExitCode: number | null;
+  /** Runs whose containers this script tried to start: true once every one is up (or gone). */
+  recovered: Map<string, boolean>;
+}
+
+export function parseQuiesce(output: string): QuiesceReport {
+  const last = (re: RegExp): number | null => {
+    const m = [...output.matchAll(re)].at(-1);
+    return m ? Number(m[1]) : null;
+  };
+  const copy = last(/^TUGRA_QUIESCE copy=(\d{1,3})\s*$/gm);
+  return {
+    stopped: last(/^TUGRA_QUIESCE stopped=(\d{1,6})\s*$/gm),
+    copyExitCode: copy === RESTART_FAILED_EXIT ? null : copy,
+    recovered: new Map([...output.matchAll(/^TUGRA_QUIESCE (recovered|recovery incomplete) run=([A-Za-z0-9_-]{1,64})\s*$/gm)].map((m) => [m[2], m[1] === "recovered"])),
+  };
 }
 
 /**
@@ -332,8 +396,8 @@ function streamToDestination(appId: string, volumeName: string, filename: string
       lines.push(`find ${dir} -maxdepth 1 -name '*.part' -mmin +1440 -delete 2>/dev/null || true`);
       // one EXIT trap per shell: a stop-copy-start run's own (in `pre`) is kept by calling it from this one, and a cleanup that fails
       // (set -e is still on inside the trap) must not skip it
-      const own = pre.map((l) => /^trap (tugra_[a-z_]+) EXIT$/.exec(l)?.[1]).find(Boolean);
-      lines.push(own ? `trap 'rm -f ${file}.part 2>/dev/null || true; ${own}' EXIT` : `trap 'rm -f ${file}.part' EXIT`);
+      const own = pre.map((l) => /^trap 'TUGRA_RC=\$\?; (tugra_[a-z_]+)' EXIT$/.exec(l)?.[1]).find(Boolean);
+      lines.push(own ? exitTrap(`rm -f ${file}.part 2>/dev/null || true; ${own}`) : `trap 'rm -f ${file}.part' EXIT`);
       lines.push(...boundedRun(`{ ${pipe.join(" | ")} > ${file}.part; }`));
       lines.push(`mv ${file}.part ${file}`);
     } else {
@@ -502,10 +566,10 @@ export function buildVolumeRestoreScript(
   // one EXIT trap, set before anything is stopped: the staged archive is removed and what was stopped is started again whatever fails;
   // the restore's own exit code is kept (75 only when the restore itself succeeded and a container did not start again)
   // Exit 70 (the overwrite and its rollback both failed) leaves the app stopped over the half-written volume, and its marker is dropped so
-  // no later scan starts it either: the owner recovers the volume first.
-  const trap = `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f ${marker}; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`;
+  // no later scan starts it either: the owner recovers the volume first. The same goes for what an earlier backup of this volume left stopped.
+  const trap = `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f ${marker}; ${quiesceForgetAll(dockerVolume)}; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`;
   const q = quiesceLines(dockerVolume, restoreId);
-  const at = q.indexOf("trap tugra_quiesce_back EXIT");
+  const at = q.indexOf(QUIESCE_TRAP);
   if (at < 0) throw new Error("quiesce lines without their trap");
   q[at] = trap;
   return [

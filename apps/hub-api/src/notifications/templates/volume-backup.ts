@@ -19,6 +19,7 @@ export const volumeBackupTemplate: EventTemplate = {
         { label: env.t("volumeBackup.field.bucket"), value: s(c, "bucket"), inline: true },
         { label: env.t("volumeBackup.field.size"), value: fmtBytes(num(c, "sizeBytes")), inline: true },
         { label: env.t("volumeBackup.field.failedVolumes"), value: s(c, "failedVolumes") },
+        { label: env.t("volumeBackup.field.notStarted"), value: s(c, "notStarted") },
       ]),
       links: appId ? [{ label: env.t("volumeBackup.link.openApp"), url: `${env.webBaseUrl}/apps/${appId}` }] : [],
     });

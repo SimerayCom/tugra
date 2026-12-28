@@ -1803,8 +1803,17 @@ model VolumeBackup {
   hostServerId  String?
   // The volume had no files when it was copied; null: not known (older rows, database dumps).
   emptyVolume   Boolean?
+  // A run that stops the app has two results. The run's id, its server and docker volume are written before it is sent, so that what it stopped
+  // can be found after the hub or the connection is gone. All null: the run stopped nothing, or an older row.
+  runId          String?
+  runServerId    String?
+  runVolume      String?
+  copyExitCode   Int? // how the copy (storing it included) ended; exitCode 75 says only that a container did not start again
+  appRestart     String? // WAITING | STARTED | DOWN | CLOSED | SKIPPED (volume-backups/app-restart.ts)
+  restartTriedAt DateTime? // the one later attempt to start them again was claimed at
 
   @@index([appId])
+  @@index([appRestart])
 }
 
 enum DestType {

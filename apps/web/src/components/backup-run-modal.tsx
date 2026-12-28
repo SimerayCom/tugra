@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useT } from "../i18n/provider";
 import { backupColor, formatDuration, formatSize } from "../lib/backups";
-import type { BackupStatus } from "../lib/types";
+import type { AppRestart, BackupStatus } from "../lib/types";
+import { appRestartKey } from "../lib/app-restart";
 import { Btn } from "./ui";
 import { Modal } from "./modal";
 import { CopyBtn, CopyRow } from "./copy-row";
@@ -26,6 +27,10 @@ export interface BackupRun {
   createdBy: string;
   createdAt: string;
   completedAt: string | null;
+  /** A volume backup that stops the app: how the copy itself ended, and whether the app is up again. */
+  copyExitCode?: number | null;
+  appRestart?: AppRestart | null;
+  restartTriedAt?: string | null;
 }
 
 /**
@@ -61,6 +66,9 @@ export function BackupRunModal({
     [t("databases.runDuration"), formatDuration(run.durationMs)],
     [t("databases.runSize"), run.sizeBytes == null && run.sizeNote ? t("databases.runSizeUnknown") : formatSize(run.sizeBytes)],
     ...(run.exitCode != null ? ([[t("databases.runExitCode"), String(run.exitCode)]] as Array<[string, string]>) : []),
+    ...(run.copyExitCode != null ? ([[t("databases.runCopy"), run.copyExitCode === 0 ? t("databases.runCopyStored") : t("databases.runCopyFailed", { code: run.copyExitCode })]] as Array<[string, string]>) : []),
+    ...(run.appRestart ? ([[t("databases.runApp"), t(`databases.${appRestartKey(run.appRestart)}`)]] as Array<[string, string]>) : []),
+    ...(run.appRestart && run.restartTriedAt ? ([[t("databases.runAppTried"), formatDateTime(run.restartTriedAt)]] as Array<[string, string]>) : []),
     [t("databases.runDestination"), dest],
     [t("databases.runFile"), run.filename],
     [t("databases.runTriggeredBy"), run.createdBy === "scheduler" ? t("databases.runScheduler") : run.createdBy],

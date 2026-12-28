@@ -22,6 +22,7 @@ import { cn } from "@/lib/cn";
 import { ActivitySpinner, Btn, SectionCard } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { api, ApiError } from "../../../../lib/api";
+import { appRestartKey, mayBeDown } from "../../../../lib/app-restart";
 import { backupColor, formatSize, lastErrorLine } from "../../../../lib/backups";
 import { type AppVolume, type HostMount } from "../../../../lib/types";
 import { envField, volField } from "./app-detail-shared";
@@ -359,6 +360,12 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
               // A failed row must say WHY (not look empty): the last line of the scrubbed output, full text in the modal.
               <div className="mono" title={b.errorTail ?? undefined} style={{ padding: "0 12px", fontSize: 12, color: "var(--c-r)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {lastErrorLine(b.errorTail) ?? t("databases.runNoReason")}
+              </div>
+            )}
+            {mayBeDown(b) && b.appRestart && (
+              // its own line: the copy can be stored while the app that was stopped for it is still down
+              <div style={{ padding: "0 12px", fontSize: 12, color: b.appRestart === "DOWN" ? "var(--c-r)" : "var(--c-am)", lineHeight: 1.5 }}>
+                {b.copyExitCode === 0 ? `${t("databases.runCopyStored")}. ` : ""}{t(`databases.${appRestartKey(b.appRestart)}`)}
               </div>
             )}
             {exported?.id === b.id && (
