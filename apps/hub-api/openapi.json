@@ -27396,7 +27396,8 @@
                             "enum": [
                               "ram",
                               "cap",
-                              "unknown"
+                              "unknown",
+                              "cleanup"
                             ]
                           },
                           "needBytes": {
@@ -29713,7 +29714,8 @@
                           "enum": [
                             "ram",
                             "cap",
-                            "unknown"
+                            "unknown",
+                            "cleanup"
                           ]
                         },
                         "needBytes": {
@@ -81461,11 +81463,34 @@
                         "journalKeepMb"
                       ],
                       "additionalProperties": false
+                    },
+                    "deferred": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "busy",
+                            "unknown"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "reason"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "askFirst",
-                    "waiting"
+                    "waiting",
+                    "deferred"
                   ],
                   "additionalProperties": false
                 }

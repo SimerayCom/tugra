@@ -15,6 +15,7 @@ import { ReadCoalescer, ckey } from "../common/read-coalescer";
 import { CleanupRunnerService, type CleanupRun } from "./cleanup-runner.service";
 import { CleanupSchedulerService } from "./cleanup.scheduler.service";
 import { buildDiskUsageScript, parseDiskUsage, parseLogsUsage, type DiskUsage } from "./cleanup-script";
+import { CleanupBlocked, cleanupRefusal, takeCleanupHold, type CleanupHold } from "../common/cleanup-hold";
 import type { CleanupVolume } from "./cleanup-volumes";
 import { sendFixed } from "./fixed-ops";
 import { planTargets } from "../bulk/bulk.service";
@@ -68,7 +69,7 @@ export class CleanupService {
 
   async cleanupNow(userId: string, serverId: string): Promise<CleanupRun> {
     await this.requireWrite(userId, serverId);
-    // A manual "Clean now" passes no opts → it always runs (no threshold / deploy skip). Forward the outcome.
+    // A manual "Clean now" passes no opts: no threshold, and a server where a deploy runs refuses it. Forward the outcome.
     // Nobody saw a list for it, so no volume goes: those need a preview and its approval.
     return this.clean(serverId, userId);
   }
@@ -78,11 +79,12 @@ export class CleanupService {
     const server = await this.requireRead(userId, serverId);
     const askFirst = !!server.cleanupAskFirst;
     const waiting = waitingPreview(server);
-    if (!waiting?.volumes) return { askFirst, waiting };
+    const deferred = server.cleanupDeferredAt ? { at: server.cleanupDeferredAt.toISOString(), reason: server.cleanupDeferredReason === "busy" ? ("busy" as const) : ("unknown" as const) } : null;
+    if (!waiting?.volumes) return { askFirst, waiting, deferred };
     // which volumes: for those who may approve; any other member sees how many
-    if (await this.access.requirePermission(userId, server.teamId, "servers:ops").then(() => true, () => false)) return { askFirst, waiting };
+    if (await this.access.requirePermission(userId, server.teamId, "servers:ops").then(() => true, () => false)) return { askFirst, waiting, deferred };
     const { volumes: _hidden, ...rest } = waiting;
-    return { askFirst, waiting: rest };
+    return { askFirst, waiting: rest, deferred };
   }
 
   /**
@@ -110,19 +112,40 @@ export class CleanupService {
 
   /** Run the cleanup that waits for approval. `preparedAt` names the preview the person saw: a newer one needs a new look. */
   async approve(userId: string, serverId: string, preparedAt: string): Promise<CleanupRun> {
-    return this.clean(serverId, userId, await this.claim(userId, serverId, preparedAt));
+    const hold = await this.take(userId, serverId);
+    return this.clean(serverId, userId, { ...(await this.claimHeld(hold, userId, serverId, preparedAt)), hold });
   }
 
   /**
    * "Clean now", or the approval of the waiting one, for a caller that does not wait for the end: everything that can refuse it is asked here,
-   * and the cleanup itself is what the returned function runs.
+   * and the cleanup itself is what the returned function runs. The server is held from here on, for a short time until that function is called.
    */
   async prepareRun(userId: string, serverId: string, preparedAt?: string): Promise<(onOutput: (chunk: string) => void) => Promise<CleanupRun>> {
-    const approved = preparedAt ? await this.claim(userId, serverId, preparedAt) : (await this.requireWrite(userId, serverId), {});
-    return (onOutput) => this.clean(serverId, userId, { ...approved, onOutput });
+    const hold = await this.take(userId, serverId);
+    const approved = preparedAt ? await this.claimHeld(hold, userId, serverId, preparedAt) : {};
+    return (onOutput) => this.clean(serverId, userId, { ...approved, hold, onOutput });
   }
 
-  private async clean(serverId: string, ...args: [actor: string, opts?: { onOutput?: (chunk: string) => void; approvedVolumes?: CleanupVolume[] }]) {
+  /** The server for a cleanup of this caller's. Before the approval is used up: a refusal leaves it waiting. */
+  private async take(userId: string, serverId: string): Promise<CleanupHold> {
+    await this.requireWrite(userId, serverId);
+    try {
+      return await takeCleanupHold(this.prisma, serverId);
+    } catch (e) {
+      throw e instanceof CleanupBlocked ? cleanupRefusal(e.block) : e;
+    }
+  }
+
+  private async claimHeld(hold: CleanupHold, userId: string, serverId: string, preparedAt: string): Promise<{ approvedVolumes: CleanupVolume[] }> {
+    try {
+      return await this.claim(userId, serverId, preparedAt);
+    } catch (e) {
+      await hold.release();
+      throw e;
+    }
+  }
+
+  private async clean(serverId: string, ...args: [actor: string, opts?: { onOutput?: (chunk: string) => void; approvedVolumes?: CleanupVolume[]; hold?: CleanupHold }]) {
     try {
       return await this.runner.runCleanup(serverId, ...args);
     } finally {

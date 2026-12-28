@@ -281,5 +281,6 @@
   "depDo_disk_full_1": "Sunucuda biraz yer açın.",
   "depDo_disk_full_2": "Yeniden dağıtın.",
   "depWhy_interrupted": "Dağıtım sürerken hub ya da sunucunun ajanı yeniden başladı ve sonuç kurtarılamadı.",
-  "depDo_interrupted_1": "Yeniden dağıtın."
+  "depDo_interrupted_1": "Yeniden dağıtın.",
+  "buildWait_cleanup": "Sırada bekliyor: bu sunucuda temizlik yapılıyor, derleme hemen ardından başlar"
 }

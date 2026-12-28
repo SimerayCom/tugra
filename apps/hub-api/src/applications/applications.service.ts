@@ -231,6 +231,7 @@ import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
 import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, scanRuleFor, STOP_LOGS, storedWait } from "../deploy-gates/claim";
 import { ScanGateService, type ScanOutcome } from "../deploy-gates/scan/scan-gate.service";
+import { lockServer, takeCleanupHold, whileHeld } from "../common/cleanup-hold";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { warmBuildRunningWhere } from "./warm-build-slot";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
@@ -3079,10 +3080,11 @@ export class ApplicationsService {
     const app = await tx.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
     const host = app ? buildHostOf(app) : null;
     if (!host) return null;
-    await tx.$queryRaw`SELECT id FROM "Server" WHERE id = ${host} FOR UPDATE`;
+    const held = await lockServer(tx, host);
     const server = await tx.server.findUnique({ where: { id: host }, select: { maxConcurrentBuilds: true } });
     if (!server) return null; // a loose FK to a deleted server: the deploy fails on its own, never wait forever
     if (await tx.appMove.findFirst({ where: warmBuildRunningWhere(host, this.lease.bootId), select: { id: true } })) return "soon";
+    if (held) return { code: "cleanup", needBytes: 0, freeBytes: null, running: 0, limit: null };
     const running = await tx.deployment.findMany({ where: runningBuildsWhere(host), select: { appId: true } });
     const needOf = async (id: string): Promise<number> => {
       const rows = await tx.deployment.findMany({
@@ -4631,10 +4633,12 @@ export class ApplicationsService {
     await this.prisma.application.delete({ where: { id } });
     void this.logDrainPush.pushForServers(drainTargets).catch(() => undefined);
     let buildCacheDispatched = false;
-    if (pruneHost && this.agentWs.isOnline(pruneHost)) {
+    // a server where something builds keeps its cache: the next cleanup takes it
+    const pruneHold = pruneHost && this.agentWs.isOnline(pruneHost) ? await takeCleanupHold(this.prisma, pruneHost).catch(() => null) : null;
+    if (pruneHost && pruneHold) {
       buildCacheDispatched = true;
       // from the agent's operation catalog when it has it (the same command, packages/shared/fixtures/op-misc.json), else the signed script
-      void (this.agentWs.supportsOp(pruneHost, "builder.prune") ? this.agentWs.sendOp(pruneHost, "builder.prune", {}, "deploy", 300_000) : this.agentWs.sendCommand(pruneHost, buildBuildCachePruneScript(), "deploy", 300_000))
+      void whileHeld(pruneHold, () => (this.agentWs.supportsOp(pruneHost, "builder.prune") ? this.agentWs.sendOp(pruneHost, "builder.prune", {}, "deploy", 300_000) : this.agentWs.sendCommand(pruneHost, buildBuildCachePruneScript(), "deploy", 300_000)))
         .then((r) => {
           if (r.exitCode !== 0) this.logger.warn(`build-cache prune after deleting app ${id} exited ${r.exitCode}`);
         })

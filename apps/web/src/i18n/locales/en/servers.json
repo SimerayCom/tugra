@@ -328,6 +328,8 @@
   "cleanupWaiting": "A cleanup is waiting for your approval (prepared {time}). Nothing was removed.",
   "cleanupApprove": "Approve and clean",
   "cleanupDismiss": "Dismiss",
+  "cleanupDeferred_busy": "The automatic cleanup of {time} was put off: a deployment, a build or another cleanup was running on this server. It is tried again by itself.",
+  "cleanupDeferred_unknown": "The automatic cleanup of {time} was put off: Tugra could not find out whether a build was running on this server. It is tried again by itself.",
   "lastCleanup": "Last",
   "diskImages": "Images",
   "diskContainers": "Containers",

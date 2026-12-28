@@ -1779,6 +1779,7 @@
   "buildWait_ram": "Not enough free memory, waiting in the queue (needs ~{need} GB, {free} GB free)",
   "buildWait_cap": { "one": "Waiting in the queue: this server runs at most {n} build at once", "other": "Waiting in the queue: this server runs at most {n} builds at once" },
   "buildWait_unknown": "Waiting in the queue: another build is running and this server's free memory could not be read just now",
+  "buildWait_cleanup": "Waiting in the queue: this server is being cleaned up, the build starts right after",
   "depBuildPeak": "Build memory peak",
   "depBuildPeakValue": "{gb} GB",
   "bulkErrors": { "one": "{count} error", "other": "{count} errors" },

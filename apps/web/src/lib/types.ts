@@ -2911,7 +2911,7 @@ export interface ConfigChange {
 
 /** Why a queued deploy waits for its build (hub build admission): not enough free memory, the server's limit, or no fresh memory reading. */
 export interface BuildWait {
-  code: "ram" | "cap" | "unknown";
+  code: "ram" | "cap" | "unknown" | "cleanup";
   needBytes: number;
   freeBytes: number | null;
   running: number;

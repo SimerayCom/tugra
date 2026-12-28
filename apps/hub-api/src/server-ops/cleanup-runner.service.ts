@@ -10,6 +10,7 @@ import { onHostNamespaces } from "../common/host-exec";
 import { sendFixed } from "./fixed-ops";
 import { toCleanupPreview, waitingPreview, type CleanupPreview } from "./cleanup-preview";
 import { parseCleanupVolumes, type CleanupVolume } from "./cleanup-volumes";
+import { CleanupBlocked, cleanupRefusal, takeCleanupHold, whileHeld, type CleanupBlock, type CleanupHold } from "../common/cleanup-hold";
 import { TEMPLATE_OPS, carriesTemplate } from "./template-ops";
 import { parseVolumeRemove } from "./volume-script";
 
@@ -21,7 +22,11 @@ export interface CleanupRun {
   output: string;
   /** What became of the approved volumes. Absent when none were approved. */
   volumes?: { removed: number; left: number };
+  /** An automatic run that was put off: nothing was removed. */
+  deferred?: CleanupBlock;
 }
+
+type CleanupOpts = { respectThreshold?: boolean; /** Docker's output as it comes in. */ onOutput?: (chunk: string) => void; approvedVolumes?: CleanupVolume[]; /** The server, when the caller has taken it already. */ hold?: CleanupHold };
 
 @Injectable()
 export class CleanupRunnerService {
@@ -109,15 +114,15 @@ export class CleanupRunnerService {
    * `respectThreshold` (opt-in gate; the scheduler no longer sets it — the threshold is a separate disk trigger): when the server has a cleanupThresholdPct, skip the prune
    * unless the latest reported disk usage is at/above it. A manual "Clean now" passes false → always runs.
    * Unknown disk usage (no metric yet) never skips — better to prune than let a filling disk slip through.
-   * `skipIfDeploying` (scheduled runs only): skip while a deploy is building/running on this server, so a
-   * prune never races a build. A manual "Clean now" always proceeds.
+   * Every run takes the server first (common/cleanup-hold.ts), so it never meets a build. When something runs there, or the hub cannot
+   * find out, an automatic run is put off (`deferred`) and one a person asked for is refused (409, 503).
    * `approvedVolumes`: the volumes on the list a person approved. A run someone asks for removes these and no others; without a list it
    * leaves every volume. Only the automatic runs of a server that does not ask first remove whatever is unused.
    */
   async runCleanup(
     serverId: string,
     actor = "scheduler",
-    opts: { respectThreshold?: boolean; skipIfDeploying?: boolean; /** Docker's output as it comes in. */ onOutput?: (chunk: string) => void; approvedVolumes?: CleanupVolume[] } = {},
+    opts: CleanupOpts = {},
   ): Promise<CleanupRun> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new Error("server not found");
@@ -132,18 +137,28 @@ export class CleanupRunnerService {
         return { ok: true, reclaimed: "", output: `skipped: disk ${pct.toFixed(0)}% below threshold ${server.cleanupThresholdPct}%` };
       }
     }
-    // Don't prune out from under a build: a running deploy on this server (as its run target OR its build
-    // server) leaves dangling layers and cache that the prune could delete mid-build. Best-effort — a DB
-    // hiccup fails open and lets the prune run (matching currentDiskPct). Only a scheduled run checks this.
-    if (opts.skipIfDeploying) {
-      const running = await this.prisma.deployment
-        .count({ where: { status: "RUNNING", application: { OR: [{ serverId }, { buildServerId: serverId }] } } })
-        .catch(() => 0);
-      if (running > 0) {
-        await this.audit.log({ actor, action: "server.cleanup", target: serverId, meta: { ok: true, skipped: true, reason: "deploy_running" } });
-        return { ok: true, reclaimed: "", output: `skipped: ${running} deploy(s) running on this server` };
-      }
+    try {
+      const hold = opts.hold ?? (await takeCleanupHold(this.prisma, serverId));
+      return await whileHeld(hold, () => this.prune(server, actor, automatic, opts));
+    } catch (e) {
+      if (!(e instanceof CleanupBlocked)) throw e;
+      if (!automatic) throw cleanupRefusal(e.block);
+      return this.putOff(server, actor, e);
     }
+  }
+
+  /** An automatic run that could not have the server. Kept on the server until one runs; recorded once, not at every try. */
+  private async putOff(server: Server, actor: string, why: CleanupBlocked): Promise<CleanupRun> {
+    await this.prisma.server.updateMany({ where: { id: server.id }, data: { cleanupDeferredAt: new Date(), cleanupDeferredReason: why.block } }).catch(() => undefined);
+    if (server.cleanupDeferredReason !== why.block) {
+      await this.audit.log({ actor, action: "server.cleanup", target: server.id, meta: { ok: true, skipped: true, reason: why.block === "busy" ? "deploy_running" : "state_unknown" } });
+    }
+    return { ok: true, reclaimed: "", output: `skipped: ${why.message}`, deferred: why.block };
+  }
+
+  /** The cleanup itself, on a server it holds. */
+  private async prune(server: Server, actor: string, automatic: boolean, opts: CleanupOpts): Promise<CleanupRun> {
+    const serverId = server.id;
     let output = "";
     let reclaimed = "";
     let ok = false;
@@ -185,7 +200,7 @@ export class CleanupRunnerService {
     if (ok) {
       await this.prisma.server
         // a cleanup that ran leaves nothing to approve
-        .update({ where: { id: serverId }, data: { lastCleanupAt: new Date(), ...(server.cleanupPending ? { cleanupPending: Prisma.DbNull } : {}) } })
+        .update({ where: { id: serverId }, data: { lastCleanupAt: new Date(), ...(server.cleanupPending ? { cleanupPending: Prisma.DbNull } : {}), ...(server.cleanupDeferredAt ? { cleanupDeferredAt: null, cleanupDeferredReason: null } : {}) } })
         .catch(() => undefined);
     }
     // Record every real attempt with its outcome, so there is a per-run history (ok / reclaimed / error tail).

@@ -32,9 +32,10 @@ export const BUILD_SLOTS_MAX = 8;
 /** The disk a build needs when the app has no image size on record (build-cap.ts uses the same floor). */
 export const MIN_BUILD_DISK_BYTES = 5 * GIB;
 
-/** Why a queued deploy waits for its build. `ram`: not enough free memory; `cap`: the server's upper limit; `unknown`: no fresh reading. */
+/** Why a queued deploy waits for its build. `ram`: not enough free memory; `cap`: the server's upper limit; `unknown`: no fresh reading;
+ *  `cleanup`: a cleanup has the server for the moment (common/cleanup-hold.ts). */
 export interface BuildWait {
-  code: "ram" | "cap" | "unknown";
+  code: "ram" | "cap" | "unknown" | "cleanup";
   needBytes: number;
   freeBytes: number | null;
   running: number;
@@ -139,7 +140,7 @@ export function runningBuildsWhere(host: string): Prisma.DeploymentWhereInput {
 export function asBuildWait(v: unknown): BuildWait | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  if (o.code !== "ram" && o.code !== "cap" && o.code !== "unknown") return null;
+  if (o.code !== "ram" && o.code !== "cap" && o.code !== "unknown" && o.code !== "cleanup") return null;
   const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
   return { code: o.code, needBytes: num(o.needBytes) ?? 0, freeBytes: num(o.freeBytes), running: num(o.running) ?? 0, limit: num(o.limit) };
 }

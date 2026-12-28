@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { onIdleServer } from "../common/idle-server-fixture";
 import { CleanupRunnerService } from "./cleanup-runner.service";
 import { CleanupService } from "./cleanup.service";
 
@@ -16,7 +17,7 @@ function make(over: Record<string, unknown> = {}) {
   const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
   const agentWs = { sendCommand, supportsOp: () => false, isOnline: jest.fn().mockReturnValue(true) };
   const fireForEvent = jest.fn().mockResolvedValue(undefined);
-  const runner = new CleanupRunnerService(prisma as never, audit as never, agentWs as never, { fireForEvent } as never);
+  const runner = new CleanupRunnerService(onIdleServer(prisma) as never, audit as never, agentWs as never, { fireForEvent } as never);
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("MEMBER") };
   const service = new CleanupService(prisma as never, access as never, audit as never, runner, {} as never, agentWs as never);
   const removing = () => sendCommand.mock.calls.filter((c) => /prune|vacuum/.test(String(c[1])));
@@ -26,7 +27,7 @@ function make(over: Record<string, unknown> = {}) {
 describe('cleanup in "ask first" mode', () => {
   it.each(["scheduler", "threshold"])("the %s run removes nothing and leaves a preview to approve", async (actor) => {
     const { runner, prisma, removing, sendCommand } = make();
-    const r = await runner.runCleanup("s1", actor, { skipIfDeploying: true });
+    const r = await runner.runCleanup("s1", actor);
     expect(r).toEqual({ ok: true, reclaimed: "", output: "skipped: waiting for approval" });
     expect(sendCommand).toHaveBeenCalled();
     expect(removing()).toEqual([]);
@@ -51,6 +52,22 @@ describe('cleanup in "ask first" mode', () => {
       const { runner, removing } = make({ cleanupAskFirst: askFirst });
       await runner.runCleanup("s1", actor);
       expect(removing().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("says when the last automatic cleanup was put off, and why", async () => {
+    const at = new Date("2026-12-28T03:00:00.000Z");
+    expect(await make({ cleanupDeferredAt: at, cleanupDeferredReason: "busy" }).service.state("u1", "s1")).toMatchObject({ deferred: { at: at.toISOString(), reason: "busy" } });
+  });
+
+  it("an approval on a server where a deploy runs is refused and still waits", async () => {
+    for (const [count, error] of [[async () => 1, ConflictException], [async () => Promise.reject(new Error("db")), ServiceUnavailableException]] as const) {
+      const { service, prisma, removing } = make({ cleanupPending: pending });
+      prisma.deployment.count.mockImplementation(count as never);
+      await expect(service.approve("u1", "s1", AT)).rejects.toBeInstanceOf(error);
+      await expect(service.prepareRun("u1", "s1", AT)).rejects.toBeInstanceOf(error);
+      expect(prisma.server.updateMany).not.toHaveBeenCalled(); // the approval was not used up
+      expect(removing()).toEqual([]);
     }
   });
 
@@ -83,11 +100,11 @@ describe('cleanup in "ask first" mode', () => {
 
   it("dismissing drops the preview and removes nothing; the state shows what waits", async () => {
     const { service, prisma, sendCommand } = make({ cleanupPending: pending });
-    expect(await service.state("u1", "s1")).toEqual({ askFirst: true, waiting: pending });
+    expect(await service.state("u1", "s1")).toEqual({ askFirst: true, waiting: pending, deferred: null });
     await service.dismiss("u1", "s1");
     expect(prisma.server.update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { cleanupPending: Prisma.DbNull } });
     expect(sendCommand).not.toHaveBeenCalled();
-    expect(await make({ cleanupPending: pending, bulkProtected: true }).service.state("u1", "s1")).toEqual({ askFirst: true, waiting: null });
+    expect(await make({ cleanupPending: pending, bulkProtected: true }).service.state("u1", "s1")).toEqual({ askFirst: true, waiting: null, deferred: null });
   });
 
   it("a run prepared for the background removes nothing until it is started, then passes docker's output on", async () => {

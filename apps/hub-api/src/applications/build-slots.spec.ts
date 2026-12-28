@@ -68,6 +68,7 @@ describe("build admission", () => {
 
   it("reads a stored wait reason back, and nothing else", () => {
     expect(asBuildWait({ code: "ram", needBytes: 5, freeBytes: 3, running: 1, limit: null })).toEqual({ code: "ram", needBytes: 5, freeBytes: 3, running: 1, limit: null });
+    expect(asBuildWait({ code: "cleanup", needBytes: 0, freeBytes: null, running: 0, limit: null })).toMatchObject({ code: "cleanup" });
     expect(asBuildWait({ code: "boom" })).toBeNull();
     expect(asBuildWait(null)).toBeNull();
   });

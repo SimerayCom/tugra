@@ -24963,7 +24963,7 @@ export interface operations {
                         failureEvidence: string | null;
                         waitReason: {
                             /** @enum {string} */
-                            code: "ram" | "cap" | "unknown";
+                            code: "ram" | "cap" | "unknown" | "cleanup";
                             needBytes: number;
                             freeBytes: number | null;
                             running: number;
@@ -26232,7 +26232,7 @@ export interface operations {
                         failureEvidence: string | null;
                         waitReason: {
                             /** @enum {string} */
-                            code: "ram" | "cap" | "unknown";
+                            code: "ram" | "cap" | "unknown" | "cleanup";
                             needBytes: number;
                             freeBytes: number | null;
                             running: number;
@@ -54242,6 +54242,12 @@ export interface operations {
                                     createdAt: string;
                                 }[];
                             };
+                        } | null;
+                        deferred: {
+                            /** Format: date-time */
+                            at: string;
+                            /** @enum {string} */
+                            reason: "busy" | "unknown";
                         } | null;
                     };
                 };

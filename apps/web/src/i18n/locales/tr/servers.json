@@ -47,6 +47,8 @@
   "cleanupWaiting": "Bir temizlik onayınızı bekliyor (hazırlandı: {time}). Hiçbir şey silinmedi.",
   "cleanupApprove": "Onayla ve temizle",
   "cleanupDismiss": "Vazgeç",
+  "cleanupDeferred_busy": "{time} tarihli otomatik temizlik ertelendi: bu sunucuda bir dağıtım, derleme ya da başka bir temizlik sürüyordu. Kendiliğinden yeniden denenir.",
+  "cleanupDeferred_unknown": "{time} tarihli otomatik temizlik ertelendi: Tugra bu sunucuda derleme sürüp sürmediğini öğrenemedi. Kendiliğinden yeniden denenir.",
   "diskImages": "İmajlar",
   "diskContainers": "Konteynerler",
   "diskVolumes": "Birimler",

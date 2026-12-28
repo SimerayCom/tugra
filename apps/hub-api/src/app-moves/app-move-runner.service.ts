@@ -16,6 +16,7 @@ import { composeProject } from "../deploy/compose-script";
 import { parseCommit } from "../deploy/deploy-script";
 import type { MovePin } from "../applications/move-build";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
+import { lockServer } from "../common/cleanup-hold";
 import {
   MOVE_TIMEOUTS,
   moveDir,
@@ -1510,8 +1511,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const until = Date.now() + this.timing.warmBuildWaitMs;
     for (;;) {
       const blocker = await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Server" WHERE id = ${host} FOR UPDATE`;
-        const b = await warmBuildBlocker(tx, host, appId);
+        const held = await lockServer(tx, host);
+        const b = (await warmBuildBlocker(tx, host, appId)) ?? (held ? "server_busy" : null); // a cleanup is soon over
         if (!b) await tx.appMove.update({ where: { id }, data: { warmBuild: { state: "running", at: new Date().toISOString(), owner: this.lease.bootId } } });
         return b;
       });

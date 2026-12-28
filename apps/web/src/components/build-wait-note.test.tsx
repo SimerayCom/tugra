@@ -20,6 +20,9 @@ describe("BuildWaitNote", () => {
     cleanup();
     wrap(<BuildWaitNote wait={{ code: "unknown", needBytes: GIB, freeBytes: null, running: 1, limit: null }} />);
     expect(screen.getByRole("status").textContent).toContain("free memory could not be read");
+    cleanup();
+    wrap(<BuildWaitNote wait={{ code: "cleanup", needBytes: 0, freeBytes: null, running: 0, limit: null }} />);
+    expect(screen.getByRole("status").textContent).toBe("Waiting in the queue: this server is being cleaned up, the build starts right after");
   });
 
   it("renders nothing when the deploy does not wait", () => {

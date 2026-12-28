@@ -1420,7 +1420,7 @@ export const api = {
   },
 
   cleanupState(id: string) {
-    return apiFetch<{ askFirst: boolean; waiting: CleanupPreview | null }>(`/servers/${id}/cleanup/state`);
+    return apiFetch<{ askFirst: boolean; waiting: CleanupPreview | null; /** absent: an older hub */ deferred?: { at: string; reason: "busy" | "unknown" } | null }>(`/servers/${id}/cleanup/state`);
   },
   cleanupPreview(id: string) {
     return apiFetch<CleanupPreview>(`/servers/${id}/cleanup/preview`, { method: "POST" });

@@ -54,6 +54,8 @@ export const CleanupStateSchema = z.object({
   askFirst: z.boolean(),
   /** The preview waiting for approval; null = nothing waits. */
   waiting: CleanupPreviewSchema.nullable(),
+  /** The last automatic cleanup that was put off because something ran on the server (`busy`) or the hub could not find out; null once one ran. */
+  deferred: z.object({ at: z.string().datetime(), reason: z.enum(["busy", "unknown"]) }).nullable(),
 });
 export type CleanupState = z.infer<typeof CleanupStateSchema>;
 

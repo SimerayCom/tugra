@@ -15,7 +15,7 @@ export function BuildWaitNote({ wait, compact }: { wait: BuildWait | null | unde
       ? t("apps.buildWait_ram", { need: gb(wait.needBytes), free: gb(wait.freeBytes) })
       : wait.code === "cap"
         ? t("apps.buildWait_cap", { n: wait.limit ?? wait.running })
-        : t("apps.buildWait_unknown");
+        : t(wait.code === "cleanup" ? "apps.buildWait_cleanup" : "apps.buildWait_unknown");
   return (
     <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: compact ? 12 : 12, color: "var(--c-run)", flexBasis: compact ? "100%" : undefined }}>
       <Clock size={compact ? 11 : 13} aria-hidden />

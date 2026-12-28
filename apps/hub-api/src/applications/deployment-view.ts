@@ -246,9 +246,9 @@ export const DeploymentRowSchema = z.object({
   failureReason: z.string().nullable(),
   /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`: a process was killed for memory); null = nothing. */
   failureEvidence: z.string().nullable(),
-  /** QUEUED only: why the build waits (`ram` not enough free memory, `cap` the server's limit, `unknown` no fresh memory reading). */
+  /** QUEUED only: why the build waits (`ram` not enough free memory, `cap` the server's limit, `unknown` no fresh memory reading, `cleanup` a cleanup has the server for the moment). */
   waitReason: z
-    .object({ code: z.enum(["ram", "cap", "unknown"]), needBytes: z.number(), freeBytes: z.number().nullable(), running: z.number(), limit: z.number().nullable() })
+    .object({ code: z.enum(["ram", "cap", "unknown", "cleanup"]), needBytes: z.number(), freeBytes: z.number().nullable(), running: z.number(), limit: z.number().nullable() })
     .nullable(),
   /** QUEUED only: what it waits for at the app's gate, and until when (null: nobody knows). */
   gate: z.array(z.object({ code: z.enum(["commit", "tests", "approval", "freeze"]), until: z.string().nullable() })).nullable(),

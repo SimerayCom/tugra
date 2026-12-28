@@ -90,7 +90,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
     },
     // the list is no longer the one the hub kept (someone else looked, or a setting changed): show the present one
     onError: (e) => {
-      if (e instanceof ApiError && e.status === 409 && preview.data) preview.mutate();
+      if (e instanceof ApiError && e.status === 409 && e.code !== "server_busy" && preview.data) preview.mutate();
     },
     onSettled: refresh,
   });
@@ -111,6 +111,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
     void qc.invalidateQueries({ queryKey: ["server-cleanup-state", id] });
   }, [settings, id, qc, resetPreview]);
   const waiting = state.data?.waiting ?? null;
+  const deferred = state.data?.deferred;
   const askFirst = mode.isPending ? mode.variables : (state.data?.askFirst ?? false);
   const removesVolumes = (p: CleanupPreview) => p.items.some((i) => i.kind === "volumes" && i.count !== 0);
   // volumes go only with the list that names them; without any on it there is nothing to hold the run to
@@ -168,6 +169,8 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
         )}
         {run.isError && <p style={{ fontSize: 12, margin: "6px 0 0", color: "var(--c-r)" }}>{`${t("servers.cleanFailed")}: ${(run.error as Error).message}`}</p>}
       </div>
+
+      {deferred && !cleaning && <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: "6px 0 0" }}>{t(`servers.cleanupDeferred_${deferred.reason}`, { time: formatDateTime(deferred.at) })}</p>}
 
       {preview.data && (
         <section aria-label={t("servers.cleanupPreviewTitle")} style={panel}>

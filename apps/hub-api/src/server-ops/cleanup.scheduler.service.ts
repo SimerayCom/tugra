@@ -17,6 +17,9 @@ const QUEUE = "cleanup";
 const SWEEP_JOB = "cleanup-threshold-sweep";
 const SWEEP_EVERY_MS = 5 * 60 * 1000;
 
+/** A daily cleanup that met a build is tried again this much later, until it ran. */
+export const DEFERRED_RETRY_MS = 10 * 60_000;
+
 /** Mirrors the backup/monitor schedulers: BullMQ repeatable jobs, disabled in tests. */
 @Injectable()
 export class CleanupSchedulerService implements OnApplicationBootstrap {
@@ -66,8 +69,12 @@ export class CleanupSchedulerService implements OnApplicationBootstrap {
     if (!live) return;
     if (await putOffUntilAgent(this.queue, this.agentWs, job, serverId)) return;
     // The scheduled run always runs (daily hygiene, like Coolify); the disk threshold is a SEPARATE extra
-    // trigger (sweep). It still skips while a deploy is building on this server; a manual "Clean now" doesn't.
-    await this.runner.runCleanup(serverId, "scheduler", { skipIfDeploying: true });
+    // trigger (sweep). While a deploy runs on this server it is put off: one later look per step, so two that wait become one run.
+    const r = await this.runner.runCleanup(serverId, "scheduler");
+    if (r.deferred && this.queue) {
+      const step = Math.floor(Date.now() / DEFERRED_RETRY_MS) + 1;
+      await this.queue.add(job.name, { serverId }, { delay: step * DEFERRED_RETRY_MS - Date.now(), jobId: `${job.name.replace(/:/g, "-")}-later-${step}`, removeOnComplete: true, removeOnFail: true });
+    }
   }
 
   /** Register the repeatable job for every enabled server. `force` re-registers (boot); otherwise only servers
@@ -120,6 +127,11 @@ export class CleanupSchedulerService implements OnApplicationBootstrap {
     await this.redis.client.set(`cleanup:threshold:${serverId}`, String(now), "EX", THRESHOLD_BACKOFF_SEC).catch(() => undefined);
   }
 
+  private async freeThresholdSlot(serverId: string): Promise<void> {
+    this.localThrottle.delete(serverId);
+    await this.redis.client.del(`cleanup:threshold:${serverId}`).catch(() => undefined);
+  }
+
   /** One 5-minute tick: add any missing schedules, then run a cleanup on every enabled ONLINE server whose
    *  latest reported disk usage is at/above its threshold (throttled to once an hour per server). */
   async sweep(now: Date = new Date()): Promise<{ triggered: string[] }> {
@@ -137,10 +149,11 @@ export class CleanupSchedulerService implements OnApplicationBootstrap {
       if (this.agentWs.isReturning(s.id)) continue; // the next sweep takes it, with the hourly slot still free
       if (!(await this.claimThresholdSlot(s.id, now.getTime()))) continue;
       triggered.push(s.id);
-      // Same safety as a scheduled run: skip while a deploy is building here. Failures are recorded by the runner.
+      // Same safety as a scheduled run: put off while a deploy runs here. Failures are recorded by the runner.
       try {
-        const r = await this.runner.runCleanup(s.id, "threshold", { skipIfDeploying: true });
-        if (reclaimedNothing(r)) await this.extendThresholdSlot(s.id, now.getTime());
+        const r = await this.runner.runCleanup(s.id, "threshold");
+        if (r.deferred) await this.freeThresholdSlot(s.id); // the disk still fills up: the next sweep looks again, not the next hour's
+        else if (reclaimedNothing(r)) await this.extendThresholdSlot(s.id, now.getTime());
       } catch (e) {
         this.logger.warn(`threshold cleanup failed for ${s.id}: ${e instanceof Error ? e.message : e}`);
       }

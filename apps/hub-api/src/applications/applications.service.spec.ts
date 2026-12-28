@@ -1,3 +1,4 @@
+import { onIdleServer } from "../common/idle-server-fixture";
 import { LOG_OUTPUT_BYTES } from "./newest-output";
 import { NOT_AT_GATE } from "../deploy-gates/claim";
 import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
@@ -2128,6 +2129,16 @@ describe("ApplicationsService", () => {
       const w = slotWorld({ busy: 1, free: 60 * GIB, peak: GIB, max: 1 });
       expect(await w.claim()).toBeNull();
       expect(w.waitWritten()).toMatchObject({ code: "cap", limit: 1 });
+    });
+
+    it("waits while a cleanup has the server, even as the only build there, and says so", async () => {
+      const w = slotWorld({ busy: 0, free: 60 * GIB });
+      w.queryRaw.mockResolvedValue([{ held: true }]);
+      expect(await w.claim()).toBeNull();
+      expect(w.claimed()).toBe(false);
+      expect(w.waitWritten()).toMatchObject({ code: "cleanup" });
+      w.queryRaw.mockResolvedValue([{ held: false }]);
+      expect(await w.claim()).toMatchObject({ status: "RUNNING" });
     });
 
     it("does not rewrite an unchanged wait reason on every re-drive", async () => {
@@ -10417,8 +10428,15 @@ describe("ApplicationsService.remove — pruneNetworks / pruneBuildCache", () =>
       sendCommand: jest.fn().mockImplementation((host: string, cmd: string) => { sent.push({ host, cmd }); return Promise.resolve({ exitCode: 0, output: "" }); }),
       isOnline: jest.fn().mockReturnValue(online),
     } as unknown as AgentWsServer;
-    return { sent, findMany, prisma, agentWs, svc: make(prisma, access, agentWs, makeDeployLogs(), makeMonitors()) };
+    return { sent, findMany, prisma, agentWs, svc: make(onIdleServer(prisma), access, agentWs, makeDeployLogs(), makeMonitors()) };
   };
+
+  it("the build cache of a server where something builds is left for the next cleanup", async () => {
+    const t = mk();
+    Object.assign(t.prisma, { deployment: { count: async () => 1 } });
+    await t.svc.remove("u1", "app1", { pruneBuildCache: true });
+    expect(t.sent.some((s) => s.cmd.includes("builder prune"))).toBe(false);
+  });
 
   it("a default delete sends no network or builder command and makes no extra Prisma call", async () => {
     const t = mk({ networks: ["backend"] });

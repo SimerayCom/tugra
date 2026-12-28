@@ -37,7 +37,8 @@ function make(opts: {
     ttl.set(k, sec);
     return "OK";
   });
-  const redis = { client: { set } } as unknown as RedisService;
+  const del = jest.fn().mockImplementation(async (k: string) => void claimed.delete(k));
+  const redis = { client: { set, del } } as unknown as RedisService;
   const ticks = new FakeTicks();
   const svc = new CleanupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner, redis, { isReturning: () => false } as never);
   const added: Array<{ name: string; opts: unknown }> = [];
@@ -93,7 +94,7 @@ describe("CleanupSchedulerService.sweep (disk-threshold trigger)", () => {
     const { svc, runCleanup } = make({ servers: [srv("a")] });
     const r = await svc.sweep(NOW);
     expect(r.triggered).toEqual(["a"]);
-    expect(runCleanup).toHaveBeenCalledWith("a", "threshold", { skipIfDeploying: true });
+    expect(runCleanup).toHaveBeenCalledWith("a", "threshold");
   });
 
   it("is throttled: a second sweep inside the hour does not run again; the Redis claim is SET NX EX 3600", async () => {
@@ -193,7 +194,7 @@ describe("worker handler (processJob) and sweep registration", () => {
     expect(runCleanup).toHaveBeenCalledTimes(1); // the sweep itself found a hot server
     runCleanup.mockClear();
     await svc.processJob({ name: "cleanup:a", data: { serverId: "a" } });
-    expect(runCleanup).toHaveBeenCalledWith("a", "scheduler", { skipIfDeploying: true });
+    expect(runCleanup).toHaveBeenCalledWith("a", "scheduler");
   });
 
   it("a job for a server that was turned off is unscheduled and does not prune", async () => {
@@ -222,5 +223,35 @@ describe("worker handler (processJob) and sweep registration", () => {
     await svc.registerSweep();
     await ticks.run("cleanup-threshold-sweep");
     expect(findMany).toHaveBeenCalled();
+  });
+});
+
+describe("CleanupSchedulerService: a cleanup that is put off", () => {
+  it("the daily run gets one later look, the same one however often it is put off within a step; none once it ran", async () => {
+    const { svc, runCleanup, added } = make({ servers: [srv("a")] });
+    runCleanup.mockResolvedValue({ ok: true, reclaimed: "", output: "skipped: x", deferred: "busy" });
+    jest.useFakeTimers({ now: NOW });
+    try {
+      await svc.processJob({ name: "cleanup:a", data: { serverId: "a" } });
+      await svc.processJob({ name: "cleanup:a", data: { serverId: "a" } });
+      const ids = added.map((a) => (a.opts as { jobId: string; delay: number }).jobId);
+      expect(added.map((a) => a.name)).toEqual(["cleanup:a", "cleanup:a"]);
+      expect(new Set(ids).size).toBe(1); // the queue keeps one job per id
+      expect((added[0].opts as { delay: number }).delay).toBeGreaterThan(0);
+      runCleanup.mockResolvedValue({ ok: true, reclaimed: "1GB", output: "" });
+      await svc.processJob({ name: "cleanup:a", data: { serverId: "a" } });
+      expect(added).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("the disk trigger keeps its hourly slot: the next sweep looks again", async () => {
+    const { svc, runCleanup } = make({ servers: [srv("a")], repeatables: ["cleanup:a"] });
+    runCleanup.mockResolvedValueOnce({ ok: true, reclaimed: "", output: "skipped: x", deferred: "unknown" });
+    await svc.sweep(NOW);
+    await svc.sweep(NOW);
+    await svc.sweep(NOW);
+    expect(runCleanup).toHaveBeenCalledTimes(2); // put off, then run; the third finds the slot taken
   });
 });

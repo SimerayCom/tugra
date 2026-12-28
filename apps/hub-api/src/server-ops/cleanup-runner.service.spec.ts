@@ -1,3 +1,4 @@
+import { onIdleServer } from "../common/idle-server-fixture";
 import { CleanupRunnerService } from "./cleanup-runner.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -13,7 +14,7 @@ function make(sendCommand: jest.Mock) {
   } as unknown as PrismaService;
   const fireForEvent = jest.fn().mockResolvedValue(undefined);
   const svc = new CleanupRunnerService(
-    prisma,
+    onIdleServer(prisma),
     { log: jest.fn() } as unknown as AuditService,
     { sendCommand, supportsOp: () => false } as unknown as AgentWsServer,
     { fireForEvent } as unknown as NotificationsService,
@@ -78,7 +79,7 @@ describe("CleanupRunnerService.runCleanup", () => {
     expect(bad.output).toContain("no space left");
   });
 
-  it("scheduled (skipIfDeploying): SKIPS while a deploy is running on this server (as run OR build target)", async () => {
+  it("scheduled: SKIPS while a deploy is running on this server (as run OR build target)", async () => {
     const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 1GB" });
     const update = jest.fn().mockResolvedValue({});
     const count = jest.fn().mockResolvedValue(1);
@@ -87,24 +88,24 @@ describe("CleanupRunnerService.runCleanup", () => {
       server: { findUnique: jest.fn().mockResolvedValue(server), update },
       deployment: { count },
     } as unknown as PrismaService;
-    const svc = new CleanupRunnerService(prisma, { log } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
-    const out = await svc.runCleanup("s1", "scheduler", { respectThreshold: true, skipIfDeploying: true });
+    const svc = new CleanupRunnerService(onIdleServer(prisma), { log } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    const out = await svc.runCleanup("s1", "scheduler", { respectThreshold: true });
     expect(send).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
-    expect(out).toEqual({ ok: true, reclaimed: "", output: expect.stringMatching(/skipped.*deploy/i) });
+    expect(out).toEqual({ ok: true, reclaimed: "", output: expect.stringMatching(/skipped.*deploy/i), deferred: "busy" });
     expect(count).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "RUNNING" }) }));
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ skipped: true, reason: "deploy_running" }) }));
   });
 
-  it("scheduled (skipIfDeploying): RUNS when no deploy is active, and records the run in the audit meta", async () => {
+  it("scheduled: RUNS when no deploy is active, and records the run in the audit meta", async () => {
     const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 2GB" });
     const log = jest.fn();
     const prisma = {
       server: { findUnique: jest.fn().mockResolvedValue(server), update: jest.fn().mockResolvedValue({}) },
       deployment: { count: jest.fn().mockResolvedValue(0) },
     } as unknown as PrismaService;
-    const svc = new CleanupRunnerService(prisma, { log } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
-    await svc.runCleanup("s1", "scheduler", { skipIfDeploying: true });
+    const svc = new CleanupRunnerService(onIdleServer(prisma), { log } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    await svc.runCleanup("s1", "scheduler");
     expect(send).toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ ok: true, skipped: false, reclaimed: "2.0GB" }) }));
   });
@@ -116,7 +117,7 @@ describe("CleanupRunnerService.runCleanup", () => {
       server: { findUnique: jest.fn().mockResolvedValue({ ...server, cleanupThresholdPct: thresholdPct }), update: jest.fn().mockResolvedValue({}) },
       metric: { findFirst: jest.fn().mockResolvedValue(metric) },
     } as unknown as PrismaService;
-    const svc = new CleanupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    const svc = new CleanupRunnerService(onIdleServer(prisma), { log: jest.fn() } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
     return { svc, send };
   }
 
@@ -178,7 +179,7 @@ describe("CleanupRunnerService: an agent with the operation catalog (protocol v3
     const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 2GB" });
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
     const svc = new CleanupRunnerService(
-      prisma,
+      onIdleServer(prisma),
       { log: jest.fn() } as unknown as AuditService,
       { sendCommand, sendOp, supportsOp: (_s: string, op: string) => op === "cleanup.prune" } as unknown as AgentWsServer,
       { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService,
@@ -198,7 +199,7 @@ describe("CleanupRunnerService: the journal trim through the catalog", () => {
     const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
     const sendCommand = jest.fn();
     const svc = new CleanupRunnerService(
-      prisma,
+      onIdleServer(prisma),
       { log: jest.fn() } as unknown as AuditService,
       { sendCommand, sendOp, supportsOp: () => true } as unknown as AgentWsServer,
       { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService,
@@ -222,5 +223,75 @@ describe("CleanupRunnerService: the journal trim through the catalog", () => {
     await svc.preview({ ...limits, cleanupVolumes: false });
     expect(sendOp.mock.calls.map((c) => c[1])).toEqual(["cleanup.preview", "cleanup.journal-usage", "cleanup.volumes", "cleanup.preview", "cleanup.journal-usage"]);
     expect(sendCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe("CleanupRunnerService: a server where something runs, or that cannot be read", () => {
+  const setup = (o: { count?: jest.Mock; warm?: object[]; held?: boolean; stored?: Record<string, unknown> } = {}) => {
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 1GB" });
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const update = jest.fn().mockResolvedValue({});
+    const log = jest.fn();
+    const sql: string[] = [];
+    const prisma = onIdleServer({
+      server: { findUnique: jest.fn().mockResolvedValue({ ...server, ...o.stored }), update, updateMany },
+      deployment: { count: o.count ?? jest.fn().mockResolvedValue(0) },
+      appMove: { findMany: jest.fn().mockResolvedValue(o.warm ?? []) },
+      $queryRaw: async () => [{ held: o.held ?? null }],
+      $executeRaw: async (q: TemplateStringsArray) => (sql.push(q.join("?")), 1),
+    });
+    const svc = new CleanupRunnerService(prisma as never, { log } as unknown as AuditService, { sendCommand, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    return { svc, sendCommand, updateMany, update, log, sql };
+  };
+  const running = { warmBuild: { state: "running", at: new Date().toISOString() } };
+  const cases: [string, Parameters<typeof setup>[0], "busy" | "unknown", number][] = [
+    ["a deploy runs or builds there", { count: jest.fn().mockResolvedValue(1) }, "busy", 409],
+    ["the build after a move runs there", { warm: [running] }, "busy", 409],
+    ["another cleanup holds it", { held: true }, "busy", 409],
+    ["the running deploys cannot be counted", { count: jest.fn().mockRejectedValue(new Error("db")) }, "unknown", 503],
+  ];
+
+  it.each(cases)("%s: the schedule and the disk trigger put it off, a person is told; nothing is removed", async (_n, o, block, status) => {
+    for (const actor of ["scheduler", "threshold"]) {
+      const t = setup(o);
+      expect(await t.svc.runCleanup("s1", actor)).toMatchObject({ ok: true, deferred: block });
+      expect(t.sendCommand).not.toHaveBeenCalled();
+      expect(t.updateMany).toHaveBeenCalledWith({ where: { id: "s1" }, data: { cleanupDeferredAt: expect.any(Date), cleanupDeferredReason: block } });
+    }
+    const manual = setup(o);
+    await expect(manual.svc.runCleanup("s1", "u1")).rejects.toMatchObject({ status });
+    expect(manual.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("a build after a move that says it runs since yesterday was left behind and holds up nothing", async () => {
+    const t = setup({ warm: [{ warmBuild: { state: "running", at: new Date(Date.now() - 24 * 3_600_000).toISOString() } }] });
+    expect(await t.svc.runCleanup("s1")).toMatchObject({ ok: true, reclaimed: "1.0GB" });
+  });
+
+  it("the deploys that count: run there, build there, or are built by a swarm manager there", async () => {
+    const count = jest.fn().mockResolvedValue(0);
+    await setup({ count }).svc.runCleanup("s1");
+    expect(count.mock.calls[0][0].where.application.OR).toEqual([{ serverId: "s1" }, { buildServerId: "s1" }, { cluster: { servers: { some: { id: "s1", swarmRole: "MANAGER" } } } }]);
+  });
+
+  it("the server is held before anything is sent and let go at the end, also of a cleanup that fails; one put off before is forgotten", async () => {
+    const t = setup({ stored: { cleanupDeferredAt: new Date(), cleanupDeferredReason: "busy" } });
+    t.sendCommand.mockImplementationOnce(async () => {
+      expect(t.sql.at(-1)).toContain('"cleanupHoldUntil" =');
+      return { exitCode: 0, output: "Total reclaimed space: 1GB" };
+    });
+    await t.svc.runCleanup("s1");
+    expect(t.sql.at(-1)).toContain('"cleanupHoldBy" = NULL');
+    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ cleanupDeferredAt: null }) }));
+    const bad = setup();
+    bad.sendCommand.mockRejectedValue(new Error("offline"));
+    await bad.svc.runCleanup("s1");
+    expect(bad.sql.at(-1)).toContain('"cleanupHoldBy" = NULL');
+  });
+
+  it("a cleanup that is put off again and again is recorded once", async () => {
+    const t = setup({ held: true, stored: { cleanupDeferredAt: new Date(), cleanupDeferredReason: "busy" } });
+    await t.svc.runCleanup("s1", "threshold");
+    expect(t.log).not.toHaveBeenCalled();
   });
 });

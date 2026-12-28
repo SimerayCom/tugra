@@ -71,6 +71,23 @@ describe("CleanupNow", () => {
     expect(window.localStorage.getItem("tugra.fleetJob.cleanup:s1")).toBeNull();
   });
 
+  it("says when the automatic cleanup was put off, and why", async () => {
+    vi.spyOn(api, "cleanupState").mockResolvedValue({ askFirst: false, waiting: null, deferred: { at: "2026-12-28T03:00:00.000Z", reason: "busy" } });
+    view(server());
+    expect(await screen.findByText(/put off/)).toHaveTextContent(/It is tried again by itself/);
+  });
+
+  it("a server where something builds keeps the list on the screen; it is not asked for a new one", async () => {
+    const look = vi.spyOn(api, "cleanupPreview").mockResolvedValue(preview);
+    vi.spyOn(api, "startCleanup").mockRejectedValue(new ApiError(409, "a deployment is running on this server", "server_busy"));
+    view(server());
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove and free space" }));
+    expect(await screen.findByText(/a deployment is running on this server/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove and free space" })).toBeEnabled();
+    expect(look).toHaveBeenCalledTimes(1);
+  });
+
   it("why a cleanup failed is written", async () => {
     window.localStorage.setItem("tugra.fleetJob.cleanup:s1", "j1");
     vi.spyOn(api, "getFleetJob").mockResolvedValue(ended({ error: "no space left on device" }) as never);

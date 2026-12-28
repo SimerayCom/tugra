@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { onIdleServer } from "../common/idle-server-fixture";
 import { CleanupRunnerService } from "./cleanup-runner.service";
 import { CleanupService } from "./cleanup.service";
 import { CLEANUP_VOLUMES_MAX, buildCleanupVolumesScript, parseCleanupVolumes } from "./cleanup-volumes";
@@ -100,7 +101,7 @@ describe("volumes of an approved cleanup", () => {
     };
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("MEMBER") };
     const audit = { log: jest.fn() };
-    const runner = new CleanupRunnerService(prisma as never, audit as never, agentWs as never, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as never);
+    const runner = new CleanupRunnerService(onIdleServer(prisma) as never, audit as never, agentWs as never, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as never);
     const service = new CleanupService(prisma as never, access as never, audit as never, runner, {} as never, agentWs as never);
     return { box, server, service, runner, ops, scripts, access, prisma };
   }
