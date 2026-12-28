@@ -1,6 +1,6 @@
 import { BadGatewayException, ForbiddenException, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { MASK } from "../applications/log-mask";
-import { unpack } from "./chunk-file";
+import { pack, unpack } from "./chunk-file";
 import { ObserveService, hashToken } from "./observe.service";
 import { S3Error, s3Object } from "./s3-object";
 
@@ -390,6 +390,37 @@ describe("ObserveService: cleaning up", () => {
 });
 
 describe("ObserveService: reading", () => {
+  it("hides service names, units and secret numbers in the file, in the error found in it, and in files from before", async () => {
+    const d = setup();
+    const take = jest.fn();
+    const svc = new ObserveService(d.prisma as never, d.access as never, d.audit as never, { encrypt: (x: string) => x, decrypt: (x: string) => x.replace(/^enc:/, "") } as never, { take } as never);
+    const resource = { attributes: [{ key: "service.name", value: { stringValue: "api jane.doe@example.com" } }] };
+    const attributes = [{ key: "user.password", value: { intValue: "12345678" } }, { key: "order.items", value: { intValue: "3" } }, { key: "exception.type", value: { stringValue: "Error" } }];
+    const json = (o: object) => Buffer.from(JSON.stringify(o));
+    await svc.ingest(d.sender, "logs", true, json({ resourceLogs: [{ resource, scopeLogs: [{ logRecords: [{ timeUnixNano: `${NOW}000000`, severityNumber: 17, body: { stringValue: "failed" }, attributes }] }] }] }), NOW);
+    await svc.ingest(d.sender, "metrics", true, json({ resourceMetrics: [{ resource, scopeMetrics: [{ metrics: [{ name: "m", unit: "jane.doe@example.com", gauge: { dataPoints: [{ timeUnixNano: `${NOW}000000`, asInt: "5" }] } }] }] }] }), NOW);
+    expect(take).toHaveBeenCalledWith("app1", expect.objectContaining({ found: [expect.objectContaining({ service: "api [email]", attributes: expect.objectContaining({ "user.password": MASK, "order.items": 3 }) as unknown })] }), NOW);
+    await svc.tick(NOW + 5 * 60_000);
+    await settle(svc);
+    expect(d.files.size).toBe(2);
+    for (const f of d.files.values()) expect((await unpack(f, null)).join()).not.toMatch(/jane|12345678/);
+
+    // the same files as an older version wrote them
+    for (const [key, file] of d.files) {
+      const lines = (await unpack(file, null)).map((l) => {
+        const r = JSON.parse(l) as { s: string; u?: string; a?: Record<string, unknown> };
+        return JSON.stringify({ ...r, s: "api jane.doe@example.com", ...(r.u ? { u: "jane.doe@example.com" } : {}), ...(r.a ? { a: { ...r.a, "user.password": 12345678 } } : {}) });
+      });
+      d.files.set(key, await pack(lines, null));
+    }
+    const { lines } = await svc.logs("u1", "app1", WINDOW, {});
+    expect(lines).toMatchObject([{ service: "api [email]", attributes: { "user.password": MASK, "order.items": 3 } }]);
+    expect((await svc.logs("u1", "app1", WINDOW, { q: "12345678" })).lines).toEqual([]); // nor can it be guessed by searching
+    const metrics = await svc.metrics("u1", "app1", WINDOW, "m");
+    expect(metrics.names).toEqual([{ name: "m", unit: "[email]", kind: "gauge" }]);
+    expect(metrics.metric!.series.map((x) => x.service)).toEqual(["api [email]"]);
+  });
+
   it("asks for the permission the app's logs need, before anything is read", async () => {
     const d = setup();
     d.access.requirePermission.mockRejectedValue(new ForbiddenException());

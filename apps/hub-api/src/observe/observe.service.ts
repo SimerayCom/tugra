@@ -18,7 +18,7 @@ import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
 import { MAX_UNPACKED, pack, unpack } from "./chunk-file";
 import { LimitsSchema, type Limits, type ObserveLogs, type ObserveMetrics, type ObserveView, type TraceDetail, type TraceList, type UpdateObserveInput } from "./dto";
-import { maskFor, maskLog, maskMetric, maskSpan, type Mask } from "./mask";
+import { maskFor, maskLog, maskMetric, maskSpan, storedMask, type Mask } from "./mask";
 import { OTLP_PATH, otlpVariables } from "./observe-env";
 import { readLogs, readMetrics, readSpans, type LogLevel, type LogRecord, type MetricRecord, type Signal, type SpanRecord } from "./otlp";
 import { OtlpFormatError, OtlpTooMuchError, decodeOtlpProto, parseOtlpJson } from "./otlp-proto";
@@ -553,10 +553,12 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
    * records are all older than the given time. Returns whether the whole window was read, and from when on.
    */
   private async scan<T extends AnyRecord>(appId: string, signal: Signal, win: Window, take: (r: T) => void, enough: (olderThan: number) => boolean = () => false): Promise<{ partial: boolean; since: number }> {
+    // before anything is looked for in a record: what is hidden cannot be found either. Only a unit is compared with the app's own values
+    const hide = storedMask(signal === "metrics" ? await this.maskValues(appId, Date.now()) : null);
     const read = (lines: readonly string[]) => {
       for (const line of lines) {
         const r = JSON.parse(line) as T;
-        if (r.t >= win.from && r.t <= win.to) take(r);
+        if (r.t >= win.from && r.t <= win.to) take(hide(r));
       }
     };
     const w = this.waiting.get(`${appId} ${signal}`);
