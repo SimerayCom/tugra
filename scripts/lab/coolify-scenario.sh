@@ -31,6 +31,14 @@ cs_dump() {
     echo "--- hub log, last 60 lines"; tail -60 "$LAB_DIR/hub.log" 2>&1 || true
     # what a source-host command the driver ran (--operate) printed: the installer never echoes its token, and any token shape is masked anyway
     for f in "$LAB_DIR"/operate.*.log; do [ -f "$f" ] || continue; echo "--- $(basename "$f"), last 40 lines"; tail -40 "$f" | sed -E 's/tugra_mig_[A-Za-z0-9_-]{43}/tugra_mig_<masked>/g' || true; done
+    # what the app itself says about its databases: `ok ...` or `fail <fixed word or error number>`
+    if [ -n "${CS_APP_IMAGE_ID:-}" ]; then
+      for b in host ${CS_BOXES:-}; do
+        for c in $(cb_dk "$b" ps --filter "ancestor=$CS_APP_IMAGE_ID" --format '{{.Names}}' 2>/dev/null); do
+          for p in db redis mariadb; do echo "--- $c ($b) /$p: $(cb_dk "$b" exec "$c" sh -c "REQUEST_METHOD=GET /www/cgi-bin/$p" 2>/dev/null | tail -1)"; done
+        done
+      done
+    fi
     echo "--- coolify-proxy and tugra-proxy"; docker ps -a --filter name=proxy --format '{{.Names}} {{.Status}}' 2>&1 || true
   } >&2
   return "$rc"
