@@ -11,9 +11,11 @@ import { ObjectMigrationsService } from "./object-migrations.service";
 import {
   CreateObjectMigrationSchema,
   ListObjectMigrationsQuerySchema,
+  MoveObjectIamSchema,
   SetBucketsSchema,
   StartObjectMigrationSchema,
   type CreateObjectMigrationInput,
+  type MoveObjectIamInput,
   type SetBucketsInput,
   type StartObjectMigrationInput,
 } from "./dto";
@@ -93,6 +95,23 @@ export class ObjectMigrationsController {
   @RequireScopes("write")
   carryConfig(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.svc.carryConfig(user.userId, id);
+  }
+
+  /** What a move of users, groups, policies and service accounts would carry: names and counts, nothing is changed. */
+  @Post(":id/iam/check")
+  @HttpCode(200)
+  @RequireScopes("write")
+  checkIam(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.svc.checkIam(user.userId, id);
+  }
+
+  /** Move them to the destination (MinIO-compatible stores, administrator keys). Refuses to overwrite unless asked to. */
+  @Post(":id/iam/move")
+  @HttpCode(200)
+  @RequireScopes("write")
+  @ApiZodBody(MoveObjectIamSchema)
+  moveIam(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(MoveObjectIamSchema)) body: MoveObjectIamInput) {
+    return this.svc.moveIam(user.userId, id, body);
   }
 
   @Post(":id/cancel")

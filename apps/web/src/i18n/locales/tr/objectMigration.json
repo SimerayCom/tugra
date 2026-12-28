@@ -1,0 +1,37 @@
+{
+  "iam": {
+    "title": "Kullanıcılar ve ilkeler",
+    "hint": "Kullanıcıları, grupları, ilkeleri ve servis hesaplarını MinIO uyumlu depolar arasında taşır. İki anahtarın da yönetici yetkisi olmalı. Root kimlik bilgileri ve bu taşımanın bağlandığı anahtarlar asla taşınmaz.",
+    "optIn": "Kullanıcıları ve ilkeleri de taşı",
+    "check": "Neyin taşınacağını kontrol et",
+    "checkAgain": "Yeniden kontrol et",
+    "checking": "Kullanıcılar ve ilkeler okunuyor...",
+    "move": "Kullanıcıları ve ilkeleri taşı",
+    "moving": "Taşınıyor...",
+    "users": "Kullanıcılar: {n}",
+    "groups": "Gruplar: {n}",
+    "policies": "İlkeler: {n}",
+    "serviceAccounts": "Servis hesapları: {n}",
+    "existing": "{n} tanesi hedefte zaten var",
+    "exists": "zaten var",
+    "more": "ve {n} tane daha",
+    "conflictWarn": "Bazı adlar hedefte zaten var. Üzerlerine yazılmasına izin vermedikçe hiçbir şey taşınmaz.",
+    "overwrite": "Hedefte zaten olanların üzerine yaz",
+    "skipped": "Dışarıda bırakılan servis hesabı: {n}. Sahibi root, dış bir kimlik ya da bu taşımanın kullandığı bir anahtar.",
+    "renamed": "İlkeler kaynaktaki bucket adlarını korur. Adını değiştirdiğiniz bucket'lar için ilkeleri kontrol edin.",
+    "nothing": "Taşınacak bir şey yok.",
+    "moved": "Kullanıcılar ve ilkeler taşındı.",
+    "error": {
+      "no-agent-image": "Agent kendi imajını bilmiyor: agent'ı güncelleyin.",
+      "no-tool": "Bu sunucudaki agent imajı bu adımı çalıştıramıyor: agent'ı güncelleyin.",
+      "export-src": "Kaynaktaki kullanıcılar ve ilkeler okunamadı. Depo MinIO IAM dışa aktarımını desteklemeli ve anahtarın yönetici yetkisi olmalı.",
+      "export-dst": "Hedefteki kullanıcılar ve ilkeler okunamadı. Depo MinIO IAM dışa aktarımını desteklemeli ve anahtarın yönetici yetkisi olmalı.",
+      "unreadable": "Dışa aktarılan dosya okunamadı.",
+      "conflicts": "Hiçbir şey taşınmadı: bazı adlar hedefte zaten var.",
+      "import": "Hedef içe aktarımı kabul etmedi. Bazı kayıtlar eklenmiş olabilir: yeniden kontrol edin.",
+      "verify": "İçe aktarım çalıştı ama her kayıt hedefte yok. Yeniden kontrol edin.",
+      "helper": "Adım hedef sunucuda çalıştırılamadı. Yeniden kontrol edin.",
+      "incomplete": "Adım tamamlanmadı. Yeniden kontrol edin."
+    }
+  }
+}

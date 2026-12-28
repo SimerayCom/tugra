@@ -14,6 +14,7 @@ import { BucketTable } from "../../../../../components/object-migration/bucket-t
 import { PhasePanel } from "../../../../../components/object-migration/phase-panel";
 import { FreezeAckDialog } from "../../../../../components/object-migration/freeze-ack-dialog";
 import { ConfigCarry } from "../../../../../components/object-migration/config-carry";
+import { IamCarry } from "../../../../../components/object-migration/iam-carry";
 import { isLive, nextActions, needsMergeAck } from "../../../../../lib/object-migration";
 import { statusLabelKey, warningText } from "../../../../../lib/object-migration-labels";
 import type { ObjectMigrationView } from "../../../../../lib/types";
@@ -45,6 +46,8 @@ export default function ObjectMigrationPage() {
   const verify = useMutation({ mutationFn: () => api.verifyObjectMigration(id), onSuccess: done, onError: fail });
   const verifyContent = useMutation({ mutationFn: () => api.verifyObjectMigrationContent(id), onSuccess: done, onError: fail });
   const carry = useMutation({ mutationFn: () => api.carryObjectMigrationConfig(id), onSuccess: done, onError: fail });
+  const checkIam = useMutation({ mutationFn: () => api.checkObjectMigrationIam(id), onSuccess: done, onError: fail });
+  const moveIam = useMutation({ mutationFn: (overwrite: boolean) => api.moveObjectMigrationIam(id, overwrite), onSuccess: done, onError: (e) => { fail(e); void qc.invalidateQueries({ queryKey: key }); } });
   const cancel = useMutation({ mutationFn: () => api.cancelObjectMigration(id), onSuccess: done, onError: fail });
   const remove = useMutation({ mutationFn: () => api.deleteObjectMigration(id), onSuccess: () => { toast(t("objectMigration.deleted"), "success"); router.push("/migrations/objects"); }, onError: fail });
 
@@ -52,7 +55,7 @@ export default function ObjectMigrationPage() {
   if (isLoading || !m) return <div style={{ padding: "var(--page-pad)" }}><Spinner /></div>;
 
   const act = nextActions(m);
-  const busy = preflight.isPending || save.isPending || start.isPending || verify.isPending || verifyContent.isPending || carry.isPending || cancel.isPending;
+  const busy = preflight.isPending || save.isPending || start.isPending || verify.isPending || verifyContent.isPending || carry.isPending || checkIam.isPending || moveIam.isPending || cancel.isPending;
   const blockers = m.warnings.filter((w) => w.level === "blocker");
   const notices = m.warnings.filter((w) => w.level !== "blocker");
   const onDelete = async () => {
@@ -113,6 +116,8 @@ export default function ObjectMigrationPage() {
       )}
 
       {m.status !== "DRAFT" && <ConfigCarry buckets={m.buckets} canCarry={act.carry} busy={carry.isPending} onCarry={() => carry.mutate()} />}
+
+      {m.status !== "DRAFT" && <IamCarry m={m} busy={busy} running={checkIam.isPending ? "check" : moveIam.isPending ? "move" : null} onCheck={() => checkIam.mutate()} onMove={(overwrite) => moveIam.mutate(overwrite)} />}
 
       <Card style={{ padding: 16 }}>
         <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>{t("objectMigration.cutover.title")}</div>

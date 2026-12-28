@@ -1,11 +1,11 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import type { ObjectMigration, ObjectMigrationBucket, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { OBJECT_LOCK_CHECKED } from "./dto";
-import type { ObjectBucketStatus, ObjectMigrationStatus, ObjectMigrationWarning } from "./dto";
+import type { ObjectBucketStatus, ObjectIamStored, ObjectMigrationStatus, ObjectMigrationWarning } from "./dto";
 import {
   buildObjCleanupScript,
   buildObjConfigApplyScript,
@@ -13,13 +13,14 @@ import {
   buildObjContentStatusScript,
   buildObjDiffScript,
   buildObjDuScript,
+  buildObjIamScript,
   buildObjProbeScript,
   buildObjStartScript,
   buildObjStatusScript,
   type ObjConfigApply,
   type ObjSides,
 } from "./obj-scripts";
-import { classifyMirrorError, contentVerdict, parseCfgResults, parseContentStatus, parseDiff, parseDuOutput, parseProbe, parseStarted, parseStatus, type ContentStatus, type ExportedConfig, type HelperStatus, type ObjErrorCode } from "./obj-parse";
+import { classifyMirrorError, contentVerdict, parseCfgResults, parseContentStatus, parseDiff, parseDuOutput, parseIam, parseProbe, parseStarted, parseStatus, type ContentStatus, type ExportedConfig, type HelperStatus, type ObjErrorCode } from "./obj-parse";
 
 /** Helpers a single target server runs at once, across ALL migrations (excess selected buckets wait QUEUED). */
 export const MAX_HELPERS_PER_SERVER = 2;
@@ -40,7 +41,7 @@ export const CONTENT_RESET = { ...CONTENT_CLEAR, contentDiffers: false } as cons
 /** The full content check compares a source that stands still, so only a bucket whose final pass is done can be checked. */
 export const contentEligible = (b: { selected: boolean; status: string }): boolean => b.selected && ["FINAL", "VERIFIED", "DIFFERS"].includes(b.status);
 
-const TIMEOUTS = { probe: 240_000, du: 620_000, start: 60_000, status: 60_000, diff: 620_000, cfg: 180_000, clean: 60_000 };
+const TIMEOUTS = { probe: 240_000, du: 620_000, start: 60_000, status: 60_000, diff: 620_000, cfg: 180_000, clean: 60_000, iam: 660_000 };
 
 export interface ObjRunnerTiming {
   pollMs: number;
@@ -81,6 +82,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
   private readonly reissues = new Map<string, number>();
   /** Servers a content check is being started on, so two migrations never start the same one twice. */
   private readonly contentStarting = new Set<string>();
+  /** Migrations whose users-and-policies helper is running: a second one would remove the first one's container. */
+  private readonly iamRunning = new Set<string>();
   private destroyed = false;
 
   constructor(
@@ -597,6 +600,48 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       else failed++;
     }
     return { applied, failed };
+  }
+
+  // ───────────────────────────── users and policies ─────────────────────────────
+
+  iamBusy(id: string): boolean {
+    return this.iamRunning.has(id);
+  }
+
+  /** Look at (`plan`) or move (`apply`) users, groups, policies and service accounts, and keep the names-and-counts record. */
+  async iam(m: ObjectMigration, mode: "plan" | "apply", overwrite: boolean): Promise<ObjectIamStored> {
+    if (this.iamRunning.has(m.id)) throw new ConflictException("users and policies of this migration are already being read or moved");
+    this.iamRunning.add(m.id);
+    try {
+      const prior = (m.iam ?? null) as unknown as ObjectIamStored | null;
+      let output: string;
+      try {
+        output = (await this.run(m, buildObjIamScript(this.sides(m), { id: m.id, mode, overwrite, seen: prior?.seen }), TIMEOUTS.iam)).output;
+      } catch (e) {
+        // an import may have reached the destination before the answer was lost: the record says so and drops the list, so a new check comes first
+        if (mode === "apply") {
+          const lost: ObjectIamStored = { checkedAt: new Date().toISOString(), movedAt: prior?.movedAt ?? null, error: "incomplete", overwrote: overwrite, skippedServiceAccounts: 0, kinds: null };
+          await this.prisma.objectMigration.update({ where: { id: m.id }, data: { iam: lost as unknown as Prisma.InputJsonValue } }).catch(() => undefined);
+        }
+        throw e;
+      }
+      const parsed = parseIam(output);
+      const now = new Date().toISOString();
+      const moved = mode === "apply" && parsed.applied;
+      const record: ObjectIamStored = {
+        checkedAt: now,
+        movedAt: moved ? now : (prior?.movedAt ?? null),
+        error: parsed.error,
+        overwrote: mode === "apply" && overwrite,
+        skippedServiceAccounts: parsed.skippedServiceAccounts,
+        kinds: parsed.kinds,
+        ...(parsed.seen ? { seen: parsed.seen } : {}),
+      };
+      await this.prisma.objectMigration.update({ where: { id: m.id }, data: { iam: record as unknown as Prisma.InputJsonValue } });
+      return record;
+    } finally {
+      this.iamRunning.delete(m.id);
+    }
   }
 
   // ───────────────────────────── cancel / cleanup ─────────────────────────────

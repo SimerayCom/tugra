@@ -650,7 +650,16 @@ A Coolify import does not copy object data. Use **Object migration** (Import pag
 6. Optionally **apply the exported bucket settings** (policy, lifecycle, tags) to the destination.
 7. Set the new endpoint in the apps (the env-remap preview lists values that still point at the old service) and start them.
 
-**Not carried:** object versions, IAM users and access keys, replication, event notifications, SSE keys and object lock.
+**Users and policies** (optional, off until you tick it; between MinIO-compatible stores, with administrator keys on both
+sides): a check lists by name what would move and which names already exist on the destination. The move then imports the
+users, groups, policies and service accounts with `mc admin cluster iam export` and `import`. It refuses to overwrite
+existing names unless you allow it, and allowing it covers only the names the last check showed. The same two steps are
+`tugra objects iam-check <id>` and `tugra objects iam-move <id> [--overwrite]`. Root credentials, the keys the migration connects with, service accounts whose owner
+is not one of the moved users, and temporary or external (STS, LDAP) mappings are never moved. The export holds secret keys:
+it stays in the in-memory `/tmp` of a one-off helper and is removed with it. Policies keep the source bucket names, so
+check them if you renamed a bucket.
+
+**Not carried:** object versions, replication, event notifications, SSE keys and object lock.
 Writes made to the source after the final pass are not copied. The copy runs in a detached helper container
 (`--cap-drop ALL`, read-only root, no docker socket or host mount); the credentials live only in its environment, which is
 visible to `docker inspect` on the target host until the helper is removed, exactly like any Tugra app's environment there.

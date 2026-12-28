@@ -16,6 +16,7 @@ import migrationRun from "./migrationRun.json";
 import monitors from "./monitors.json";
 import nav from "./nav.json";
 import notifications from "./notifications.json";
+import objectMigration from "./objectMigration.json";
 import observe from "./observe.json";
 import platformFile from "./platformFile.json";
 import progressRun from "./progressRun.json";
@@ -32,6 +33,6 @@ import statusPage from "./statusPage.json";
 import testRuns from "./testRuns.json";
 
 // Written by scripts/i18n.mjs. A file or a text that is missing here is shown in English.
-const messages = { appErrors, apps, attention, audit, backupHealth, clusters, common, databases, deployGate, domains, imageScan, import: importNs, inFlight, instanceUpdate, migrationRun, monitors, nav, notifications, observe, platformFile, progressRun, projectFile, projects, restoreTests, rollouts, screenStates, servers, settings, shared, sshKex, statusPage, testRuns };
+const messages = { appErrors, apps, attention, audit, backupHealth, clusters, common, databases, deployGate, domains, imageScan, import: importNs, inFlight, instanceUpdate, migrationRun, monitors, nav, notifications, objectMigration, observe, platformFile, progressRun, projectFile, projects, restoreTests, rollouts, screenStates, servers, settings, shared, sshKex, statusPage, testRuns };
 
 export default messages;

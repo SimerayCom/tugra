@@ -3971,6 +3971,17 @@ export interface ObjectBucketView {
   finishedAt: string | null;
 }
 /** No credentials, ever: endpoints, names, counts and fixed codes only. */
+export type ObjectIamKind = "users" | "groups" | "policies" | "svcaccts";
+export type ObjectIamError = "no-agent-image" | "no-tool" | "export-src" | "export-dst" | "unreadable" | "conflicts" | "import" | "verify" | "helper" | "incomplete";
+/** The last look at (or move of) users and policies: names and counts, never a secret key. */
+export interface ObjectIamRecord {
+  checkedAt: string;
+  movedAt: string | null;
+  error: ObjectIamError | null;
+  overwrote: boolean;
+  skippedServiceAccounts: number;
+  kinds: Record<ObjectIamKind, { total: number; conflicts: number; names: Array<{ name: string; exists: boolean }> }> | null;
+}
 export interface ObjectMigrationView {
   id: string;
   name: string;
@@ -3986,6 +3997,8 @@ export interface ObjectMigrationView {
   cancelRequested: boolean;
   warnings: ObjectMigrationWarning[];
   buckets: ObjectBucketView[];
+  /** Absent from a hub that has no users-and-policies step. */
+  iam?: ObjectIamRecord | null;
   canWrite: boolean;
   createdAt: string;
   updatedAt: string;

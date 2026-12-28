@@ -5,6 +5,8 @@
  * per line, never interpolated anywhere.
  */
 
+import { IAM_ERRORS, IAM_KINDS, type ObjectIamError, type ObjectIamKind, type ObjectIamKinds } from "./dto";
+
 const lines = (output: string): string[] => (output ?? "").split(/\r?\n/);
 
 /** True when the exact marker line is present (whole-line match, so a base64 payload can never fake one). */
@@ -382,4 +384,50 @@ export function parseCfgResults(output: string): { results: Array<{ bucket: stri
     if (m && BUCKET.test(m[1])) results.push({ bucket: m[1], kind: m[2] as "policy" | "ilm" | "tag", ok: m[3] === "ok" });
   }
   return { results, complete: hasMarker(output, "TUGRA_OBJ_CFG_END") };
+}
+
+export interface IamResult {
+  /** The `TUGRA_OBJ_IAM_END` marker was seen. */
+  complete: boolean;
+  applied: boolean;
+  /** The first error the script reported, "incomplete" for output that says neither what it found nor why not, else null. */
+  error: ObjectIamError | null;
+  /** Null unless every kind reported its count: a partial list is never shown as the whole. */
+  kinds: ObjectIamKinds | null;
+  skippedServiceAccounts: number;
+  /** Digest of the names that exist on the destination, handed back to a move that may overwrite them. */
+  seen: string | null;
+}
+
+/** A user, group or policy name for display: no control characters, bounded. */
+const iamName = (b64: string): string => Buffer.from(b64, "base64").toString("utf8").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 256);
+
+export function parseIam(output: string): IamResult {
+  const complete = hasMarker(output, "TUGRA_OBJ_IAM_END");
+  let error: ObjectIamError | null = null;
+  let applied = false;
+  let skippedServiceAccounts = 0;
+  let seen: string | null = null;
+  const counts = new Map<ObjectIamKind, { total: number; conflicts: number }>();
+  const names = new Map<ObjectIamKind, Array<{ name: string; exists: boolean }>>();
+  const kind = (k: string): ObjectIamKind | null => ((IAM_KINDS as readonly string[]).includes(k) ? (k as ObjectIamKind) : null);
+  for (const l of lines(output)) {
+    const t = l.trim();
+    if (t === "TUGRA_OBJ_IAM_APPLIED") applied = true;
+    if (t === "TUGRA_OBJ_ERR no-agent-image") error ??= "no-agent-image";
+    let m = /^TUGRA_OBJ_IAM_ERR (\S+)$/.exec(t);
+    if (m) error ??= (IAM_ERRORS as readonly string[]).includes(m[1]) ? (m[1] as ObjectIamError) : "helper";
+    m = /^TUGRA_OBJ_IAM_COUNT (\S+) (\d+) (\d+)$/.exec(t);
+    if (m && kind(m[1])) counts.set(kind(m[1])!, { total: Number(m[2]), conflicts: Number(m[3]) });
+    m = /^TUGRA_OBJ_IAM_NAME (\S+) ([01]) (\S+)$/.exec(t);
+    if (m && kind(m[1]) && B64.test(m[3])) names.set(kind(m[1])!, [...(names.get(kind(m[1])!) ?? []), { name: iamName(m[3]), exists: m[2] === "1" }]);
+    m = /^TUGRA_OBJ_IAM_SKIPPED (\d+)$/.exec(t);
+    if (m) skippedServiceAccounts = Number(m[1]);
+    m = /^TUGRA_OBJ_IAM_SEEN ([a-f0-9]{64})$/.exec(t);
+    if (m) seen = m[1];
+  }
+  const whole = IAM_KINDS.every((k) => counts.has(k));
+  const kinds = whole ? (Object.fromEntries(IAM_KINDS.map((k) => [k, { ...counts.get(k)!, names: names.get(k) ?? [] }])) as ObjectIamKinds) : null;
+  if (!error && (!complete || !kinds)) error = "incomplete";
+  return { complete, applied: applied && complete && !error, error, kinds, skippedServiceAccounts, seen };
 }

@@ -3201,6 +3201,7 @@ model ObjectMigration {
   mergeIntoExisting Boolean                 @default(false) // explicit ack when a destination bucket already has objects
   cancelRequested   Boolean                 @default(false)
   warnings          Json? // [{code, level, bucket?}] fixed codes, secret-free
+  iam               Json? // last look at / move of users and policies: names and counts, never a secret key
   createdAt         DateTime                @default(now())
   updatedAt         DateTime                @updatedAt
   finishedAt        DateTime?

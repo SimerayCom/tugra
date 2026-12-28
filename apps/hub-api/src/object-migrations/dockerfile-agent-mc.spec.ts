@@ -26,6 +26,10 @@ describe("deploy/Dockerfile.agent vendors the pinned mc (drift guard)", () => {
     expect(dockerfile).toContain("unsupported arch");
   });
 
+  it("installs git, which brings the perl that the users-and-policies step reads and writes zip files with", () => {
+    expect(dockerfile).toMatch(/apt-get install -y --no-install-recommends git /);
+  });
+
   it("documents the download URL, the version and the license in the Dockerfile", () => {
     expect(dockerfile).toMatch(/AGPL-3\.0/);
     expect(dockerfile).toContain("https://github.com/minio/mc/releases/download/");

@@ -3526,6 +3526,12 @@ export const api = {
   carryObjectMigrationConfig(id: string) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/carry-config`, { method: "POST" });
   },
+  checkObjectMigrationIam(id: string) {
+    return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/iam/check`, { method: "POST" });
+  },
+  moveObjectMigrationIam(id: string, overwriteExisting: boolean) {
+    return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/iam/move`, { method: "POST", body: JSON.stringify({ overwriteExisting }) });
+  },
   cancelObjectMigration(id: string) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/cancel`, { method: "POST" });
   },

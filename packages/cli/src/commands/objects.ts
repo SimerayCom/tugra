@@ -20,7 +20,8 @@ export function parsePairs(raw: string[] | undefined): Record<string, string> {
 const csv = (v: string | undefined): string[] => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
 interface ObjBucket { srcBucket: string; dstBucket: string; selected: boolean; exclude: string[]; status?: string; srcObjects?: number | null; srcBytes?: number | null }
-interface ObjView { id: string; name: string; status: string; buckets: ObjBucket[]; [k: string]: unknown }
+interface ObjIam { error: string | null; skippedServiceAccounts: number; kinds: Record<string, { total: number; conflicts: number; names: Array<{ name: string; exists: boolean }> }> | null }
+interface ObjView { id: string; name: string; status: string; buckets: ObjBucket[]; iam?: ObjIam | null; [k: string]: unknown }
 
 const api = () => activeClient().client;
 const base = (id: string) => `/object-migrations/${encodeURIComponent(id)}`;
@@ -124,6 +125,33 @@ export function register(program: Command): void {
         printLine(`${m.name}: ${m.status}`);
       });
   }
+  obj
+    .command("iam-check <id>")
+    .description("Show which users, groups, policies and service accounts a move would carry (nothing is changed)")
+    .option("--json", "output as JSON")
+    .action(async (id: string, o: { json?: boolean }) => {
+      const { iam } = await api().requestRaw<ObjView>("POST", `${base(id)}/iam/check`);
+      if (o.json) printJson(iam);
+      if (iam?.error) throw new Error(`users and policies: ${iam.error}`);
+      if (o.json || !iam?.kinds) return;
+      for (const [kind, k] of Object.entries(iam.kinds)) {
+        printLine(`${kind}: ${k.total} (${k.conflicts} already on the destination)`);
+        for (const n of k.names) printLine(`  ${n.name}${n.exists ? "  (already there)" : ""}`);
+        if (k.total > k.names.length) printLine(`  and ${k.total - k.names.length} more`);
+      }
+      if (iam.skippedServiceAccounts) printLine(`service accounts left out: ${iam.skippedServiceAccounts}`);
+    });
+  obj
+    .command("iam-move <id>")
+    .description("Move users, groups, policies and service accounts to the destination (run iam-check first)")
+    .option("--overwrite", "overwrite the names the last check showed as already on the destination")
+    .option("--json", "output as JSON")
+    .action(async (id: string, o: { overwrite?: boolean; json?: boolean }) => {
+      const { iam } = await api().requestRaw<ObjView>("POST", `${base(id)}/iam/move`, o.overwrite ? { overwriteExisting: true } : {});
+      if (o.json) printJson(iam);
+      if (iam?.error) throw new Error(`users and policies: ${iam.error}`);
+      if (!o.json) printLine("users and policies moved");
+    });
   obj
     .command("buckets <id>")
     .description("Choose the buckets to copy (nothing is pre-selected)")

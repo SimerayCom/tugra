@@ -50,6 +50,31 @@ export const StartObjectMigrationSchema = z.object({
 });
 export type StartObjectMigrationInput = z.infer<typeof StartObjectMigrationSchema>;
 
+export const MoveObjectIamSchema = z.object({
+  /** Names that already exist on the destination are overwritten. Off by default: the move then refuses. */
+  overwriteExisting: z.boolean().optional(),
+});
+export type MoveObjectIamInput = z.infer<typeof MoveObjectIamSchema>;
+
+export const IAM_KINDS = ["users", "groups", "policies", "svcaccts"] as const;
+export type ObjectIamKind = (typeof IAM_KINDS)[number];
+export const IAM_ERRORS = ["no-agent-image", "no-tool", "export-src", "export-dst", "unreadable", "conflicts", "import", "verify", "helper", "incomplete"] as const;
+export type ObjectIamError = (typeof IAM_ERRORS)[number];
+export type ObjectIamKinds = Record<ObjectIamKind, { total: number; conflicts: number; names: Array<{ name: string; exists: boolean }> }>;
+
+/** The last look at (or move of) users and policies: names and counts, never a secret key. */
+export interface ObjectIamRecord {
+  checkedAt: string;
+  movedAt: string | null;
+  error: ObjectIamError | null;
+  overwrote: boolean;
+  skippedServiceAccounts: number;
+  kinds: ObjectIamKinds | null;
+}
+
+/** As stored: `seen` is a digest of the names that existed on the destination at that look. A move overwrites only that set. Never in a view. */
+export type ObjectIamStored = ObjectIamRecord & { seen?: string };
+
 export const ListObjectMigrationsQuerySchema = z.object({ teamId: z.string().min(1).optional() });
 
 export { checkS3Endpoint };
@@ -122,6 +147,8 @@ export interface ObjectMigrationView {
   cancelRequested: boolean;
   warnings: ObjectMigrationWarning[];
   buckets: ObjectBucketView[];
+  /** Null until users and policies were looked at. Names are left out for people who cannot change the migration. */
+  iam: ObjectIamRecord | null;
   canWrite: boolean;
   createdAt: Date;
   updatedAt: Date;

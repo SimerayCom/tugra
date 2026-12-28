@@ -366,3 +366,223 @@ export function buildObjCleanupScript(id: string, idx?: number): string {
   const idxFilter = idx === undefined ? "" : ` --filter label=tugra.objmig.idx=${assertIdx(idx)}`;
   return [`set -u`, `docker ps -aq --filter label=tugra.objmig=${id}${idxFilter} | xargs -r docker rm -f >/dev/null 2>&1 || true`, "echo TUGRA_OBJ_CLEAN_END"].join("\n");
 }
+
+/**
+ * Reads the two IAM exports (`mc admin cluster iam export`), prints what would move as names and counts, and writes the filtered
+ * import. perl ships with the agent image (git depends on it) and reads and writes zip with its own modules.
+ *
+ * Never carried: the keys this migration connects with, service accounts whose owner is not one of the carried users (that covers
+ * every service account of root), the built-in policies, and temporary / external (STS, LDAP) mappings. Root itself is not in an
+ * export. Exit 0 = done, 3 = names exist on the destination and no overwrite was asked for, 5 = nothing to move.
+ */
+export const IAM_PERL = String.raw`
+use strict;
+use IO::Uncompress::Unzip;
+use IO::Compress::Zip;
+use JSON::PP;
+use MIME::Base64 qw(encode_base64);
+use Digest::SHA qw(sha256_hex);
+
+my $JS = JSON::PP->new->utf8->canonical;
+my @KINDS = qw(users groups policies svcaccts);
+my %BUILTIN = map { $_ => 1 } qw(consoleAdmin readonly readwrite writeonly diagnostics);
+
+sub load_zip {
+  my ($path) = @_;
+  my %e;
+  my $u = IO::Uncompress::Unzip->new($path) or die "zip\n";
+  my $status = 1;
+  while ($status > 0) {
+    my $name = $u->getHeaderInfo->{Name};
+    my ($data, $buf) = ('', '');
+    while (($status = $u->read($buf)) > 0) { $data .= $buf; }
+    die "zip\n" if $status < 0;
+    (my $base = $name) =~ s{.*/}{};
+    $e{$base} = { name => $name, data => $data } if length $base;
+    $status = $u->nextStream();
+  }
+  die "zip\n" if $status < 0;
+  die "shape\n" unless grep { $e{"$_.json"} } @KINDS;
+  return \%e;
+}
+
+sub doc {
+  my ($zip, $file) = @_;
+  return {} unless $zip->{$file};
+  my $j = $JS->decode($zip->{$file}{data});
+  return {} unless defined $j;
+  die "shape\n" unless ref $j eq 'HASH';
+  return $j;
+}
+
+# the access keys of both connections, read from the environment so that they are in no command line
+sub own_keys {
+  my %k;
+  for my $v ($ENV{MC_HOST_src}, $ENV{MC_HOST_dst}) {
+    next unless defined $v && $v =~ m{^[a-z]+://([^:/\@]+)(?::[^\@]*)?\@};
+    my $u = $1;
+    $u =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+    utf8::decode($u);
+    $k{$u} = 1;
+  }
+  return \%k;
+}
+
+# the policy names of one mapping entry
+sub attached {
+  my ($m) = @_;
+  return grep { length } split /\s*,\s*/, (ref $m eq 'HASH' && defined $m->{policy}) ? $m->{policy} : '';
+}
+
+my $mode = shift @ARGV;
+if ($mode eq 'verify') {
+  my ($after, $names) = @ARGV;
+  my $z = load_zip($after);
+  open my $f, '<', $names or die "names\n";
+  my $want = $JS->decode(do { local $/; <$f> });
+  for my $k (@KINDS) {
+    my $have = doc($z, "$k.json");
+    for my $n (@{ $want->{$k} }) { exit 1 unless exists $have->{$n}; }
+  }
+  # a name that was there before passes the look above even when its entry was refused: members and attached policies are compared too
+  my $groups = doc($z, 'groups.json');
+  for my $g (keys %{ $want->{members} }) {
+    my %in = map { ($_ => 1) } @{ $groups->{$g}{members} || [] };
+    exit 1 if grep { !$in{$_} } @{ $want->{members}{$g} };
+  }
+  for my $file (qw(user_mappings group_mappings)) {
+    my $have = doc($z, "$file.json");
+    for my $n (keys %{ $want->{$file} }) {
+      my %in = map { ($_ => 1) } attached($have->{$n});
+      exit 1 if grep { !$in{$_} } attached($want->{$file}{$n});
+    }
+  }
+  exit 0;
+}
+
+my ($src_path, $dst_path, $out, $names, $overwrite, $apply, $seen) = @ARGV;
+my $s = load_zip($src_path);
+my $d = load_zip($dst_path);
+my $own = own_keys();
+my (%src, %dst, %move);
+for my $k (@KINDS) {
+  $src{$k} = doc($s, "$k.json");
+  $dst{$k} = doc($d, "$k.json");
+  $move{$k} = {};
+}
+for my $n (keys %{ $src{users} }) { $move{users}{$n} = $src{users}{$n} unless $own->{$n}; }
+for my $n (keys %{ $src{policies} }) { $move{policies}{$n} = $src{policies}{$n} unless $BUILTIN{$n}; }
+for my $n (keys %{ $src{groups} }) {
+  my $g = $src{groups}{$n};
+  die "shape\n" unless ref $g eq 'HASH';
+  my @members = grep { exists $move{users}{$_} } @{ $g->{members} || [] };
+  $move{groups}{$n} = { %$g, members => \@members };
+}
+my $skipped = 0;
+for my $n (keys %{ $src{svcaccts} }) {
+  my $a = $src{svcaccts}{$n};
+  die "shape\n" unless ref $a eq 'HASH';
+  my $parent = defined $a->{parent} ? $a->{parent} : '';
+  if (!$own->{$n} && exists $move{users}{$parent}) { $move{svcaccts}{$n} = $a; } else { $skipped++; }
+}
+
+# users and service accounts share one namespace of access keys
+my %keys = (%{ $dst{users} }, %{ $dst{svcaccts} });
+my %taken = (users => \%keys, svcaccts => \%keys, groups => $dst{groups}, policies => $dst{policies});
+my ($conflicts, $total) = (0, 0);
+my @existing;
+for my $k (@KINDS) {
+  my @all = sort keys %{ $move{$k} };
+  my @there = grep { exists $taken{$k}{$_} } @all;
+  my @new = grep { !exists $taken{$k}{$_} } @all;
+  $conflicts += @there;
+  for my $n (@there) { my $b = "$k/$n"; utf8::encode($b); push @existing, $b; }
+  $total += @all;
+  print "TUGRA_OBJ_IAM_COUNT $k " . scalar(@all) . " " . scalar(@there) . "\n";
+  my $shown = 0;
+  for my $n (@there, @new) {
+    last if $shown++ >= 100;
+    my $b = $n;
+    utf8::encode($b);
+    print "TUGRA_OBJ_IAM_NAME $k " . (exists $taken{$k}{$n} ? 1 : 0) . " " . encode_base64($b, '') . "\n";
+  }
+}
+print "TUGRA_OBJ_IAM_SKIPPED $skipped\n";
+my $digest = sha256_hex(join "\0", @existing);
+print "TUGRA_OBJ_IAM_SEEN $digest\n";
+exit 0 unless $apply eq 'apply';
+# overwriting is allowed for the names the person was shown: another set of them is refused
+exit 3 if $conflicts && !($overwrite && $seen eq $digest);
+exit 5 unless $total;
+
+my %files = map { ("$_.json" => $move{$_}) } @KINDS;
+for my $pair (['user_mappings.json', 'users'], ['group_mappings.json', 'groups']) {
+  my ($file, $kind) = @$pair;
+  my $m = doc($s, $file);
+  $files{$file} = { map { ($_ => $m->{$_}) } grep { exists $move{$kind}{$_} } keys %$m };
+}
+my $z;
+for my $file (sort keys %files) {
+  next unless $s->{$file};
+  my $name = $s->{$file}{name};
+  if ($z) { $z->newStream(Name => $name) or die "zip\n"; }
+  else { $z = IO::Compress::Zip->new($out, Name => $name) or die "zip\n"; }
+  $z->print($JS->encode($files{$file}));
+}
+die "zip\n" unless $z;
+$z->close or die "zip\n";
+open my $f, '>', $names or die "names\n";
+my %want = map { ($_ => [keys %{ $move{$_} }]) } @KINDS;
+$want{members} = { map { ($_ => $move{groups}{$_}{members}) } keys %{ $move{groups} } };
+$want{user_mappings} = $files{'user_mappings.json'};
+$want{group_mappings} = $files{'group_mappings.json'};
+print $f $JS->encode(\%want);
+close $f or die "names\n";
+exit 0;
+`;
+
+/**
+ * The IAM step, run as `bash -c` inside one helper: $1 mode (plan | apply), $2 overwrite (0 | 1), $3 the perl program, $4 the
+ * digest of the existing names the person was shown ("-" = none). The exports hold secret keys: they live in a private directory on the helper's in-memory /tmp, removed on every exit path, and nothing mc
+ * or perl says about them is printed.
+ */
+export const IAM_INNER = [
+  "set -u -o pipefail; umask 077",
+  'perl -MIO::Uncompress::Unzip -MIO::Compress::Zip -MJSON::PP -MMIME::Base64 -MDigest::SHA -e1 >/dev/null 2>&1 || { echo "TUGRA_OBJ_IAM_ERR no-tool"; exit 0; }',
+  'D=$(mktemp -d /tmp/iam.XXXXXXXX) || { echo "TUGRA_OBJ_IAM_ERR helper"; exit 0; }',
+  "trap 'rm -rf \"$D\"' EXIT",
+  "trap 'exit 1' HUP INT TERM",
+  "MODE=$1; OVER=$2; PL=$3; SEEN=$4",
+  // mc writes the zip into the current directory under a name of its own
+  'get() { mkdir -p "$D/$1" && rm -f "$D/$1"/*.zip && (cd "$D/$1" && timeout 120 mc admin cluster iam export "$1") >/dev/null 2>&1 || return 1; set -- "$D/$1"/*.zip; [ -f "$1" ] && printf %s "$1"; }',
+  'S=$(get src) || { echo "TUGRA_OBJ_IAM_ERR export-src"; exit 0; }',
+  'T=$(get dst) || { echo "TUGRA_OBJ_IAM_ERR export-dst"; exit 0; }',
+  'perl -e "$PL" plan "$S" "$T" "$D/in.zip" "$D/names" "$OVER" "$MODE" "$SEEN" 2>/dev/null',
+  "case $? in",
+  "  0) ;;",
+  '  3) echo "TUGRA_OBJ_IAM_ERR conflicts"; exit 0 ;;',
+  '  5) echo "TUGRA_OBJ_IAM_APPLIED"; exit 0 ;;',
+  '  *) echo "TUGRA_OBJ_IAM_ERR unreadable"; exit 0 ;;',
+  "esac",
+  '[ "$MODE" = apply ] || exit 0',
+  'timeout 300 mc admin cluster iam import dst "$D/in.zip" >/dev/null 2>&1 || { echo "TUGRA_OBJ_IAM_ERR import"; exit 0; }',
+  // the import can end well with single entries refused: names, group members and attached policies are looked up again
+  'A=$(get dst) && perl -e "$PL" verify "$A" "$D/names" >/dev/null 2>&1 || { echo "TUGRA_OBJ_IAM_ERR verify"; exit 0; }',
+  'echo "TUGRA_OBJ_IAM_APPLIED"',
+].join("\n");
+
+/** 8. Users, groups, policies and service accounts: `plan` only reads, `apply` imports into the destination. */
+export function buildObjIamScript(sides: ObjSides, opts: { id: string; mode: "plan" | "apply"; overwrite: boolean; seen?: string }): string {
+  const id = assertId(opts.id);
+  if (opts.mode !== "plan" && opts.mode !== "apply") throw new Error("invalid mode");
+  const seen = /^[a-f0-9]{64}$/.test(opts.seen ?? "") ? opts.seen : "-";
+  const name = `tugra-objmig-${id}-iam`;
+  return [
+    objPrelude(sides),
+    `docker rm -f ${name} >/dev/null 2>&1 || true`,
+    // no log driver: what the helper prints is read from here only
+    `timeout 600 docker run --rm -i --name ${name} --label tugra.role=objmig --label tugra.objmig=${id} --log-driver none $HELPER_FLAGS --entrypoint bash "$IMG" -c ${shq(IAM_INNER)} iam ${opts.mode} ${opts.overwrite ? 1 : 0} ${shq(IAM_PERL)} ${seen} </dev/null || echo "TUGRA_OBJ_IAM_ERR helper"`,
+    `docker rm -f ${name} >/dev/null 2>&1 || true`,
+    "echo TUGRA_OBJ_IAM_END",
+  ].join("\n");
+}

@@ -7,7 +7,10 @@ import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { ObjMigrationRunnerService, ACTIVE_CONTENT, CONTENT_RESET, LIVE_BUCKET, contentEligible } from "./obj-migration-runner.service";
 import type {
   CreateObjectMigrationInput,
+  MoveObjectIamInput,
   ObjectBucketStatus,
+  ObjectIamRecord,
+  ObjectIamStored,
   ObjectContentStatus,
   ObjectBucketView,
   ObjectMigrationStatus,
@@ -16,7 +19,7 @@ import type {
   SetBucketsInput,
   StartObjectMigrationInput,
 } from "./dto";
-import { OBJECT_LOCK_CHECKED } from "./dto";
+import { IAM_KINDS, OBJECT_LOCK_CHECKED } from "./dto";
 import { checkS3Endpoint } from "./endpoint";
 
 const ACTIVE = new Set(["QUEUED", "SEEDING", "FINALIZING"]);
@@ -25,6 +28,31 @@ const num = (v: bigint | null): number | null => (v === null ? null : Number(v))
 const isChecking = (b: { contentStatus: string | null }): boolean => !!b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus);
 
 type Row = ObjectMigration & { buckets: ObjectMigrationBucket[] };
+
+/** The users-and-policies record; the names are access keys, so only people who can change the migration get them. */
+function iamView(raw: unknown, canWrite: boolean): ObjectIamRecord | null {
+  const stored = (raw ?? null) as ObjectIamStored | null;
+  if (!stored) return null;
+  const { seen: _seen, ...r } = stored;
+  const kinds = r.kinds;
+  if (!kinds) return r;
+  // the list was taken before the import: right after a move, every name on it is on the destination
+  const moved = !r.error && !!r.movedAt && r.movedAt === r.checkedAt;
+  const view = IAM_KINDS.map((k) => {
+    const { total, conflicts, names } = kinds[k];
+    return [k, { total, conflicts: moved ? total : conflicts, names: canWrite ? names.map((n) => (moved ? { ...n, exists: true } : n)) : [] }];
+  });
+  return { ...r, kinds: Object.fromEntries(view) as unknown as ObjectIamRecord["kinds"] };
+}
+
+/** Counts only, for the audit record. */
+function iamMeta(r: ObjectIamRecord): Record<string, unknown> {
+  const kinds = r.kinds;
+  return {
+    error: r.error,
+    ...(kinds ? { users: kinds.users.total, groups: kinds.groups.total, policies: kinds.policies.total, serviceAccounts: kinds.svcaccts.total, existing: IAM_KINDS.reduce((n, k) => n + kinds[k].conflicts, 0) } : {}),
+  };
+}
 
 /** Project a row into the credential-free view. EXPORTED for the "no secrets in any view" tests. */
 export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigrationView {
@@ -76,6 +104,7 @@ export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigratio
     cancelRequested: m.cancelRequested,
     warnings: Array.isArray(m.warnings) ? (m.warnings as unknown as ObjectMigrationWarning[]).filter((w) => w?.code !== OBJECT_LOCK_CHECKED) : [],
     buckets: [...m.buckets].sort((a, b) => a.idx - b.idx).map(bucket),
+    iam: iamView(m.iam, canWrite),
     canWrite,
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
@@ -299,6 +328,35 @@ export class ObjectMigrationsService {
     return this.get(userId, id);
   }
 
+  /** Reads the users and policies of both sides and records what a move would carry. Changes nothing on either store. */
+  async checkIam(userId: string, id: string): Promise<ObjectMigrationView> {
+    const m = await this.authorizeWrite(userId, id);
+    if (m.status === "DRAFT") throw new ConflictException("run preflight first");
+    this.assertIdle(m, "read users and policies");
+    const r = await this.runner.iam(m, "plan", false);
+    await this.audit.log({ actor: userId, action: "object_migration.iam_check", target: id, meta: iamMeta(r) });
+    return this.get(userId, id);
+  }
+
+  /** Imports them into the destination. Asked for only after a check, so the person has seen the names. */
+  async moveIam(userId: string, id: string, input: MoveObjectIamInput): Promise<ObjectMigrationView> {
+    const m = await this.authorizeWrite(userId, id);
+    this.assertIdle(m, "move users and policies");
+    if (!(m.iam as unknown as ObjectIamRecord | null)?.kinds) throw new ConflictException("check what would move first");
+    // refused here, so that whatever fails below is a move that was started and is audited
+    if (this.runner.iamBusy(id)) throw new ConflictException("users and policies of this migration are already being read or moved");
+    const overwrite = input.overwriteExisting === true;
+    let r: ObjectIamRecord;
+    try {
+      r = await this.runner.iam(m, "apply", overwrite);
+    } catch (e) {
+      await this.audit.log({ actor: userId, action: "object_migration.iam_move", target: id, meta: { overwrite, error: "incomplete" } });
+      throw e;
+    }
+    await this.audit.log({ actor: userId, action: "object_migration.iam_move", target: id, meta: { overwrite, ...iamMeta(r) } });
+    return this.get(userId, id);
+  }
+
   async cancel(userId: string, id: string): Promise<ObjectMigrationView> {
     const m = await this.authorizeWrite(userId, id);
     if (!m.buckets.some((b) => ACTIVE.has(b.status) || isChecking(b))) throw new ConflictException("nothing is running");
@@ -310,6 +368,8 @@ export class ObjectMigrationsService {
   async remove(userId: string, id: string): Promise<{ ok: true }> {
     const m = await this.authorizeWrite(userId, id);
     if (m.buckets.some((b) => LIVE_BUCKET.has(b.status) || b.status === "QUEUED" || isChecking(b))) throw new ConflictException("a helper is still running: cancel first");
+    // the cleanup below would take the users-and-policies helper away in the middle of an import
+    if (this.runner.iamBusy(id)) throw new ConflictException("users and policies are being read or moved: wait until that has finished");
     await this.runner.cleanup(m);
     await this.prisma.objectMigration.delete({ where: { id } }); // cascades the bucket rows; the encrypted credentials go with it
     await this.audit.log({ actor: userId, action: "object_migration.delete", target: id, meta: { name: m.name } });

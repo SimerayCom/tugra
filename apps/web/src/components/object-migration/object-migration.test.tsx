@@ -8,6 +8,7 @@ import { BucketTable } from "./bucket-table";
 import { FreezeAckDialog } from "./freeze-ack-dialog";
 import { PhasePanel, type PhaseHandlers } from "./phase-panel";
 import { ConfigCarry } from "./config-carry";
+import { IamCarry } from "./iam-carry";
 import { SourceDestinationForm } from "./source-destination-form";
 import { api } from "../../lib/api";
 import type { ObjectBucketView, ObjectMigrationView } from "../../lib/types";
@@ -196,6 +197,45 @@ describe("ConfigCarry", () => {
     wrap(<ConfigCarry canCarry busy={false} onCarry={onCarry} buckets={[b({ selected: true, configSummary: null })]} />);
     expect(screen.queryByRole("button", { name: "Apply to destination" })).toBeNull();
     expect(screen.getByText("nothing to carry")).toBeTruthy();
+  });
+});
+
+describe("IamCarry", () => {
+  it("is off until ticked, and a check comes before any move", () => {
+    const onCheck = vi.fn();
+    wrap(<IamCarry m={m()} busy={false} running={null} onCheck={onCheck} onMove={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Check what would move" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Also move users and policies"));
+    expect(screen.queryByRole("button", { name: "Move users and policies" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check what would move" }));
+    expect(onCheck).toHaveBeenCalled();
+  });
+
+  it("names that exist on the destination keep the move locked until overwriting is allowed", () => {
+    const onMove = vi.fn();
+    const none = { total: 0, conflicts: 0, names: [] };
+    const iam = { checkedAt: "", movedAt: null, error: null, overwrote: false, skippedServiceAccounts: 0, kinds: { users: { total: 1, conflicts: 1, names: [{ name: "alice", exists: true }] }, groups: none, policies: none, svcaccts: none } };
+    wrap(<IamCarry m={m({ iam })} busy={false} running={null} onCheck={vi.fn()} onMove={onMove} />);
+    const move = screen.getByRole("button", { name: "Move users and policies" }) as HTMLButtonElement;
+    expect(screen.getByText("alice")).toBeTruthy();
+    expect(move.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Overwrite the ones that already exist on the destination"));
+    fireEvent.click(move);
+    expect(onMove).toHaveBeenCalledWith(true);
+  });
+
+  it("a new check asks for the overwrite tick again, and a finished move offers no second one", () => {
+    const none = { total: 0, conflicts: 0, names: [] };
+    const iam = { checkedAt: "1", movedAt: null, error: null, overwrote: false, skippedServiceAccounts: 0, kinds: { users: { total: 1, conflicts: 1, names: [{ name: "alice", exists: true }] }, groups: none, policies: none, svcaccts: none } };
+    const view = (over: { checkedAt?: string; movedAt?: string }) => (
+      <QueryClientProvider client={new QueryClient()}><I18nProvider><ToastProvider><IamCarry m={m({ iam: { ...iam, ...over } })} busy={false} running={null} onCheck={vi.fn()} onMove={vi.fn()} /></ToastProvider></I18nProvider></QueryClientProvider>
+    );
+    const { rerender } = render(view({}));
+    fireEvent.click(screen.getByLabelText("Overwrite the ones that already exist on the destination"));
+    rerender(view({ checkedAt: "2" }));
+    expect((screen.getByRole("button", { name: "Move users and policies" }) as HTMLButtonElement).disabled).toBe(true);
+    rerender(view({ checkedAt: "3", movedAt: "3" }));
+    expect(screen.queryByRole("button", { name: "Move users and policies" })).toBeNull();
   });
 });
 

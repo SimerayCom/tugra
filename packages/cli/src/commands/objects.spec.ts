@@ -87,6 +87,21 @@ describe("tugra objects", () => {
     ]);
   });
 
+  it("iam-check lists what would move; iam-move asks to overwrite only with --overwrite and fails on a reported error", async () => {
+    const none = { total: 0, conflicts: 0, names: [] };
+    const iam = { error: null, skippedServiceAccounts: 0, kinds: { users: { total: 1, conflicts: 1, names: [{ name: "alice", exists: true }] }, groups: none, policies: none, svcaccts: none } };
+    const fn = stub({ ...migration, iam });
+    await run(["objects", "iam-check", "m1"]);
+    await run(["objects", "iam-move", "m1"]);
+    await run(["objects", "iam-move", "m1", "--overwrite"]);
+    expect(calls(fn).map((c) => `${c.init.method} ${c.url.replace("https://h/api/v1", "")}`)).toEqual(["POST /object-migrations/m1/iam/check", "POST /object-migrations/m1/iam/move", "POST /object-migrations/m1/iam/move"]);
+    expect(JSON.parse(calls(fn)[1].init.body!)).toEqual({});
+    expect(JSON.parse(calls(fn)[2].init.body!)).toEqual({ overwriteExisting: true });
+    expect(out.join("")).toContain("alice  (already there)");
+    stub({ ...migration, iam: { ...iam, error: "conflicts" } });
+    await expect(run(["objects", "iam-move", "m1"])).rejects.toThrow(/conflicts/);
+  });
+
   it("import git-links posts the session and target server", async () => {
     const fn = stub({ rows: [], groups: [{ host: "github.com", owner: "acme", status: "linked", apps: 3, sourceName: "Acme" }] });
     await run(["import", "git-links", "--session", "s1", "--server", "srv1"]);

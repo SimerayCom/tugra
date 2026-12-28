@@ -1,12 +1,12 @@
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { ObjectMigrationsController } from "./object-migrations.controller";
-import { CreateObjectMigrationSchema, SetBucketsSchema, StartObjectMigrationSchema } from "./dto";
+import { CreateObjectMigrationSchema, MoveObjectIamSchema, SetBucketsSchema, StartObjectMigrationSchema } from "./dto";
 
 const user = { userId: "u1" } as never;
 const pipe = <T>(schema: never, v: unknown): T => new ZodValidationPipe(schema).transform(v, { type: "body" } as never) as T;
 
 function make() {
-  const svc = Object.fromEntries(["create", "list", "get", "preflight", "setBuckets", "start", "verify", "verifyContent", "carryConfig", "cancel", "remove"].map((k) => [k, jest.fn().mockResolvedValue({ ok: true })]));
+  const svc = Object.fromEntries(["create", "list", "get", "preflight", "setBuckets", "start", "verify", "verifyContent", "carryConfig", "checkIam", "moveIam", "cancel", "remove"].map((k) => [k, jest.fn().mockResolvedValue({ ok: true })]));
   return { ctl: new ObjectMigrationsController(svc as never), svc };
 }
 
@@ -27,9 +27,12 @@ describe("ObjectMigrationsController", () => {
     await ctl.verify(user, "m1");
     await ctl.verifyContent(user, "m1");
     await ctl.carryConfig(user, "m1");
+    await ctl.checkIam(user, "m1");
+    await ctl.moveIam(user, "m1", pipe<never>(MoveObjectIamSchema as never, { overwriteExisting: true }));
+    expect(svc.moveIam).toHaveBeenCalledWith("u1", "m1", { overwriteExisting: true });
     await ctl.cancel(user, "m1");
     await ctl.remove(user, "m1");
-    for (const k of ["get", "preflight", "verify", "verifyContent", "carryConfig", "cancel", "remove"]) expect(svc[k]).toHaveBeenCalledWith("u1", "m1");
+    for (const k of ["get", "preflight", "verify", "verifyContent", "carryConfig", "checkIam", "cancel", "remove"]) expect(svc[k]).toHaveBeenCalledWith("u1", "m1");
     expect(svc.start).toHaveBeenCalledWith("u1", "m1", { phase: "final", acknowledgeWritesFrozen: true });
   });
 

@@ -54,7 +54,7 @@
     "dstUnreachable": "The destination endpoint could not be reached from the target server.",
     "noMc": "The agent image on this server has no mc binary: update the agent.",
     "noSpace": "The destination is on this host and its free disk space may not fit the selected data.",
-    "notCarried": "Mirrors object data (keys, sizes, metadata, timestamps). Object versions, IAM users and access keys, replication, event notifications, SSE keys and object lock are NOT carried. Writes made to the source after the final pass are NOT copied: Tugra cannot freeze an object store, so stop the writers (or the apps) before the final pass."
+    "notCarried": "Mirrors object data (keys, sizes, metadata, timestamps). Object versions, replication, event notifications, SSE keys and object lock are NOT carried. IAM users and access keys are not part of the copy: between MinIO-compatible stores they can be moved in a separate step below. Writes made to the source after the final pass are NOT copied: Tugra cannot freeze an object store, so stop the writers (or the apps) before the final pass."
   },
   "warn": {
     "no_agent_image": "The agent does not know its own image: update the agent.",
@@ -120,13 +120,48 @@
     "title": "Bucket settings",
     "carry": "Apply to destination",
     "carrying": "Applying...",
-    "notCarried": "Anonymous policy, lifecycle rules and tags are exported from the source and can be applied after the data. IAM users, replication and notifications are not carried.",
+    "notCarried": "Anonymous policy, lifecycle rules and tags are exported from the source and can be applied after the data. IAM users and policies have their own step below. Replication and notifications are not carried.",
     "policy": "policy",
     "lifecycle": "lifecycle",
     "tags": "tags",
     "applied": "applied",
     "failed": "failed",
     "none": "nothing to carry"
+  },
+  "iam": {
+    "title": "Users and policies",
+    "hint": "Moves users, groups, policies and service accounts between MinIO-compatible stores. Both keys need administrator rights. Root credentials and the keys this migration connects with are never moved.",
+    "optIn": "Also move users and policies",
+    "check": "Check what would move",
+    "checkAgain": "Check again",
+    "checking": "Reading users and policies...",
+    "move": "Move users and policies",
+    "moving": "Moving...",
+    "users": "Users: {n}",
+    "groups": "Groups: {n}",
+    "policies": "Policies: {n}",
+    "serviceAccounts": "Service accounts: {n}",
+    "existing": "{n} already on the destination",
+    "exists": "already there",
+    "more": "and {n} more",
+    "conflictWarn": "Some names already exist on the destination. Nothing is moved unless you allow them to be overwritten.",
+    "overwrite": "Overwrite the ones that already exist on the destination",
+    "skipped": "Service accounts left out: {n}. Their owner is root, an external identity or a key this migration uses.",
+    "renamed": "Policies keep the source bucket names. Check them for the buckets you renamed.",
+    "nothing": "There is nothing to move.",
+    "moved": "Users and policies were moved.",
+    "error": {
+      "no-agent-image": "The agent does not know its own image: update the agent.",
+      "no-tool": "The agent image on this server cannot run this step: update the agent.",
+      "export-src": "The users and policies of the source could not be read. The store must support the MinIO IAM export and the key needs administrator rights.",
+      "export-dst": "The users and policies of the destination could not be read. The store must support the MinIO IAM export and the key needs administrator rights.",
+      "unreadable": "The export could not be read.",
+      "conflicts": "Nothing was moved: some names already exist on the destination.",
+      "import": "The destination did not accept the import. Some entries may have been added: check again.",
+      "verify": "The import ran, but not every entry is on the destination. Check again.",
+      "helper": "The step could not be run on the target server. Check again.",
+      "incomplete": "The step did not finish. Check again."
+    }
   },
   "cutover": {
     "title": "Cutover checklist",
