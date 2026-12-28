@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "../../i18n/provider";
 import { api } from "../../lib/api";
+import type { ErrorSource } from "../../lib/app-errors";
 import type { ObserveSettings } from "../../lib/observe";
 import type { Application, BackupDestination } from "../../lib/types";
 import { ToastProvider } from "../toast";
@@ -62,6 +63,14 @@ describe("ObserveTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { enabled: false, retentionDays: 7, maxMb: 500 }));
+  });
+
+  it("leads to the errors that were found in the data of this app", async () => {
+    vi.spyOn(api, "getObserve").mockResolvedValue(on());
+    vi.spyOn(api, "getObserveTraces").mockResolvedValue({ traces: [], count: 0, failed: 0, p50: null, p95: null, ...read });
+    vi.spyOn(api, "listErrorSources").mockResolvedValue([{ id: "s2", appId: "other", open: 9 }, { id: "s1", appId: "a1", open: 3 }] as ErrorSource[]);
+    wrap();
+    expect((await screen.findByRole("link", { name: "3 open errors" })).getAttribute("href")).toBe("/errors?source=s1");
   });
 
   it("reads the token only when it is asked for", async () => {

@@ -225,6 +225,11 @@ describe("errors (e2e)", () => {
     const { groups } = (await as(ann, "get", "/errors/groups").expect(200)).body as { groups: { id: string; appId: string | null; count: number }[] };
     const mine = groups.find((g) => g.appId === shop.id)!;
     expect(mine.count).toBe(2);
+    // an app's source belongs to the team of the app
+    expect((await as(ann, "get", "/errors/sources").expect(200)).body.find((s: { appId: string | null }) => s.appId === shop.id)).toMatchObject({ teamId: ann.teamId, name: shop.name });
+    const of = async (p: Person, teamId: string) => ((await as(p, "get", `/errors/groups?teamId=${teamId}`).expect(200)).body as { groups: { id: string }[] }).groups.map((g) => g.id);
+    expect(await of(ann, ann.teamId)).toContain(mine.id);
+    expect([await of(ann, bob.teamId), await of(bob, ann.teamId)]).toEqual([[], []]);
     expect((await as(ann, "get", `/errors/groups/${mine.id}`).expect(200)).body.first).toMatchObject({ commit, deploymentId: deployment.id });
     expect((await prisma.observeSource.findUniqueOrThrow({ where: { appId: shop.id } })).dropped).toBe(3);
     expect((await as(bob, "get", `/errors/groups/${mine.id}`)).status).toBe(403);

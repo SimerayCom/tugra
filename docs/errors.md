@@ -2,6 +2,8 @@
 
 Tugra puts the same error of an app into one entry, however often it happens. The entry says how often on which day, in which release it was seen first and last, and whether it is open, resolved or ignored. Nothing is sent to a service of ours.
 
+In the panel, open **Errors** in the *Monitor* group. Each entry has its stack trace, the days it happened on, and the release and deployment it came with. Once there is a source, *Sources* on that page shows where errors come from and whether each source works. You need the permission to change app settings, because a stack trace can show how an app works inside.
+
 ## Where errors come from
 
 ### An app that uses OpenTelemetry
@@ -33,7 +35,7 @@ You need, in the Google Cloud project of the Firebase app:
 2. a service account with the role **Firebase Crashlytics Viewer** and nothing else;
 3. a JSON key of that account.
 
-Connect it with the app id of Firebase (`1:1234567890:android:0a1b2c3d4e5f`) and the key. The key is stored encrypted and never shown again. Connecting needs the permission for integrations.
+Under **Errors**, choose **Connect a mobile app** (later on it is under *Sources*) and enter the app id of Firebase (`1:1234567890:android:0a1b2c3d4e5f`) and the key. The key is stored encrypted and never shown again. Connecting needs the permission for integrations.
 
 - The first read starts within a minute and goes back 30 days. Then Tugra reads every 15 minutes, and once a day the last 30 days again, because a phone reports a crash only when the app is next opened.
 - One read makes at most 21 requests. When there are more groups than fit in them, the rarest are left out.
@@ -51,7 +53,7 @@ For errors that an app sends by itself: the type and the functions of your app i
 - Of each group its numbers, for 13 months, and up to five examples, for 30 days unless you choose otherwise.
 - E-mail addresses, phone numbers, public IP addresses, card numbers, IBANs and the values of the app's variables are hidden in messages, stack traces and attributes before anything is stored. The names of the release, the commit, the environment and the service are kept as the app gives them, so put no secret there.
 - Values that the app attached are left out. You can allow single ones by name.
-- Of the person who had the error (`user.id`), only a digest. With it you can delete the examples one person left: `POST /errors/sources/:id/forget`.
+- Of the person who had the error (`user.id`), only a digest. With it you can delete the examples one person left: on the page of the source, or with `POST /errors/sources/:id/forget`.
 
 ## Limits
 

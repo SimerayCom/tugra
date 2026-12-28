@@ -22,6 +22,8 @@ const MAX_SOURCES = 50;
 
 export interface GroupFilter {
   sourceId?: string;
+  /** Only what belongs to this team. */
+  teamId?: string;
   status?: Status;
   kind?: Kind;
   q?: string;
@@ -67,8 +69,9 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     throw new NotFoundException("source not found");
   }
 
-  private within(r: Readable): Prisma.ObserveSourceWhereInput {
-    return { OR: [{ teamId: { in: r.teamIds } }, { appId: { in: [...r.apps.keys()] } }] };
+  private within(r: Readable, teamId?: string): Prisma.ObserveSourceWhereInput {
+    const apps = [...r.apps].filter(([, a]) => teamId === undefined || a.teamId === teamId).map(([id]) => id);
+    return { OR: [{ teamId: { in: r.teamIds.filter((id) => teamId === undefined || id === teamId) } }, { appId: { in: apps } }] };
   }
 
   async sources(userId: string): Promise<ErrorSourceView[]> {
@@ -77,11 +80,11 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.views(rows, readable.apps);
   }
 
-  private async views(rows: readonly ObserveSource[], names: ReadonlyMap<string, string>, now = Date.now()): Promise<ErrorSourceView[]> {
+  private async views(rows: readonly ObserveSource[], names: Readable["apps"], now = Date.now()): Promise<ErrorSourceView[]> {
     const open = await this.prisma.errorGroup.groupBy({ by: ["sourceId"], where: { sourceId: { in: rows.map((r) => r.id) }, status: "open" }, _count: { _all: true } });
     const counts = new Map(open.map((o) => [o.sourceId, o._count._all]));
     return rows.map((r) => ({
-      id: r.id, kind: r.kind, name: nameOf(r, names), teamId: r.teamId, appId: r.appId, app: r.externalApp, enabled: r.enabled, allowedKeys: r.allowedKeys, retentionDays: r.retentionDays,
+      id: r.id, kind: r.kind, name: nameOf(r, names), teamId: r.teamId ?? names.get(r.appId!)?.teamId ?? null, appId: r.appId, app: r.externalApp, enabled: r.enabled, allowedKeys: r.allowedKeys, retentionDays: r.retentionDays,
       state: stateOf(r, now), failure: r.failure as ConnectorErrorCode | null, lastEventAt: iso(r.lastEventAt), syncedAt: iso(r.syncedAt), nextAt: iso(r.nextAt), dropped: r.dropped, open: counts.get(r.id) ?? 0, createdAt: r.createdAt.toISOString(),
     }));
   }
@@ -160,13 +163,13 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async groups(userId: string, f: GroupFilter, now = Date.now()): Promise<ErrorGroupList> {
     let sources: ObserveSource[];
-    let names: ReadonlyMap<string, string>;
+    let names: Readable["apps"];
     if (f.sourceId) {
       sources = [await this.source(userId, f.sourceId, "read")];
       names = (await this.host.readable(userId)).apps;
     } else {
       const readable = await this.host.readable(userId);
-      sources = await this.prisma.observeSource.findMany({ where: this.within(readable) });
+      sources = await this.prisma.observeSource.findMany({ where: this.within(readable, f.teamId) });
       names = readable.apps;
     }
     const mine = { sourceId: { in: sources.map((s) => s.id) } };
@@ -246,7 +249,7 @@ export class ErrorsService implements OnApplicationBootstrap, OnModuleDestroy {
 
 export const newPersonKey = (): string => randomBytes(32).toString("base64url");
 const iso = (d: Date | null): string | null => d?.toISOString() ?? null;
-const nameOf = (s: ObserveSource, apps: ReadonlyMap<string, string>): string => (s.appId === null ? s.name : (apps.get(s.appId) ?? s.name));
+const nameOf = (s: ObserveSource, apps: Readable["apps"]): string => (s.appId === null ? s.name : (apps.get(s.appId)?.name ?? s.name));
 
 function accountOf(connector: Connector, app: string, key: string): { app: string; key: string } {
   try {
@@ -257,7 +260,7 @@ function accountOf(connector: Connector, app: string, key: string): { app: strin
   }
 }
 
-function summary(g: ErrorGroup, source: ObserveSource, names: ReadonlyMap<string, string>, trend: number[] | undefined): ErrorGroupList["groups"][number] {
+function summary(g: ErrorGroup, source: ObserveSource, names: Readable["apps"], trend: number[] | undefined): ErrorGroupList["groups"][number] {
   return {
     id: g.id, sourceId: g.sourceId, sourceName: nameOf(source, names), appId: source.appId, kind: g.kind as Kind, service: g.service, title: g.title, detail: g.detail, culprit: g.culprit, status: g.status as Status, count: g.count,
     firstAt: g.firstAt.toISOString(), lastAt: g.lastAt.toISOString(), firstRelease: g.firstRelease, lastRelease: g.lastRelease, returnedAt: iso(g.returnedAt), trend: trend ?? [],

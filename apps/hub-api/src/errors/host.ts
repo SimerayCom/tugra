@@ -8,8 +8,8 @@ export interface ErrorHost {
   requireApp(userId: string, appId: string): Promise<void>;
   /** The same for what belongs to a team and to no app. `change`: connect a service, change or delete what is connected. */
   requireTeam(userId: string, teamId: string, to: "read" | "change"): Promise<void>;
-  /** Everything this user may read errors of: teams as a whole, and apps with their names. */
-  readable(userId: string): Promise<{ teamIds: string[]; apps: Map<string, string> }>;
+  /** Everything this user may read errors of: teams as a whole, and apps with their names and teams. */
+  readable(userId: string): Promise<{ teamIds: string[]; apps: Map<string, { name: string; teamId: string }> }>;
   /** When which of these commits went live in the app. One that never did is left out. */
   deployments(appId: string, commits: readonly string[]): Promise<Map<string, { id: string; at: Date }>>;
   encrypt(plain: string): string;

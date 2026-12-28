@@ -8,7 +8,7 @@ import { OBSERVE_RANGES, type ObserveRange, type TraceRow } from "../../lib/obse
 import type { Application } from "../../lib/types";
 import { ErrorState } from "../error-state";
 import { Select } from "../form";
-import { Btn, Card, Spinner } from "../ui";
+import { Btn, Card, LinkBtn, Spinner } from "../ui";
 import { LogsPanel, MetricsPanel, TracesPanel } from "./observe-data";
 import { ObserveError, ObserveSetup, ObserveStatus, ObserveVariables } from "./observe-settings";
 
@@ -29,6 +29,8 @@ export function ObserveTab({ app }: { app: Application }) {
     // until the first data arrives somebody is probably waiting for it
     refetchInterval: (q) => (q.state.data?.enabled ? (q.state.data.lastAt ? 60_000 : 10_000) : false),
   });
+  const { data: sources } = useQuery({ queryKey: ["error-sources"], queryFn: () => api.listErrorSources(), enabled: !!settings?.enabled });
+  const errors = sources?.find((s) => s.appId === app.id);
   if (!settings) return isError ? <Card style={{ padding: 16 }}><ErrorState onRetry={() => void refetch()} /></Card> : <Card style={{ padding: 16, display: "flex", justifyContent: "center" }}><Spinner /></Card>;
 
   const held = settings.lastAt !== null && settings.storedBytes > 0;
@@ -45,6 +47,7 @@ export function ObserveTab({ app }: { app: Application }) {
             <Btn key={v} variant="ghost" aria-pressed={v === shown} style={v === shown ? { borderColor: "var(--c-a)", color: "var(--c-a)" } : undefined} onClick={() => setView(v)}>{t(`observe.view_${v}`)}</Btn>
           ))}
         </div>
+        {errors && <LinkBtn href={`/errors?source=${errors.id}`} variant="ghost">{t("appErrors.openOf", { n: errors.open })}</LinkBtn>}
         {shown !== "settings" && (
           <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
             <Btn variant="ghost" onClick={() => void qc.invalidateQueries({ queryKey: [`observe-${shown}`, app.id] })}>{t("observe.refresh")}</Btn>

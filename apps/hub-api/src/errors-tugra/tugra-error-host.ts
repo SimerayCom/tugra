@@ -31,13 +31,13 @@ export class TugraErrorHost implements ErrorHost {
     await this.access.requireResourceAccess(userId, teamId, { resourceId: teamId, resolveProjectId: () => Promise.resolve(null) });
   }
 
-  async readable(userId: string): Promise<{ teamIds: string[]; apps: Map<string, string> }> {
+  async readable(userId: string): Promise<{ teamIds: string[]; apps: Map<string, { name: string; teamId: string }> }> {
     const [permissions, members] = await Promise.all([this.access.permissionsByTeam(userId), this.access.accessByTeam(userId)]);
     const teams = [...permissions].filter(([id, held]) => held.has("apps:config") && members.has(id)).map(([id]) => id);
     const apps = await this.prisma.application.findMany({ where: { teamId: { in: teams } }, select: { id: true, name: true, teamId: true, environment: { select: { projectId: true } } } });
     return {
       teamIds: teams.filter((id) => !isScoped(members.get(id))),
-      apps: new Map(apps.filter((a) => canAccessResource(members.get(a.teamId), a.id, a.environment.projectId)).map((a) => [a.id, a.name])),
+      apps: new Map(apps.filter((a) => canAccessResource(members.get(a.teamId), a.id, a.environment.projectId)).map((a) => [a.id, { name: a.name, teamId: a.teamId }])),
     };
   }
 

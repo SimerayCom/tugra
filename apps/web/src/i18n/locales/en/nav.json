@@ -18,6 +18,7 @@
   "dashboard": "Dashboard",
   "fleet": "Fleet",
   "traffic": "Traffic",
+  "errors": "Errors",
   "uptime": "Uptime",
   "statusPage": "Status page",
   "portal": "Client portal",

@@ -230,7 +230,7 @@ describe("notice banner visibility", () => {
 
 describe("grouped, collapsible sidebar nav", () => {
   const GROUPS = {
-    monitor: ["home", "dashboard", "fleet", "traffic", "uptime"],
+    monitor: ["home", "dashboard", "fleet", "traffic", "errors", "uptime"],
     build: ["projects", "apps", "databases", "appStore", "import", "importRuns", "moveOffCoolify", "sources", "registries"],
     infrastructure: ["servers", "clusters", "costs", "rollouts", "testRuns", "terminal", "destinations", "domains"],
     integrations: ["cloudCredentials", "secretProviders", "sharedVars"],

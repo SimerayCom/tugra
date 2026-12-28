@@ -75,14 +75,15 @@ export class ErrorsController {
   @Get("groups")
   @RequireScopes("read:logs")
   @ApiQuery({ name: "sourceId", required: false })
+  @ApiQuery({ name: "teamId", required: false })
   @ApiQuery({ name: "status", required: false, enum: STATUSES })
   @ApiQuery({ name: "kind", required: false, enum: KINDS })
   @ApiQuery({ name: "q", required: false })
   @ApiQuery({ name: "sort", required: false, enum: SORTS })
   @ApiQuery({ name: "after", required: false, description: "`next` of the page before" })
   @ApiZodResponse(ErrorGroupListSchema)
-  groups(@CurrentUser() user: AuthUser, @Query("sourceId") sourceId?: string, @Query("status") status?: string, @Query("kind") kind?: string, @Query("q") q?: string, @Query("sort") sort?: string, @Query("after") after?: string) {
-    return this.errors.groups(user.userId, { sourceId: sourceId || undefined, status: oneOf(STATUSES, status), kind: oneOf(KINDS, kind), q: q?.trim().slice(0, 200) || undefined, sort: oneOf(SORTS, sort) ?? "last", after: after || undefined });
+  groups(@CurrentUser() user: AuthUser, @Query("sourceId") sourceId?: string, @Query("status") status?: string, @Query("kind") kind?: string, @Query("q") q?: string, @Query("sort") sort?: string, @Query("after") after?: string, @Query("teamId") teamId?: string) {
+    return this.errors.groups(user.userId, { sourceId: sourceId || undefined, teamId: teamId || undefined, status: oneOf(STATUSES, status), kind: oneOf(KINDS, kind), q: q?.trim().slice(0, 200) || undefined, sort: oneOf(SORTS, sort) ?? "last", after: after || undefined });
   }
 
   @Get("groups/:id")

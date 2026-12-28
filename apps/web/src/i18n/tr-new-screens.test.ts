@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import enAppErrors from "./locales/en/appErrors.json";
 import enAttention from "./locales/en/attention.json";
 import enBackupHealth from "./locales/en/backupHealth.json";
 import enInstanceUpdate from "./locales/en/instanceUpdate.json";
@@ -6,6 +7,7 @@ import enProgressRun from "./locales/en/progressRun.json";
 import enRestoreTests from "./locales/en/restoreTests.json";
 import enScreenStates from "./locales/en/screenStates.json";
 import enTestRuns from "./locales/en/testRuns.json";
+import trAppErrors from "./locales/tr/appErrors.json";
 import trAttention from "./locales/tr/attention.json";
 import trBackupHealth from "./locales/tr/backupHealth.json";
 import trInstanceUpdate from "./locales/tr/instanceUpdate.json";
@@ -20,6 +22,7 @@ const holes = (s: string) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort();
 
 // what a screen says in Turkish has to say all of it: the panel falls back to English word by word, which reads as a mix
 describe.each([
+  ["appErrors", enAppErrors, trAppErrors],
   ["attention", enAttention, trAttention],
   ["backupHealth", enBackupHealth, trBackupHealth],
   ["progressRun", enProgressRun, trProgressRun],

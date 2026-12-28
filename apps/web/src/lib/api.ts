@@ -1,4 +1,5 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
+import type { ConnectErrorSource, ErrorGroupDetail, ErrorGroupList, ErrorQuery, ErrorSource, ErrorStatus, UpdateErrorSource } from "./app-errors";
 import type { ObserveInput, ObserveLogs, ObserveMetrics, ObserveSettings, TraceDetail, TraceList } from "./observe";
 import type { BackupFixResult, BackupHealth } from "./backup-health";
 import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
@@ -871,6 +872,35 @@ export const api = {
   getObserveMetrics(id: string, f: { from: number; to: number; name?: string }) {
     const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.name ? { name: f.name } : {}) });
     return apiFetch<ObserveMetrics>(`/apps/${id}/observe/metrics?${p}`);
+  },
+  // ── Errors of apps, grouped ──
+  listErrorSources() {
+    return apiFetch<ErrorSource[]>("/errors/sources");
+  },
+  connectErrorSource(input: ConnectErrorSource) {
+    return apiFetch<ErrorSource>("/errors/sources", { method: "POST", body: JSON.stringify(input) });
+  },
+  updateErrorSource(id: string, input: UpdateErrorSource) {
+    return apiFetch<ErrorSource>(`/errors/sources/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  deleteErrorSource(id: string) {
+    return apiFetch<void>(`/errors/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+  checkErrorSource(id: string) {
+    return apiFetch<ErrorSource>(`/errors/sources/${encodeURIComponent(id)}/check`, { method: "POST" });
+  },
+  forgetErrorPerson(id: string, person: string) {
+    return apiFetch<{ removed: number }>(`/errors/sources/${encodeURIComponent(id)}/forget`, { method: "POST", body: JSON.stringify({ person }) });
+  },
+  listErrorGroups(q: ErrorQuery) {
+    const p = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1]));
+    return apiFetch<ErrorGroupList>(`/errors/groups?${p}`);
+  },
+  getErrorGroup(id: string) {
+    return apiFetch<ErrorGroupDetail>(`/errors/groups/${encodeURIComponent(id)}`);
+  },
+  setErrorStatus(id: string, status: ErrorStatus, release?: string) {
+    return apiFetch<ErrorGroupDetail>(`/errors/groups/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status, ...(release ? { release } : {}) }) });
   },
   getAppImageScan(id: string) {
     return apiFetch<AppImageScan>(`/image-scan/apps/${id}`);
