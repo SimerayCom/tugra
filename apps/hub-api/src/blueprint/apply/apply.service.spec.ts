@@ -21,9 +21,10 @@ function make(first: ExportInput = state()) {
   const apps = { create: jest.fn(async (..._args: unknown[]) => ({ id: "a9" })), remove: ok(), setLimits: ok(), setDescription: ok(), setSource: ok() };
   const databases = { createPinned: jest.fn(async (..._args: unknown[]) => ({ id: "d9" })), remove: ok(), setPort: ok(), setTags: ok() };
   const tasks = { create: ok(), update: ok(), remove: ok() };
+  const gates = { imageScanOn: jest.fn(async () => true), set: ok() };
   const links = { create: jest.fn(async (_u: string, _a: string, i: { envVar: string }) => ({ envVar: i.envVar })) };
-  const svc = new ProjectFileService(prisma as never, audit as never, crypto as never, exports as never, projects as never, apps as never, databases as never, {} as never, {} as never, {} as never, {} as never, {} as never, tasks as never, links as never);
-  return { svc, prisma, audit, exports, projects, apps, databases, tasks, links, change: (next: ExportInput) => (now = next) };
+  const svc = new ProjectFileService(prisma as never, audit as never, crypto as never, exports as never, projects as never, apps as never, databases as never, {} as never, {} as never, gates as never, {} as never, {} as never, tasks as never, links as never);
+  return { svc, prisma, audit, exports, projects, apps, databases, gates, tasks, links, change: (next: ExportInput) => (now = next) };
 }
 
 const fileOf = (from: ExportInput, edit: (f: any) => void = () => undefined): string => { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -56,6 +57,20 @@ describe("ProjectFileService", () => {
     expect([out.complete, out.deleted]).toEqual([true, []]);
     expect(w.apps.setLimits).toHaveBeenCalledWith("u1", "a1", { memoryMb: 512 });
     expect(w.audit.log).toHaveBeenCalledWith({ actor: "u1", action: "project.file.apply", target: "p1", meta: { created: 0, changed: 1, failed: 0, deleted: 0, complete: true } });
+  });
+
+  it("scanning is off: the comparison says so, and the approval beside the rule is written", async () => {
+    const w = make();
+    const file = fileOf(state(), (f) => (webOf(f).deploy = { ...webOf(f).deploy, gate: { approval: true, scan: { from: "high" } } }));
+    const on = await w.svc.plan("u1", { projectId: "p1", file });
+    expect(on.items.find((i) => i.kind === "app")!.notes).toEqual([]);
+    w.gates.imageScanOn.mockResolvedValue(false);
+    // turned off after the comparison: what was confirmed is not what would be written
+    await expect(w.svc.apply(ALL, { projectId: "p1", file, fingerprint: on.fingerprint, delete: [] })).rejects.toBeInstanceOf(ConflictException);
+    expect((await w.svc.plan("u1", { projectId: "p1", file })).items.find((i) => i.kind === "app")).toMatchObject({ action: "change", notes: [{ code: "scan_off", path: "deploy.gate.scan" }] });
+    const out = await run(w, file);
+    expect(out.items.find((i) => i.kind === "app")).toMatchObject({ status: "changed", written: ["deploy.gate"], problems: [] });
+    expect(w.gates.set).toHaveBeenCalledWith("u1", "a1", expect.objectContaining({ approval: true, scan: null }));
   });
 
   it("the second time there is nothing left to do", async () => {

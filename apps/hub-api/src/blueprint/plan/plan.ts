@@ -63,14 +63,17 @@ export interface Plan {
 export interface PlanOptions {
   /** The server for new resources whose own server is not known here. */
   serverId?: string;
+  /** Images are not looked at on this instance. */
+  imageScanOff?: boolean;
 }
 
 export const placeOf = (environment: string, name: string): string => JSON.stringify([environment, name]);
 const MAX_NOTE_PATH = 200;
 
-function contextOf(names: TeamNames, hide: readonly string[]): PlanContext {
+function contextOf(names: TeamNames, hide: readonly string[], options: PlanOptions): PlanContext {
   return {
     hide,
+    imageScan: !options.imageScanOff,
     idOf: (kind, name) => {
       const found = names[kind].filter((x) => x.name === name);
       if (found.length !== 1) throw new PlanProblem(found.length ? "name_ambiguous" : "name_not_found");
@@ -158,7 +161,7 @@ function fresh(kind: "app" | "database", k: Kind, r: FileResource, environment: 
 /** Compares the file with the project. It writes nothing. */
 export function planOf(file: BlueprintFile, input: ExportInput, names: TeamNames, options: PlanOptions = {}): Plan {
   const { hide, byId } = nodesOf(input);
-  const ctx = contextOf(names, hide);
+  const ctx = contextOf(names, hide, options);
   const { project } = input;
   const items: Planned[] = [];
   const onlyHere: OnlyHere[] = [];

@@ -25,6 +25,7 @@ export const NOTE_CODES = [
   "not_for_this", // another kind of app has this setting
   "duplicate", // two resources have the same name
   "server_unknown", // a new resource, and its server is not here
+  "scan_off", // images are not looked at on this instance: that part is left out
 ] as const;
 export type NoteCode = (typeof NOTE_CODES)[number];
 export interface PlanNote {
@@ -76,6 +77,8 @@ export interface PlanContext {
   idOf: (kind: RefKind | "testProfile", name: string) => string;
   /** Values no answer may contain. */
   hide: readonly string[];
+  /** Looking into images is turned on here. */
+  imageScan: boolean;
 }
 
 /** The settings as they will be: what the file changes, over what is stored. */
@@ -118,6 +121,8 @@ export interface Kind {
   madeWith: ReadonlySet<string>;
   /** One spelling for settings that can be written in several ways. */
   spelling: Record<string, (value: unknown) => unknown>;
+  /** Leaves out a part of a setting that cannot be set here, so that the rest of it still can. The note says what stays out. */
+  fit?: Record<string, (value: unknown, is: unknown, ctx: PlanContext, app: { source: string; clustered: boolean }) => { value: unknown; note: PlanNote } | null>;
 }
 
 export interface Settled {
@@ -144,6 +149,16 @@ export function noteOf(e: unknown, path: string): PlanNote {
   throw e;
 }
 
+/** Whether a new app gets onto the cluster that the file names: one that is not here leaves it on a server. */
+function joins(cluster: unknown, ctx: PlanContext): boolean {
+  if (cluster === undefined || cluster === null) return false;
+  try {
+    return ctx.idOf("cluster", String(cluster)) !== "";
+  } catch {
+    return false;
+  }
+}
+
 /** Compares one node of the file with what is stored and prepares the writes. `now` null: the resource is new and has the values of a new one. */
 export function settle(given: Flat, now: Nodes, kind: Kind, ctx: PlanContext, state: { source: string; isNew: boolean }): Settled {
   const out: Settled = { changes: [], notes: [], kept: [], work: [] };
@@ -153,6 +168,7 @@ export function settle(given: Flat, now: Nodes, kind: Kind, ctx: PlanContext, st
   for (const path of given.unknown) out.notes.push({ code: "unknown", path });
 
   const differs = new Map<string, unknown>();
+  const clustered = state.isNew ? joins(given.values.get("cluster"), ctx) : (stored.get("cluster") ?? null) !== null;
   for (const [path, raw] of given.values) {
     if (path === "secrets" || path === "notIncluded" || path === "name") continue;
     let value = spell(path, raw);
@@ -163,6 +179,12 @@ export function settle(given: Flat, now: Nodes, kind: Kind, ctx: PlanContext, st
       out.kept.push(...merged.kept.map((n) => `${path}: ${n}`));
     }
     if (same(value, is) || same(raw, shown.get(path) ?? null)) continue;
+    const fitted = kind.fit?.[path]?.(value, is, ctx, { source: state.source, clustered });
+    if (fitted) {
+      out.notes.push(fitted.note);
+      value = fitted.value;
+      if (same(value, is)) continue;
+    }
     const why = kind.notWritten[path];
     if (why === "follows" || (state.isNew && kind.madeWith.has(path) && why)) continue;
     if (hasHidden(value)) out.notes.push({ code: "hidden", path });

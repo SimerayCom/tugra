@@ -114,6 +114,7 @@ export class ProjectFileService {
   private async compare(userId: string, input: ProjectFilePlanInput): Promise<{ plan: Plan; file: BlueprintFile; fingerprint: string }> {
     const now = await this.exports.read(userId, input.projectId); // asks for every permission first
     const names = await this.namesOf(now.project.teamId, now.project.id);
+    const imageScanOff = !(await this.services.gates.imageScanOn());
     if (input.serverId && !names.server.some((s) => s.id === input.serverId)) throw new BadRequestException({ statusCode: 400, code: "server_not_found", message: "server not found in this team" });
     let file: BlueprintFile;
     try {
@@ -122,14 +123,14 @@ export class ProjectFileService {
       if (e instanceof BlueprintFileError) throw new BadRequestException({ statusCode: 400, code: e.code, message: e.message, line: e.line ?? null });
       throw e;
     }
-    return this.exports.readable(() => ({ file, plan: planOf(file, now, names, { serverId: input.serverId }), fingerprint: this.fingerprint(now, names, input) }));
+    return this.exports.readable(() => ({ file, plan: planOf(file, now, names, { serverId: input.serverId, imageScanOff }), fingerprint: this.fingerprint(now, names, imageScanOff, input) }));
   }
 
   /** Changes with everything the comparison looks at. It is keyed: the settings can hold secrets, and a bare hash of them could be guessed at. */
-  private fingerprint(now: ExportInput, names: TeamNames, input: ProjectFilePlanInput): string {
+  private fingerprint(now: ExportInput, names: TeamNames, imageScanOff: boolean, input: ProjectFilePlanInput): string {
     const state = [...nodesOf(now).byId].map(([id, n]) => [id, n.stored] as const).sort(([a], [b]) => (a < b ? -1 : 1));
     const environments = now.project.environments.map((e) => [e.id, e.name, e.isDefault, e.variables.map((v) => v.key).sort(), e.applications.flatMap((a) => a.scheduledTasks.map((t) => t.id)).sort()]).sort();
-    return this.crypto.hmac(JSON.stringify(["project-file", now.project.id, state, environments, now.project.variables.map((v) => v.key).sort(), names, input.serverId ?? null, input.file]));
+    return this.crypto.hmac(JSON.stringify(["project-file", now.project.id, state, environments, now.project.variables.map((v) => v.key).sort(), names, imageScanOff, input.serverId ?? null, input.file]));
   }
 
   private async namesOf(teamId: string, projectId: string): Promise<TeamNames> {

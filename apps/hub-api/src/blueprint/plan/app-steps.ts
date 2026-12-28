@@ -5,12 +5,13 @@ import { normalizeTags } from "../../common/tags";
 import { cleanGitUrl } from "../../deploy/git-url";
 import { normalizeAopCa } from "../../deploy/origin-lock-labels";
 import { validateHostMounts } from "../../deploy/docker-options-safety";
+import { ScanRuleSchema } from "../../deploy-gates/scan/rule";
 import { GateSettingsSchema, NO_GATE, TEST_WAIT_MIN } from "../../deploy-gates/settings";
 import { SetGitReportSchema } from "../../git-sources/commit-status/commit-status.service";
 import { ComposeDumpsSchema } from "../../volume-backups/compose-dumps";
 import { VolumeBackupConfigSchema } from "../../volume-backups/dto";
 import { ordered, unset, type Obj } from "../export/blueprint";
-import { PlanProblem, step, type Kind, type Next, type Step } from "./settle";
+import { PlanProblem, step, type Kind, type Next, type PlanContext, type PlanNote, type Step } from "./settle";
 import { APP_LEAVES, isObj } from "./values";
 
 const GIT = ["GIT"];
@@ -174,7 +175,7 @@ const STEPS: Step[] = [
       if (!isObj(g)) return g;
       // a name it does not know would be dropped without a word, and show as a difference for ever
       if (hasOther(g, GATE_NAMES) || (isObj(g.scan) && hasOther(g.scan, SCAN_NAMES))) throw new PlanProblem("unknown", "deploy.gate");
-      return only({ approval: g.approval, testProfileId: g.tests === undefined ? null : ctx.idOf("testProfile", String(g.tests)), testWaitMin: g.testWaitMinutes, whenUnknown: g.withoutResult, freezes: g.freezes, scan: isObj(g.scan) ? only({ from: g.scan.from, onlyFixable: g.scan.onlyFixable, whenUnknown: g.scan.withoutResult, ignore: g.scan.ignore }) : g.scan });
+      return only({ approval: g.approval, testProfileId: g.tests === undefined ? null : ctx.idOf("testProfile", String(g.tests)), testWaitMin: g.testWaitMinutes, whenUnknown: g.withoutResult, freezes: g.freezes, scan: isObj(g.scan) ? scanInput(g.scan) : g.scan });
     },
     (s, u, id, i) => s.gates.set(u, id, i),
   ),
@@ -269,6 +270,21 @@ function gate(v: unknown): unknown {
 function scanOf({ from, onlyFixable, withoutResult, ignore, ...others }: Record<string, unknown>): unknown {
   return ordered({ from: from ?? "critical", onlyFixable: onlyFixable ?? false, withoutResult: withoutResult ?? "stop", ...(unset(ignore) ? {} : { ignore }), ...others });
 }
+/** The rule for the image as the setting of the gate has it. */
+const scanInput = (scan: Obj): Obj => only({ from: scan.from, onlyFixable: scan.onlyFixable, whenUnknown: scan.withoutResult, ignore: scan.ignore });
+
+/**
+ * A rule for the image is taken only where an image can be looked at, and the gate is written in one piece: without this an approval and the
+ * freeze hours beside the rule would be refused with it. A rule that is set already may change. One with a mistake stays in, so that the
+ * mistake is named. A gate that would have nothing else in it stays as it is: leaving out a rule must not take away an approval.
+ */
+function gateHere(v: unknown, is: unknown, ctx: PlanContext, app: { source: string; clustered: boolean }): { value: unknown; note: PlanNote } | null {
+  if (!isObj(v) || !isObj(v.scan) || (isObj(is) && !unset(is.scan))) return null;
+  const kind = app.source === "COMPOSE" || app.clustered;
+  if (!kind && ctx.imageScan) return null;
+  if (hasOther(v.scan, SCAN_NAMES) || !ScanRuleSchema.safeParse(scanInput(v.scan)).success) return null;
+  return { value: gate({ ...v, scan: null }) ?? is, note: { code: kind ? "not_for_this" : "scan_off", path: "deploy.gate.scan" } };
+}
 function ports(v: unknown): unknown {
   const read = dto.SetExtraPortsSchema.safeParse({ ports: v });
   return read.success ? storedExtraPorts(read.data.ports) : v;
@@ -330,6 +346,7 @@ export const APP_KIND: Kind = {
     "domains.services": (v) => (Array.isArray(v) ? v.map((d) => (isObj(d) ? { ...d, host: lower(d.host) } : d)).sort(byText) : v),
     "domains.originPullCa": (v) => (typeof v === "string" ? (normalizeAopCa(v) ?? v) : v),
   },
+  fit: { "deploy.gate": gateHere },
 };
 
 const takesCommand = (type: unknown): boolean => unset(type) || type === "CMD";

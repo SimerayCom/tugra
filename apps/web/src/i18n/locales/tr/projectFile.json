@@ -52,7 +52,8 @@
     "by_hand": "bunu dosya değiştirmez. Kendi sayfasında değiştirin",
     "not_for_this": "bu tür uygulamada bu ayar yok",
     "duplicate": "bu ad birden çok şeyi gösteriyor",
-    "server_unknown": "sunucu bu takımda yok. Yukarıdan birini seçin"
+    "server_unknown": "sunucu bu takımda yok. Yukarıdan birini seçin",
+    "scan_off": "bu kurulumda imaj taraması kapalı, bu yüzden imaj kuralı dışarıda bırakılır"
   },
   "error": {
     "file_too_large": "Dosya çok büyük. En çok 1 MB olabilir.",

@@ -40,6 +40,7 @@ const NOTES: Record<string, string> = {
   not_for_this: "this kind of app does not have the setting",
   duplicate: "the name stands for more than one thing",
   server_unknown: "the server is not in this team, choose one with --server",
+  scan_off: "image scanning is turned off on this instance, so the rule for the image is left out",
 };
 const NEEDS: Record<string, string> = {
   variable: "variables without a value",

@@ -21,6 +21,7 @@ The image is built (or pulled) first, on the server that builds the app. Its sys
 - *Ignored for a while*: a vulnerability you have looked at stops nothing until the time you set. After it, it counts again.
 - *When the image cannot be judged* decides when scanning is turned off on the instance, a list could not be fetched or is older than three days, the distribution has no list, or the image could not be read. *Do not deploy* is the default. What was found in the part that could be judged stops the deployment either way.
 - It is not offered for a compose stack or an app on a cluster. An app that becomes one of them later counts as one that cannot be judged.
+- A [settings file](export-settings.md) with such a rule can be applied where scanning is turned off, or to such an app. The comparison says that the rule is left out; an approval, the test and the freeze hours of the same gate are applied. A gate that has only such a rule changes nothing. Once scanning is on, applying the file again adds the rule.
 - The first look can take some minutes, because the lists are fetched then. The deployment holds the app's turn in the queue meanwhile, and can be cancelled. A server that goes away during it makes the deployment fail, as in any other step.
 - An image that passed is not looked at again by this. New vulnerabilities in what runs are shown on the app's page by the image scan.
 

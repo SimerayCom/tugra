@@ -120,7 +120,12 @@ export class DeployGatesService implements OnApplicationBootstrap {
 
   private async scanUnavailable(app: Application): Promise<"off" | "kind" | null> {
     if (app.source === "COMPOSE" || app.clusterId) return "kind";
-    return (await this.scans.enabled()) ? null : "off";
+    return (await this.imageScanOn()) ? null : "off";
+  }
+
+  /** Can a gate ask for a look into the image on this instance? */
+  imageScanOn(): Promise<boolean> {
+    return this.scans.enabled();
   }
 
   /** Test profiles of the team that belong to no project or to the app's own. */

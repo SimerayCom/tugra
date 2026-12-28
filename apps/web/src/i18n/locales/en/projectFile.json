@@ -52,7 +52,8 @@
     "by_hand": "a file does not change this. Change it on its page",
     "not_for_this": "this kind of app does not have the setting",
     "duplicate": "the name stands for more than one thing",
-    "server_unknown": "the server is not in this team. Choose one above"
+    "server_unknown": "the server is not in this team. Choose one above",
+    "scan_off": "image scanning is turned off on this instance, so the rule for the image is left out"
   },
   "error": {
     "file_too_large": "The file is too large. It can have up to 1 MB.",

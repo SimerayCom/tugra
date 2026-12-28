@@ -20,10 +20,10 @@ const here = (apps: Row[] = [plain()], databases: Row[] = [], names = NAMES): Ex
   input(project({ environments: [environment({ applications: apps.map((a, i) => app({ id: `a${i + 1}`, ...a })), databases: databases.map((d, i) => database({ id: `d${i + 1}`, ...d })) })] }), names);
 
 /** The file of `from`, with `edit` made to it, against what is there now. */
-function planFile(now: ExportInput, edit: (file: any) => void = () => undefined, o: { names?: TeamNames; serverId?: string; from?: ExportInput } = {}): Plan { // eslint-disable-line @typescript-eslint/no-explicit-any
+function planFile(now: ExportInput, edit: (file: any) => void = () => undefined, o: { names?: TeamNames; serverId?: string; from?: ExportInput; imageScanOff?: boolean } = {}): Plan { // eslint-disable-line @typescript-eslint/no-explicit-any
   const file = structuredClone(blueprintOf(o.from ?? now)) as Obj;
   edit(file);
-  return planOf(readBlueprint(stringify(file)), now, o.names ?? team(), { serverId: o.serverId });
+  return planOf(readBlueprint(stringify(file)), now, o.names ?? team(), { serverId: o.serverId, imageScanOff: o.imageScanOff });
 }
 const itemOf = (plan: Plan, kind: string, name: string): Planned => plan.items.find((i) => i.kind === kind && i.name === name)!;
 const firstApp = (f: any) => f.environments[0].apps[0]; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -223,6 +223,40 @@ describe("comparing a file with its project", () => {
     expect(itemOf(planFile(here([plain({ deployGate: gate })])), "app", "web")).toMatchObject({ action: "none", notes: [] });
     const misnamed = itemOf(planFile(here(), (f) => (firstApp(f).deploy = { ...firstApp(f).deploy, gate: { scan: { whenUnknown: "pass" } } })), "app", "web");
     expect([misnamed.notes, misnamed.work]).toEqual([[expect.objectContaining({ code: "unknown", path: "deploy.gate" })], []]);
+  });
+
+  it("where no image can be looked at, only the rule for it stays out of the gate", async () => {
+    const freezes = [{ repeat: "weekly", weekdays: [5], startTime: "18:00", durationMin: 600, timezone: "UTC" }];
+    const withGate = (gate: object) => (f: unknown) => (firstApp(f).deploy = { ...firstApp(f).deploy, gate });
+    const wanted = { approval: true, testProfileId: null, testWaitMin: 60, whenUnknown: "stop", freezes, scan: null };
+    const off = itemOf(planFile(here(), withGate({ approval: true, freezes, scan: { from: "high" } }), { imageScanOff: true }), "app", "web");
+    expect([off.action, off.notes]).toEqual(["change", [{ code: "scan_off", path: "deploy.gate.scan" }]]);
+    expect(off.changes[0]!.to).not.toContain("scan");
+    expect(await written(off)).toEqual([["gates.set", "u1", "a1", wanted]]);
+
+    // the second time only the note is left
+    const applied = here([plain({ deployGate: wanted })]);
+    expect(itemOf(planFile(applied, withGate({ approval: true, freezes, scan: { from: "high" } }), { imageScanOff: true }), "app", "web")).toMatchObject({ action: "none", notes: [{ code: "scan_off" }] });
+    // and with scanning on, the rule goes in
+    expect(await written(itemOf(planFile(applied, withGate({ approval: true, freezes, scan: { from: "high" } })), "app", "web"))).toEqual([["gates.set", "u1", "a1", expect.objectContaining({ scan: expect.objectContaining({ from: "high" }) })]]);
+
+    // a stack has no single image, whatever the instance does
+    const stack = here([plain({ source: "COMPOSE", image: null, composeFile: "services:\n  web: {}\n" })]);
+    const compose = itemOf(planFile(stack, withGate({ approval: true, scan: { from: "critical" } })), "app", "web");
+    expect(compose.notes).toEqual(expect.arrayContaining([{ code: "not_for_this", path: "deploy.gate.scan" }]));
+    expect(await written(compose)).toEqual([["gates.set", "u1", "a1", { ...wanted, freezes: [] }]]);
+
+    // a cluster that is not here does not make it an app on a cluster
+    const onCluster = (cluster: string) => (f: any) => Object.assign(firstApp(f), { name: "new", cluster, deploy: { gate: { approval: true, scan: { from: "high" } } } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(itemOf(planFile(here(), onCluster("nowhere")), "app", "new").notes).not.toContainEqual({ code: "not_for_this", path: "deploy.gate.scan" });
+
+    // with nothing but the rule in the file, the approval that is set stays
+    expect(itemOf(planFile(applied, withGate({ scan: { from: "high" } }), { imageScanOff: true }), "app", "web")).toMatchObject({ action: "none", notes: [{ code: "scan_off" }], changes: [] });
+
+    // a rule that is set stays and may change; a mistake in one is named, not left out
+    const set = here([plain({ deployGate: { ...wanted, scan: { from: "critical", onlyFixable: false, whenUnknown: "stop", ignore: [] } } })]);
+    expect(itemOf(planFile(set, withGate({ approval: true, freezes, scan: { from: "low" } }), { imageScanOff: true }), "app", "web")).toMatchObject({ action: "change", notes: [] });
+    expect(itemOf(planFile(here(), withGate({ scan: { from: "sometimes" } }), { imageScanOff: true }), "app", "web")).toMatchObject({ action: "none", notes: [{ code: "invalid", path: "deploy.gate" }] });
   });
 
   it("a service for commands needs a command", () => {
