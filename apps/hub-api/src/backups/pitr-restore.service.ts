@@ -50,6 +50,7 @@ import {
   type WalObject,
 } from "./pitr-restore-script";
 import { setBounded } from "../common/bounded-map";
+import { buildMongoApplyScript, isOplogName, oplogClosedObjects, oplogIntervals, splitOplogAnchor } from "./oplog";
 import {
   BINLOG_REPLAY_FAILED,
   binlogApplied,
@@ -216,7 +217,8 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
     const dest = await this.runner.destinationSpecById(db.backupDestinationId);
     const objects = await this.listObjects(db, dest);
     if (!objects) return none("list_failed");
-    const picks = isBinlogEngine(db.engine) ? binlogIntervals(rows, objects, MAX_STAGE_SEGMENTS) : baseIntervals(rows, objects);
+    const picks =
+      db.engine === "MONGO" ? oplogIntervals(rows, objects, MAX_STAGE_SEGMENTS) : isBinlogEngine(db.engine) ? binlogIntervals(rows, objects, MAX_STAGE_SEGMENTS) : baseIntervals(rows, objects);
     if (picks.length === 0) return { view: this.empty("no_wal"), picks: [], objects, dest };
     const { earliest, latest } = recoverableWindow(picks);
     const view: PitrWindowView = {
@@ -236,10 +238,10 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
       const r = await this.agentWs.sendCommand(db.serverId, buildWalObjectListScript(db.id, dest, { after }), "backup", LIST_TIMEOUT_MS);
       if (r.exitCode !== 0) return null;
-      const parsed = parseWalObjects(r.output, dest, isBinlogEngine(db.engine) ? isBinlogName : undefined);
+      const parsed = parseWalObjects(r.output, dest, db.engine === "MONGO" ? isOplogName : isBinlogEngine(db.engine) ? isBinlogName : undefined);
       if (!parsed) return null;
       all.push(...parsed.objects);
-      if (!parsed.more) return isBinlogEngine(db.engine) ? binlogClosedObjects(all) : all;
+      if (!parsed.more) return db.engine === "MONGO" ? oplogClosedObjects(all) : isBinlogEngine(db.engine) ? binlogClosedObjects(all) : all;
       after = parsed.last;
     }
     this.logger.warn(`pitr window for database ${db.id}: WAL listing exceeded ${MAX_LIST_PAGES} pages; chain too long`);
@@ -264,7 +266,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
     if (!this.claims.claim(src.id)) throw new ConflictException("a point-in-time restore of this database is already running");
     let launched = false;
     try {
-      if (!supportsPitr(src.engine)) throw new BadRequestException("point-in-time restore is supported only for Postgres, MySQL and MariaDB");
+      if (!supportsPitr(src.engine)) throw new BadRequestException("point-in-time restore is supported only for Postgres, MySQL, MariaDB and MongoDB");
       if (!src.pitrEnabled || !src.pitrEnabledAt) throw new ConflictException("enable PITR on this database first");
       if (!this.agentWs.isOnline(src.serverId)) throw new AgentOfflineException();
       if (!(await this.agentWs.isCapabilityGranted(src.serverId, "backup")) || !(await this.agentWs.isCapabilityGranted(src.serverId, "database"))) {
@@ -281,20 +283,21 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
       if (inflight) throw new ConflictException("a point-in-time restore of this database is already running");
 
       const { view, picks, objects, dest } = await this.computeWindow(src); // fresh, never the cache
-      const binlog = isBinlogEngine(src.engine);
-      if (view.reason || !dest) throw new UnprocessableEntityException(windowReasonText(view.reason, binlog));
-      const pick = binlog ? pickBinlogBase(picks, targetTime) : pickBase(picks.map((p) => p.base), objects, targetTime);
+      const log = logName(src.engine);
+      if (view.reason || !dest) throw new UnprocessableEntityException(windowReasonText(view.reason, log));
+      // both the binary log and the oplog chains carry their reach in the picks
+      const pick = src.engine !== "POSTGRES" ? pickBinlogBase(picks, targetTime) : pickBase(picks.map((p) => p.base), objects, targetTime);
       if (!pick) {
         const hint =
           view.earliest && targetTime < view.earliest
             ? `the earliest recoverable moment is ${view.earliest.toISOString()}`
             : view.latest && targetTime > view.latest
               ? `the latest recoverable moment is ${view.latest.toISOString()}`
-              : `no base backup + contiguous ${binlog ? "binary log" : "WAL"} covers that moment (a gap in the archived chain)`;
+              : `no base backup + contiguous ${log} covers that moment (a gap in the archived chain)`;
         throw new UnprocessableEntityException(`that time is not recoverable: ${hint}`);
       }
       const run = stageSetFor(pick.run, targetTime);
-      if (run.length > MAX_STAGE_SEGMENTS) throw new UnprocessableEntityException(`too much ${binlog ? "binary log" : "WAL"} to replay in one restore; take a newer base backup first`);
+      if (run.length > MAX_STAGE_SEGMENTS) throw new UnprocessableEntityException(`too much ${log} to replay in one restore; take a newer base backup first`);
       const names = [...run.map((o) => o.name), ...objects.filter((o) => o.name.endsWith(".history")).map((o) => o.name)];
 
       await this.inFlight?.refuseDuringUpdate([src.serverId]);
@@ -355,7 +358,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
 
   private async execute(ctx: Ctx): Promise<void> {
     const { src, target, pick, dest, targetTime, actor, names } = ctx;
-    if (isBinlogEngine(src.engine)) return this.executeBinlog(ctx);
+    if (src.engine !== "POSTGRES") return this.executeLogical(ctx);
     let promoted: { lsn: string; timeline: number } | null = null;
     try {
       // 1. prepare the staging dir (pull image, PGDATA + uid checks, disk)
@@ -434,35 +437,30 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
-   * MySQL / MariaDB replay: stage the binary logs → start the new database empty → load the base dump → replay up to the target.
+   * MySQL / MariaDB / MongoDB replay: stage the binary logs (or oplog slices) → start the new database empty → load the base dump → replay up to the target.
    * The successful load and replay is the commit point, as promotion is for Postgres.
    */
-  private async executeBinlog(ctx: Ctx): Promise<void> {
+  private async executeLogical(ctx: Ctx): Promise<void> {
     const { src, target, pick, dest, targetTime, actor, names } = ctx;
     let done: { position: string };
     try {
       const bytes = pick.run.reduce((sum, o) => sum + o.size, 0);
-      const prep = await this.agentWs.sendCommand(src.serverId, buildBinlogPrepareScript(target.id, bytes), "backup", PREPARE_TIMEOUT_MS);
+      const mongo = src.engine === "MONGO";
+      const prep = await this.agentWs.sendCommand(src.serverId, buildBinlogPrepareScript(target.id, bytes, mongo ? "oplog" : undefined), "backup", PREPARE_TIMEOUT_MS);
       if (prep.exitCode !== 0) return this.fail(ctx, "prepare", prep.exitCode, prep.output);
-      if (!(await this.stage(ctx, isBinlogName))) return;
+      if (!(await this.stage(ctx, mongo ? isOplogName : isBinlogName))) return;
       const base = await this.prisma.baseBackup.findUnique({ where: { id: pick.base.id } });
-      const anchor = splitAnchor(base?.startLsn);
-      if (!base || !anchor) return this.fail(ctx, "seed", null, "the base backup row disappeared");
+      const anchor = mongo ? null : splitAnchor(base?.startLsn);
+      const oplogAnchor = mongo ? splitOplogAnchor(base?.startLsn) : null;
+      if (!base || (!anchor && !oplogAnchor)) return this.fail(ctx, "seed", null, "the base backup row disappeared");
       // the new database runs but is still empty: it is never recorded RUNNING before the replay is in (a restart would take that as success)
       const out = await this.databases.reprovision(target, actor, { pitr: false, keepProvisioning: true });
       if (out.row.status !== DbStatus.PROVISIONING) return this.fail(ctx, "start", out.exitCode, out.error ?? out.output);
-      const script = buildBinlogApplyScript({
-        target: this.runner.toSpec(target),
-        srcId: src.id,
-        baseFilename: base.filename,
-        dest,
-        files: names,
-        position: anchor.position,
-        targetTime,
-      });
+      const input = { target: this.runner.toSpec(target), srcId: src.id, baseFilename: base.filename, dest, files: names, targetTime };
+      const script = anchor ? buildBinlogApplyScript({ ...input, position: anchor.position }) : buildMongoApplyScript({ ...input, anchor: oplogAnchor! });
       const r = await this.applyBinlog(ctx, script);
       if (r.exitCode !== 0 || !binlogApplied(r.output)) return this.fail(ctx, "apply", r.exitCode, r.output);
-      done = { position: `${anchor.file}:${anchor.position}` };
+      done = { position: anchor ? `${anchor.file}:${anchor.position}` : base.startLsn! };
     } catch (e) {
       await this.fail(ctx, "unexpected", null, e instanceof Error ? e.message : String(e));
       return;
@@ -529,17 +527,21 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
   private async fail(ctx: Ctx, step: string, exitCode: number | null, output: string): Promise<void> {
     const { src, target, actor } = ctx;
     const phase = (["prepare", "seed", "stage", "wait"].includes(step) ? step : "wait") as "prepare" | "seed" | "stage" | "wait";
-    const binlog = isBinlogEngine(src.engine);
+    const binlog = src.engine !== "POSTGRES";
     const hint =
       step === "start"
         ? "The restored container could not be started."
         : step === "unexpected"
           ? "An unexpected error interrupted the restore."
           : step === "apply"
-            ? "The base backup could not be loaded or the binary logs could not be replayed (see the log tail)."
-            : binlog && phase !== "wait"
-              ? binlogRestoreExitHint(exitCode, phase)
-              : pitrRestoreExitHint(exitCode, phase);
+            ? `The base backup could not be loaded or the ${src.engine === "MONGO" ? "oplog" : "binary logs"} could not be replayed (see the log tail).`
+            : src.engine === "MONGO" && (phase === "stage" || (phase === "prepare" && exitCode === 24))
+              ? phase === "stage"
+                ? "An oplog slice could not be downloaded from the backup destination."
+                : "Not enough free disk under /etc/tugra to stage the oplog for this restore."
+              : binlog && phase !== "wait"
+                ? binlogRestoreExitHint(exitCode, phase)
+                : pitrRestoreExitHint(exitCode, phase);
     let password: string | undefined;
     try {
       password = this.runner.toSpec(src).credentials.password;
@@ -591,7 +593,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
           await this.finishOrphan(rec, RestoreStatus.SUCCESS, null, { reaped: false });
           continue;
         }
-        if (isBinlogEngine(target.engine)) {
+        if (target.engine !== "POSTGRES") {
           // the replay is one long command: only the marks it leaves prove anything, and without one the row is left until it is stale
           const mark = this.agentWs.isOnline(target.serverId)
             ? await this.agentWs.sendCommand(target.serverId, buildBinlogDoneProbeScript(target), "database", (PROBE_CALL_SEC + 30) * 1000).catch((e) => {
@@ -681,7 +683,12 @@ function reapNote(reap: ReapOutcome): string {
     : " (the host cleanup of the restored container/volume could not be confirmed — delete the FAILED database to retry)";
 }
 
-function windowReasonText(reason: PitrWindowView["reason"], binlog: boolean): string {
+/** What the archive of an engine is called in messages. */
+function logName(engine: string): "WAL" | "binary log" | "oplog" {
+  return engine === "MONGO" ? "oplog" : isBinlogEngine(engine) ? "binary log" : "WAL";
+}
+
+function windowReasonText(reason: PitrWindowView["reason"], log: ReturnType<typeof logName>): string {
   switch (reason) {
     case "not_enabled":
       return "PITR is not active on this database";
@@ -692,9 +699,9 @@ function windowReasonText(reason: PitrWindowView["reason"], binlog: boolean): st
     case "capability":
       return "the 'backup' capability is not granted on this server";
     case "list_failed":
-      return `the ${binlog ? "stored binary log" : "archived WAL"} could not be listed at the backup destination`;
+      return `the ${log === "WAL" ? "archived WAL" : `stored ${log}`} could not be listed at the backup destination`;
     case "no_wal":
-      return `no contiguous ${binlog ? "stored binary log" : "archived WAL"} follows any base backup yet`;
+      return `no contiguous ${log === "WAL" ? "archived WAL" : `stored ${log}`} follows any base backup yet`;
     default:
       return "that time is not recoverable";
   }

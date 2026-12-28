@@ -172,9 +172,23 @@ describe("PitrService.enable", () => {
   });
 
   it("rejects an engine without PITR (400) with no agent call", async () => {
-    const { svc, sendCommand } = make({ row: { engine: "MONGO" } });
+    const { svc, sendCommand } = make({ row: { engine: "REDIS" } });
     await expect(svc.enable("u1", "db1")).rejects.toBeInstanceOf(BadRequestException);
     expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("enables MongoDB as a replica set, and refuses a published port before any agent call", async () => {
+    const mongo = { engine: "MONGO", image: "mongo:7" };
+    const { svc, sendCommand, reprovision } = make({ row: mongo, spec: { ...spec, ...mongo, port: 27017 }, results: [OK, OK, { output: "TUGRA_MONGO_VERIFY ok ts=100:1", exitCode: 0 }] });
+    await svc.enable("u1", "db1");
+    const scripts = sendCommand.mock.calls.map((c) => String(c[1]));
+    expect(scripts.some((s) => s.includes("TUGRA_MONGO_PREFLIGHT"))).toBe(true);
+    expect(scripts.some((s) => s.includes("TUGRA_MONGO_VERIFY"))).toBe(true);
+    expect(reprovision).toHaveBeenCalledWith(expect.anything(), "u1", { pitr: true });
+
+    const published = make({ row: { ...mongo, hostPort: 27018 } as never });
+    await expect(published.svc.enable("u1", "db1")).rejects.toThrow(/public port/);
+    expect(published.sendCommand).not.toHaveBeenCalled();
   });
 
   it("enables MariaDB with its own preflight and verify scripts, and refuses a cluster image before any agent call", async () => {

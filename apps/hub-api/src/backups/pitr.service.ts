@@ -25,6 +25,8 @@ import { WalShipperRunnerService } from "./wal-shipper-runner.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import { scrubRunOutput } from "./backup-script";
 import { binlogExitHint, buildBinlogPreflightScript, buildBinlogVerifyScript, CLUSTER_REFUSAL, isBinlogEngine, isClusterImage, parseBinlogVerify, PITR_ENGINES, supportsPitr } from "./binlog";
+import { buildMongoPreflightScript, buildMongoVerifyScript, mongoExitHint, parseMongoVerify } from "./oplog";
+import { mongoKeyHostDir } from "../databases/mongo-replset";
 import { buildPitrPreflightScript, buildPitrVerifyScript, buildWalSpoolPurgeScript, parsePitrVerify, pitrExitHint } from "./pitr-script";
 
 const PREFLIGHT_TIMEOUT_MS = 120_000; // readiness poll (≤60s) + probes + image pull
@@ -119,9 +121,10 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async enable(userId: string, id: string): Promise<PitrStatusView> {
     const snap = await this.load(userId, id);
-    if (!supportsPitr(snap.engine)) throw new BadRequestException("PITR is supported only for Postgres, MySQL and MariaDB");
+    if (!supportsPitr(snap.engine)) throw new BadRequestException("PITR is supported only for Postgres, MySQL, MariaDB and MongoDB");
     if (snap.pitrEnabled && snap.pitrEnabledAt) return this.view(snap); // ACTIVE → idempotent
     if (isBinlogEngine(snap.engine) && isClusterImage(snap.image)) throw new BadRequestException(CLUSTER_REFUSAL);
+    this.refuseUnreachableReplicaSet(snap);
     await this.refuseSftp(snap);
     if (this.databases.isUnderMaintenance(id)) throw new ConflictException(IN_PROGRESS);
     // Reachability + capabilities BEFORE any mutation: the recreate needs 'database'; the shipper that drains the
@@ -139,6 +142,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
       const db = await this.reload(id);
       if (!db || (db.pitrEnabled && db.pitrEnabledAt)) throw new ConflictException(CHANGED);
       await this.refuseSftp(db); // the destination may have changed before the lock was taken
+      this.refuseUnreachableReplicaSet(db);
       const spec = this.runner.toSpec(db);
 
       if (db.pitrEnabled && !db.pitrEnabledAt) {
@@ -150,9 +154,10 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
       // Preflight: read-only (+ image pull), so a refusal costs no downtime and needs no rollback.
       const binlog = isBinlogEngine(db.engine);
-      const pf = await this.agentWs.sendCommand(db.serverId, binlog ? buildBinlogPreflightScript(spec) : buildPitrPreflightScript(spec), "database", PREFLIGHT_TIMEOUT_MS);
+      const preflight = db.engine === "MONGO" ? buildMongoPreflightScript(spec) : binlog ? buildBinlogPreflightScript(spec) : buildPitrPreflightScript(spec);
+      const pf = await this.agentWs.sendCommand(db.serverId, preflight, "database", PREFLIGHT_TIMEOUT_MS);
       if (pf.exitCode !== 0) {
-        throw new ConflictException(`${binlog ? binlogExitHint(pf.exitCode) : pitrExitHint(pf.exitCode, "preflight")} ${this.tail(pf.output, spec)}`.trim());
+        throw new ConflictException(`${db.engine === "MONGO" ? mongoExitHint(pf.exitCode) : binlog ? binlogExitHint(pf.exitCode) : pitrExitHint(pf.exitCode, "preflight")} ${this.tail(pf.output, spec)}`.trim());
       }
 
       // CLAIM — the row lock and the flag-first flip in one statement (moveToServer CAS pattern). The flag is now
@@ -184,7 +189,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async disable(userId: string, id: string, opts: { purgeSpool?: boolean } = {}): Promise<PitrStatusView> {
     const snap = await this.load(userId, id);
-    if (!supportsPitr(snap.engine)) throw new BadRequestException("PITR is supported only for Postgres, MySQL and MariaDB");
+    if (!supportsPitr(snap.engine)) throw new BadRequestException("PITR is supported only for Postgres, MySQL, MariaDB and MongoDB");
     if (!snap.pitrEnabled) {
       // OFF: nothing is archiving; an explicit purge of a leftover spool is the only permitted side effect.
       if (opts.purgeSpool) await this.purgeSpool(snap);
@@ -221,9 +226,9 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
       });
       if (claimed.count === 0) throw new ConflictException(CHANGED);
       const wasRunning = db.status === DbStatus.RUNNING;
-      // MySQL / MariaDB: once recovery is off nothing can be restored from the archive, and a stopped server cannot be asked for
-      // its binary logs, so there is nothing to drain: the recreate (or removal) below is the whole step.
-      const binlog = isBinlogEngine(db.engine);
+      // MySQL / MariaDB / MongoDB: once recovery is off nothing can be restored from the archive, and a stopped server cannot be asked for
+      // its binary logs or oplog, so there is nothing to drain: the recreate (or removal) below is the whole step.
+      const noSpool = db.engine !== "POSTGRES";
 
       // Post-claim re-check (scheduled runners do not take the lock); on a hit, hand the status straight back.
       try {
@@ -240,7 +245,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         // STRICT here: we must KNOW nothing is still archiving before trusting a "drained" reading and purging. A
         // missing container counts as stopped; any other failure (or an indeterminate agent drop/timeout — the stop
         // may still complete on the agent) is resolved by RESTORING the real pre-disable state, never by guessing.
-        if (wasRunning && !binlog) {
+        if (wasRunning && !noSpool) {
           const st = await this.stop(db, { strict: true });
           if (!st.ok && !st.missing) {
             await this.restoreAfterFailedDisable(db, userId, wasRunning);
@@ -253,9 +258,9 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         // FINAL DRAIN: ship until the spool is empty, progress stalls, or the budget ends. A skipped tick is almost
         // always the scheduled sweep holding the shipper's per-db lock (the agent was online a moment ago) — wait
         // and retry rather than giving up; an unexpected shipper error leaves the backlog unknown.
-        let backlog = binlog ? 0 : -1;
+        let backlog = noSpool ? 0 : -1;
         let last = Number.POSITIVE_INFINITY;
-        const deadline = binlog ? 0 : Date.now() + DRAIN_BUDGET_MS;
+        const deadline = noSpool ? 0 : Date.now() + DRAIN_BUDGET_MS;
         while (Date.now() < deadline) {
           let r: Awaited<ReturnType<WalShipperRunnerService["shipOnce"]>>;
           try {
@@ -312,7 +317,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
         committed = true;
         await this.dropBaseSchedule(id);
         await this.audit
-          .log({ actor: userId, action: "database.pitr.disable", target: id, meta: { drained: !binlog && backlog === 0, purged: !binlog && (backlog === 0 || !!opts.purgeSpool) } })
+          .log({ actor: userId, action: "database.pitr.disable", target: id, meta: { drained: !noSpool && backlog === 0, purged: !noSpool && (backlog === 0 || !!opts.purgeSpool) } })
           .catch(() => undefined); // best-effort: a failed audit after the clear must never re-arm archiving
       } catch (e) {
         // ANY failure after the claim that has not already restored the pre-disable state (agent, prisma, decrypt,
@@ -392,6 +397,13 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // ── internals ──
 
+  /** A MongoDB replica set sends every client to the member's own name. It only resolves on the database network, so a public port would stop working. */
+  private refuseUnreachableReplicaSet(db: Database): void {
+    if (db.engine !== "MONGO") return;
+    if (db.hostPort) throw new ConflictException("remove the public port first: the replica set that point-in-time recovery needs cannot be reached through it");
+    if (db.runSpecEnc) throw new ConflictException("this database runs with the command it had on the platform it was taken over from, so the replica set cannot be set up");
+  }
+
   /** WAL shipping and replay do not work with SFTP: refused before anything is touched. */
   private async refuseSftp(db: Database): Promise<void> {
     if (!db.backupDestinationId) return;
@@ -424,10 +436,11 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
   private async failEnable(db: Database, actor: string, step: string, tail: string, exitCode: number | null, spec: DbSpec): Promise<never> {
     const r = await this.rollbackArming(db, actor, step, exitCode);
     const binlog = isBinlogEngine(spec.engine);
-    const hint = step !== "verify" ? "The database container could not be recreated." : binlog ? binlogExitHint(exitCode) : pitrExitHint(exitCode, "verify");
+    const hint =
+      step !== "verify" ? "The database container could not be recreated." : spec.engine === "MONGO" ? mongoExitHint(exitCode) : binlog ? binlogExitHint(exitCode) : pitrExitHint(exitCode, "verify");
     if (r.rolledBack) {
       throw new UnprocessableEntityException(
-        `PITR could not be enabled (${step}): ${hint} ${binlog ? "The database" : "Postgres"} was restarted and archiving was turned back off. ${this.tail(tail, spec)}`.trim(),
+        `PITR could not be enabled (${step}): ${hint} ${spec.engine === "POSTGRES" ? "Postgres" : "The database"} was restarted and archiving was turned back off. ${this.tail(tail, spec)}`.trim(),
       );
     }
     throw new InternalServerErrorException(r.message);
@@ -508,15 +521,22 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private verifyScript(spec: DbSpec): string {
+    if (spec.engine === "MONGO") return buildMongoVerifyScript(spec);
     return isBinlogEngine(spec.engine) ? buildBinlogVerifyScript(spec) : buildPitrVerifyScript(spec);
   }
 
   private parseVerify(spec: DbSpec, output: string): { wal: string } | null {
+    if (spec.engine === "MONGO") return parseMongoVerify(output);
     return isBinlogEngine(spec.engine) ? parseBinlogVerify(output) : parsePitrVerify(output);
   }
 
   private async purgeSpool(db: Database): Promise<void> {
     if (isBinlogEngine(db.engine)) return; // the binary logs live in the data volume: there is no host spool
+    if (db.engine === "MONGO") {
+      // no spool either; the replica set's key file goes with the replica set
+      await this.agentWs.sendCommand(db.serverId, `rm -rf ${mongoKeyHostDir(db.id)}`, "database").catch(() => undefined);
+      return;
+    }
     await this.agentWs.sendCommand(db.serverId, buildWalSpoolPurgeScript(db.id), "database").catch(() => undefined);
   }
 

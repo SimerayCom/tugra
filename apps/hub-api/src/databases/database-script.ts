@@ -10,6 +10,7 @@ import { pullOrLocalSteps } from "../deploy/image-fallback";
 import { containerHasImage, isForeignPrivate } from "../deploy/private-images";
 import { runSpecArgs, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 import { binlogServerArgs } from "./binlog-args";
+import { MONGO_KEY_CONTAINER_SRC, mongoKeyHostDir, mongoKeyPrepareScript, mongoReplWrapper } from "./mongo-replset";
 
 export const DB_NET = "tugra-net";
 
@@ -241,7 +242,7 @@ export interface DbSpec {
   // Extra persistent named volumes (beyond the managed data volume). Name is a short label; the real docker
   // volume name is derived per-database so it can never collide with another DB's (or infra) volumes.
   volumes?: DbVolume[] | null;
-  // PITR: when true the container is (re)created with the binary log on (MySQL / MariaDB) or with WAL ARCHIVING (Postgres: archive_mode=on + an
+  // PITR: when true the container is (re)created as a one-node replica set (MongoDB), with the binary log on (MySQL / MariaDB) or with WAL ARCHIVING (Postgres: archive_mode=on + an
   // archive_command that copies each completed WAL segment to a host spool the shipper drains. Default/false →
   // the run script is byte-identical to a non-PITR database. Set only from the real-DB path (never throwaways).
   pitr?: boolean;
@@ -615,9 +616,13 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   // the same args after ssl=on. Off → the command is exactly what it was.
   const ssl = !spec && db.engine === "POSTGRES" && !!db.ssl;
   const sslFlag = ssl ? `-v ${sslHostDir(db.id)}:${SSL_CONTAINER_SRC}:ro` : "";
+  // PITR (MongoDB): a one-node replica set, started through a wrapper that installs its key file. Off → the command is what it was.
+  const replSet = db.engine === "MONGO" && !!db.pitr && !spec;
+  const replKeyFlag = replSet ? `-v ${mongoKeyHostDir(db.id)}:${MONGO_KEY_CONTAINER_SRC}:ro` : "";
   const extraCmd = recovery ? pgRecoveryArgs(recovery.targetTime) : pitr ? pgArchiveArgs() : binlog ? binlogServerArgs() : undefined;
   const specRun = spec ? runSpecArgs(spec, { extraCmd }) : null;
-  const command = specRun ? specRun.command.join(" ") : ssl ? ["sh -c", shq(pgSslWrapper()), "sh", serverArgs].filter(Boolean).join(" ") : serverArgs;
+  const wrapper = ssl ? pgSslWrapper() : replSet ? mongoReplWrapper() : null;
+  const command = specRun ? specRun.command.join(" ") : wrapper ? ["sh -c", shq(wrapper), "sh", serverArgs].filter(Boolean).join(" ") : serverArgs;
 
   // Optional resource limits + container health check (mirrors app deploys).
   const limitArgs: string[] = [];
@@ -655,6 +660,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     walFlag,
     recFlag,
     sslFlag,
+    replKeyFlag,
     configFlag,
     limitArgs.join(" "),
     // the imported env first, then what the source's container ran with (its live env wins), then the managed login
@@ -679,6 +685,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     // are emitted only when pitr is on, so the off-path script is byte-identical to today.
     ...(pitr ? [`mkdir -p ${walHostDir(db.id)} && chmod 700 ${walHostDir(db.id)}`] : []),
     ...(ssl ? [sslPrepareScript(db.id)] : []),
+    ...(replSet ? [mongoKeyPrepareScript(db.id)] : []),
     ...(configFile ? [dbConfigPrepareScript(db.id, db.configFile!, db.engine)] : []),
     // an image pinned by digest is the same bytes wherever it comes from: when the box has it, nothing is asked of the registry (a rate limit or an
     // outage can then never fail a start, which matters most inside an in-place switch's downtime window). A tag is pulled as before, and a
@@ -743,7 +750,7 @@ export function parseDbReset(output: string): DbResetResult {
 /** Destroy: remove the container AND its volumes (the data is intentionally dropped). */
 export function buildDbRemoveScript(
   db: { id: string; volumes?: DbVolume[] | null },
-  opts: { keepVolume?: boolean; walSpool?: boolean; walRestore?: boolean; ssl?: boolean; legacyAnon?: boolean; configFile?: boolean } = {},
+  opts: { keepVolume?: boolean; walSpool?: boolean; walRestore?: boolean; ssl?: boolean; legacyAnon?: boolean; configFile?: boolean; replKey?: boolean } = {},
 ): string {
   const lines: string[] = [];
   // legacyAnon: the cluster of a PG >= 18 database created before the parent mount lives in an anonymous volume that only the container
@@ -768,6 +775,8 @@ export function buildDbRemoveScript(
   if (opts.walRestore) lines.push(`rm -rf ${walRestoreHostDir(db.id)} 2>/dev/null || true`);
   // ssl: this DB served TLS, so its self-signed pair on the host goes with it (opt-in, like the WAL dirs).
   if (opts.ssl && !opts.keepVolume) lines.push(`rm -rf ${sslHostDir(db.id)} 2>/dev/null || true`);
+  // replKey: the key file of the replica set a MongoDB database had with point-in-time recovery on (opt-in).
+  if (opts.replKey && !opts.keepVolume) lines.push(`rm -rf ${mongoKeyHostDir(db.id)} 2>/dev/null || true`);
   // configFile: the host copy of its custom config goes with it (opt-in; it is rewritten at every provision, so keeping the volume loses nothing).
   if (opts.configFile) lines.push(`rm -rf ${dbConfigHostDir(db.id)} 2>/dev/null || true`);
   return lines.join("\n");

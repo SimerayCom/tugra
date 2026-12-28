@@ -88,9 +88,14 @@ export function pitrUsesBinlog(engine: DbEngine): boolean {
   return engine === "MYSQL" || engine === "MARIADB";
 }
 
-/** Only a Postgres, MySQL or MariaDB database that supports backups can have PITR at all. */
+/** Which wording the recovery texts take: none for Postgres (WAL), else the binary log or the oplog. */
+export function pitrTextSuffix(engine: DbEngine): "" | "Binlog" | "Oplog" {
+  return engine === "MONGO" ? "Oplog" : pitrUsesBinlog(engine) ? "Binlog" : "";
+}
+
+/** Only a Postgres, MySQL, MariaDB or MongoDB database that supports backups can have PITR at all. */
 export function pitrAvailable(db: { engine: DbEngine; backupSupported: boolean }): boolean {
-  return (db.engine === "POSTGRES" || pitrUsesBinlog(db.engine)) && db.backupSupported;
+  return (db.engine === "POSTGRES" || db.engine === "MONGO" || pitrUsesBinlog(db.engine)) && db.backupSupported;
 }
 
 /** A Date as the `YYYY-MM-DDTHH:mm:ss` string a `<input type="datetime-local" step="1">` holds, on the panel's time zone's clock. */

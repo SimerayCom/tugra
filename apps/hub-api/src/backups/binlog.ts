@@ -24,8 +24,8 @@ const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 
 export type BinlogEngine = "MYSQL" | "MARIADB";
 export const isBinlogEngine = (engine: string): engine is BinlogEngine => engine === "MYSQL" || engine === "MARIADB";
-export const supportsPitr = (engine: string): boolean => engine === "POSTGRES" || isBinlogEngine(engine);
-export const PITR_ENGINES = ["POSTGRES", "MYSQL", "MARIADB"] as const;
+export const supportsPitr = (engine: string): boolean => engine === "POSTGRES" || isBinlogEngine(engine) || engine === "MONGO";
+export const PITR_ENGINES = ["POSTGRES", "MYSQL", "MARIADB", "MONGO"] as const;
 
 /** Only what an image name can tell; a cluster set up by configuration is refused by the preflight, which asks the server. */
 export const isClusterImage = (image: string | null | undefined): boolean => /galera|wsrep|percona-xtradb-cluster/i.test(image ?? "");
@@ -289,14 +289,14 @@ export function binlogGcCandidates(objects: ReadonlyArray<{ name: string }>, anc
 
 // ── restore ──
 
-export function buildBinlogPrepareScript(newId: string, bytes: number): string {
+export function buildBinlogPrepareScript(newId: string, bytes: number, what = "binary logs"): string {
   const dir = walRestoreHostDir(newId);
   // the listed sizes are compressed; the files and the replay text they turn into are far larger
   const needKb = Math.ceil((bytes * 8) / 1024) + 1_048_576;
   return [
     "set -e",
     `mkdir -p /etc/tugra; AVAIL=$(df -Pk /etc/tugra 2>/dev/null | awk 'NR==2{print $4}' || true)`,
-    `if [ -n "$AVAIL" ] && [ "$AVAIL" -lt ${needKb} ] 2>/dev/null; then echo "tugra: not enough free disk to stage the binary logs (need ~${Math.ceil(needKb / 1024)} MiB under /etc/tugra)" >&2; exit 24; fi`,
+    `if [ -n "$AVAIL" ] && [ "$AVAIL" -lt ${needKb} ] 2>/dev/null; then echo "tugra: not enough free disk to stage the ${what} (need ~${Math.ceil(needKb / 1024)} MiB under /etc/tugra)" >&2; exit 24; fi`,
     `rm -rf ${shq(dir)} && mkdir -p ${shq(dir)} && chmod 700 ${shq(dir)}`,
   ].join("\n");
 }
@@ -308,8 +308,8 @@ export function binlogRestoreExitHint(exitCode: number | null, phase: "prepare" 
 }
 
 /** The new database keeps one of these files once the replay has ended, for whoever lost the command's answer. */
-const DONE_MARK = "/tmp/tugra-pitr-done";
-const FAILED_MARK = "/tmp/tugra-pitr-failed";
+export const DONE_MARK = "/tmp/tugra-pitr-done";
+export const FAILED_MARK = "/tmp/tugra-pitr-failed";
 export const BINLOG_REPLAY_FAILED = 3;
 const REPLAY_DIR = "/tmp/tugra-binlog";
 
@@ -354,6 +354,9 @@ export function buildBinlogApplyScript(input: {
 }
 
 export const binlogApplied = (output: string): boolean => /^TUGRA_BINLOG_APPLIED ok$/m.test(output);
+
+/** The line a finished load and replay prints (MongoDB prints the same one). */
+export const REPLAY_APPLIED_LINE = "TUGRA_BINLOG_APPLIED ok";
 
 /** One-shot look at a replay: exit 0 = completed, BINLOG_REPLAY_FAILED = it failed, anything else = no verdict yet. */
 export function buildBinlogDoneProbeScript(db: { id: string }): string {

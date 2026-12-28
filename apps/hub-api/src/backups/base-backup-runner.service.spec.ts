@@ -144,7 +144,7 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
   });
 
   it("rejects an engine without PITR", async () => {
-    const { svc } = make({ dbOverride: { engine: "MONGO" } });
+    const { svc } = make({ dbOverride: { engine: "REDIS" } });
     await expect(svc.runBaseBackup("db1", "u1")).rejects.toBeInstanceOf(ConflictException);
   });
 

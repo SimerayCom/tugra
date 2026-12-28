@@ -510,7 +510,7 @@ export class BackupsService {
     const existing = await this.requireWrite(userId, dbId);
     await this.access.requirePermission(userId, existing.teamId, "databases");
     if (!supportsPitr(existing.engine)) {
-      throw new BadRequestException("scheduled base backups are supported only for Postgres, MySQL and MariaDB");
+      throw new BadRequestException("scheduled base backups are supported only for Postgres, MySQL, MariaDB and MongoDB");
     }
     // The schedule is owned by PITR (bases are its anchors; disabling PITR clears it): arming needs PITR ACTIVE.
     if (cfg.enabled && (!existing.pitrEnabled || !existing.pitrEnabledAt)) {
@@ -548,7 +548,7 @@ export class BackupsService {
   async baseBackupNow(userId: string, dbId: string): Promise<BaseBackupView> {
     const db = await this.requireWrite(userId, dbId);
     if (!supportsPitr(db.engine)) {
-      throw new BadRequestException("base backups are supported only for Postgres, MySQL and MariaDB");
+      throw new BadRequestException("base backups are supported only for Postgres, MySQL, MariaDB and MongoDB");
     }
     const row = await this.baseRunner.runBaseBackup(dbId, userId);
     return this.baseView(row, true); // requireWrite above → the caller is a writer

@@ -10,7 +10,7 @@ import { api, databaseIconUrl } from "../../../../lib/api";
 import { cropToPngBase64 } from "../../../../lib/icon";
 import { ICON_ACCEPT, svgErrorKey } from "../../../../lib/svg-icon";
 import { Menu } from "../../../../components/menu";
-import { dbColor, dbStatusLabel, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, pitrUsesBinlog, toDatetimeLocal } from "../../../../lib/databases";
+import { dbColor, dbStatusLabel, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, pitrTextSuffix, toDatetimeLocal } from "../../../../lib/databases";
 import type { Database, DestType, PitrState } from "../../../../lib/types";
 import { backupColor, cutOff, formatSize, lastErrorLine, restoreColor } from "../../../../lib/backups";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
@@ -636,9 +636,11 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
   const toast = useToast();
   const confirm = useConfirm();
   const [purge, setPurge] = useState(false);
-  const binlog = pitrUsesBinlog(db.engine);
-  /** The text of this key in the words of the engine: binary log or WAL. */
-  const tp = (key: string) => t(`databases.${key}${binlog ? "Binlog" : ""}`);
+  const suffix = pitrTextSuffix(db.engine);
+  /** Only Postgres has a host spool that can be left unshipped. */
+  const wal = suffix === "";
+  /** The text of this key in the words of the engine: binary log, oplog or WAL. */
+  const tp = (key: string) => t(`databases.${key}${suffix}`);
   const { data: status, isError: statusError } = useQuery({
     queryKey: ["pitr", id],
     queryFn: () => api.getDatabasePitr(id),
@@ -827,14 +829,14 @@ function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Data
             </Btn>
           </div>
         )}
-        {state === "ACTIVE" && !binlog && (
+        {state === "ACTIVE" && wal && (
           <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--c-tx2)" }} title={t("databases.pitrPurgeSpoolHint")}>
             <CheckInput checked={purge} onChange={(e) => setPurge(e.target.checked)} disabled={set.isPending} />
             {t("databases.pitrPurgeSpool")}
           </label>
         )}
         {set.isError && <div role="alert" style={{ color: "var(--c-r)" }}>{errMsg(set.error)}</div>}
-        <div style={{ color: "var(--c-tx3)", fontSize: 12 }}>{binlog ? t("databases.pitrNotCountedBinlog") : t("backups.walNotCounted")}</div>
+        <div style={{ color: "var(--c-tx3)", fontSize: 12 }}>{wal ? t("backups.walNotCounted") : tp("pitrNotCounted")}</div>
         {state === "ACTIVE" && (
           <div style={{ color: "var(--c-tx3)" }}>
             {running

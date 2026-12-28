@@ -56,7 +56,7 @@ function make(engine: string, pitr: { pitrEnabled: boolean; pitrEnabledAt: Date 
 
 describe("BackupsService.setBaseBackupSchedule", () => {
   it("is Postgres-only (400) and touches nothing for another engine", async () => {
-    const m = make("MONGO");
+    const m = make("REDIS");
     await expect(m.svc.setBaseBackupSchedule("u1", "db1", { enabled: true, intervalHours: 24 })).rejects.toBeInstanceOf(BadRequestException);
     expect(m.update).not.toHaveBeenCalled();
   });

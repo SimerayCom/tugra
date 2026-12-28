@@ -9,6 +9,7 @@ import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineE
 import { NotificationsService } from "../notifications/notifications.service";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupRunnerService } from "./backup-runner.service";
+import { oplogSliceName } from "./oplog";
 
 const PW = "s3cr3tPassw0rd";
 const T = new Date("2026-11-13T10:30:00Z");
@@ -190,7 +191,7 @@ describe("PitrRestoreService.start — replay", () => {
     expect(m.claims.has("db1")).toBe(false);
   });
   it("refuses BEFORE creating anything: non-Postgres 400, PITR off 409, offline 503, denied permission 403, future / out-of-window 422, DB-known concurrent replay 409", async () => {
-    await expect(make({ src: { engine: "MONGO" } }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(make({ src: { engine: "REDIS" } }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(BadRequestException);
     await expect(make({ src: { pitrEnabled: false } }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(ConflictException);
     await expect(make({ online: false }).svc.start("u1", "db1", { targetTime: T })).rejects.toBeInstanceOf(AgentOfflineException);
     const denied = make({ deny: "backups" });
@@ -505,5 +506,37 @@ describe("PitrRestoreService: MySQL / MariaDB", () => {
     const pending = await sweep(1);
     expect(pending.restoreUpdateMany).not.toHaveBeenCalled();
     expect(pending.reap).not.toHaveBeenCalled();
+  });
+});
+
+describe("PitrRestoreService: MongoDB", () => {
+  const sec = (t: string) => epoch(`2026-11-13T${t}:00Z`);
+  const slice = (from: string, to: string) => oplogSliceName({ t: sec(from), i: 0 }, { t: sec(to), i: 0 });
+  const SLICES = [slice("08:55", "09:10"), slice("09:10", "10:00"), slice("10:00", "10:45"), slice("10:45", "11:00")];
+  const LIST = SLICES.map((n) => `OBJ ${n}.gz 100 ${sec("13:00")}`).join("\n") + "\nTUGRA_WAL_OBJ n=4 more=0 last=x";
+  const mongo = { engine: "MONGO", image: "mongo:7" };
+  const mongoBase = { ...base, startLsn: `${sec("09:00")}:4`, filename: "t.basebackup.archive.gz" };
+
+  it("stages up to the target, starts the new database empty and replays from the base's anchor", async () => {
+    const m = make({ src: mongo, bases: [mongoBase], reprovision: { status: "PROVISIONING" } });
+    (m as unknown as { svc: { prisma: { baseBackup: { findUnique: jest.Mock } } } }).svc.prisma.baseBackup.findUnique.mockResolvedValue(mongoBase);
+    let applied = "";
+    m.sendCommand.mockImplementation((_s: string, script: string) => {
+      if (script.includes("TUGRA_WAL_OBJ")) return Promise.resolve({ exitCode: 0, output: LIST });
+      if (script.includes("TUGRA_WAL_STAGED")) return Promise.resolve({ exitCode: 0, output: [...new Set([...script.matchAll(/TUGRA_WAL_STAGED (\S+)"/g)].map((x) => x[1]))].map((n) => `TUGRA_WAL_STAGED ${n}`).join("\n") });
+      if (script.includes("TUGRA_BINLOG_APPLIED")) {
+        applied = script;
+        return Promise.resolve({ exitCode: 0, output: "TUGRA_BINLOG_APPLIED ok" });
+      }
+      return Promise.resolve({ exitCode: 0, output: "" });
+    });
+    await (await m.svc.start("u1", "db1", { targetTime: T })).done;
+    expect(stagedNames(m.sendCommand).slice(0, 3)).toEqual(SLICES.slice(0, 3));
+    expect(m.reprovision).toHaveBeenCalledWith(expect.objectContaining({ id: "new1" }), "u1", { pitr: false, keepProvisioning: true });
+    expect(applied).toContain(`awk -v t=${sec("09:00")} -v i=4`);
+    expect(applied).toContain("--oplogReplay --oplogLimit");
+    expect(applied).toContain(`${T.getTime() / 1000}:0`);
+    expect(lastRestoreWrite(m.restoreUpdateMany).data.status).toBe("SUCCESS");
+    expect(m.reap).not.toHaveBeenCalled();
   });
 });

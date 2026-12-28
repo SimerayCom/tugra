@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { fromDatetimeLocal, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "./databases";
+import { fromDatetimeLocal, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal, pitrTextSuffix } from "./databases";
 
 describe("pitr helpers", () => {
+  it("picks the wording of the engine's archive", () => {
+    expect(pitrTextSuffix("POSTGRES")).toBe("");
+    expect(pitrTextSuffix("MARIADB")).toBe("Binlog");
+    expect(pitrTextSuffix("MONGO")).toBe("Oplog");
+  });
+
   it("derives OFF / ARMING / ACTIVE from the two row fields (no stamp = still arming)", () => {
     expect(pitrState({ pitrEnabled: false, pitrEnabledAt: null })).toBe("OFF");
     expect(pitrState({ pitrEnabled: true, pitrEnabledAt: null })).toBe("ARMING");
@@ -10,12 +16,13 @@ describe("pitr helpers", () => {
     expect(pitrState({ pitrEnabled: false, pitrEnabledAt: "2026-11-13T00:00:00.000Z" })).toBe("OFF");
   });
 
-  it("is available only for a backup-capable Postgres, MySQL or MariaDB database", () => {
+  it("is available only for a backup-capable Postgres, MySQL, MariaDB or MongoDB database", () => {
     expect(pitrAvailable({ engine: "POSTGRES", backupSupported: true })).toBe(true);
     expect(pitrAvailable({ engine: "POSTGRES", backupSupported: false })).toBe(false);
     expect(pitrAvailable({ engine: "MYSQL", backupSupported: true })).toBe(true);
     expect(pitrAvailable({ engine: "MARIADB", backupSupported: true })).toBe(true);
-    expect(pitrAvailable({ engine: "MONGO", backupSupported: true })).toBe(false);
+    expect(pitrAvailable({ engine: "MONGO", backupSupported: true })).toBe(true);
+    expect(pitrAvailable({ engine: "REDIS", backupSupported: true })).toBe(false);
   });
 
   it("round-trips a datetime-local value in LOCAL time with second precision", () => {

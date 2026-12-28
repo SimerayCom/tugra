@@ -334,7 +334,7 @@ describe("BaseBackupRunnerService.runBaseBackupScheduled", () => {
     for (const row of [
       null,
       { baseBackupEnabled: false, engine: "POSTGRES" },
-      { baseBackupEnabled: true, engine: "MONGO" },
+      { baseBackupEnabled: true, engine: "REDIS" },
       { baseBackupEnabled: true, engine: "POSTGRES", pitrEnabled: false },
       { baseBackupEnabled: true, engine: "POSTGRES", pitrEnabledAt: null },
       { baseBackupEnabled: true, engine: "POSTGRES", status: "STOPPED" },

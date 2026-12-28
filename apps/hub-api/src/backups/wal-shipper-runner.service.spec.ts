@@ -6,6 +6,8 @@ import { AgentOfflineException, AgentCommandTimeoutException } from "../agent-ga
 import { NotificationsService } from "../notifications/notifications.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { BackupAlertsService } from "./backup-alerts.service";
+import { BaseBackupRunnerService } from "./base-backup-runner.service";
+import { oplogSliceName } from "./oplog";
 
 const SEG1 = "000000010000000000000003";
 const SEG2 = "000000010000000000000004";
@@ -107,7 +109,7 @@ describe("WalShipperRunnerService", () => {
     });
 
     it("skips a database that is not PITR-enabled / not stamped / not Postgres (no agent call)", async () => {
-      for (const over of [{ pitrEnabled: false }, { pitrEnabledAt: null }, { engine: "MONGO" }]) {
+      for (const over of [{ pitrEnabled: false }, { pitrEnabledAt: null }, { engine: "REDIS" }]) {
         const { svc, sendCommand } = make({ dbOverride: over });
         const r = await svc.shipOnce("db1");
         expect(r.skipped).toBe(true);
@@ -228,5 +230,76 @@ describe("WalShipperRunnerService", () => {
         expect(recover).not.toHaveBeenCalled();
       }
     });
+  });
+});
+
+describe("WalShipperRunnerService: MongoDB oplog", () => {
+  const at = (t: number) => ({ t, i: 0 });
+  const name = (from: number, to: number) => oplogSliceName(at(from), at(to));
+  const listing = (...names: string[]) => ({ output: [...names.map((n) => `OBJ ${n}.gz 100 1`), `TUGRA_WAL_OBJ n=${names.length} more=0 last=`].join("\n"), exitCode: 0 });
+  const status = (first: number, last: number) => ({ output: `TUGRA_OPLOG_STATUS first=${first}:0 last=${last}:0`, exitCode: 0 });
+  const ok = (...names: string[]) => ({ output: names.map((n) => `TUGRA_WAL_OK ${n}`).join("\n"), exitCode: 0 });
+
+  function makeMongo(anchors: number[], results: Array<{ output: string; exitCode: number }>) {
+    const queue = [...results];
+    const sendCommand = jest.fn((..._args: unknown[]) => Promise.resolve(queue.shift() ?? { output: "", exitCode: 1 }));
+    const prisma = {
+      database: { findUnique: jest.fn().mockResolvedValue({ ...db, engine: "MONGO" }) },
+      baseBackup: { findMany: jest.fn().mockResolvedValue(anchors.map((t) => ({ startLsn: `${t}:0` }))) },
+    } as unknown as PrismaService;
+    const runner = { destinationSpecById: jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } }), toSpec: jest.fn().mockReturnValue(spec) } as unknown as BackupRunnerService;
+    const shouldNotifyFailure = jest.fn().mockResolvedValue(true);
+    const recover = jest.fn().mockResolvedValue(false);
+    const fireForEvent = jest.fn().mockResolvedValue(undefined);
+    const runBaseBackup = jest.fn().mockResolvedValue({});
+    const svc = new WalShipperRunnerService(
+      prisma,
+      { sendCommand } as unknown as AgentWsServer,
+      runner,
+      { shouldNotifyFailure, recover } as unknown as BackupAlertsService,
+      { fireForEvent } as unknown as NotificationsService,
+      { runBaseBackup } as unknown as BaseBackupRunnerService,
+    );
+    return { svc, sendCommand, shouldNotifyFailure, recover, fireForEvent, runBaseBackup };
+  }
+
+  it("goes on from the end of the stored chain", async () => {
+    const m = makeMongo([1000], [listing(name(1000, 1300)), status(900, 1610), ok(name(1300, 1600))]);
+    expect(await m.svc.shipOnce("db1")).toEqual({ shipped: 1, failed: 0, backlog: 0 });
+    expect(m.recover).toHaveBeenCalled();
+    expect(m.fireForEvent).not.toHaveBeenCalled();
+  });
+
+  it("after a partial batch starts the next tick where the stored slices end", async () => {
+    const partial = { output: `TUGRA_WAL_OK ${name(1000, 1900)}\nTUGRA_WAL_FAIL ${name(1900, 2500)}`, exitCode: 1 };
+    const m = makeMongo([1000], [listing(), status(900, 2510), partial, status(900, 2510), ok(name(1900, 2500))]);
+    expect(await m.svc.shipOnce("db1")).toMatchObject({ shipped: 1, failed: 1 });
+    expect(m.fireForEvent).toHaveBeenCalledTimes(1);
+    expect(await m.svc.shipOnce("db1")).toMatchObject({ shipped: 1, failed: 0, backlog: 0 });
+    expect(String(m.sendCommand.mock.calls[4][1])).toContain(name(1900, 2500));
+  });
+
+  it("rolled over with a later base: alerts under a key of its own and starts a new chain there", async () => {
+    const m = makeMongo([1000, 5000], [listing(name(1000, 1300)), status(4000, 5310), ok(name(5000, 5300))]);
+    expect(await m.svc.shipOnce("db1")).toMatchObject({ shipped: 1 });
+    expect(m.shouldNotifyFailure).toHaveBeenCalledWith("walship", expect.stringMatching(/^db1:lost:/));
+    expect(m.fireForEvent.mock.calls[0][2].errorTail).toContain("rolled over");
+    expect(m.recover).not.toHaveBeenCalled();
+    expect(m.runBaseBackup).not.toHaveBeenCalled();
+  });
+
+  it("rolled over with no later base: alerts and takes one new base", async () => {
+    const m = makeMongo([1000], [listing(name(1000, 1300)), status(4000, 5000), listing(name(1000, 1300)), status(4000, 5000)]);
+    expect(await m.svc.shipOnce("db1")).toMatchObject({ shipped: 0, failed: 1, backlog: -1 });
+    await m.svc.shipOnce("db1");
+    expect(m.runBaseBackup).toHaveBeenCalledTimes(1);
+    expect(m.runBaseBackup).toHaveBeenCalledWith("db1", "scheduler");
+  });
+
+  it("alerts when the destination cannot be listed, instead of skipping quietly", async () => {
+    const m = makeMongo([1000], [{ output: "", exitCode: 1 }]);
+    expect(await m.svc.shipOnce("db1")).toEqual({ shipped: 0, failed: 1, backlog: -1 });
+    expect(m.fireForEvent).toHaveBeenCalledWith("t1", "backup_failed", expect.objectContaining({ errorTail: expect.stringContaining("could not be listed") }));
+    expect(m.sendCommand).toHaveBeenCalledTimes(1);
   });
 });

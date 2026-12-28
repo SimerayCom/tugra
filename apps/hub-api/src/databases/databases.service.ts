@@ -880,7 +880,7 @@ export class DatabasesService {
       .sendCommand(
         db.serverId,
         [
-          buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? (db.engine === "POSTGRES" || ((db.engine === "MYSQL" || db.engine === "MARIADB") && db.status === DbStatus.FAILED)), ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
+          buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? (db.engine === "POSTGRES" || ((db.engine === "MYSQL" || db.engine === "MARIADB" || db.engine === "MONGO") && db.status === DbStatus.FAILED)), replKey: db.engine === "MONGO" && db.pitrEnabled, ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
           ...(proven ? [`C=$(docker ps -aq --filter 'name=^/?${dbContainerName(db)}$') && V=$(docker volume ls -q --filter 'name=^${dbVolumeName(db)}$') && [ -z "$C$V" ]`] : []),
         ].join("\n"),
         "database",
@@ -1089,7 +1089,11 @@ export class DatabasesService {
   }
 
   async setPort(userId: string, id: string, hostPort: number | null): Promise<void> {
-    await this.requireWrite(userId, id);
+    const db = await this.requireWrite(userId, id);
+    // a replica set member sends its clients to the name it was set up with, which only resolves on the database network
+    if (hostPort && db.engine === "MONGO" && db.pitrEnabled) {
+      throw new ConflictException("turn point-in-time recovery off first: a MongoDB replica set cannot be reached through a public port");
+    }
     await this.prisma.database.update({ where: { id }, data: { hostPort } });
     await this.audit.log({ actor: userId, action: "db.port.update", target: id });
   }
