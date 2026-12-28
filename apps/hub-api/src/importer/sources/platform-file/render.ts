@@ -4,6 +4,13 @@ import { MAX_APPS, newApp, type FileApp, type FileDatabase, type FileFleet, type
 const MAX_ROWS = 20_000; // variables read for one file, those of a shared group counted for every service that uses it
 const RENDER_PORT = 10_000; // the port Render sets in PORT when the service does not name one
 
+/** A service that names no branch is built from the default one of its repository. The file does not say which that is: any but the usual names is taken for another. */
+function sameBranch(a: string | undefined, b: string | undefined): boolean {
+  if (a === b) return true;
+  const named = a ?? b;
+  return (!a || !b) && (named === "main" || named === "master");
+}
+
 /** The services, databases and groups of a blueprint, also when they are written inside projects and environments. */
 function scopes(root: Fields): Fields[] {
   const out = [root];
@@ -67,7 +74,7 @@ export function readRender(root: Fields, ctx: ReadContext): FileFleet {
   // a scheduled job runs in the container of the app that is built from the same code
   const hosted: Array<{ f: Fields; host: FileApp }> = [];
   for (const job of jobs) {
-    const host = apps.find((a) => a.role !== "static" && runtimeOf(byName.get(a.name)) === runtimeOf(job.f) && a.branch === job.app.branch && a.repository === job.app.repository && a.baseDirectory === job.app.baseDirectory && a.build === job.app.build && a.image === job.app.image);
+    const host = apps.find((a) => a.role !== "static" && runtimeOf(byName.get(a.name)) === runtimeOf(job.f) && sameBranch(a.branch, job.app.branch) && a.repository === job.app.repository && a.baseDirectory === job.app.baseDirectory && a.build === job.app.build && a.image === job.app.image);
     if (host && job.schedule && job.app.startCommand) {
       host.tasks.push({ name: job.name, schedule: job.schedule, command: job.app.startCommand });
       hosted.push({ f: job.f, host });

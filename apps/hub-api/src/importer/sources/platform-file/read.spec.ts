@@ -177,6 +177,16 @@ describe("render.yaml", () => {
     expect(notes(p)).toContain("cron_alone services[3]");
   });
 
+  it("a job runs in the app of the same branch; one that names none is on the default branch", () => {
+    const tasks = (appBranch: string, jobBranch: string) => {
+      const of = (branch: string) => (branch ? `, branch: ${branch}` : "");
+      const p = read(["render.yaml", `services:\n  - { type: web, name: a, runtime: node, repo: "https://github.com/acme/shop"${of(appBranch)} }\n  - { type: cron, name: nightly, runtime: node, repo: "https://github.com/acme/shop"${of(jobBranch)}, schedule: "0 3 * * *", startCommand: npm run nightly }`]);
+      return [app(p, "a").tasks.length, notes(p).includes("cron_alone services[1]")];
+    };
+    for (const [a, j] of [["main", ""], ["", "master"], ["", ""], ["staging", "staging"]]) expect(tasks(a, j)).toEqual([1, false]);
+    for (const [a, j] of [["staging", ""], ["", "staging"], ["main", "staging"], ["main", "master"]]) expect(tasks(a, j)).toEqual([0, true]);
+  });
+
   it("services inside projects are found too", () => {
     const p = read(["render.yaml", "projects:\n  - name: p\n    environments:\n      - name: production\n        services:\n          - { type: worker, name: jobs, runtime: ruby, startCommand: bin/jobs }"]);
     expect(app(p, "jobs")).toMatchObject({ role: "worker", needsRepository: true, repository: null });
