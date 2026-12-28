@@ -165,7 +165,8 @@ export const HISTORY_INNER = [
   'next_src() { group 3 SL; SG=("${G[@]}"); SK=$K; [ -z "$SK" ] || [ -z "$SP" ] || [[ "$SK" > "$SP" ]] || die history-failed; SP=$SK; }',
   'next_dst() { group 4 DL; DG=("${G[@]}"); DK=$K; [ -z "$DK" ] || [ -z "$DP" ] || [[ "$DK" > "$DP" ]] || die history-failed; DP=$DK; }',
   'sum() { mc cat --version-id "$2" "$1" </dev/null | sha256sum; }',
-  'digest() { sum "$1" "$2" || { sleep 2; sum "$1" "$2"; }; }',
+  // only one read's hash is printed: a failed read hashes what it got, and that line must not stay in front of the retry's
+  'digest() { local h; h=$(sum "$1" "$2") || { sleep 2; h=$(sum "$1" "$2"); } || return 1; printf %s "$h"; }',
   // "MODE UNTIL" of one version ("- -" without retention); nothing and a failure when it cannot be told
   'ret_of() { local r; r=$(mc retention info --json --version-id "$2" "$1" </dev/null | jq -r \'if .status == "success" and has("mode") then [(if .mode == "" then "-" else (.mode|ascii_upcase) end), (.until // "-")] | join(" ") elif (((.error.message // "") + " " + (.error.cause.message // "")) | test("does not have an? object ?lock ?configuration|NoSuchObjectLockConfiguration"; "i")) then "- -" else empty end\'); [ -n "$r" ] && printf %s "$r"; }',
   'hold_of() { local r; r=$(mc legalhold info --json --version-id "$2" "$1" </dev/null | jq -r \'if .status == "success" and has("legalhold") then (if .legalhold == "ON" then "ON" else "OFF" end) elif (((.error.message // "") + " " + (.error.cause.message // "")) | test("does not have an? object ?lock ?configuration|NoSuchObjectLockConfiguration"; "i")) then "OFF" else empty end\'); [ -n "$r" ] && printf %s "$r"; }',

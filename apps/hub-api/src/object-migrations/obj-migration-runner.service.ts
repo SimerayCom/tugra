@@ -248,7 +248,7 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
             srcBytes: res?.src ? big(res.src.bytes) : null,
             dstObjects: dstSet.has(b.dstBucket) ? (res?.dst ? big(res.dst.objects) : null) : big(0),
             dstBytes: dstSet.has(b.dstBucket) ? (res?.dst ? big(res.dst.bytes) : null) : big(0),
-            versioning: res?.versioning ?? null,
+            versioning: res?.versioning ?? (m.keepVersions ? b.versioning : null),
             ...(res?.objectLock ? { objectLock: res.objectLock } : {}),
             config: hasCfg ? ({ policy: cfg.policy ?? null, lifecycle: cfg.lifecycle ?? null, tags: cfg.tags ?? null } as unknown as Prisma.InputJsonValue) : undefined,
             configStatus: !res ? prevStatus : hasCfg ? (prevStatus === "APPLIED" || prevStatus === "FAILED" ? prevStatus : "EXPORTED") : "NONE",

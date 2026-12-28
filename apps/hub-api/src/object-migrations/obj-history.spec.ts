@@ -83,8 +83,11 @@ if (a[0] === "ls") {
     if (!all && (!key.startsWith(prefix) || name.includes("/"))) continue;
     for (const v of [...st[side][key]].reverse()) out({ status: "success", type: "file", key: name, versionId: v.id, isDeleteMarker: !!v.marker, size: (v.data || "").length, lastModified: "2026-01-01T00:00:00Z" });
   }
-} else if (a[0] === "cat") process.stdout.write(found().data);
-else if (a[0] === "cp") {
+} else if (a[0] === "cat") {
+  const broken = env.FAKE_CAT_BREAKS && !st.broke;
+  if (broken) { st.broke = true; save(); process.exitCode = 1; }
+  process.stdout.write(broken ? found().data.slice(0, 1) : found().data);
+} else if (a[0] === "cp") {
   const v = found();
   if (v.ret && env.FAKE_REFUSE_PAST && Date.parse(v.ret.until) < Date.now()) process.exit(1);
   let ret = v.ret;
@@ -176,6 +179,13 @@ else if (a[0] === "cp") {
     expect(r.lines[r.lines.length - 1]).toContain("TUGRA_VER history-differs");
     l.done();
   });
+
+  maybe("a read that broke off once is not a difference", () => {
+    const l = lab({ src: source(), dst: {} });
+    expect(l.run("copy").code).toBe(0);
+    expect(l.run("verify", { env: { FAKE_CAT_BREAKS: "1" } }).lines).toContain("TUGRA_OBJ_HASH 4 0 0 0");
+    l.done();
+  }, 30_000);
 
   maybe("the check counts a missing version and a changed one", () => {
     const l = lab({ src: source(), dst: { "a.txt": [{ id: "x", data: "one" }, { id: "y", data: "TWO" }] } });

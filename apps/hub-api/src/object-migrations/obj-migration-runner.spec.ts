@@ -836,6 +836,20 @@ describe("keeping every version", () => {
     h.runner.onModuleDestroy();
   });
 
+  it("still checks a versioned bucket version by version when a later preflight cannot measure it", async () => {
+    const h = setup();
+    const m = await h.mk({ keepVersions: true });
+    await h.runner.preflight(m as never);
+    const bk2 = bucketsOf(await h.reload(m.id)).bk2;
+    await h.prisma.objectMigrationBucket.update({ where: { id: bk2.id }, data: { selected: true, status: "FINAL" } });
+    h.agent.state.du = () => "";
+    await h.runner.preflight((await h.reload(m.id)) as never);
+    await h.runner.verify(m.id);
+    expect(h.agent.calls.some((c) => c.includes("history verify 'bk2' 'bk2'"))).toBe(true);
+    expect(h.agent.calls.some((c) => c.includes("mcr diff"))).toBe(false);
+    h.runner.onModuleDestroy();
+  });
+
   it("blocks a versioned bucket whose lock cannot be read", async () => {
     const h = setup();
     h.agent.state.lockUnreadable.add("bk2");
