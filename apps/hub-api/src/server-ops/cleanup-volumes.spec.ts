@@ -154,6 +154,7 @@ describe("volumes of an approved cleanup", () => {
   it("an approval kept from before the volumes were named removes none", async () => {
     const old = { preparedAt: "2026-12-24T10:00:00.000Z", items: [{ kind: "volumes", count: 1, bytes: null }], totalBytes: 0, cacheKeepGb: 10, journalKeepMb: 500 };
     const { box, service, ops } = make({ [A]: { created: MADE } }, { cleanupAskFirst: true, cleanupPending: old });
+    expect((await service.state("u1", "s1")).waiting).toEqual({ ...old, items: [] }); // and does not say that one goes
     await service.approve("u1", "s1", old.preparedAt);
     expect(box.names()).toEqual([A]);
     expect(ops).toContain("cleanup.prune volumes=false");
@@ -185,6 +186,33 @@ describe("volumes of an approved cleanup", () => {
     const other = (await service.state("u2", "s1")).waiting;
     expect(other).not.toHaveProperty("volumes");
     expect(other?.items).toContainEqual({ kind: "volumes", count: 1, bytes: null });
+  });
+
+  it("a look goes by what waits when it ends, not when it began, and by the limits it was made with", async () => {
+    const during = async (change: (server: Record<string, unknown>, waiting: unknown) => void) => {
+      const d = make({ [A]: { created: MADE } }, { cleanupAskFirst: true, cleanupCacheKeepGb: 10, cleanupJournalKeepMb: 500 });
+      await d.runner.runCleanup("s1", "scheduler");
+      const waiting = d.server.cleanupPending;
+      const look = d.runner.preview.bind(d.runner);
+      jest.spyOn(d.runner, "preview").mockImplementationOnce(async (s) => {
+        const seen = await look(s);
+        change(d.server, waiting);
+        return seen;
+      });
+      return d;
+    };
+    const dismissed = await during((s) => void (s.cleanupPending = null));
+    await dismissed.service.preview("u1", "s1");
+    expect((await dismissed.service.state("u1", "s1")).waiting).toBeNull(); // it does not come back
+
+    const prepared = await during((s, waiting) => void (s.cleanupPending = waiting));
+    prepared.server.cleanupPending = null; // nothing waits when the look begins
+    const seen = await prepared.service.preview("u1", "s1");
+    expect((await prepared.service.state("u1", "s1")).waiting).toEqual(seen); // and still waits afterwards
+
+    const limits = await during((s) => void Object.assign(s, { cleanupCacheKeepGb: 20, cleanupPending: null }));
+    await expect(limits.service.preview("u1", "s1")).rejects.toThrow(ConflictException);
+    expect(limits.server.cleanupPending).toBeNull();
   });
 
   it("a setting that changed while the server was asked needs a new look", async () => {

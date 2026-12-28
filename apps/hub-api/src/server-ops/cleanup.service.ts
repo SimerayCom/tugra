@@ -98,9 +98,11 @@ export class CleanupService {
       throw new ServiceUnavailableException(e instanceof Error ? e.message : "agent unreachable");
     }
     if (!preview.volumes?.candidates.length) return preview;
+    // the look takes a while: meanwhile the schedule can have prepared one, somebody can have dismissed it, or a setting can have changed
+    const now = await this.prisma.server.findUnique({ where: { id: serverId } });
     const kept = await this.prisma.server.updateMany({
-      where: { id: serverId, cleanupVolumes: true }, // the setting can have changed while the server was asked
-      data: { cleanupPending: waitingPreview(server) ? preview : { ...preview, manual: true } },
+      where: { id: serverId, cleanupVolumes: true, cleanupCacheKeepGb: server.cleanupCacheKeepGb, cleanupJournalKeepMb: server.cleanupJournalKeepMb },
+      data: { cleanupPending: now && waitingPreview(now) ? preview : { ...preview, manual: true } },
     });
     if (kept.count !== 1) throw new ConflictException("the cleanup settings changed meanwhile; look again");
     return preview;

@@ -44,7 +44,9 @@ export const CleanupPendingSchema = CleanupPreviewSchema.extend({ manual: z.lite
 export function waitingPreview(server: { cleanupAskFirst?: boolean; bulkProtected?: boolean; cleanupPending?: unknown }): CleanupPreview | null {
   const kept = server.cleanupAskFirst && !server.bulkProtected ? CleanupPendingSchema.safeParse(server.cleanupPending) : null;
   if (!kept?.success || kept.data.manual) return null;
-  return CleanupPreviewSchema.parse(kept.data);
+  const preview = CleanupPreviewSchema.parse(kept.data);
+  // one from before the volumes were named: approving it removes none, so it does not say that some go
+  return preview.volumes ? preview : { ...preview, items: preview.items.filter((i) => i.kind !== "volumes") };
 }
 
 export const CleanupStateSchema = z.object({
