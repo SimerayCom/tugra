@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { formatDateTime } from "../lib/format-time";
 import { formatBytes } from "../lib/import";
 import { runResult } from "../lib/fleet-run";
@@ -14,6 +14,29 @@ import { RadioInput } from "@/components/native-controls";
 
 const panel: React.CSSProperties = { border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12, margin: "8px 0 0", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" };
 const actions: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 };
+
+/** Which unused volumes go, or why none does. */
+function PreviewVolumes({ volumes }: { volumes: NonNullable<CleanupPreview["volumes"]> }) {
+  const t = useT();
+  if (volumes.state !== "listed") return <p style={{ margin: "6px 0 0" }}>{t(`servers.cleanupVolumesKept_${volumes.state}`)}</p>;
+  if (volumes.candidates.length === 0) return null;
+  const more = volumes.total - volumes.candidates.length;
+  return (
+    <>
+      <details style={{ margin: "6px 0 0" }}>
+        <summary style={{ cursor: "pointer" }}>{t("servers.cleanupVolumesShow", { count: volumes.candidates.length })}</summary>
+        <ul style={{ listStyle: "none", margin: "6px 0 0", padding: 0, maxHeight: 240, overflowY: "auto" }}>
+          {volumes.candidates.map((v) => (
+            <li key={v.name} style={{ padding: "2px 0", overflowWrap: "anywhere" }}>
+              <code>{v.name}</code> <span style={{ color: "var(--c-tx3)" }}>{t("servers.cleanupVolumeMade", { time: formatDateTime(v.createdAt) })}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+      {more > 0 && <p style={{ margin: "4px 0 0", color: "var(--c-tx3)" }}>{t("servers.cleanupVolumesMore", { count: more })}</p>}
+    </>
+  );
+}
 
 /** The preview's lines: what goes, how much of it, and the total. */
 function PreviewList({ preview }: { preview: CleanupPreview }) {
@@ -31,6 +54,7 @@ function PreviewList({ preview }: { preview: CleanupPreview }) {
           </li>
         ))}
       </ul>
+      {preview.volumes && <PreviewVolumes volumes={preview.volumes} />}
       <p style={{ margin: "8px 0 0", fontWeight: 600, color: "var(--c-tx)" }}>{t("servers.cleanupPreviewTotal", { size: formatBytes(preview.totalBytes) })}</p>
       <p style={{ margin: "4px 0 0", color: "var(--c-tx3)" }}>{t("servers.cleanupPreviewNote")}</p>
     </>
@@ -64,6 +88,10 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
       begin(started);
       preview.reset();
     },
+    // the list is no longer the one the hub kept (someone else looked, or a setting changed): show the present one
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409 && preview.data) preview.mutate();
+    },
     onSettled: refresh,
   });
   const cleaning = run.isPending || (!!job && !job.finishedAt);
@@ -84,7 +112,9 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
   }, [settings, id, qc, resetPreview]);
   const waiting = state.data?.waiting ?? null;
   const askFirst = mode.isPending ? mode.variables : (state.data?.askFirst ?? false);
-  const removesVolumes = (p: CleanupPreview) => p.items.some((i) => i.kind === "volumes");
+  const removesVolumes = (p: CleanupPreview) => p.items.some((i) => i.kind === "volumes" && i.count !== 0);
+  // volumes go only with the list that names them; without any on it there is nothing to hold the run to
+  const approvalOf = (p: CleanupPreview) => (p.volumes?.candidates.length ? p.preparedAt : null);
   const offlineTitle = online ? undefined : t("servers.cleanOffline");
   const failed = mode.error ?? dismiss.error;
   const panelOpen = !!preview.data || !!waiting || (preview.isError && online);
@@ -130,9 +160,9 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
         {/* a full or slow disk can fail the look first; that must not stop the cleanup it needs */}
         {preview.isError && online && (
           <>
-            {server.cleanupVolumes && <p style={{ fontSize: 12, margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
+            {server.cleanupVolumes && <p style={{ fontSize: 12, margin: "6px 0 0", color: "var(--c-tx2)" }}>{t("servers.cleanupVolumesNoList")}</p>}
             <div style={actions}>
-              <Btn variant={server.cleanupVolumes ? "danger" : undefined} onClick={() => run.mutate(null)} disabled={cleaning} loading={run.isPending}>{t("servers.cleanupWithoutPreview")}</Btn>
+              <Btn onClick={() => run.mutate(null)} disabled={cleaning} loading={run.isPending}>{t("servers.cleanupWithoutPreview")}</Btn>
             </div>
           </>
         )}
@@ -145,7 +175,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
           <PreviewList preview={preview.data} />
           {removesVolumes(preview.data) && <p style={{ margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
           <div style={actions}>
-            <Btn variant={removesVolumes(preview.data) ? "danger" : "primary"} onClick={() => run.mutate(null)} disabled={!online || cleaning} loading={run.isPending}>
+            <Btn variant={removesVolumes(preview.data) ? "danger" : "primary"} onClick={() => run.mutate(approvalOf(preview.data))} disabled={!online || cleaning} loading={run.isPending}>
               {t("servers.cleanupConfirm")}
             </Btn>
             <Btn variant="ghost" onClick={() => preview.reset()} disabled={run.isPending}>

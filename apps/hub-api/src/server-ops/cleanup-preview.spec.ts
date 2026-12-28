@@ -1,3 +1,4 @@
+import { buildCleanupVolumesScript } from "./cleanup-volumes";
 import { buildCleanupPreviewScript, buildJournalUsageScript, parseJournalUsage, toCleanupPreview } from "./cleanup-preview";
 
 const ANON = "a".repeat(64);
@@ -7,15 +8,12 @@ const output = [
   "TUGRA_DANGLING",
   "1.5GB",
   "500MB",
-  "TUGRA_VOLUMES",
-  ANON,
-  "shop-data",
 ].join("\n");
-const base = { output, journalOutput: "Archived and active journals take up 1.5G in the file system.", volumes: true, cacheKeepGb: 10, journalKeepMb: 500, now: new Date("2026-12-24T10:00:00Z") };
+const base = { output, journalOutput: "Archived and active journals take up 1.5G in the file system.", volumes: { state: "listed" as const, total: 1, candidates: [{ name: ANON, createdAt: "2026-12-20T10:00:00Z" }] }, cacheKeepGb: 10, journalKeepMb: 500, now: new Date("2026-12-24T10:00:00Z") };
 
 describe("cleanup preview", () => {
   it("only reads: no command of it removes anything", () => {
-    for (const script of [buildCleanupPreviewScript({ volumes: true }), buildJournalUsageScript()]) {
+    for (const script of [buildCleanupPreviewScript({ volumes: true }), buildJournalUsageScript(), buildCleanupVolumesScript()]) {
       expect(script).not.toMatch(/prune|\brm\b|rmi|vacuum|rotate|docker tag/);
     }
     expect(buildCleanupPreviewScript({ volumes: false })).not.toContain("docker volume");
@@ -33,14 +31,22 @@ describe("cleanup preview", () => {
       totalBytes: 17_500_000_000 + 1.5 * 1024 ** 3 - 500 * 1024 ** 2,
       cacheKeepGb: 10,
       journalKeepMb: 500,
+      volumes: { state: "listed", total: 1, candidates: [{ name: ANON, createdAt: "2026-12-20T10:00:00Z" }] },
     });
   });
 
   it("an unreadable journal is unknown, not zero; volumes are left out when a cleanup keeps them", () => {
-    const p = toCleanupPreview({ ...base, journalOutput: null, volumes: false, cacheKeepGb: null, journalKeepMb: null });
+    const p = toCleanupPreview({ ...base, journalOutput: null, volumes: null, cacheKeepGb: null, journalKeepMb: null });
     expect(p.items.map((i) => i.kind)).toEqual(["images", "buildCache", "journal"]);
     expect(p.items[2]!.bytes).toBeNull();
+    expect(p).not.toHaveProperty("volumes");
     expect(parseJournalUsage("No journal files were found.")).toBeNull();
     expect(parseJournalUsage("take up 8.0M in the file system.")).toBe(8 * 1024 ** 2);
+  });
+
+  it.each(["agent_outdated", "unreadable"] as const)("%s: volumes are not among what goes, and the preview says why", (state) => {
+    const p = toCleanupPreview({ ...base, volumes: { state } });
+    expect(p.items.map((i) => i.kind)).not.toContain("volumes");
+    expect(p.volumes).toEqual({ state, total: 0, candidates: [] });
   });
 });

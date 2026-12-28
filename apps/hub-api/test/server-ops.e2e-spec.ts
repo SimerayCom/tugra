@@ -103,14 +103,14 @@ describe("Server ops / docker cleanup (e2e)", () => {
     expect(detail.body.cleanupIntervalHours).toBe(12);
     expect(detail.body.cleanupVolumes).toBe(true);
 
-    // now a cleanup includes --volumes
+    // a cleanup someone asks for without a list they saw leaves the volumes
     commands.length = 0;
     await request(app.getHttpServer())
       .post(`/servers/${serverId}/cleanup`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await waitForCommand(commands, "docker volume prune");
-    expect(commands.join("\n")).toContain("docker volume prune -f"); // volumes opt-in adds the volume prune step
+    await waitForCommand(commands, "docker image prune");
+    expect(commands.join("\n")).not.toMatch(/docker volume (prune|rm)/);
   });
 
   it("reports the docker disk-usage breakdown (docker system df)", async () => {

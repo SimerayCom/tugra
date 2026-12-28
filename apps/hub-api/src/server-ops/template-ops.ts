@@ -4,7 +4,7 @@ import { buildPackageListScript } from "../image-scan/packages";
 import { CONTAINER_HEALTH_SCRIPT } from "./container-health";
 import type { OpGateway } from "./fixed-ops";
 import { opVersionFeature, shortSha } from "./patch-apply-op";
-import { buildVolumeRemoveScript } from "./volume-script";
+import { VOLUME_CREATED_RE, buildVolumeRemoveScript } from "./volume-script";
 
 /**
  * Operations of the agent's catalog (protocol v3) that take a few narrow arguments. The agent carries each script as a TEMPLATE made here from
@@ -41,6 +41,13 @@ export const TEMPLATE_OPS = {
     args: { name: { match: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$" } },
     sample: { name: "sentinelvolumename" },
     build: (a) => buildVolumeRemoveScript(a.name!),
+  },
+  // an unused anonymous volume a person approved: its name and its time. Sent by name only (carriesTemplate), never as a script
+  "cleanup.volume-remove": {
+    capability: "cleanup",
+    args: { name: { match: "^[0-9a-f]{64}$" }, created: { match: VOLUME_CREATED_RE.source } },
+    sample: { name: "5e".repeat(32), created: "2001-02-03T04:05:06Z" },
+    build: (a) => buildVolumeRemoveScript(a.name!, { createdAt: a.created! }),
   },
   "container.health": {
     capability: "bulk",
@@ -140,6 +147,11 @@ function carried(op: TemplateOp): { template: OpTemplate; feature: string } {
     cache.set(op, c);
   }
   return c;
+}
+
+/** Whether the agent of a server carries exactly this template, so that the operation can go by name. */
+export function carriesTemplate(agentWs: Pick<OpGateway, "supportsOp" | "agentSupports">, serverId: string, op: TemplateOp): boolean {
+  return agentWs.supportsOp(serverId, op) && agentWs.agentSupports(serverId, carried(op).feature);
 }
 
 /**

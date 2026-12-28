@@ -34,7 +34,7 @@ type opTemplate struct {
 }
 
 // TemplateOps are the operations of templates.json, in a stable order.
-var TemplateOps = []string{"volume.remove", "container.health", "image.packages", "service.ps", "service.scale", "service.restart", "service.remove", "service.logs", "service.task-container"}
+var TemplateOps = []string{"volume.remove", "cleanup.volume-remove", "container.health", "image.packages", "service.ps", "service.scale", "service.restart", "service.remove", "service.logs", "service.task-container"}
 
 var (
 	templatesOnce sync.Once

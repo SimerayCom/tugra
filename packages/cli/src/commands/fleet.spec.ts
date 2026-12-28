@@ -145,6 +145,15 @@ describe("tugra fleet", () => {
     expect(acts.slice(3)).toEqual(['POST /fleet/cleanup/start {"serverId":"a"}']);
     expect(process.exitCode).toBe(0);
   });
+  it("cleanup names the volumes that go and starts only that preview", async () => {
+    const at = "2026-12-28T10:00:00.000Z";
+    const name = "a".repeat(64);
+    const acts = hub({ "POST /servers/a/cleanup/preview": { ...preview, preparedAt: at, volumes: { state: "listed", total: 1, candidates: [{ name, createdAt: "2026-12-20T10:00:00Z" }] } }, "POST /fleet/cleanup/start": done("cleanup", "a", { reclaimed: "0B", volumes: { removed: 1, left: 0 } }) });
+    await run("cleanup", "web", "--yes", "--wait");
+    expect(out).toContain(name);
+    expect(acts).toContain(`POST /fleet/cleanup/start {"serverId":"a","preparedAt":"${at}"}`);
+  });
+
   it("cleanup: a server that could not be looked at is not cleaned up, and the end is not a success", async () => {
     const acts = hub({ "POST /servers/a/cleanup/preview": preview, "POST /servers/b/cleanup/preview": { status: 503, body: { message: "agent offline" } }, "POST /fleet/cleanup/start": done("cleanup") });
     await run("cleanup", "web", "db", "--yes", "--wait");

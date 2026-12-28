@@ -185,7 +185,7 @@ describe("CleanupRunnerService: an agent with the operation catalog (protocol v3
     );
     const r = await svc.runCleanup("s1", "u1");
     expect(r.ok).toBe(true);
-    expect(sendOp).toHaveBeenCalledWith("s1", "cleanup.prune", { volumes: "true", retentionHours: "168", cacheKeepGb: "25" }, "cleanup", expect.any(Number));
+    expect(sendOp).toHaveBeenCalledWith("s1", "cleanup.prune", { volumes: "false", retentionHours: "168", cacheKeepGb: "25" }, "cleanup", expect.any(Number));
     // the prune itself never went as a script (only the journal trim, which stays a host command)
     expect(sendCommand.mock.calls.every((c) => !String(c[1]).includes("docker builder prune"))).toBe(true);
   });
@@ -208,7 +208,7 @@ describe("CleanupRunnerService: the journal trim through the catalog", () => {
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
-  it("the preview asks an agent that carries both reads by name; volumes choose which one, and no script goes", async () => {
+  it("the preview asks an agent that carries both reads by name; its volumes are asked for where they may go, and no script goes", async () => {
     const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
     const sendCommand = jest.fn();
     const svc = new CleanupRunnerService(
@@ -220,7 +220,7 @@ describe("CleanupRunnerService: the journal trim through the catalog", () => {
     const limits = { id: "s1", cleanupCacheKeepGb: null, cleanupJournalKeepMb: null };
     await svc.preview({ ...limits, cleanupVolumes: true });
     await svc.preview({ ...limits, cleanupVolumes: false });
-    expect(sendOp.mock.calls.map((c) => c[1])).toEqual(["cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.preview", "cleanup.journal-usage"]);
+    expect(sendOp.mock.calls.map((c) => c[1])).toEqual(["cleanup.preview", "cleanup.journal-usage", "cleanup.volumes", "cleanup.preview", "cleanup.journal-usage"]);
     expect(sendCommand).not.toHaveBeenCalled();
   });
 });

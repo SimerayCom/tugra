@@ -5,6 +5,7 @@ import { buildClassicProxyRunningScript, buildSwarmProxyStatusScript } from "../
 import { buildSwarmInfoScript } from "../deploy/swarm-script";
 import { buildCleanupPreviewScript, buildJournalUsageScript } from "./cleanup-preview";
 import { buildLogsUsageScript } from "./cleanup-script";
+import { buildCleanupVolumesScript } from "./cleanup-volumes";
 import { buildGpuProbeScript } from "./gpu-probe-script";
 import { buildRunningServicesScript } from "./patch-script";
 import { buildBootIdScript, buildRebootPreflightCommand, buildRebootStartCommand, buildRebootStateScript } from "./reboot-script";
@@ -35,9 +36,11 @@ export const FIXED_OPS = {
   "patch.running-services": { capability: "patch", build: buildRunningServicesScript },
   "container.list": { capability: "bulk", build: buildContainerListScript },
   "cleanup.preview": { capability: "cleanup", build: () => buildCleanupPreviewScript({ volumes: false }) },
+  // no longer asked for (cleanup.volumes tells which volumes, not only how many); an agent keeps it for a hub that went back a version
   "cleanup.preview-volumes": { capability: "cleanup", build: () => buildCleanupPreviewScript({ volumes: true }) },
   "cleanup.journal-usage": { capability: "cleanup", build: () => onHostNamespaces(buildJournalUsageScript(), { deadlineSec: 55 }) },
   "cleanup.logs-usage": { capability: "cleanup", build: () => onHostNamespaces(buildLogsUsageScript(), { deadlineSec: 30 }) },
+  "cleanup.volumes": { capability: "cleanup", build: buildCleanupVolumesScript },
   "volume.list": { capability: "bulk", build: buildVolumeListScript },
   "volume.sizes": { capability: "bulk", build: buildVolumeSizesScript },
   "swarm.info": { capability: "swarm", build: buildSwarmInfoScript },

@@ -88,7 +88,7 @@ about to do and wait for a typed `yes`. `--yes` goes on without asking. Without 
 | `fleet status`, `apps`, `versions`, `jobs`, `job <id>` | Read only | `read` |
 | `fleet scan` | Lists containers, sites and services of a server in the panel; changes nothing on it | `deploy` |
 | `fleet check` | Asks for pending OS updates; installs nothing | `deploy` |
-| `fleet cleanup` | Removes unused image layers (never the images an app keeps to go back to), old build cache, old system journal and, where the server is set to it, unused volumes. `--dry-run` only shows it | `deploy` |
+| `fleet cleanup` | Removes unused image layers (never the images an app keeps to go back to), old build cache, old system journal and, where the server is set to it, the unused volumes it lists by name. A volume that is used again by then stays. `--dry-run` only shows it | `deploy` |
 | `fleet patch` | Installs OS updates, without the container engine. `--engine` includes it: Docker and every app on the server restart, one server first, then small groups, and the first problem stops it. Never reboots | `deploy` |
 | `fleet reboot` | Reboots one server at a time and checks that its containers and domains are back before the next. The server of the panel goes last | `deploy` |
 | `fleet restart` | Restarts one running app at a time; the first failure ends the round | `deploy` |

@@ -3,6 +3,7 @@
  * docker counts layers that images share once per image, and how much build cache is older than a week is not known from a summary.
  */
 import { z } from "zod";
+import { CLEANUP_VOLUMES_MAX, type CleanupVolume } from "./cleanup-volumes";
 import { BUILD_CACHE_KEEP_GB, BUILD_CACHE_KEEP_GB_MAX, BUILD_CACHE_KEEP_GB_MIN, JOURNAL_KEEP_MB, JOURNAL_KEEP_MB_MAX, JOURNAL_KEEP_MB_MIN, parseDiskUsage } from "./cleanup-script";
 
 export const CleanupPreviewItemSchema = z.object({
@@ -13,6 +14,16 @@ export const CleanupPreviewItemSchema = z.object({
   bytes: z.number().nullable(),
 });
 
+/** The unused volumes: only what `candidates` names is removed when a person approves the preview. */
+export const CleanupPreviewVolumesSchema = z.object({
+  /** `agent_outdated` and `unreadable`: the volumes stay, the rest of the cleanup runs. */
+  state: z.enum(["listed", "agent_outdated", "unreadable"]),
+  /** All that were found; more than `candidates` when there are too many for one approval. */
+  total: z.number().int(),
+  candidates: z.array(z.object({ name: z.string(), createdAt: z.string() })).max(CLEANUP_VOLUMES_MAX),
+});
+export type CleanupPreviewVolumes = z.infer<typeof CleanupPreviewVolumesSchema>;
+
 export const CleanupPreviewSchema = z.object({
   preparedAt: z.string().datetime(),
   items: z.array(CleanupPreviewItemSchema),
@@ -21,8 +32,20 @@ export const CleanupPreviewSchema = z.object({
   /** The limits the estimate was made with. */
   cacheKeepGb: z.number(),
   journalKeepMb: z.number(),
+  /** Absent when the server keeps its volumes, and for a member who may not clean up. */
+  volumes: CleanupPreviewVolumesSchema.optional(),
 });
 export type CleanupPreview = z.infer<typeof CleanupPreviewSchema>;
+
+/** What is kept on the server: the preview that waits, or (`manual`) the one a person looks at before "Clean up now". */
+export const CleanupPendingSchema = CleanupPreviewSchema.extend({ manual: z.literal(true).optional() });
+
+/** The kept preview that waits for approval; null = nothing waits. A protected server is left alone by the schedule, so nothing of it waits. */
+export function waitingPreview(server: { cleanupAskFirst?: boolean; bulkProtected?: boolean; cleanupPending?: unknown }): CleanupPreview | null {
+  const kept = server.cleanupAskFirst && !server.bulkProtected ? CleanupPendingSchema.safeParse(server.cleanupPending) : null;
+  if (!kept?.success || kept.data.manual) return null;
+  return CleanupPreviewSchema.parse(kept.data);
+}
 
 export const CleanupStateSchema = z.object({
   /** true = a scheduled or disk-triggered cleanup only prepares a preview and waits for a person. */
@@ -74,7 +97,8 @@ export function toCleanupPreview(input: {
   output: string;
   /** null = the journal could not be read */
   journalOutput: string | null;
-  volumes: boolean;
+  /** null = the server keeps its volumes */
+  volumes: { state: "listed"; total: number; candidates: CleanupVolume[] } | { state: "agent_outdated" | "unreadable" } | null;
   cacheKeepGb: number | null;
   journalKeepMb: number | null;
   now: Date;
@@ -96,9 +120,15 @@ export function toCleanupPreview(input: {
     // the cache above the limit goes for certain (docker's GB is decimal); older entries under it go too, and are not counted
     { kind: "buildCache", count: null, bytes: Math.max(0, cache - cacheKeepGb * 1e9) },
   ];
-  // `docker volume prune` without -a removes anonymous volumes only: their names are 64 hex characters
-  if (input.volumes) items.push({ kind: "volumes", count: after(VOLUMES_MARK).filter((n) => /^[0-9a-f]{64}$/.test(n)).length, bytes: null });
+  if (input.volumes?.state === "listed") items.push({ kind: "volumes", count: input.volumes.candidates.length, bytes: null });
   const journal = input.journalOutput === null ? null : parseJournalUsage(input.journalOutput);
   items.push({ kind: "journal", count: null, bytes: journal === null ? null : Math.max(0, journal - journalKeepMb * 1024 ** 2) });
-  return { preparedAt: input.now.toISOString(), items, totalBytes: items.reduce((n, i) => n + (i.bytes ?? 0), 0), cacheKeepGb, journalKeepMb };
+  return {
+    preparedAt: input.now.toISOString(),
+    items,
+    totalBytes: items.reduce((n, i) => n + (i.bytes ?? 0), 0),
+    cacheKeepGb,
+    journalKeepMb,
+    ...(input.volumes ? { volumes: { total: 0, candidates: [], ...input.volumes } } : {}),
+  };
 }

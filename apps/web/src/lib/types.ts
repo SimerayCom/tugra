@@ -1049,6 +1049,8 @@ export interface FleetJobItem<R = unknown> {
 /** What a finished line of a "cleanup" job carries. */
 export interface CleanupRunResult {
   reclaimed?: string;
+  /** What became of the volumes that were approved. */
+  volumes?: { removed: number; left: number };
   error?: string;
 }
 /** A fleet operation running in the hub: the request answers at once, the panel follows the job. */
@@ -3410,6 +3412,8 @@ export interface CleanupPreview {
   totalBytes: number;
   cacheKeepGb: number;
   journalKeepMb: number;
+  /** The unused volumes: only the ones named here go, and only when the run names this preview. Absent when the server keeps them all. */
+  volumes?: { state: "listed" | "agent_outdated" | "unreadable"; total: number; candidates: { name: string; createdAt: string }[] };
 }
 
 /** `docker system df` breakdown (GET /servers/:id/disk-usage) — docker's own human sizes, surfaced as-is. */

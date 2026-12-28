@@ -149,9 +149,19 @@ export function parseVolumeSizes(output: string): Record<string, number> {
 export type VolumeRemoveResult = "removed" | "gone" | "used" | "unsure" | "failed";
 const REMOVE = "TUGRA_VOL_RM";
 
-/** Remove one volume, unless a container (running or stopped) or another volume holds its directory, or that could not be read. Never forced. */
-export function buildVolumeRemoveScript(name: string): string {
+/** The label Docker puts on a volume it made without a name. A name that only looks like one says nothing. */
+export const ANONYMOUS_LABEL = "com.docker.volume.anonymous";
+/** Docker's own time of a volume, as `docker volume inspect` prints it. */
+export const VOLUME_CREATED_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,20}(Z|[+-][0-9]{2}:[0-9]{2})$/;
+const IDENTITY_FORMAT = `{{.Driver}} {{.CreatedAt}} {{range $k, $v := .Labels}}{{if eq $k "${ANONYMOUS_LABEL}"}}anonymous{{end}}{{end}}`;
+
+/**
+ * Remove one volume, unless a container (running or stopped) or another volume holds its directory, or that could not be read. Never forced.
+ * With `anonymous`, only the anonymous volume made at that time: another one that has the name by now is "gone" for the caller and stays.
+ */
+export function buildVolumeRemoveScript(name: string, anonymous?: { createdAt: string }): string {
   if (!VOLUME_NAME_RE.test(name)) throw new Error("invalid volume name");
+  if (anonymous && !VOLUME_CREATED_RE.test(anonymous.createdAt)) throw new Error("invalid volume time");
   const say = (r: VolumeRemoveResult) => `{ echo "${REMOVE} ${r}"; exit 0; }`;
   return [
     `V=${shq(name)}`,
@@ -174,6 +184,10 @@ export function buildVolumeRemoveScript(name: string): string {
     `    D=\${M%/_data}`,
     `    if printf '%s\\n' "$P" | { while IFS= read -r p; do case "$p" in "$D"|"$D"/*) exit 0;; esac; done; exit 1; }; then echo "${REMOVE} used"; exit 0; fi;;`,
     `esac`,
+    // asked last, so that nothing slow lies between the answer and the removal
+    ...(anonymous
+      ? [`I=$(docker volume inspect -f ${shq(IDENTITY_FORMAT)} "$V") || ${say("unsure")}`, `[ "$I" = ${shq(`local ${anonymous.createdAt} anonymous`)} ] || ${say("gone")}`]
+      : []),
     `if docker volume rm "$V" >/dev/null; then echo "${REMOVE} removed"; else echo "${REMOVE} failed"; fi`,
   ].join("\n");
 }

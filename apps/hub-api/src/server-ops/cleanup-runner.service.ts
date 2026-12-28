@@ -8,9 +8,20 @@ import { scrubRestoreOutput } from "../backups/backup-script";
 import { buildCleanupScript, cleanupPruneArgs, buildJournalVacuumScript, journalVacuumArgs } from "./cleanup-script";
 import { onHostNamespaces } from "../common/host-exec";
 import { sendFixed } from "./fixed-ops";
-import { toCleanupPreview, type CleanupPreview } from "./cleanup-preview";
+import { toCleanupPreview, waitingPreview, type CleanupPreview } from "./cleanup-preview";
+import { parseCleanupVolumes, type CleanupVolume } from "./cleanup-volumes";
+import { TEMPLATE_OPS, carriesTemplate } from "./template-ops";
+import { parseVolumeRemove } from "./volume-script";
 
 const CLEANUP_TIMEOUT_MS = 300_000;
+
+export interface CleanupRun {
+  ok: boolean;
+  reclaimed: string;
+  output: string;
+  /** What became of the approved volumes. Absent when none were approved. */
+  volumes?: { removed: number; left: number };
+}
 
 @Injectable()
 export class CleanupRunnerService {
@@ -32,16 +43,45 @@ export class CleanupRunnerService {
 
   /** What a cleanup of this server would remove now. Read-only; throws when docker cannot be asked. */
   async preview(server: Pick<Server, "id" | "cleanupVolumes" | "cleanupCacheKeepGb" | "cleanupJournalKeepMb">, now: Date = new Date()): Promise<CleanupPreview> {
-    const r = await sendFixed(this.agentWs, server.id, server.cleanupVolumes ? "cleanup.preview-volumes" : "cleanup.preview", 60_000);
+    const r = await sendFixed(this.agentWs, server.id, "cleanup.preview", 60_000);
     if (r.exitCode !== 0) throw new Error("could not read what a cleanup would remove");
     // the journal lives on the host; when it cannot be read its estimate is left unknown
     const journal = await sendFixed(this.agentWs, server.id, "cleanup.journal-usage", 60_000)
       .then((j) => (j.exitCode === 0 ? j.output : null))
       .catch(() => null);
-    return toCleanupPreview({ output: r.output, journalOutput: journal, volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb, journalKeepMb: server.cleanupJournalKeepMb, now });
+    const volumes = server.cleanupVolumes ? await this.volumesToRemove(server.id) : null;
+    return toCleanupPreview({ output: r.output, journalOutput: journal, volumes, cacheKeepGb: server.cleanupCacheKeepGb, journalKeepMb: server.cleanupJournalKeepMb, now });
   }
 
-  private async prepareApproval(server: Server, actor: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
+  /** The unused volumes by name and time. Not asked of an agent that could not hold a removal to them. */
+  private async volumesToRemove(serverId: string): Promise<{ state: "listed"; total: number; candidates: CleanupVolume[] } | { state: "agent_outdated" | "unreadable" }> {
+    if (!carriesTemplate(this.agentWs, serverId, "cleanup.volume-remove")) return { state: "agent_outdated" };
+    const r = await sendFixed(this.agentWs, serverId, "cleanup.volumes", 60_000).catch(() => null);
+    const listed = r?.exitCode === 0 ? parseCleanupVolumes(r.output) : null;
+    return listed ? { state: "listed", ...listed } : { state: "unreadable" };
+  }
+
+  /** Remove the approved volumes one by one. The agent looks at each again: one that is used by now, or is another volume by now, stays. */
+  private async removeVolumes(serverId: string, approved: CleanupVolume[], onOutput?: (chunk: string) => void): Promise<{ removed: number; left: number }> {
+    const until = Date.now() + CLEANUP_TIMEOUT_MS;
+    let removed = 0;
+    if (carriesTemplate(this.agentWs, serverId, "cleanup.volume-remove")) {
+      for (const v of approved) {
+        if (Date.now() > until) break;
+        try {
+          const r = await this.agentWs.sendOp(serverId, "cleanup.volume-remove", { name: v.name, created: v.createdAt }, TEMPLATE_OPS["cleanup.volume-remove"].capability, 60_000);
+          const result = parseVolumeRemove(r.output);
+          if (result === "removed") removed++;
+          onOutput?.(`volume ${v.name}: ${result}\n`);
+        } catch {
+          break; // the agent went away: what is left waits for the next look
+        }
+      }
+    }
+    return { removed, left: approved.length - removed };
+  }
+
+  private async prepareApproval(server: Server, actor: string): Promise<CleanupRun> {
     let preview: CleanupPreview;
     try {
       preview = await this.preview(server);
@@ -57,7 +97,7 @@ export class CleanupRunnerService {
     // only while the server is still in "ask first"
     await this.prisma.server.updateMany({ where: { id: server.id, cleanupAskFirst: true }, data: { cleanupPending: preview } });
     // recorded once, not at every tick that refreshes the figures
-    if (!server.cleanupPending) await this.audit.log({ actor, action: "server.cleanup.waiting", target: server.id });
+    if (!waitingPreview(server)) await this.audit.log({ actor, action: "server.cleanup.waiting", target: server.id });
     return { ok: true, reclaimed: "", output: "skipped: waiting for approval" };
   }
 
@@ -71,18 +111,21 @@ export class CleanupRunnerService {
    * Unknown disk usage (no metric yet) never skips — better to prune than let a filling disk slip through.
    * `skipIfDeploying` (scheduled runs only): skip while a deploy is building/running on this server, so a
    * prune never races a build. A manual "Clean now" always proceeds.
+   * `approvedVolumes`: the volumes on the list a person approved. A run someone asks for removes these and no others; without a list it
+   * leaves every volume. Only the automatic runs of a server that does not ask first remove whatever is unused.
    */
   async runCleanup(
     serverId: string,
     actor = "scheduler",
-    opts: { respectThreshold?: boolean; skipIfDeploying?: boolean; /** Docker's output as it comes in. */ onOutput?: (chunk: string) => void } = {},
-  ): Promise<{ ok: boolean; reclaimed: string; output: string }> {
+    opts: { respectThreshold?: boolean; skipIfDeploying?: boolean; /** Docker's output as it comes in. */ onOutput?: (chunk: string) => void; approvedVolumes?: CleanupVolume[] } = {},
+  ): Promise<CleanupRun> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new Error("server not found");
     // A protected server is cleaned only when someone asks for it on its page.
-    if ((actor === "scheduler" || actor === "threshold") && server.bulkProtected) return { ok: true, reclaimed: "", output: "skipped: this server is protected from automatic cleanup" };
+    const automatic = actor === "scheduler" || actor === "threshold";
+    if (automatic && server.bulkProtected) return { ok: true, reclaimed: "", output: "skipped: this server is protected from automatic cleanup" };
     // "Ask first": the schedule and the disk trigger remove nothing, they prepare what a person then approves or dismisses.
-    if ((actor === "scheduler" || actor === "threshold") && server.cleanupAskFirst) return this.prepareApproval(server, actor);
+    if (automatic && server.cleanupAskFirst) return this.prepareApproval(server, actor);
     if (opts.respectThreshold && server.cleanupThresholdPct != null) {
       const pct = await this.currentDiskPct(serverId);
       if (pct != null && pct < server.cleanupThresholdPct) {
@@ -104,9 +147,11 @@ export class CleanupRunnerService {
     let output = "";
     let reclaimed = "";
     let ok = false;
+    let volumes: CleanupRun["volumes"];
+    const approved = !automatic && server.cleanupVolumes ? (opts.approvedVolumes ?? []) : [];
     try {
       // an agent with the closed operation catalog (protocol v3) builds the very same script itself from the arguments; an older one gets it signed
-      const choice = { volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb };
+      const choice = { volumes: automatic && server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb };
       const live: [((chunk: string) => void)?] = opts.onOutput ? [opts.onOutput] : [];
       const r = this.agentWs.supportsOp(serverId, "cleanup.prune")
         ? await this.agentWs.sendOp(serverId, "cleanup.prune", cleanupPruneArgs(choice), "cleanup", CLEANUP_TIMEOUT_MS, ...live)
@@ -126,6 +171,12 @@ export class CleanupRunnerService {
       }
       // Keep the TAIL (the totals live at the end); a huge deleted-objects list is the least useful part.
       output = r.output.length > 65536 ? `…(truncated)\n${r.output.slice(-65536)}` : r.output;
+      if (approved.length > 0) {
+        volumes = await this.removeVolumes(serverId, approved, opts.onOutput);
+        output += `\nvolumes: ${volumes.removed} removed, ${volumes.left} left`;
+      } else if (!automatic && server.cleanupVolumes) {
+        output += "\nvolumes: none removed, only volumes on an approved list are";
+      }
     } catch (e) {
       output = e instanceof Error ? e.message : "cleanup failed";
     }
@@ -142,7 +193,7 @@ export class CleanupRunnerService {
       actor,
       action: "server.cleanup",
       target: serverId,
-      meta: { ok, skipped: false, reclaimed, ...(ok ? {} : { error: scrubRestoreOutput(output).slice(-500) }) },
+      meta: { ok, skipped: false, reclaimed, ...(volumes ? { volumes } : {}), ...(ok ? {} : { error: scrubRestoreOutput(output).slice(-500) }) },
     });
     // Maintenance event — never critical. Scrub the error tail (agent output can echo host detail).
     await this.notifications
@@ -155,7 +206,7 @@ export class CleanupRunnerService {
       .catch(() => undefined);
     // Surface the outcome to the caller so "Clean now" can show success vs failure (a failed/timed-out prune
     // used to return only a string and look successful). Scrub the agent output tail on failure.
-    return { ok, reclaimed, output: ok ? output : scrubRestoreOutput(output) };
+    return { ok, reclaimed, output: ok ? output : scrubRestoreOutput(output), ...(volumes ? { volumes } : {}) };
   }
 }
 

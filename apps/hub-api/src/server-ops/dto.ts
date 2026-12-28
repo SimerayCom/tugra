@@ -29,7 +29,7 @@ export type CleanupConfigInput = z.infer<typeof CleanupConfigSchema>;
 /** Approve the waiting cleanup: the time of the preview the person saw. */
 export const CleanupApproveSchema = z.object({ preparedAt: z.string().datetime() });
 export type CleanupApproveInput = z.infer<typeof CleanupApproveSchema>;
-/** Start a cleanup in the background; with `preparedAt` it is the approval of the preview that waits. */
+/** Start a cleanup in the background; with `preparedAt` it is the approval of the preview the person saw. Volumes go only with it. */
 export const CleanupStartSchema = z.object({ serverId: z.string().min(1), preparedAt: z.string().datetime().optional() });
 export type CleanupStartInput = z.infer<typeof CleanupStartSchema>;
 

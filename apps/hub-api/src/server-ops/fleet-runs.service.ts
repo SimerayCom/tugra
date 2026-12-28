@@ -68,9 +68,9 @@ export class FleetRunsService {
       targets: [serverId],
       skipped: [],
       limit: 1,
-      run: async (_id, line): Promise<{ reclaimed: string; error?: string }> => {
+      run: async (_id, line): Promise<{ reclaimed: string; volumes?: { removed: number; left: number }; error?: string }> => {
         const r = await run(line.log);
-        return { reclaimed: r.reclaimed, ...(r.ok ? {} : { error: maskSecretAssignments(r.output).slice(-500) || "the cleanup failed" }) };
+        return { reclaimed: r.reclaimed, ...(r.volumes ? { volumes: r.volumes } : {}), ...(r.ok ? {} : { error: maskSecretAssignments(r.output).slice(-500) || "the cleanup failed" }) };
       },
       failed: (r) => !!r.error,
     });

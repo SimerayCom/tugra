@@ -3,7 +3,7 @@ import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../i18n/provider";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import type { CleanupPreview, CleanupRunResult, FleetJob, ServerView } from "../lib/types";
 import { CleanupNow } from "./cleanup-now";
 
@@ -86,6 +86,41 @@ describe("CleanupNow", () => {
     expect(await screen.findByText("Expected to free about 2.0 GiB")).toBeInTheDocument();
     expect(screen.getByText("size not known")).toBeInTheDocument();
     expect(clean).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove and free space" }));
+    await waitFor(() => expect(clean).toHaveBeenCalledWith("s1", undefined));
+  });
+
+  it("names the unused volumes and confirms exactly that list", async () => {
+    const name = "a".repeat(64);
+    const withVolumes: CleanupPreview = { ...preview, items: [...preview.items, { kind: "volumes", count: 1, bytes: null }], volumes: { state: "listed", total: 3, candidates: [{ name, createdAt: "2026-12-20T10:00:00Z" }] } };
+    vi.spyOn(api, "cleanupPreview").mockResolvedValue(withVolumes);
+    const clean = started(ended({ reclaimed: "2GB", volumes: { removed: 1, left: 0 } }));
+    view(server({ cleanupVolumes: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
+    expect(await screen.findByText(name)).toBeInTheDocument();
+    expect(screen.getByText(/2 more were found/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove and free space" }));
+    await waitFor(() => expect(clean).toHaveBeenCalledWith("s1", withVolumes.preparedAt));
+    expect(await screen.findByText("Reclaimed 2GB. Unused volumes: 1 removed, 0 kept.")).toBeInTheDocument();
+  });
+
+  it("when the list is no longer the one the hub kept, the present one is shown", async () => {
+    const listed = { state: "listed" as const, total: 1, candidates: [{ name: "a".repeat(64), createdAt: "2026-12-20T10:00:00Z" }] };
+    const look = vi.spyOn(api, "cleanupPreview").mockResolvedValue({ ...preview, volumes: listed });
+    vi.spyOn(api, "startCleanup").mockRejectedValue(new ApiError(409, "look again"));
+    view(server({ cleanupVolumes: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove and free space" }));
+    expect(await screen.findByText(/look again/)).toBeInTheDocument();
+    await waitFor(() => expect(look).toHaveBeenCalledTimes(2));
+  });
+
+  it("says why volumes stay when the agent is too old, and cleans up the rest", async () => {
+    vi.spyOn(api, "cleanupPreview").mockResolvedValue({ ...preview, volumes: { state: "agent_outdated", total: 0, candidates: [] } });
+    const clean = started(ended({ reclaimed: "2GB" }));
+    view(server({ cleanupVolumes: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
+    expect(await screen.findByText(/Update the agent to include them/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove and free space" }));
     await waitFor(() => expect(clean).toHaveBeenCalledWith("s1", undefined));
   });

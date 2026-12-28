@@ -214,6 +214,8 @@ export interface FleetJobShape {
 }
 export type FleetJobRow = Pick<FleetJobShape, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
 export interface CleanupPreviewShape {
+  preparedAt?: string;
+  volumes?: { state: string; total: number; candidates: { name: string; createdAt: string }[] };
   items: { kind: string; count: number | null; bytes: number | null }[];
   totalBytes: number;
   cacheKeepGb: number;
@@ -479,8 +481,9 @@ export class TugraClient {
   previewCleanup(serverId: string): Promise<CleanupPreviewShape> {
     return this.request("POST", `/servers/${encodeURIComponent(serverId)}/cleanup/preview`);
   }
-  startCleanup(serverId: string): Promise<FleetJobShape> {
-    return this.request("POST", "/fleet/cleanup/start", { serverId });
+  /** With the `preparedAt` of a preview it is the approval of that preview: only then do the volumes it names go too. */
+  startCleanup(serverId: string, preparedAt?: string): Promise<FleetJobShape> {
+    return this.request("POST", "/fleet/cleanup/start", { serverId, ...(preparedAt ? { preparedAt } : {}) });
   }
   listRollouts(q: { teamId?: string; status?: string } = {}): Promise<RolloutShape[]> {
     const s = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1])).toString();

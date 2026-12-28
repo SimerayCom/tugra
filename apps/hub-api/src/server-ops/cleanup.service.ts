@@ -12,13 +12,14 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { setBounded } from "../common/bounded-map";
 import { ReadCoalescer, ckey } from "../common/read-coalescer";
-import { CleanupRunnerService } from "./cleanup-runner.service";
+import { CleanupRunnerService, type CleanupRun } from "./cleanup-runner.service";
 import { CleanupSchedulerService } from "./cleanup.scheduler.service";
 import { buildDiskUsageScript, parseDiskUsage, parseLogsUsage, type DiskUsage } from "./cleanup-script";
+import type { CleanupVolume } from "./cleanup-volumes";
 import { sendFixed } from "./fixed-ops";
 import { planTargets } from "../bulk/bulk.service";
 import type { CleanupConfigInput } from "./dto";
-import { CleanupPreviewSchema, type CleanupPreview, type CleanupState } from "./cleanup-preview";
+import { CleanupPendingSchema, waitingPreview, type CleanupPreview, type CleanupState } from "./cleanup-preview";
 import { DEFAULT_CLEANUP_CRON } from "./cleanup-defaults";
 
 /** How long one disk-usage measurement of a server is shared: each one starts helpers on the host and walks its disk. */
@@ -65,9 +66,10 @@ export class CleanupService {
     return { ...parseDiskUsage(r.output), logsBytes: logs?.exitCode === 0 ? parseLogsUsage(logs.output) : null };
   }
 
-  async cleanupNow(userId: string, serverId: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
+  async cleanupNow(userId: string, serverId: string): Promise<CleanupRun> {
     await this.requireWrite(userId, serverId);
     // A manual "Clean now" passes no opts → it always runs (no threshold / deploy skip). Forward the outcome.
+    // Nobody saw a list for it, so no volume goes: those need a preview and its approval.
     return this.clean(serverId, userId);
   }
 
@@ -75,38 +77,50 @@ export class CleanupService {
   async state(userId: string, serverId: string): Promise<CleanupState> {
     const server = await this.requireRead(userId, serverId);
     const askFirst = !!server.cleanupAskFirst;
-    // a protected server is left alone by the schedule, so nothing of it waits
-    const pending = askFirst && !server.bulkProtected ? CleanupPreviewSchema.safeParse(server.cleanupPending) : null;
-    return { askFirst, waiting: pending?.success ? pending.data : null };
+    const waiting = waitingPreview(server);
+    if (!waiting?.volumes) return { askFirst, waiting };
+    // which volumes: for those who may approve; any other member sees how many
+    if (await this.access.requirePermission(userId, server.teamId, "servers:ops").then(() => true, () => false)) return { askFirst, waiting };
+    const { volumes: _hidden, ...rest } = waiting;
+    return { askFirst, waiting: rest };
   }
 
-  /** What "Clean now" would remove. Read-only on the server. */
+  /**
+   * What "Clean now" would remove. Read-only on the server. A preview that names volumes is kept, so that the run which follows (with its
+   * `preparedAt`) removes those and no others; it takes the place of one that waits, and is then the one that waits.
+   */
   async preview(userId: string, serverId: string): Promise<CleanupPreview> {
     const server = await this.requireWrite(userId, serverId);
+    let preview: CleanupPreview;
     try {
-      return await this.runner.preview(server);
+      preview = await this.runner.preview(server);
     } catch (e) {
       throw new ServiceUnavailableException(e instanceof Error ? e.message : "agent unreachable");
     }
+    if (!preview.volumes?.candidates.length) return preview;
+    const kept = await this.prisma.server.updateMany({
+      where: { id: serverId, cleanupVolumes: true }, // the setting can have changed while the server was asked
+      data: { cleanupPending: waitingPreview(server) ? preview : { ...preview, manual: true } },
+    });
+    if (kept.count !== 1) throw new ConflictException("the cleanup settings changed meanwhile; look again");
+    return preview;
   }
 
   /** Run the cleanup that waits for approval. `preparedAt` names the preview the person saw: a newer one needs a new look. */
-  async approve(userId: string, serverId: string, preparedAt: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
-    await this.claim(userId, serverId, preparedAt);
-    return this.clean(serverId, userId);
+  async approve(userId: string, serverId: string, preparedAt: string): Promise<CleanupRun> {
+    return this.clean(serverId, userId, await this.claim(userId, serverId, preparedAt));
   }
 
   /**
    * "Clean now", or the approval of the waiting one, for a caller that does not wait for the end: everything that can refuse it is asked here,
    * and the cleanup itself is what the returned function runs.
    */
-  async prepareRun(userId: string, serverId: string, preparedAt?: string): Promise<(onOutput: (chunk: string) => void) => Promise<{ ok: boolean; reclaimed: string; output: string }>> {
-    if (preparedAt) await this.claim(userId, serverId, preparedAt);
-    else await this.requireWrite(userId, serverId);
-    return (onOutput) => this.clean(serverId, userId, { onOutput });
+  async prepareRun(userId: string, serverId: string, preparedAt?: string): Promise<(onOutput: (chunk: string) => void) => Promise<CleanupRun>> {
+    const approved = preparedAt ? await this.claim(userId, serverId, preparedAt) : (await this.requireWrite(userId, serverId), {});
+    return (onOutput) => this.clean(serverId, userId, { ...approved, onOutput });
   }
 
-  private async clean(serverId: string, ...args: [actor: string, opts?: { onOutput: (chunk: string) => void }]) {
+  private async clean(serverId: string, ...args: [actor: string, opts?: { onOutput?: (chunk: string) => void; approvedVolumes?: CleanupVolume[] }]) {
     try {
       return await this.runner.runCleanup(serverId, ...args);
     } finally {
@@ -114,17 +128,23 @@ export class CleanupService {
     }
   }
 
-  private async claim(userId: string, serverId: string, preparedAt: string): Promise<void> {
-    await this.requireWrite(userId, serverId);
+  /** Takes the preview a person saw off the server and gives the volumes it names. */
+  private async claim(userId: string, serverId: string, preparedAt: string): Promise<{ approvedVolumes: CleanupVolume[] }> {
+    const server = await this.requireWrite(userId, serverId);
     // checked before the preview is taken off the server, so an offline agent does not lose it
     if (!this.agentWs.isOnline(serverId)) throw new ServiceUnavailableException("the server's agent is offline");
     // one approval runs once: the preview is taken off the server in the same step that checks it
+    const kept = CleanupPendingSchema.safeParse(server.cleanupPending);
+    const seen = kept.success && kept.data.preparedAt === preparedAt ? kept.data : null;
+    // one a person asked for is theirs to run on any server; one the schedule prepared only while the server still asks first
     const claimed = await this.prisma.server.updateMany({
-      where: { id: serverId, cleanupAskFirst: true, bulkProtected: false, cleanupPending: { path: ["preparedAt"], equals: preparedAt } },
+      where: { id: serverId, ...(seen?.manual ? {} : { cleanupAskFirst: true, bulkProtected: false }), cleanupPending: { path: ["preparedAt"], equals: preparedAt } },
       data: { cleanupPending: Prisma.DbNull },
     });
     if (claimed.count !== 1) throw new ConflictException("no cleanup with this preview is waiting for approval; reload and look again");
-    await this.audit.log({ actor: userId, action: "server.cleanup.approve", target: serverId });
+    const approvedVolumes = seen?.volumes?.candidates ?? [];
+    await this.audit.log({ actor: userId, action: "server.cleanup.approve", target: serverId, ...(approvedVolumes.length ? { meta: { volumes: approvedVolumes.length } } : {}) });
+    return { approvedVolumes };
   }
 
   /** Drop the waiting preview; nothing is removed. The next scheduled run prepares a new one. */

@@ -15,7 +15,8 @@
  *   2. `docker builder prune -af`     — BuildKit cache older than the retention window; the big reclaim on a
  *      `--filter until`                 build host (only cost is a slower next build).
  * `volumes` (opt-in, default off) also prunes unused anonymous volumes (`docker volume prune -f` leaves
- * named/managed volumes alone on modern engines) — destructive, so it stays an explicit choice.
+ * named/managed volumes alone on modern engines) — destructive, so it stays an explicit choice. Only the automatic
+ * runs use it: a cleanup a person approves removes the volumes on its list one by one (cleanup-volumes.ts).
  *
  * Steps run best-effort (each `|| rc=1`), so one hiccup (a concurrent prune, an unsupported builder) never
  * aborts the rest; the overall exit is non-zero only if a step actually failed.

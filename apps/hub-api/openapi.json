@@ -81353,6 +81353,48 @@
                         },
                         "journalKeepMb": {
                           "type": "number"
+                        },
+                        "volumes": {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "listed",
+                                "agent_outdated",
+                                "unreadable"
+                              ]
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "candidates": {
+                              "maxItems": 200,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "createdAt"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "total",
+                            "candidates"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -81499,6 +81541,48 @@
                     },
                     "journalKeepMb": {
                       "type": "number"
+                    },
+                    "volumes": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "listed",
+                            "agent_outdated",
+                            "unreadable"
+                          ]
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "candidates": {
+                          "maxItems": 200,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "total",
+                        "candidates"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [

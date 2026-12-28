@@ -299,7 +299,7 @@ export function register(program: Command): void {
       let refused = false;
       for (const l of ready) {
         try {
-          jobs.push(await client.startCleanup(l.server.id));
+          jobs.push(await client.startCleanup(l.server.id, l.preview?.volumes?.candidates.length ? l.preview.preparedAt : undefined));
         } catch (e) {
           refused = true;
           printNote(`${l.server.name}: the cleanup was not started: ${message(e)}`);

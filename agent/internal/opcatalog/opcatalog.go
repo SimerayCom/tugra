@@ -21,7 +21,8 @@ import (
 var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove", "test.start", "test.status", "test.logs", "test.stop", "test.cleanup",
 	"cleanup.preview", "cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.logs-usage", "volume.list", "volume.sizes", "swarm.info", "swarm.proxy-status", "swarm.classic-proxy",
 	"volume.remove", "container.health", "image.packages", "service.ps", "service.scale", "service.restart", "service.remove", "service.logs", "service.task-container",
-	"ssh.kex-read", "ssh.kex-trial", "ssh.kex-keep", "ssh.kex-undo"}
+	"ssh.kex-read", "ssh.kex-trial", "ssh.kex-keep", "ssh.kex-undo",
+	"cleanup.volumes", "cleanup.volume-remove"}
 
 // CatalogOnlyCapabilities are the capabilities whose every command has an operation here, so a server can refuse signed scripts under them
 // (config.LoadCatalogOnly). A capability joins the list when its last script did.

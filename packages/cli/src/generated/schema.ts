@@ -54221,6 +54221,15 @@ export interface operations {
                             totalBytes: number;
                             cacheKeepGb: number;
                             journalKeepMb: number;
+                            volumes?: {
+                                /** @enum {string} */
+                                state: "listed" | "agent_outdated" | "unreadable";
+                                total: number;
+                                candidates: {
+                                    name: string;
+                                    createdAt: string;
+                                }[];
+                            };
                         } | null;
                     };
                 };
@@ -54300,6 +54309,15 @@ export interface operations {
                         totalBytes: number;
                         cacheKeepGb: number;
                         journalKeepMb: number;
+                        volumes?: {
+                            /** @enum {string} */
+                            state: "listed" | "agent_outdated" | "unreadable";
+                            total: number;
+                            candidates: {
+                                name: string;
+                                createdAt: string;
+                            }[];
+                        };
                     };
                 };
             };

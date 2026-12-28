@@ -26,6 +26,8 @@ export function formatPreview(name: string, p: CleanupPreviewShape): string[] {
   return [
     `${name}: about ${bytes(p.totalBytes)}`,
     ...p.items.map((i) => `  ${REMOVES[i.kind] ?? i.kind}${i.count === null ? "" : `: ${i.count}`}${keeps[i.kind] ?? ""}, ${i.bytes === null ? "size not known" : bytes(i.bytes)}`),
+    ...(p.volumes?.candidates ?? []).map((v) => `    ${v.name}, made ${v.createdAt}`),
+    ...(p.volumes && p.volumes.state !== "listed" ? [`  unused volumes stay: ${p.volumes.state === "agent_outdated" ? "update the agent of this server to include them" : "the server could not list them"}`] : []),
   ];
 }
 
@@ -46,7 +48,7 @@ const unread = (kind: string, item: Item): boolean => {
 
 /** One server's outcome in words; empty when its state says it all. */
 export function resultText(kind: string, item: Item): string {
-  const r = (item.result ?? {}) as PatchResult & { containers?: number; reclaimed?: string };
+  const r = (item.result ?? {}) as PatchResult & { containers?: number; reclaimed?: string; volumes?: { removed: number; left: number } };
   if (r.online === false) return "the server's agent is offline";
   if (r.error) return plain(r.error).trim().slice(-500);
   if (item.state !== "done" && item.state !== "failed") return "";
@@ -56,7 +58,7 @@ export function resultText(kind: string, item: Item): string {
     kind === "server-scan"
       ? [r.containers === undefined ? "" : `${r.containers} containers`]
       : kind === "cleanup"
-        ? [r.reclaimed && r.reclaimed !== "0B" ? `freed ${r.reclaimed}` : "nothing to free"]
+        ? [r.reclaimed && r.reclaimed !== "0B" ? `freed ${r.reclaimed}` : r.volumes ? "" : "nothing to free", r.volumes ? `${r.volumes.removed} volumes removed, ${r.volumes.left} kept` : ""].filter(Boolean)
         : kind === "patch-check"
           ? !r.updates || unread(kind, item)
             ? [r.updates?.supported === false ? "its package manager is not supported, so the updates are not known" : "the updates could not be read"]
