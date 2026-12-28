@@ -101,6 +101,8 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "DELETE /import/beszel/sessions/:sessionId :sessionId": SESSION,
   "POST /import/beszel/apply body.sessionId": SESSION,
   "POST /import/beszel/preview body.sessionId": SESSION,
+  "POST /import/platform-file/apply body.gitSourceId": "The file of the attack is none, so the request ends there. ApplicationsService.create: canLinkGitSource must allow the source for the server's team.",
+  "POST /import/platform-file/preview body.gitSourceId": "Accepted so that both calls take the same body; the preview does not look at it.",
   "PUT /import/sessions/:sessionId/host-link :sessionId": SESSION,
   "PUT /import/sessions/:sessionId/team-map :sessionId": SESSION,
   "GET /migration-runs/:id/source-agents query.sessionId": SESSION,

@@ -59,6 +59,7 @@ import { MigratorModule } from "./migrator/migrator.module";
 import { Pm2MoveModule } from "./pm2-move/pm2-move.module";
 import { ImporterModule } from "./importer/importer.module";
 import { BeszelImportModule } from "./beszel-import/beszel-import.module";
+import { PlatformFileModule } from "./importer/sources/platform-file/platform-file.module";
 import { MigrationRunsModule } from "./migration-runs/migration-runs.module";
 import { MigrationSafetyModule } from "./migration-safety/migration-safety.module";
 import { CutoverModule } from "./cutover/cutover.module";
@@ -160,6 +161,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     Pm2MoveModule,
     ImporterModule, // fleet importer (Coolify / local Docker)
     BeszelImportModule, // Beszel hub import (systems, alert rules, channels, history)
+    PlatformFileModule, // apps and databases from the project file of another platform
     CutoverModule, // SSL/DNS cutover of imported apps
     MigrationRunsModule, // one-click migration orchestrator (P7)
     MigrationSafetyModule, // verification report + pre-migration snapshot (92, 93)

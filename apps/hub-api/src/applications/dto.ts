@@ -80,7 +80,7 @@ const REPOSITORY_FIELDS = ["gitUrl", "gitBranch", "gitSourceId", "gitToken", "ba
 export const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
 /** https/ssh only (never a local path or a value starting with `-`, which git would read as an option); an https one is a plain address. */
-const GIT_URL = z
+export const GIT_URL = z
   .string()
   .min(1)
   .regex(/^(https:\/\/|git@|ssh:\/\/)/, "git URL must be https:// or ssh")
@@ -709,7 +709,7 @@ export type CloneAppInput = z.infer<typeof CloneAppSchema>;
 // --- Edit source/build settings after create (day-2 config) ---
 const BUILD_TYPES = ["NIXPACKS", "DOCKERFILE", "STATIC", "RAILPACK", "HEROKU"] as const;
 // A git branch: safe chars, no "..", no leading "-", capped.
-const BRANCH = z.string().min(1).max(255).regex(/^[A-Za-z0-9._#/-]+$/).refine((b) => !b.includes("..") && !b.startsWith("-"), "invalid branch");
+export const BRANCH = z.string().min(1).max(255).regex(/^[A-Za-z0-9._#/-]+$/).refine((b) => !b.includes("..") && !b.startsWith("-"), "invalid branch");
 // A docker image ref: no whitespace, no leading "-" (option injection), capped.
 const IMAGE = z.string().min(1).max(512).refine((s) => !/\s/.test(s) && !s.startsWith("-"), "invalid image reference");
 // (REPO_PATH + BASE_DIR are declared above CreateAppSchema — shared with the create path.)

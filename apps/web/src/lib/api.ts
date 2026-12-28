@@ -5,6 +5,7 @@ import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestore
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
+import type { PlatformFileInput, PlatformFilePreview, PlatformFileResult } from "./platform-file";
 import type { BeszelApplyInput, BeszelApplyResult, BeszelConnectResult, BeszelPreview, BeszelSavedConnection } from "./beszel-import";
 import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./coolify-takeover";
 import type { CoolifySshRunView, SourceAgentGap } from "./coolify-ssh";
@@ -3243,6 +3244,13 @@ export const api = {
   },
   beszelDisconnect(sessionId: string) {
     return apiFetch<void>(`/import/beszel/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  },
+  // Import from the project file of another platform. The hub reads the files on each call and stores none of them.
+  previewPlatformFile(input: PlatformFileInput) {
+    return apiFetch<PlatformFilePreview>("/import/platform-file/preview", { method: "POST", body: JSON.stringify(input) });
+  },
+  applyPlatformFile(input: PlatformFileInput & { apps: string[]; databases: string[] }) {
+    return apiFetch<PlatformFileResult>("/import/platform-file/apply", { method: "POST", body: JSON.stringify(input) });
   },
   // The connection test: checks a pasted token (team, counts, read:sensitive) without storing anything.
   importTest(input: { sourceKind: ImportRemoteKind; teamId: string; baseUrl: string; token: string }) {
