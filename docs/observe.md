@@ -40,7 +40,7 @@ Set `OTEL_SERVICE_NAME` when an app has more than one service. Without it the da
 - The oldest data is deleted when the days or the MB you chose are reached. When you delete an app, its files are deleted too. When you delete the destination in Tugra, the files stay in the bucket.
 - When you choose another destination, new data goes there. What is in the old one is still shown and still deleted in time, as long as Tugra can reach it.
 - When the store cannot be reached for long, Tugra gives up what waits in memory for that app rather than refuse data of other apps. The *Observe* tab says that storing fails.
-- The values of the app's variables, passwords in addresses, bearer tokens, and fields with a name like `password` or `cookie` are hidden before anything is stored. A secret your app writes in another form (encoded, or split) cannot be recognised, so do not record secrets in the first place.
+- The values of the app's variables, passwords in addresses, bearer tokens, and fields with a name like `password` or `cookie` are hidden before anything is stored. So are e-mail addresses, phone numbers, public IP addresses, card numbers and IBANs in names, messages and attributes. A secret your app writes in another form (encoded, or split) cannot be recognised, so do not record secrets in the first place.
 
 ## Limits
 

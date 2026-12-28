@@ -1,10 +1,12 @@
 import { isSecretName, maskCutValue, maskDeploymentText } from "../applications/deployment-log-mask";
 import { MASK, MIN_MASKED_LENGTH, plainLogText } from "../applications/log-mask";
+import { hidePersonal } from "../errors/core/privacy";
 import type { Attrs, LogRecord, MetricRecord, SpanRecord } from "./otlp";
 
 /**
  * Hides secrets before anything is stored: the values the app was started with, credentials in addresses, bearer tokens, private keys, and
- * whatever a name says is one (`password=…`, a `cookie` or `authorization` header). A service name stays: it is how the data is found.
+ * whatever a name says is one (`password=…`, a `cookie` or `authorization` header). Personal data goes too (errors/core/privacy.ts): e-mail and
+ * public IP addresses, phone and card numbers, IBANs. A service name stays: it is how the data is found.
  */
 export type Mask = (text: string) => string;
 
@@ -17,7 +19,7 @@ export function maskFor(records: readonly unknown[], values: readonly string[] |
   const hide = (text: string): string => {
     // a text that was cut may end inside a value, which is then not recognised as a whole
     const whole = text.endsWith("…") ? maskCutValue(text.slice(0, -1), near).replace(CUT_CREDENTIAL, `$1${MASK}`) + "…" : text;
-    return maskDeploymentText(whole, near);
+    return hidePersonal(maskDeploymentText(whole, near));
   };
   // the points of a metric repeat its name, spans that of their route
   const done = new Map<string, string>();
