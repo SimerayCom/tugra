@@ -2,6 +2,7 @@
  * Pure planning for fleet rollouts: the config shape, the wave sizing and the per-app preflight. No I/O —
  * everything here is table-tested without a database.
  */
+import { holdsNow } from "../deploy-gates/settings";
 import { z } from "zod";
 
 export const ROLLOUT_MAX_TARGETS = 200;
@@ -67,9 +68,11 @@ export interface PreflightApp {
   healthCheckType: string | null;
   imagesToKeep: number | null;
   autoDeploy: boolean;
+  /** What its deployments have to pass (deploy-gates/). */
+  deployGate?: unknown;
 }
 
-export type PreflightBlock = "swarm_unsupported" | "ungated" | "in_other_rollout";
+export type PreflightBlock = "deploy_gate" | "swarm_unsupported" | "ungated" | "in_other_rollout";
 export type PreflightWarning = "no_health_gate" | "few_images" | "auto_deploy_on";
 
 /** An app is "gated" when a failed deploy can never take the previous version down: the classic (non-compose)
@@ -89,6 +92,8 @@ export function preflightApp(
   if (app.clusterId) return { blocked: "swarm_unsupported", warnings };
   if (opts.inOtherRollout) return { blocked: "in_other_rollout", warnings };
   if (!isGatedApp(app) && !opts.allowUngated) return { blocked: "ungated", warnings };
+  // it would wait for a person or a test until the rollout gives it up, and count as a failure
+  if (holdsNow(app.deployGate)) return { blocked: "deploy_gate", warnings };
   if (app.healthCheckType === "NONE") warnings.push("no_health_gate");
   if (app.imagesToKeep != null && app.imagesToKeep < 2) warnings.push("few_images");
   if (app.autoDeploy) warnings.push("auto_deploy_on");

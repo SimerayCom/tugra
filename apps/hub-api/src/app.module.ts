@@ -59,6 +59,7 @@ import { MigratorModule } from "./migrator/migrator.module";
 import { Pm2MoveModule } from "./pm2-move/pm2-move.module";
 import { ImporterModule } from "./importer/importer.module";
 import { BeszelImportModule } from "./beszel-import/beszel-import.module";
+import { DeployGatesModule } from "./deploy-gates/deploy-gates.module";
 import { CommitStatusModule } from "./git-sources/commit-status/commit-status.module";
 import { PlatformFileModule } from "./importer/sources/platform-file/platform-file.module";
 import { MigrationRunsModule } from "./migration-runs/migration-runs.module";
@@ -162,6 +163,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     Pm2MoveModule,
     ImporterModule, // fleet importer (Coolify / local Docker)
     BeszelImportModule, // Beszel hub import (systems, alert rules, channels, history)
+    DeployGatesModule, // what a deployment has to pass before it starts
     CommitStatusModule, // a deploy's result on its commit and pull request
     PlatformFileModule, // apps and databases from the project file of another platform
     CutoverModule, // SSL/DNS cutover of imported apps

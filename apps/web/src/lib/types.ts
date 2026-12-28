@@ -2863,6 +2863,8 @@ export interface Deployment {
   noCache?: boolean;
   /** QUEUED only: why the build waits (null = it does not, or an older hub). */
   waitReason?: BuildWait | null;
+  /** QUEUED only: what it waits for at the app's gate (null or missing = nothing, or an older hub). */
+  gate?: GateWait[] | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
   /** Unpacked size of the built image, bytes; without an imageEngine its meaning depended on the server's Docker. */
@@ -2970,6 +2972,45 @@ export interface GitReportView {
   provider: "gitlab" | "gitea" | null;
   problem: "no_permission" | "not_found" | "rate_limited" | "refused" | "unreachable" | null;
   permissionsUrl: string | null;
+}
+
+/** What a deployment waits for before it starts; `until` is null when nobody knows. */
+export interface GateWait {
+  code: "commit" | "tests" | "approval" | "freeze";
+  until: string | null;
+}
+
+export type DeployFreeze =
+  | { repeat: "once"; startsAt: string; endsAt: string }
+  | { repeat: "weekly"; weekdays: number[]; startTime: string; durationMin: number; timezone: string };
+
+export interface DeployGateSettings {
+  approval: boolean;
+  testProfileId: string | null;
+  testWaitMin: number;
+  whenUnknown: "stop" | "pass";
+  freezes: DeployFreeze[];
+}
+
+export interface GatedDeployment {
+  deploymentId: string;
+  state: "waiting" | "stopped";
+  since: string;
+  commit: string | null;
+  target: string;
+  commitState: "none" | "looking" | "known" | "unknown";
+  waits: GateWait[];
+  stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | null;
+  approved: boolean;
+  run: { id: string; state: string; result: string | null } | null;
+}
+
+export interface DeployGateView {
+  available: boolean;
+  testsAvailable: boolean;
+  settings: DeployGateSettings;
+  profiles: { id: string; name: string }[];
+  deployments: GatedDeployment[];
 }
 
 export interface DeployChecksView {

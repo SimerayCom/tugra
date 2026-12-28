@@ -6,7 +6,15 @@
       "summary": "New version of {app} failed its health check; the previous version is still live."
     },
     "succeeded": { "title": "Deploy succeeded — {app}", "summary": "{app} deployed successfully." },
-    "field": { "project": "Project", "environment": "Environment", "duration": "Duration", "branch": "Branch", "commit": "Commit" },
+    "waiting": { "title": "Waiting for approval — {app}", "summary": "A new version of {app} starts when somebody approves it." },
+    "stopped": { "title": "Not deployed — {app}", "summary": "A new version of {app} did not pass its gate. What was running still runs." },
+    "reason": {
+      "tests_failed": "the tests of this commit failed",
+      "no_test_result": "there is no test result for this commit",
+      "commit_unknown": "the commit could not be read from the repository",
+      "approval_expired": "nobody approved it in time"
+    },
+    "field": { "reason": "Reason", "project": "Project", "environment": "Environment", "duration": "Duration", "branch": "Branch", "commit": "Commit" },
     "link": { "openApp": "Open app", "viewInTugra": "View in Tugra" }
   },
   "rollout": {

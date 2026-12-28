@@ -76,8 +76,8 @@ describe("deployment rows at the API boundary", () => {
 
   it("the list and the detail (one mapper) return the public fields only, plus their computed ones", () => {
     const row = toDeploymentRow(rawRow() as never, { isCompose: false, prevSnapshot: null });
-    const { configChanges, rollbackable, rollbackPredatesMove, rollout, hasLogs, waitReason, ...columns } = row; // the computed fields are the mapper's own
-    void [configChanges, rollbackable, rollbackPredatesMove, rollout, hasLogs, waitReason];
+    const { configChanges, rollbackable, rollbackPredatesMove, rollout, hasLogs, waitReason, gate, ...columns } = row; // the computed fields are the mapper's own
+    void [configChanges, rollbackable, rollbackPredatesMove, rollout, hasLogs, waitReason, gate];
     expectPublicOnly(columns);
     expect(row).toMatchObject({ id: "d1", rollbackable: true, hasLogs: true });
     for (const k of INTERNAL.filter((x) => x !== "waitReason")) expect(row).not.toHaveProperty(k);

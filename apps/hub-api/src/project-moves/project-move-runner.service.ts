@@ -867,7 +867,7 @@ export class ProjectMoveRunnerService {
         // A frozen app (it was running, we stopped it) or one whose environment just gained its links is recreated, so it starts with them.
         let served = false;
         if (st.wasRunning && st.links.length) {
-          const dep = await this.apps.deploy(row.actorId, it.refId, {}, `pmove:${row.id}:${it.refId}`).catch((e: unknown) => {
+          const dep = await this.apps.deploy(row.actorId, it.refId, {}, `pmove:${row.id}:${it.refId}`, { pastGate: true }).catch((e: unknown) => {
             throw this.wrap(e, "app_move_failed");
           });
           served = await this.writerServes(row, plan, dep as { id?: string; status?: string } | undefined, it.refId);
@@ -1654,7 +1654,7 @@ export class ProjectMoveRunnerService {
           const cur = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true } });
           if (st.wasRunning && cur?.status !== "RUNNING") {
             // linked again, so the environment changed: a deploy starts it with the links; an app with none is simply started
-            if (st.links.length > 0) await this.apps.deploy(actor, appId, {}, `pmove-undo:${row.id}:${appId}`);
+            if (st.links.length > 0) await this.apps.deploy(actor, appId, {}, `pmove-undo:${row.id}:${appId}`, { pastGate: true });
             else await this.apps.start(actor, appId);
           }
           u.stage = "done";

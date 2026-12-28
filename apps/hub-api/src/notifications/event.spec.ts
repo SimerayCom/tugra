@@ -360,6 +360,16 @@ describe("renderEvent — typed per-event templates", () => {
     expect(linkUrl(m, "Open")).toBe("https://x.io");
   });
 
+  it("a deploy at the gate: a warning that leads to the deployment, with the reason in words", () => {
+    const waiting = render("deploy_waiting", { appName: "shop", appId: "a1", deploymentId: "d1", commitSha: "abcdef1234" });
+    expect(waiting).toMatchObject({ level: "warning", critical: false, title: "Waiting for approval — shop" });
+    expect(linkUrl(waiting, "View in Tugra")).toBe("https://web.test/apps/a1/deployments/d1");
+    expect(fieldVal(waiting, "Reason")).toBeUndefined();
+    const stopped = render("deploy_stopped", { appName: "shop", appId: "a1", deploymentId: "d1", reason: "tests_failed" });
+    expect(fieldVal(stopped, "Reason")).toBe("the tests of this commit failed");
+    expect(fieldVal(render("deploy_stopped", { reason: "something else" }), "Reason")).toBeUndefined();
+  });
+
   it("empty ctx never yields the string 'undefined' and drops empty fields", () => {
     for (const type of [
       "deploy_success", "deploy_failed", "deploy_rolled_back", "backup_failed", "backup_success",

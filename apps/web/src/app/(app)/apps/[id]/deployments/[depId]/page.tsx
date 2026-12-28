@@ -13,6 +13,7 @@ import { useDeploymentLogStream } from "../../../../../../hooks/useDeployLogStre
 import { useT } from "../../../../../../i18n/provider";
 import { ApiError, api } from "../../../../../../lib/api";
 import { DeploymentDetailView } from "../../deployment-detail";
+import { DeployGateBox } from "../../../../../../components/deploy-gate-box";
 import { formatDateTime } from "../../../../../../lib/format-time";
 
 /** HTTP status of a failed apiFetch (ApiError carries it); null for network/unknown errors. */
@@ -109,6 +110,9 @@ export default function DeploymentDetailPage() {
   return (
     <div style={{ padding: "var(--page-pad)" }}>
       {header}
+      {!appQ.data.isPreview && (d.status === "QUEUED" || d.status === "CANCELLED") && (
+        <DeployGateBox appId={id} only={depId} canDeploy={appQ.data.canWrite || !!appQ.data.canDeploy} canConfigure={appQ.data.canWrite} locked={!!appQ.data.move} />
+      )}
       <DeploymentDetailView
         app={appQ.data}
         d={d}

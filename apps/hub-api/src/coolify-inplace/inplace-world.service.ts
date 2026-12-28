@@ -434,7 +434,7 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   async rebuild(userId: string, appId: string): Promise<{ deploymentId: string }> {
-    const dep = await this.apps.deploy(userId, appId, {});
+    const dep = await this.apps.deploy(userId, appId, {}, undefined, { pastGate: true });
     return { deploymentId: (dep as { id: string }).id };
   }
 

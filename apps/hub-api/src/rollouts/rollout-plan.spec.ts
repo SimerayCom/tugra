@@ -51,6 +51,12 @@ describe("rollout-plan — preflight", () => {
     expect(preflightApp({ ...app, source: "COMPOSE" }, { allowUngated: true, inOtherRollout: false }).blocked).toBeNull();
     expect(preflightApp(app, { allowUngated: false, inOtherRollout: false })).toEqual({ blocked: null, warnings: [] });
   });
+  it("blocks an app whose deployment would have to wait at its gate now", () => {
+    const at = (deployGate: unknown) => preflightApp({ ...app, deployGate }, { allowUngated: false, inOtherRollout: false }).blocked;
+    expect(at({ testProfileId: null, whenUnknown: "stop", testWaitMin: 60, approval: true, freezes: [] })).toBe("deploy_gate");
+    expect(at({ testProfileId: null, whenUnknown: "stop", testWaitMin: 60, approval: false, freezes: [] })).toBeNull();
+    expect(at(null)).toBeNull();
+  });
   it("warns about a disabled health gate, too few retained images and push-to-deploy interleaving", () => {
     const r = preflightApp({ ...app, healthCheckType: "NONE", imagesToKeep: 1, autoDeploy: true }, { allowUngated: false, inOtherRollout: false });
     expect(r.blocked).toBeNull();

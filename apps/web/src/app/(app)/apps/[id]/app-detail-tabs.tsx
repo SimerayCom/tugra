@@ -2,6 +2,7 @@
 
 import { buildTimeline } from "../../../../lib/deployment-timeline";
 import { BuildWaitNote } from "../../../../components/build-wait-note";
+import { GateWaitNote } from "../../../../components/deploy-gate-box";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -259,6 +260,7 @@ export function DeploymentsTab({
               <DeploymentTimes d={d} />
               <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{formatDateTime(d.createdAt, chartTimes)}</span>
               {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} compact />}
+              {d.status === "QUEUED" && <GateWaitNote waits={d.gate} compact />}
               <ChevronRight size={15} aria-hidden style={{ color: "var(--c-tx3)", flexShrink: 0 }} />
             </Link>
             {cancellable && (

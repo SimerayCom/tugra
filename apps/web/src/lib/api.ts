@@ -105,6 +105,8 @@ import type {
   SecretProvider,
   SecretStoreKind,
   DeployChecksView,
+  DeployGateSettings,
+  DeployGateView,
   GitReportView,
   SecretRefView,
   SecretPathField,
@@ -2304,6 +2306,19 @@ export const api = {
   },
   setDeployChecks(id: string, enabled: boolean) {
     return apiFetch<DeployChecksView>(`/apps/${id}/deploy-checks`, { method: "PUT", body: JSON.stringify({ enabled }) });
+  },
+  getDeployGate(id: string) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deploy-gate`);
+  },
+  setDeployGate(id: string, settings: DeployGateSettings) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deploy-gate`, { method: "PUT", body: JSON.stringify(settings) });
+  },
+  /** `seen` is what is on the screen: the hub refuses when something else would be deployed by now. */
+  approveDeployment(id: string, deploymentId: string, seen: { target: string; commit: string | null }) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deployments/${deploymentId}/approve`, { method: "POST", body: JSON.stringify(seen) });
+  },
+  deployAnyway(id: string, deploymentId: string) {
+    return apiFetch<DeployGateView>(`/apps/${id}/deployments/${deploymentId}/deploy-anyway`, { method: "POST" });
   },
   getGitReport(id: string) {
     return apiFetch<GitReportView>(`/apps/${id}/git-report`);

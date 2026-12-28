@@ -1,4 +1,15 @@
 {
+  "deploy": {
+    "waiting": { "title": "Onay bekliyor: {app}", "summary": "{app} uygulamasının yeni sürümü, biri onaylayınca başlar." },
+    "stopped": { "title": "Dağıtılmadı: {app}", "summary": "{app} uygulamasının yeni sürümü dağıtım kapısından geçmedi. Çalışan sürüm çalışmaya devam ediyor." },
+    "reason": {
+      "tests_failed": "bu commit'in testleri başarısız oldu",
+      "no_test_result": "bu commit için test sonucu yok",
+      "commit_unknown": "commit depodan okunamadı",
+      "approval_expired": "süresi içinde kimse onaylamadı"
+    },
+    "field": { "reason": "Neden" }
+  },
   "monitor": {
     "field": { "unacknowledged": "Şu kadar süredir üstlenen yok" },
     "value": { "minutes": "{n} dk" },

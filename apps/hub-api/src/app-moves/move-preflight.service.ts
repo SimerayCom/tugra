@@ -1,3 +1,4 @@
+import { NOT_AT_GATE } from "../deploy-gates/claim";
 import { namesTakenOn } from "../applications/foreign-names";
 import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { isOffServerType } from "../backups/destination";
@@ -466,7 +467,7 @@ export class MovePreflightService {
       // (excludeMoveId set) is inside the live move, where claimNext already holds every queued non-move deploy until the
       // move ends: only one that is RUNNING right now is a conflict, a queued one simply waits (as the CHANGELOG says).
       this.prisma.deployment.count({
-        where: { appId: app.id, status: excludeMoveId ? "RUNNING" : { in: ["QUEUED", "RUNNING"] }, OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
+        where: { appId: app.id, status: excludeMoveId ? "RUNNING" : { in: ["QUEUED", "RUNNING"] }, AND: [NOT_AT_GATE], OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
       }),
       this.prisma.appMove.findFirst({ where: { appId: app.id, phase: { notIn: APP_MOVE_TERMINAL }, ...(excludeMoveId ? { id: { not: excludeMoveId } } : {}) }, select: { id: true } }),
       this.prisma.appMove.findFirst({

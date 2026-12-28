@@ -418,7 +418,7 @@ export class RolloutEngineService {
     // was made no longer has the gate the plan promised — skip it rather than deploy it ungated.
     const app = await this.prisma.application.findUnique({
       where: { id: t.resourceId },
-      select: { clusterId: true, source: true, rollbackOnFailure: true, healthCheckType: true, imagesToKeep: true, autoDeploy: true },
+      select: { clusterId: true, source: true, rollbackOnFailure: true, healthCheckType: true, imagesToKeep: true, autoDeploy: true, deployGate: true },
     });
     if (!app) {
       await this.settle(t.id, "SKIPPED", "app_gone");

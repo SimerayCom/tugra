@@ -228,6 +228,7 @@ import { imageMeasureOf, isMarkNonce, parseBuildPeak, parseFailureInfo, parseIma
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
+import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, STOP_LOGS, storedWait } from "../deploy-gates/claim";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -1166,6 +1167,7 @@ export class ApplicationsService {
           watchPaths: src.watchPaths, // keep the clone's monorepo deploy-trigger globs
           autoDeploy: src.autoDeploy,
           deployAfterChecks: src.deployAfterChecks,
+          ...(src.deployGate ? { deployGate: src.deployGate as Prisma.InputJsonValue } : {}),
           imageUpdateCheck: src.imageUpdateCheck, // the opt-out is config; the probe state stays at its defaults
           composeFile: src.composeFile,
           templateComposeHashes: src.templateComposeHashes ?? [], // the same bytes keep the same provenance
@@ -1582,7 +1584,8 @@ export class ApplicationsService {
     return (d?.configSnapshot as ConfigSnapshot | null | undefined)?.composeFileUsed;
   }
 
-  async deploy(userId: string, id: string, opts?: { noCache?: boolean; detach?: boolean }, idempotencyKey?: string) {
+  /** `internal` is for the hub's own callers, never from a request: `pastGate` starts again what the hub stopped itself, which must not wait for an approval. */
+  async deploy(userId: string, id: string, opts?: { noCache?: boolean; detach?: boolean }, idempotencyKey?: string, internal: { pastGate?: boolean } = {}) {
     const app = await this.requireWrite(userId, id, "apps:deploy");
     // No 409 on a busy app any more: submitDeploy queues it and runs it when the current deploy finishes.
     // idempotencyKey (the client's Idempotency-Key header) is the DURABLE at-most-once enqueue backstop; it is
@@ -1590,9 +1593,10 @@ export class ApplicationsService {
     // The `rollout:` namespace is reserved for the fleet rollout engine's dispatch keys (same (appId, key) index).
     if (idempotencyKey?.trim().startsWith("rollout:")) throw new BadRequestException("Idempotency-Key values starting with 'rollout:' are reserved");
     if (idempotencyKey?.trim().startsWith("checks:")) throw new BadRequestException("Idempotency-Key values starting with 'checks:' are reserved");
+    if (idempotencyKey?.trim().startsWith(GATE_KEY_PREFIX)) throw new BadRequestException(`Idempotency-Key values starting with '${GATE_KEY_PREFIX}' are reserved`);
     // `move:` is the app-move runner's own dispatch namespace (move:<moveId> = the deploy a move runs on the target).
     if (idempotencyKey?.trim().startsWith("move:")) throw new BadRequestException("Idempotency-Key values starting with 'move:' are reserved");
-    return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null, { detach: opts?.detach === true });
+    return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null, { detach: opts?.detach === true, pastGate: internal.pastGate === true });
   }
 
   /**
@@ -1686,6 +1690,13 @@ export class ApplicationsService {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
     await this.submitDeploy(app, "webhook", false, key, { detach: true, trigger: "checks", pin });
+  }
+
+  /** Start again what the gate stopped (deploy-gates/), past the gate and on the same commit. `key` makes it at most one per stopped deployment. */
+  async deployPastGate(appId: string, actor: string, key: string, noCache: boolean, commit: string | null): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    if (!app) throw new NotFoundException("application not found");
+    await this.submitDeploy(app, actor, noCache, key, { detach: true, pastGate: true, pin: commit ? { sha: commit, message: null } : null });
   }
 
   /** The team registry an app pushes its built image to, or null: the ONE lookup the deploy and the push-skip comparison both use. */
@@ -2447,7 +2458,7 @@ export class ApplicationsService {
     // pin: an app move deploys the commit the app runs now - carried on the row (commitSha/commitMessage) so a deploy
     // that waits in the queue keeps it; executeDeploy overrides the spec's commit with it for THIS deploy only.
     // onQueued: called once the row is written, before the deploy starts.
-    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null; onQueued?: () => void } = {},
+    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null; pastGate?: boolean; onQueued?: () => void } = {},
   ) {
     this.assertNotConverting(app);
     const QUEUE_CAP = 10; // max QUEUED deploys per app (Coolify caps per server at 25)
@@ -2516,7 +2527,8 @@ export class ApplicationsService {
               requestedBy: actor,
               noCache,
               idempotencyKey: key,
-              ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message } : {}),
+              ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message, ...(opts.pastGate ? { commitPinned: true } : {}) } : {}),
+              ...(opts.pastGate ? { pastGate: true } : {}),
             },
           });
           if (supersedes) {
@@ -2719,10 +2731,10 @@ export class ApplicationsService {
 
   /** The per-deploy build override of an app move's deploy (pinned commit + the pre-built image of the FORWARD deploy
    *  `move:<id>`; the rollback's `move:<id>:rb` deploy is pinned but builds), and of a push that passed its checks (the commit that
-   *  passed). Null for every other deploy. */
+   *  passed), and of a deploy the gate judged by its commit (that one, also when the app is pinned to a tag). Null for every other deploy. */
   private moveBuildOverride(dep: Deployment, app: Application): { sha: string; message: string | null; prebuiltVersion: string | null } | null {
-    if ((dep.trigger !== "move" && dep.trigger !== "checks") || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
-    if (dep.trigger === "checks" && app.gitCommit) return null; // pinned while it waited in the queue: the app's own pin wins
+    if ((dep.trigger !== "move" && dep.trigger !== "checks" && !dep.commitPinned) || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
+    if (dep.trigger === "checks" && !dep.commitPinned && app.gitCommit) return null; // pinned while it waited in the queue: the app's own pin wins
     const moveId = moveForwardKeyId(dep.idempotencyKey);
     return { sha: dep.commitSha, message: dep.commitMessage ?? null, prebuiltVersion: moveId && movePrebuildEligible(app) ? movePrebuildVersion(moveId) : null };
   }
@@ -2844,7 +2856,7 @@ export class ApplicationsService {
    */
   private async claimNext(appId: string): Promise<Deployment | null> {
     return this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ composeAdoptConvertingAt?: Date | null }>>`SELECT id, "composeAdoptConvertingAt" FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+      const locked = await tx.$queryRaw<Array<{ composeAdoptConvertingAt?: Date | null; deployGate?: unknown }>>`SELECT id, "composeAdoptConvertingAt", "deployGate" FROM "Application" WHERE id = ${appId} FOR UPDATE`;
       // a stack between its adopted and its converted copy: nothing starts on its volumes until the conversion says which one runs
       if (locked?.[0]?.composeAdoptConvertingAt) return null;
       if (await tx.deployment.count({ where: { appId, status: "RUNNING" } })) return null;
@@ -2856,13 +2868,27 @@ export class ApplicationsService {
       const moveFilter: Prisma.DeploymentWhereInput = mv
         ? { idempotencyKey: { in: [`move:${mv.id}`, `move:${mv.id}:rb`] } }
         : { OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] };
-      const tried: string[] = []; // rows whose CAS lost to a cancel — skip them so the loop always terminates
+      const tried: string[] = []; // rows whose CAS lost to a cancel, and those the gate holds — skip them so the loop always terminates
+      const held: string[] = []; // wait at the gate: they do not keep a newer one from starting, and are replaced when it does
       for (;;) {
         const next = await tx.deployment.findFirst({
           where: { appId, status: "QUEUED", id: { notIn: tried }, ...moveFilter },
           orderBy: { createdAt: "asc" },
         });
         if (!next) return null;
+        // The app's gate (deploy-gates/): it may hold this deploy, or stop it for good. A rollback is no part of the queue and never gets here.
+        const gate = await checkGate(tx, appId, next, locked?.[0]?.deployGate);
+        if (gate && gate.decision.verdict !== "pass") {
+          tried.push(next.id);
+          if (gate.decision.verdict === "stop") {
+            await tx.deployment.updateMany({ where: { id: next.id, status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1, logs: STOP_LOGS[gate.decision.code] } });
+          } else {
+            held.push(next.id);
+            const wait = storedWait(gate.decision);
+            if (JSON.stringify(asGateWait(next.waitReason)) !== JSON.stringify(wait)) await tx.deployment.updateMany({ where: { id: next.id, status: "QUEUED" }, data: { waitReason: wait as unknown as Prisma.InputJsonValue } });
+          }
+          continue;
+        }
         // Build slots: a deploy that builds an image waits QUEUED while its build host already runs as many builds as it has
         // slots (build-slots.ts). The host's row lock serialises claims of DIFFERENT apps on one host, as the app's lock does
         // for one app. Re-driven when a build on that host ends (drainAfter).
@@ -2880,9 +2906,12 @@ export class ApplicationsService {
           where: { id: next.id, status: "QUEUED" },
           // The lease stamp: THIS process owns the row from here (DeployLeaseService.bootId). A restarted hub has
           // a different bootId, so it can tell its own live rows from a dead process's orphans.
-          data: { status: "RUNNING", startedAt: new Date(), ownerId: this.lease.bootId, heartbeatAt: new Date(), phase: "CLAIMED", ...(next.waitReason != null ? { waitReason: Prisma.DbNull } : {}) },
+          data: { status: "RUNNING", startedAt: new Date(), ownerId: this.lease.bootId, heartbeatAt: new Date(), phase: "CLAIMED", ...(next.waitReason != null ? { waitReason: Prisma.DbNull } : {}), ...(gate?.commit ? { commitSha: gate.commit, commitPinned: true } : {}) },
         });
-        if (count === 1) return tx.deployment.findUnique({ where: { id: next.id } });
+        if (count === 1) {
+          if (held.length) await tx.deployment.updateMany({ where: { id: { in: held }, status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1, logs: REPLACED_LOG } });
+          return tx.deployment.findUnique({ where: { id: next.id } });
+        }
         tried.push(next.id); // count 0 → a cancel won the race for this row; try the next-oldest QUEUED row
       }
     });
@@ -5042,7 +5071,7 @@ export class ApplicationsService {
    * may still start right after the check, which only shrinks the window from minutes to milliseconds.
    */
   async assertNoActiveDeploy(appId: string): Promise<void> {
-    const active = await this.prisma.deployment.findFirst({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    const active = await this.prisma.deployment.findFirst({ where: { appId, status: { in: ["QUEUED", "RUNNING"] }, ...NOT_AT_GATE }, select: { id: true } });
     if (active) throw new ConflictException({ statusCode: 409, message: "a deploy is in progress — file changes are paused until it finishes", code: "deploy_in_progress" });
     await assertNoActiveMove(this.prisma, appId); // a move is copying the volumes: file changes would be lost or torn
   }
@@ -5061,7 +5090,7 @@ export class ApplicationsService {
     const app = await this.requireWrite(userId, id);
     const perms = await this.access.membershipPermissions(userId, app.teamId);
     const volumeServerId = app.clusterId ? app.constraintServerId : app.serverId;
-    const active = await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    const active = await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] }, ...NOT_AT_GATE }, select: { id: true } });
     return {
       app,
       canTerminal: !!perms?.has("terminal"),

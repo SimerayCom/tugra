@@ -1,3 +1,4 @@
+import { NOT_AT_GATE } from "../deploy-gates/claim";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { Prisma, type Application, type AppMove, type Server } from "@prisma/client";
 import { APP_MOVE_TERMINAL_PHASES, parseRemaining, rollbackSteps, type RollbackRemainingItem, type RollbackStep } from "@tugra/shared";
@@ -120,7 +121,7 @@ export class AppMovesService {
           if (!cur || cur.serverId !== app.serverId || cur.status !== app.status) throw this.conflict("changed_under_us", "the app changed while the move was being prepared — run the preflight again");
           if (cur.composeAdoptConvertingAt) throw this.conflict("conversion_unfinished", "this stack's conversion has not finished: wait for it, or undo the conversion if it was interrupted");
           const busy = await tx.deployment.count({
-            where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] }, OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
+            where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] }, AND: [NOT_AT_GATE], OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
           });
           if (busy) throw this.conflict("deploy_active", "a deployment is queued or running — wait for it to finish");
           // a pull request may have opened a preview since the preflight looked: it would stay behind on the old server. Creating one takes this same

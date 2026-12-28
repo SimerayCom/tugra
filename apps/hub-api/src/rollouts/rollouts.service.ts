@@ -123,6 +123,7 @@ const APP_SELECT = {
   healthCheckType: true,
   imagesToKeep: true,
   autoDeploy: true,
+  deployGate: true,
   environmentId: true,
 } as const;
 

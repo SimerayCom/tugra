@@ -1,3 +1,4 @@
+import { NOT_AT_GATE } from "../deploy-gates/claim";
 import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, HttpException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -6898,7 +6899,7 @@ describe("ApplicationsService resolveFsTarget / fsContext (file manager targets)
     const err = await m.svc.resolveFsTarget("u1", "app1", { volume: "data" }, { mutating: true }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConflictException);
     expect((err as ConflictException).getResponse()).toMatchObject({ statusCode: 409, code: "deploy_in_progress" });
-    expect(m.findFirst).toHaveBeenCalledWith({ where: { appId: "app1", status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    expect(m.findFirst).toHaveBeenCalledWith({ where: { appId: "app1", status: { in: ["QUEUED", "RUNNING"] }, ...NOT_AT_GATE }, select: { id: true } });
     await expect(m.svc.resolveFsTarget("u1", "app1", { volume: "data" }, read)).resolves.toBeDefined();
     await expect(build(single, { activeDeploy: true }).svc.resolveFsTarget("u1", "app1", { container: "" }, { mutating: true })).rejects.toBeInstanceOf(ConflictException);
     await expect(build(single).svc.resolveFsTarget("u1", "app1", { volume: "data" }, { mutating: true })).resolves.toBeDefined();
