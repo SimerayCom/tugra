@@ -14,7 +14,8 @@ const BOOT_DELAY_MS = 5_000;
  * move whose owner is not THIS process (a restarted hub has a new bootId, NULL = released). WHAT happens is decided by
  * the row's phase inside the runner (QUEUED..TRANSFERRING roll back, DEPLOYING adopts or enqueues the move deploy,
  * FINALIZING reruns its idempotent steps, ROLLING_BACK continues) — this service only finds the orphans and gives up on
- * the ones whose needed agent stayed offline past the deadline (FAILED = needs attention).
+ * the ones whose needed agent stayed offline past the deadline (FAILED = needs attention). The optional builds after a move are settled in
+ * the same pass (settleWarmBuilds).
  */
 @Injectable()
 export class AppMoveRecoveryService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -63,6 +64,7 @@ export class AppMoveRecoveryService implements OnApplicationBootstrap, OnModuleD
       driven.push(m.id);
       void this.runner.run(m.id);
     }
+    await this.runner.settleWarmBuilds(now);
     return driven;
   }
 }

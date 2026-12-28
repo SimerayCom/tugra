@@ -351,6 +351,7 @@ export class ProjectMoveRunnerService {
         const until = row.retainDays > 0 ? new Date(Date.now() + row.retainDays * 86_400_000) : null;
         await this.phase(row.id, "COMPLETED", { finishedAt: new Date(), archiveUntil: until, ownerId: null });
         await this.audit.log({ actor: row.actorId, action: "project.move.complete", target: row.projectId, meta: { moveId: row.id, to: row.targetServerId } });
+        await this.startWarmBuilds(row);
         return;
       }
       case "ROLLING_BACK": {
@@ -362,6 +363,13 @@ export class ProjectMoveRunnerService {
       default:
         return;
     }
+  }
+
+  /** The builds the owner asked for on the new server: they start only now, with every app of the project serving again. Best effort. */
+  private async startWarmBuilds(row: ProjectMove): Promise<void> {
+    if (!this.appMoveRunner || !parsePlan(row.plan).warmBuild) return;
+    const moves = await this.prisma.appMove.findMany({ where: { parentId: row.id, phase: "COMPLETED", targetServerId: row.targetServerId }, select: { id: true, targetServerId: true, warmBuild: true }, orderBy: { createdAt: "asc" } }).catch(() => []);
+    for (const m of moves) this.appMoveRunner.startWarmBuild(m);
   }
 
   /** What runs the move's data steps; the fences of Redis / KeyDB databases need a keeper for as long as the move holds them. */
@@ -828,7 +836,7 @@ export class ProjectMoveRunnerService {
         await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile), st);
         const name = appRow?.name ?? it.name;
         const started = await this.appMoves
-          .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: { ...plan.acks, ...(st.hadDbNetwork ? { dbNetworkCarried: true } : {}) } as typeof plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name }, { parentId: row.id, ...(st.deferDomains ? { deferDomains: true } : {}) }) // the project move owns the archive this leaves: marked IN the insert
+          .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: { ...plan.acks, ...(st.hadDbNetwork ? { dbNetworkCarried: true } : {}) } as typeof plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name, ...(plan.warmBuild ? { warmBuild: true } : {}) }, { parentId: row.id, ...(st.deferDomains ? { deferDomains: true } : {}) }) // the project move owns the archive this leaves: marked IN the insert
           .catch((e: unknown) => {
             throw this.wrap(e, "app_move_failed");
           });

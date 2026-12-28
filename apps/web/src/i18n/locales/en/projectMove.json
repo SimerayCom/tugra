@@ -47,6 +47,8 @@
   "rollbackBody": "This stops the apps that moved, brings the databases back up to date on the old server, moves the apps back, links them to the old databases again and starts them. Then the copies on the new server are removed. You can press it again if a step fails.",
   "rollbackHint": "Some apps moved and some did not. Undoing puts everything back on the old server.",
   "repointDns": "Point the DNS records at the new server too",
+  "warmBuild": "Build each app once on the new server after the move",
+  "warmBuildHint": "The build cache stays on the old server. With this, every app that is built from Git is built once more on the new server when the whole project has moved, one after the other, so its next deploy is not slow. The apps keep running.",
   "willMove": "What moves",
   "from": "From {server}",
   "noBlockers": "Nothing stops this move.",

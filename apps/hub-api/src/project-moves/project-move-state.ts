@@ -143,6 +143,8 @@ export interface StoredPlan {
   acks: MoveAckInput;
   repointDns: boolean;
   confirmName: string;
+  /** The owner asked for a build of each app on the new server after the move (see app-moves/warm-build.ts). */
+  warmBuild?: boolean;
   dbs: Record<string, StoredDb>;
   apps: Record<string, StoredApp>;
   /** Apps the move stopped so no write reaches a database while it is copied (they were running). */
@@ -199,6 +201,7 @@ export function parsePlan(v: unknown): StoredPlan {
     acks: (o.acks ?? {}) as MoveAckInput,
     repointDns: o.repointDns === true,
     confirmName: typeof o.confirmName === "string" ? o.confirmName : "",
+    ...(o.warmBuild === true ? { warmBuild: true } : {}),
     dbs: o.dbs && typeof o.dbs === "object" ? o.dbs : {},
     apps: o.apps && typeof o.apps === "object" ? o.apps : {},
     frozen: Array.isArray(o.frozen) ? o.frozen.filter((x): x is string => typeof x === "string") : [],

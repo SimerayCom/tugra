@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
 import { DEFAULT_PART_BYTES, MAX_PART_MIB } from "./part-size";
 import { Prisma, type AppMove, type AppMovePhase, type AppStatus, type Application } from "@prisma/client";
@@ -40,12 +41,14 @@ import {
 import { MovePreflightService } from "./move-preflight.service";
 import { buildMoveDeltaApplyScript, buildMoveDeltaPackScript, buildMovePrecopyDropScript, buildMovePrecopyPackScript, parseMoveDeltaApplied, parseMoveDeltaPacked } from "./app-move-delta";
 import { describeBuildFailure } from "./build-failure";
+import { WARM_BUILD_STALE_MS, parseWarmBuild, warmBuildDiskShort, warmBuildRequest, warmBuildVersion, type WarmBuildReason, type WarmBuildState } from "./warm-build";
 import { DAEMON_ARCH_SCRIPT, adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, parseDaemonArch, parseRunningFacts, runningFactsScript, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { decideImageStrategy, normArch, type ImageStrategy } from "./move-preflight-fit";
 import { ImageCarryError, ImageCarryService, MAX_IMAGE_BYTES, imageIdx } from "../image-carry/image-carry.service";
 import { carryComposeImages, dropComposeCarryScript } from "./move-compose-images";
 import { parseCarryServices, withoutCreated } from "../deploy/compose-carry";
-import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
+import { movePrebuildEligible, movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
+import { warmBuildBlocker, type WarmBuildBlocker } from "../applications/warm-build-slot";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
@@ -95,6 +98,9 @@ export interface RunnerTiming {
   agentPollMs: number;
   /** How long PRECHECK waits for a user deploy that is RUNNING to finish before it gives up (rolls back, source untouched). */
   userDeployWaitMs: number;
+  /** How long the build after a move waits for a server on which nothing builds or moves, and how often it looks (also while it runs, to give way). */
+  warmBuildWaitMs: number;
+  warmBuildPollMs: number;
 }
 
 interface MoveRun {
@@ -129,11 +135,15 @@ type CarryTarget = { stagingId: string; idx: number; onProgress?: CarryProgress 
 export class AppMoveRunnerService implements OnModuleDestroy {
   private readonly logger = new Logger(AppMoveRunnerService.name);
   private readonly runs = new Map<string, MoveRun>();
+  /** The builds after a move, one at a time per server: the server runs the apps meanwhile. */
+  private readonly warming = new Map<string, Promise<void>>();
+  /** The moves whose build waits or runs in this process. */
+  private readonly warmIds = new Set<string>();
   /** Test seam for the domain work (DNS lookups, page reads, agent scripts). */
   domainOverrides: Partial<DomainsDeps> = {};
   /** Moves whose probe could not be kept in this process: shared with every domain step, and read before the source is cleaned (fail closed). */
   private readonly probeLost = new Set<string>();
-  timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: ROLLBACK_DEPLOY_WAIT_MS, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000 };
+  timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: ROLLBACK_DEPLOY_WAIT_MS, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000, warmBuildWaitMs: 3600_000, warmBuildPollMs: 3_000 };
 
   constructor(
     private readonly prisma: PrismaService,
@@ -325,13 +335,13 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   }
 
   /** One agent command, tracked so a cancel can kill it. Rejects (never resolves a failure silently) on transport errors. */
-  private async cmd(run: MoveRun, serverId: string, script: string, capability: "deploy" | "backup", timeoutMs: number): Promise<{ exitCode: number; output: string }> {
+  private async cmd(run: MoveRun, serverId: string, script: string, capability: "deploy" | "backup", timeoutMs: number, opts?: { reqId: string; beforeSend: (reqId: string) => Promise<void> }): Promise<{ exitCode: number; output: string }> {
     let reqId: string | undefined;
     try {
       return await this.agentWs.sendCommand(serverId, script, capability, timeoutMs, undefined, (id) => {
         reqId = id;
         run.reqs.set(id, { serverId, reqId: id });
-      });
+      }, opts);
     } finally {
       if (reqId) run.reqs.delete(reqId);
     }
@@ -598,7 +608,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
           `the commit this app runs (${pin.sha.slice(0, 12)}) is no longer in the branch's history, and no running image of the app could be carried instead. Deploy the app from the branch's latest commit, then start the move again.`,
         );
       }
-      throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure(r.output, { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }, build.nonce));
+      throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure((await this.apps.logForStorage(app.id))(r.output), { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }, build.nonce));
     }
     const built = parseCommit(r.output);
     if (!built || !(built.sha.toLowerCase().startsWith(pin.sha.toLowerCase()) || pin.sha.toLowerCase().startsWith(built.sha.toLowerCase()))) {
@@ -1418,6 +1428,168 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     void this.apps.drainApp(move.appId).catch(() => undefined);
     if (phase === "COMPLETED" && moved && !keptContainer && move.retainDays === 0) {
       void this.purgeArchiveNow(id).catch(() => undefined);
+    }
+    // a project's apps wait until the whole project has moved: nothing builds while its writers are stopped
+    if (phase === "COMPLETED" && !move.parentId) this.startWarmBuild(move);
+  }
+
+  /** Build on the new server for the cache it leaves there, when the owner asked for it. Never awaited: the move is over, and its result does not depend on this. */
+  startWarmBuild(move: Pick<AppMove, "id" | "targetServerId" | "warmBuild">): void {
+    if (parseWarmBuild(move.warmBuild)?.state !== "asked" || this.warmIds.has(move.id)) return;
+    this.warmIds.add(move.id);
+    const before = this.warming.get(move.targetServerId) ?? Promise.resolve();
+    const mine = before
+      .then(() => this.warmBuild(move.id))
+      .catch((e: unknown) => this.logger.warn(`the build after move ${move.id} failed: ${e instanceof Error ? e.constructor.name : "unknown"}`))
+      .finally(() => {
+        this.warmIds.delete(move.id);
+        if (this.warming.get(move.targetServerId) === mine) this.warming.delete(move.targetServerId);
+      });
+    this.warming.set(move.targetServerId, mine);
+  }
+
+  /**
+   * The builds after a move that nobody in this process works on (the recovery loop calls it): one that waits is started, one whose project
+   * move did not complete is left out, and one that a restart of the hub or a lost connection cut off is stopped (an agent keeps a command
+   * running without the hub), marked so, and its image removed.
+   */
+  async settleWarmBuilds(now = Date.now()): Promise<void> {
+    const rows = await this.prisma.appMove.findMany({
+      where: { phase: { in: APP_MOVE_TERMINAL }, OR: [{ warmBuild: { path: ["state"], equals: "asked" } }, { warmBuild: { path: ["state"], equals: "running" } }] },
+      select: { id: true, appId: true, phase: true, parentId: true, finishedAt: true, targetServerId: true, warmBuild: true },
+    });
+    for (const m of rows) {
+      if (this.warmIds.has(m.id) || this.runs.has(m.id)) continue;
+      // read again: an earlier one of this pass may have taken long enough for this one to end
+      const stored = (await this.prisma.appMove.findUnique({ where: { id: m.id }, select: { warmBuild: true } }))?.warmBuild;
+      const w = parseWarmBuild(stored);
+      if (!w || (w.state !== "asked" && w.state !== "running") || this.warmIds.has(m.id)) continue;
+      if (w.state === "running") {
+        const stale = now - Date.parse(w.at) > WARM_BUILD_STALE_MS;
+        if (!this.agentWs.isOnline(m.targetServerId) && !stale) continue; // it can only be stopped, and its image removed, there
+        const reqId = warmBuildRequest(stored);
+        if (reqId) this.agentWs.cancelCommand(m.targetServerId, reqId);
+        await this.setWarmBuild(m.id, "failed", "interrupted");
+        void this.apps.redriveBuildHost(m.targetServerId).catch(() => undefined);
+        const app = await this.prisma.application.findUnique({ where: { id: m.appId } });
+        if (app) await this.dropWarmImage({ moveId: m.id, cancelled: false, handles: new Set(), reqs: new Map(), log: [] }, app, m.targetServerId);
+        continue;
+      }
+      if (m.phase !== "COMPLETED") {
+        await this.setWarmBuild(m.id, "skipped", "move_unfinished");
+        continue;
+      }
+      if (m.parentId) {
+        const parent = await this.prisma.projectMove.findUnique({ where: { id: m.parentId }, select: { phase: true } });
+        if (parent && !["COMPLETED", "ROLLED_BACK", "FAILED"].includes(parent.phase)) continue; // starts when the whole project has moved
+        if (parent && parent.phase !== "COMPLETED") {
+          await this.setWarmBuild(m.id, "skipped", "move_unfinished");
+          continue;
+        }
+      } else if (m.finishedAt && now - m.finishedAt.getTime() > WARM_BUILD_STALE_MS) {
+        await this.setWarmBuild(m.id, "failed", "interrupted");
+        continue;
+      }
+      this.startWarmBuild(m);
+    }
+  }
+
+  private async setWarmBuild(id: string, state: WarmBuildState, reason?: WarmBuildReason): Promise<void> {
+    await this.prisma.appMove.update({ where: { id }, data: { warmBuild: { state, at: new Date().toISOString(), ...(reason ? { reason } : {}) } } });
+  }
+
+  private async dropWarmImage(run: MoveRun, app: Application, serverId: string): Promise<void> {
+    await this.cmd(run, serverId, dropSourceBuildScript(app, warmBuildVersion(run.moveId), null), "deploy", MOVE_TIMEOUTS.stat).catch(() => undefined);
+  }
+
+  /**
+   * Wait until nothing builds or moves on the server, then take it: the state turns `running` in the transaction that looked, under the lock a
+   * deploy's claim takes too. False: it was left out (and the row says why).
+   */
+  private async takeWarmSlot(id: string, host: string, appId: string): Promise<boolean> {
+    const until = Date.now() + this.timing.warmBuildWaitMs;
+    for (;;) {
+      const blocker = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Server" WHERE id = ${host} FOR UPDATE`;
+        const b = await warmBuildBlocker(tx, host, appId);
+        if (!b) await tx.appMove.update({ where: { id }, data: { warmBuild: { state: "running", at: new Date().toISOString(), owner: this.lease.bootId } } });
+        return b;
+      });
+      if (!blocker) return true;
+      if (blocker === "deploy_active" || Date.now() >= until) {
+        await this.setWarmBuild(id, "skipped", blocker);
+        return false;
+      }
+      await this.sleep(this.timing.warmBuildPollMs);
+    }
+  }
+
+  private async warmBuild(id: string): Promise<void> {
+    const move = await this.load(id);
+    if (parseWarmBuild(move.warmBuild)?.state !== "asked") return;
+    const host = move.targetServerId;
+    let app = await this.prisma.application.findUnique({ where: { id: move.appId } });
+    if (!app || app.serverId !== host) return this.setWarmBuild(id, "skipped", "app_elsewhere");
+    if (!movePrebuildEligible(app)) return this.setWarmBuild(id, "skipped", "not_built_here");
+    if (app.disableBuildCache) return this.setWarmBuild(id, "skipped", "cache_off");
+    if (!this.agentWs.isOnline(host)) return this.setWarmBuild(id, "failed", "agent_offline");
+    if (!(await this.takeWarmSlot(id, host, app.id))) return;
+
+    // from here deploys that build on this server wait for us: whatever happens, the state is settled and their queue is driven again
+    const run: MoveRun = { moveId: id, cancelled: false, handles: new Set(), reqs: new Map(), log: move.logTail ? move.logTail.split("\n") : [] };
+    let result: { state: WarmBuildState; reason?: WarmBuildReason; built?: boolean } = { state: "failed", reason: "build_failed" };
+    try {
+      app = await this.prisma.application.findUnique({ where: { id: move.appId } }); // it may have changed while this waited
+      result = app && app.serverId === host ? await this.runWarmBuild(run, app, id, host) : { state: "skipped", reason: "app_elsewhere" };
+    } finally {
+      // still running: the connection to the server is gone, the build there may not be. settleWarmBuilds ends it once the server is back.
+      if (result.state !== "running") {
+        await this.setWarmBuild(id, result.state, result.reason).finally(() => void this.apps.redriveBuildHost(host).catch(() => undefined));
+      }
+    }
+    if (result.state === "running") return this.flushLog(run);
+    if (app && result.built) await this.dropWarmImage(run, app, host);
+    await this.flushLog(run);
+    await this.audit.log({ actor: move.requestedBy, action: "app.move.warm_build", target: move.appId, meta: { moveId: id, state: result.state, ...(result.reason ? { reason: result.reason } : {}) } }).catch(() => undefined);
+  }
+
+  /** The build itself, on a server it holds. It stops as soon as a deploy or a move wants the server. */
+  private async runWarmBuild(run: MoveRun, app: Application, id: string, host: string): Promise<{ state: WarmBuildState; reason?: WarmBuildReason; built?: boolean }> {
+    const { pin } = await this.apps.moveBuildPlan(app, id);
+    if (!pin) return { state: "skipped", reason: "commit_unknown" };
+    const disk = await this.prisma.metric.findFirst({ where: { serverId: host }, orderBy: { ts: "desc" }, select: { ts: true, diskUsed: true, diskTotal: true } });
+    if (warmBuildDiskShort(disk, await this.apps.buildDiskNeed(app.id))) return { state: "skipped", reason: "disk_short" };
+    this.note(run, `building ${pin.sha.slice(0, 12)} once more on the new server for its build cache`);
+    let gaveWay: WarmBuildBlocker | null = null;
+    const giveWay = async (): Promise<void> => {
+      gaveWay ??= await warmBuildBlocker(this.prisma, host, app.id).catch(() => null);
+      if (gaveWay) for (const r of run.reqs.values()) this.agentWs.cancelCommand(r.serverId, r.reqId);
+    };
+    const watch = setInterval(() => void giveWay(), this.timing.warmBuildPollMs);
+    watch.unref?.();
+    const wayGiven = (built: boolean): { state: WarmBuildState; reason?: WarmBuildReason; built: boolean } => {
+      this.note(run, "stopped: the server is needed for a deployment or a move");
+      return { state: "skipped", reason: gaveWay ?? "server_busy", built };
+    };
+    try {
+      const build = await this.apps.moveBuildScript(app, id, pin, warmBuildVersion(id), host);
+      if (gaveWay) return wayGiven(false);
+      const r = await this.cmd(run, host, build.script, "deploy", build.timeoutMs, {
+        reqId: randomUUID(),
+        beforeSend: async (reqId) => void (await this.prisma.appMove.update({ where: { id }, data: { warmBuild: { state: "running", at: new Date().toISOString(), owner: this.lease.bootId, reqId } } })),
+      });
+      if (r.exitCode === 0) return { state: "done", built: true };
+      if (gaveWay) return wayGiven(true);
+      const hide = await this.apps.logForStorage(app.id);
+      this.note(run, describeBuildFailure(hide(r.output), {}, build.nonce) ?? "the build failed");
+      return { state: "failed", reason: "build_failed", built: true };
+    } catch (e) {
+      if (this.offline(e)) return { state: "running" };
+      for (const r of run.reqs.values()) this.agentWs.cancelCommand(r.serverId, r.reqId); // one that outlived its time limit
+      if (gaveWay) return wayGiven(true);
+      return { state: "failed", reason: "build_failed", built: true };
+    } finally {
+      clearInterval(watch);
     }
   }
 

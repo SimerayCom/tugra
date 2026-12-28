@@ -315,6 +315,7 @@ export class ProjectMovesService {
       acks: input.acknowledge,
       repointDns: input.repointDns,
       confirmName: project.name,
+      ...(input.warmBuild ? { warmBuild: true } : {}),
       dbs: Object.fromEntries(plan.items.filter((i) => i.kind === "database").map((i) => [i.refId, { stage: "pending" as const, configOnly: i.configOnly, oldName: i.name, ...portOf(plan.dbPorts, i.refId) }])),
       apps: Object.fromEntries(plan.items.filter((i) => i.kind === "application").map((i) => [i.refId, { stage: "pending" as const, links: [], hadDbNetwork: false, wasRunning: false }])),
       frozen: [],

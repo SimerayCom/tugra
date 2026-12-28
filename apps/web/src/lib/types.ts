@@ -3938,6 +3938,8 @@ export interface AppMove {
   snapshotKept?: boolean;
   /** What a rollback that did not finish left behind and the owner's steps (writers only); null when nothing is left. */
   rollback?: { cause: string | null; remaining: { kind: string; server?: string; name?: string }[]; steps: { code: string; server: string; name: string; command: string }[] } | null;
+  /** The optional build on the new server after the move, for its build cache; null when it was not asked for. */
+  warmBuild?: { state: "asked" | "running" | "done" | "failed" | "skipped"; at: string; reason?: string } | null;
   /** writer-only (null for read-only members) */
   plan: Record<string, unknown> | null;
   acks: Record<string, boolean> | null;

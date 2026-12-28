@@ -231,6 +231,7 @@ import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../de
 import { asGateWait, checkGate, GATE_KEY_PREFIX, NOT_AT_GATE, REPLACED_LOG, scanRuleFor, STOP_LOGS, storedWait } from "../deploy-gates/claim";
 import { ScanGateService, type ScanOutcome } from "../deploy-gates/scan/scan-gate.service";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
+import { warmBuildRunningWhere } from "./warm-build-slot";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
 import { MOVE_TIMEOUTS } from "../app-moves/app-move-scripts";
@@ -2660,6 +2661,7 @@ export class ApplicationsService {
     spec.foreignImageRepos = await loadForeignRepos(this.prisma, this.crypto, app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
+    await this.rememberRunSecrets(app, spec); // a build prints what it is given: a failed one is quoted in the move's log
     return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app), nonce: spec.markNonce };
   }
 
@@ -2895,6 +2897,11 @@ export class ApplicationsService {
         // for one app. Re-driven when a build on that host ends (drainAfter).
         if (takesBuildSlot(next)) {
           const wait = await this.buildWait(tx, appId);
+          if (wait === "soon") {
+            // an old reason (its gate, which it has passed) would tell the other build that nobody waits here
+            if (next.waitReason != null) await tx.deployment.updateMany({ where: { id: next.id, status: "QUEUED" }, data: { waitReason: Prisma.DbNull } });
+            return null;
+          }
           if (wait) {
             // say why on the queued row (the panel shows it); only when it changed, so a re-drive every 30 s writes nothing new
             if (JSON.stringify(asBuildWait(next.waitReason)) !== JSON.stringify(wait)) {
@@ -2986,7 +2993,7 @@ export class ApplicationsService {
   }
 
   /** The disk the next build of an app needs (build-slots.ts buildDiskNeedBytes from its last measured image). */
-  private async buildDiskNeed(appId: string): Promise<number> {
+  async buildDiskNeed(appId: string): Promise<number> {
     const last = await this.prisma.deployment
       .findFirst({ where: { appId, imageBytes: { not: null } }, orderBy: { createdAt: "desc" }, select: { imageBytes: true, imageContentBytes: true } })
       .catch(() => null);
@@ -3065,15 +3072,16 @@ export class ApplicationsService {
   /**
    * Why a build of `appId` must wait now, or null when it may start (build-slots.ts admitBuild). Runs inside claimNext's transaction and
    * takes the build host's row lock, so two apps on one host can never both be admitted on the same free memory. An app that builds
-   * nothing never waits.
+   * nothing never waits. "soon": the build after a move runs there; it sees the queued deploy, stops, and re-drives the queue itself.
    */
-  private async buildWait(tx: Prisma.TransactionClient, appId: string): Promise<BuildWait | null> {
+  private async buildWait(tx: Prisma.TransactionClient, appId: string): Promise<BuildWait | "soon" | null> {
     const app = await tx.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
     const host = app ? buildHostOf(app) : null;
     if (!host) return null;
     await tx.$queryRaw`SELECT id FROM "Server" WHERE id = ${host} FOR UPDATE`;
     const server = await tx.server.findUnique({ where: { id: host }, select: { maxConcurrentBuilds: true } });
     if (!server) return null; // a loose FK to a deleted server: the deploy fails on its own, never wait forever
+    if (await tx.appMove.findFirst({ where: warmBuildRunningWhere(host, this.lease.bootId), select: { id: true } })) return "soon";
     const running = await tx.deployment.findMany({ where: runningBuildsWhere(host), select: { appId: true } });
     const needOf = async (id: string): Promise<number> => {
       const rows = await tx.deployment.findMany({
@@ -3149,7 +3157,7 @@ export class ApplicationsService {
 
   /** Drain, oldest first, every app with a QUEUED deploy that builds on `host` (except `skipAppId`), under the same online gate
    *  as {@link redriveQueuedForServer}. Its caller swallows errors: the next deploy end or agent reconnect tries again. */
-  private async redriveBuildHost(host: string, skipAppId?: string): Promise<void> {
+  async redriveBuildHost(host: string, skipAppId?: string): Promise<void> {
     const rows = await this.prisma.deployment.findMany({
       where: { status: "QUEUED", application: { clusterId: null, OR: [{ buildServerId: host }, { buildServerId: null, serverId: host }] } },
       orderBy: { createdAt: "asc" },
@@ -7964,7 +7972,7 @@ export class ApplicationsService {
   }
 
   /** What a deployment log of the app goes through before it is stored: the values its runs were started with are hidden. Never throws. */
-  private async logForStorage(appId: string): Promise<(text: string) => string> {
+  async logForStorage(appId: string): Promise<(text: string) => string> {
     const known = await readRunSecrets(this.prisma, this.crypto, appId).catch(() => null);
     const values = known && rememberedValues(known);
     return (text) => storedDeploymentText(text, values);

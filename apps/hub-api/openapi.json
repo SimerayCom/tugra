@@ -72406,6 +72406,9 @@
                   },
                   "shortOutage": {
                     "type": "boolean"
+                  },
+                  "warmBuild": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -72796,6 +72799,46 @@
                         ],
                         "additionalProperties": false
                       },
+                      "warmBuild": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "asked",
+                              "running",
+                              "done",
+                              "failed",
+                              "skipped"
+                            ]
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "app_elsewhere",
+                              "not_built_here",
+                              "cache_off",
+                              "commit_unknown",
+                              "deploy_active",
+                              "agent_offline",
+                              "build_failed",
+                              "interrupted",
+                              "server_busy",
+                              "disk_short",
+                              "move_unfinished"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "state",
+                          "at"
+                        ],
+                        "additionalProperties": false
+                      },
                       "plan": {
                         "nullable": true,
                         "type": "object",
@@ -73165,6 +73208,46 @@
                         "cause",
                         "remaining",
                         "steps"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "warmBuild": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "asked",
+                            "running",
+                            "done",
+                            "failed",
+                            "skipped"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "app_elsewhere",
+                            "not_built_here",
+                            "cache_off",
+                            "commit_unknown",
+                            "deploy_active",
+                            "agent_offline",
+                            "build_failed",
+                            "interrupted",
+                            "server_busy",
+                            "disk_short",
+                            "move_unfinished"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "at"
                       ],
                       "additionalProperties": false
                     },
@@ -98912,6 +98995,9 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 90
+                  },
+                  "warmBuild": {
+                    "type": "boolean"
                   },
                   "confirmName": {
                     "type": "string",

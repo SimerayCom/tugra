@@ -3143,6 +3143,7 @@ model AppMove {
   parentId        String? // the ProjectMove that started this move: it owns the archive's retention, reminder and purge (loose ref, no FK)
   composeCarry    Json? // COMPOSE app: service -> the move-owned image ref its carried image sits under on the target (read by the move's own deploy; refs only, no secrets)
   domainsReport   Json? // per-domain DNS / certificate / temporary-address evidence (MoveDomainsReport); no secrets
+  warmBuild       Json? // the optional build on the new server after the move: {state, at, reason?} (see app-moves/warm-build.ts); null = not asked for
   certNextAt      DateTime? // earliest due time of a certificate still followed after the move (null = nothing to follow); the follow-up's indexed work queue
   createdAt       DateTime      @default(now())
 

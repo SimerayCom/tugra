@@ -217,6 +217,23 @@ describe("MoveAppModal", () => {
     await waitFor(() => expect(start).toHaveBeenCalledWith("a1", expect.objectContaining({ shortOutage: true })));
   });
 
+  it("options: the build on the new server is offered only when that server gets a finished image, and is sent when ticked", async () => {
+    const label = "Build once on the new server after the move";
+    show();
+    await pickTargetAndContinue();
+    await screen.findByLabelText("Copy the volumes while the app still runs");
+    expect(screen.queryByLabelText(label)).toBeNull();
+    cleanup();
+    vi.spyOn(api, "previewAppMove").mockResolvedValue(result({ warnings: [{ code: "running_image_carried", details: { sizeBytes: 1 } }] }));
+    show();
+    await pickTargetAndContinue();
+    fireEvent.click(await screen.findByLabelText(label));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.change(await screen.findByLabelText("Type the app name to confirm"), { target: { value: "blog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move app" }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith("a1", expect.objectContaining({ warmBuild: true })));
+  });
+
   it("'Test link speed' re-runs the preflight with probeLink and shows the measured speed", async () => {
     show();
     await pickTargetAndContinue();

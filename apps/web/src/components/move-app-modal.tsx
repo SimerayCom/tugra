@@ -59,6 +59,7 @@ export function MoveAppModal({
   const [acks, setAcks] = useState<Record<string, boolean>>({});
   const [repointDns, setRepointDns] = useState(false);
   const [shortOutage, setShortOutage] = useState(false);
+  const [warmBuild, setWarmBuild] = useState(false);
   const [retain, setRetain] = useState(7);
   const [typed, setTyped] = useState("");
 
@@ -80,7 +81,7 @@ export function MoveAppModal({
   });
   const start = useMutation({
     mutationFn: () =>
-      api.startAppMove(appId, { targetServerId: targetId, acknowledge: ackPayload(result, acks), repointDns, archiveRetainDays: retain, confirmName: typed, shortOutage }),
+      api.startAppMove(appId, { targetServerId: targetId, acknowledge: ackPayload(result, acks), repointDns, archiveRetainDays: retain, confirmName: typed, shortOutage, ...(warmBuild ? { warmBuild } : {}) }),
     onSuccess: (r) => {
       toast(t("apps.moveStarted"), "success");
       onStarted?.(r.moveId);
@@ -115,6 +116,8 @@ export function MoveAppModal({
   const ready = canContinue(result, acks as never);
   const stepIdx = STEPS.indexOf(step);
   const cheap = !!result?.plan.cheap;
+  // the image arrives finished (carried, or built on the old server): the new server has nothing the next build could start from
+  const noCacheThere = !!result?.warnings.some((w) => w.code === "running_image_carried" || (w.code === "image_will_be_built" && w.details?.buildHost !== "target"));
 
   return (
     <Modal onClose={onClose} width={640} ariaLabel={t("apps.moveTitle")} cardStyle={{ maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100dvh - 16px)", overflowY: "auto" }}>
@@ -256,6 +259,12 @@ export function MoveAppModal({
               <div>
                 <Checkbox checked={shortOutage} onChange={setShortOutage} label={t("apps.moveShortOutage")} />
                 <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0 26px", lineHeight: 1.5 }}>{t("apps.moveShortOutageHint")}</p>
+              </div>
+            )}
+            {!cheap && noCacheThere && (
+              <div>
+                <Checkbox checked={warmBuild} onChange={setWarmBuild} label={t("apps.moveWarmBuild")} />
+                <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0 26px", lineHeight: 1.5 }}>{t("apps.moveWarmBuildHint")}</p>
               </div>
             )}
             {!cheap && (

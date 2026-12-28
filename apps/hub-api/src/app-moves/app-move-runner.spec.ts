@@ -1789,3 +1789,202 @@ describe("AppMoveRunnerService — a short outage: the volumes travel while the 
     expect(after(w, "pack", "stop")).toHaveLength(1);
   });
 });
+
+// ───────────────────────────── the optional build after the move ─────────────────────────────
+
+describe("AppMoveRunnerService — the build on the new server after a move", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  const asked = { state: "asked", at: "2026-01-01T00:00:00.000Z" };
+  const git = (extra: WorldOptions = {}): FakeWorld => new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA, moveRow: { warmBuild: asked }, ...extra });
+  const warm = (w: FakeWorld): CommandRecord[] => w.commands.filter((c) => c.script.includes(`:warm${MOVE_ID}`));
+
+  it("nothing is built when it was not asked for", async () => {
+    const w = git({ moveRow: {} });
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(warm(w)).toEqual([]);
+    expect(w.move.warmBuild ?? null).toBeNull();
+  });
+
+  it("the running commit is built on the new server once the move is over, and only its image is removed again", async () => {
+    const w = git();
+    await go(w);
+    expect(warm(w).map((c) => [c.server, c.kind, c.phase])).toEqual([["s2", "prebuild", "COMPLETED"], ["s2", "prebuild-rm", "COMPLETED"]]);
+    expect(warm(w)[0].script).toContain(SHA);
+    expect(w.move.warmBuild).toMatchObject({ state: "done" });
+    expect(w.deployments).toHaveLength(1); // no second deploy
+    expect(w.audits.map((a) => a.action)).toContain("app.move.warm_build");
+  });
+
+  it("a build that fails leaves the finished move as it is and says so", async () => {
+    const w = git();
+    w.beforeCommand = async (rec) => {
+      if (rec.kind === "prebuild" && rec.script.includes(":warm")) w.handlers.prebuild = [() => fail(1, "npm ERR! build failed\n")];
+    };
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.app.serverId).toBe("s2");
+    expect(w.app.status).toBe("RUNNING");
+    expect(w.move.failureReason).toBeNull();
+    expect(w.move.warmBuild).toMatchObject({ state: "failed", reason: "build_failed" });
+    expect(w.move.logTail).toContain("build failed");
+    expect(warm(w).at(-1)!.kind).toBe("prebuild-rm");
+  });
+
+  it("an app that is not built there, or builds without a cache, is left out with the reason", async () => {
+    const image = new FakeWorld({ moveRow: { warmBuild: asked } });
+    await go(image);
+    expect(image.move.warmBuild).toMatchObject({ state: "skipped", reason: "not_built_here" });
+    const off = git({ app: { source: "GIT", gitBranch: "main", gitCommit: null, disableBuildCache: true } });
+    await go(off);
+    expect(off.move.warmBuild).toMatchObject({ state: "skipped", reason: "cache_off" });
+    expect(warm(off)).toEqual([]);
+  });
+
+  it("a move that was rolled back builds nothing", async () => {
+    const w = git();
+    w.handlers.pack = [() => fail(1)];
+    await go(w);
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(warm(w)).toEqual([]);
+  });
+
+  it("an app of a project move waits until the project says so; it is built once", async () => {
+    const w = git({ moveRow: { warmBuild: asked, parentId: "pm1" } });
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(warm(w)).toEqual([]);
+    w.runner!.startWarmBuild(w.move as never);
+    w.runner!.startWarmBuild(w.move as never);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(warm(w).filter((c) => c.kind === "prebuild")).toHaveLength(1);
+    expect(w.move.warmBuild).toMatchObject({ state: "done" });
+  });
+
+  const until = async (ok: () => boolean): Promise<void> => {
+    for (let n = 0; n < 500 && !ok(); n++) await new Promise((r) => setTimeout(r, 2));
+    expect(ok()).toBe(true);
+  };
+  const state = (w: FakeWorld): unknown => (w.move.warmBuild as { state: string }).state;
+  const build = { status: "RUNNING", kind: "DEPLOY", buildFinishedAt: null, idempotencyKey: null };
+
+  it("waits while another app builds on that server, then takes the server and drives its queue again when it is done", async () => {
+    const w = git();
+    w.timingOverride = { warmBuildWaitMs: 60_000 };
+    const other = { id: "d-other", appId: "other", ...build };
+    w.beforeCommand = async (rec) => {
+      if (rec.kind === "prebuild" && !rec.script.includes(":warm")) w.deployments.push(other);
+      if (rec.script.includes(":warm") && rec.kind === "prebuild") expect(w.move.warmBuild).toMatchObject({ state: "running", owner: "boot-1" });
+    };
+    await go(w);
+    expect(state(w)).toBe("asked");
+    expect(warm(w)).toEqual([]);
+    other.status = "SUCCESS";
+    await until(() => state(w) === "done");
+    expect(w.redrives).toEqual(["s2:done"]); // never while the row still says running: the queue would wait on
+  });
+
+  it("is left out when the server stays busy", async () => {
+    const w = git();
+    w.beforeCommand = async (rec) => {
+      if (rec.kind === "prebuild" && !rec.script.includes(":warm")) w.projectMoves.push({ id: "pm9", sourceServerId: "s2", targetServerId: "s3", phase: "MOVING" });
+    };
+    await go(w);
+    await until(() => state(w) === "skipped");
+    expect(w.move.warmBuild).toMatchObject({ reason: "server_busy" });
+    expect(warm(w)).toEqual([]);
+  });
+
+  it("gives way to a deploy that asks for the server while it builds", async () => {
+    const w = git();
+    let stop: () => void = () => undefined;
+    w.agentWs.cancelCommand = jest.fn(() => (stop(), true));
+    w.beforeCommand = async (rec) => {
+      if (rec.kind !== "prebuild" || !rec.script.includes(":warm")) return;
+      w.deployments.push({ id: "d-new", appId: "other", ...build, status: "QUEUED", waitReason: null });
+      w.handlers.prebuild = [() => fail(1, "")];
+      await new Promise<void>((r) => (stop = r));
+    };
+    await go(w);
+    await until(() => state(w) === "skipped");
+    expect(w.agentWs.cancelCommand).toHaveBeenCalled();
+    expect(w.move.warmBuild).toMatchObject({ reason: "server_busy" });
+    expect(w.redrives).toEqual(["s2:skipped"]);
+    await until(() => warm(w).at(-1)!.kind === "prebuild-rm");
+  });
+
+  it("does not start when the server is short of disk space", async () => {
+    const w = git();
+    w.metrics.push({ id: "m1", serverId: "s2", ts: new Date(), diskUsed: 98n * 1024n ** 3n, diskTotal: 100n * 1024n ** 3n });
+    await go(w);
+    await until(() => state(w) === "skipped");
+    expect(w.move.warmBuild).toMatchObject({ reason: "disk_short" });
+    expect(warm(w)).toEqual([]);
+  });
+
+  it("a failed build is quoted in the move's log without the app's secrets", async () => {
+    const w = git();
+    w.hidden = "hunter2-value";
+    w.beforeCommand = async (rec) => {
+      if (rec.kind === "prebuild" && rec.script.includes(":warm")) w.handlers.prebuild = [() => fail(1, "npm ERR! build failed with hunter2-value\n")];
+    };
+    await go(w);
+    await until(() => state(w) === "failed");
+    await until(() => String(w.move.logTail).includes("build failed"));
+    expect(w.move.logTail).not.toContain("hunter2-value");
+  });
+
+  it("a server that drops out during the build keeps it open until it can be stopped there", async () => {
+    const w = git();
+    w.beforeCommand = async (rec) => {
+      if (rec.kind !== "prebuild" || !rec.script.includes(":warm")) return;
+      w.online.s2 = false;
+      throw new Error("agent offline");
+    };
+    await go(w);
+    await until(() => !!(w.move.warmBuild as { reqId?: string }).reqId);
+    await new Promise((r) => setTimeout(r, 10));
+    await w.runner.settleWarmBuilds();
+    expect(state(w)).toBe("running");
+    w.online.s2 = true;
+    await w.runner.settleWarmBuilds();
+    expect(w.move.warmBuild).toMatchObject({ state: "failed", reason: "interrupted" });
+    expect(w.redrives).toEqual(["s2:failed"]);
+    expect(warm(w).at(-1)!.kind).toBe("prebuild-rm");
+  });
+
+  describe("settled by the recovery loop", () => {
+    const ended = { phase: "COMPLETED", finishedAt: new Date(), parentId: null };
+    const settle = async (extra: Record<string, unknown>, arrange: (w: FakeWorld) => void = () => undefined): Promise<FakeWorld> => {
+      const w = git({ app: { source: "GIT", gitBranch: "main", gitCommit: null, serverId: "s2" }, moveRow: { ...ended, ...extra } });
+      arrange(w);
+      await w.build().settleWarmBuilds();
+      return w;
+    };
+
+    it("one that a restart of the hub left waiting is built", async () => {
+      const w = await settle({ warmBuild: asked });
+      await until(() => state(w) === "done");
+    });
+
+    it("one that a restart cut off is marked so, and its image removed", async () => {
+      const w = await settle({ warmBuild: { state: "running", at: new Date().toISOString(), owner: "boot-0", reqId: "req-old" } });
+      expect(w.agentWs.cancelCommand).toHaveBeenCalledWith("s2", "req-old"); // the server may still be building
+      expect(w.move.warmBuild).toMatchObject({ state: "failed", reason: "interrupted" });
+      expect(w.redrives).toEqual(["s2:failed"]);
+      expect(warm(w).map((c) => c.kind)).toEqual(["prebuild-rm"]);
+    });
+
+    it.each([
+      ["MOVING", "asked", undefined],
+      ["FAILED", "skipped", "move_unfinished"],
+      ["ROLLED_BACK", "skipped", "move_unfinished"],
+    ])("an app of a project move that is %s: %s", async (phase, want, reason) => {
+      const w = await settle({ warmBuild: asked, parentId: "pm1" }, (x) => x.projectMoves.push({ id: "pm1", phase, sourceServerId: "s1", targetServerId: "s2" }));
+      expect(state(w)).toBe(want);
+      expect((w.move.warmBuild as { reason?: string }).reason).toBe(reason);
+      expect(warm(w)).toEqual([]);
+    });
+  });
+});

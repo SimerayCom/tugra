@@ -42,7 +42,10 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
       return pollInterval(q.state.fetchFailureCount);
     },
   });
-  const latestQ = useQuery({ queryKey: ["app-moves", appId, "latest"], queryFn: () => api.getAppMoves(appId, { limit: 1 }), retry: false });
+  const latestQ = useQuery({ queryKey: ["app-moves", appId, "latest"], queryFn: () => api.getAppMoves(appId, { limit: 1 }), retry: false,
+    // the build after the move goes on for a while: follow it until it is settled
+    refetchInterval: (q) => (q.state.data?.[0]?.phase === "COMPLETED" && ["asked", "running"].includes(q.state.data[0].warmBuild?.state ?? "") ? 10_000 : false),
+  });
   const { data: servers = [] } = useQuery({ queryKey: ["servers", teamId], queryFn: () => api.listServers({ teamId }), enabled: active || !!latestQ.data?.[0] });
 
   const current: AppMove | undefined = activeQ.data?.[0] ?? latestQ.data?.[0];
@@ -175,6 +178,11 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
       )}
 
       {terminal && current.rollback && current.rollback.steps.length > 0 && <MoveRollbackReport report={current.rollback} phase={current.phase} />}
+      {current.phase === "COMPLETED" && current.warmBuild && (
+        <p role="note" style={{ fontSize: 12, color: current.warmBuild.state === "failed" ? "var(--c-am)" : "var(--c-tx3)", margin: "8px 0 0", lineHeight: 1.5 }}>
+          {t(`apps.moveWarm_${current.warmBuild.state}`, { reason: current.warmBuild.reason ? t(`apps.moveWarmReason_${current.warmBuild.reason}`) : "" })}
+        </p>
+      )}
       {keptSnapshot && <p role="note" style={{ fontSize: 12, color: "var(--c-am)", margin: "8px 0 0" }}>{t("apps.moveSnapshotKeptNote")}</p>}
       {current.warnings.length > 0 && terminal && (
         <details style={{ marginTop: 8, fontSize: 12 }}>

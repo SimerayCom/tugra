@@ -246,6 +246,19 @@ describe("AppMoveBanner — terminal states", () => {
     await waitFor(() => expect(screen.queryByText("The move was rolled back.")).toBeNull());
   });
 
+  it("says how the build on the new server went, with the reason, and nothing when it was not asked for", async () => {
+    const done = { phase: "COMPLETED" as const, canCancel: false, finishedAt: new Date().toISOString(), archiveUntil: null };
+    latest(mv({ ...done, warmBuild: { state: "failed", at: done.finishedAt, reason: "agent_offline" } }));
+    show({ move: null });
+    expect(await screen.findByText(/did not finish: the new server was offline\. The app is not affected/)).toBeTruthy();
+    cleanup();
+    qc.clear();
+    latest(mv({ ...done, warmBuild: null }));
+    show({ move: null });
+    await screen.findByText("The app now runs on the new server.");
+    expect(screen.queryByText(/build cache/)).toBeNull();
+  });
+
   it("warnings of a finished move are listed with their translated text", async () => {
     latest(mv({ phase: "COMPLETED", canCancel: false, finishedAt: new Date().toISOString(), archiveUntil: null, warnings: [{ code: "dns_repoint_failed", details: { hostnames: ["a.example.com", "b.example.com"] } }] }));
     show({ move: null });

@@ -269,6 +269,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   const [target, setTarget] = useState("");
   const [repointDns, setRepointDns] = useState(false);
   const [retainDays, setRetainDays] = useState(7);
+  const [warmBuild, setWarmBuild] = useState(false);
   const [startBlockers, setStartBlockers] = useState<ProjectMovePreviewView["blockers"] | null>(null);
   // the acknowledgements the operator ticked, and every one the hub has asked for on this target (the hub stops listing a ticked one, the box must stay)
   const [ticked, setTicked] = useState<Partial<Record<MoveAckKey, boolean>>>({});
@@ -311,7 +312,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     },
   });
   const start = useMutation({
-    mutationFn: () => api.projectMoveStart({ ...body, repointDns, retainDays, confirmName: projectName }),
+    mutationFn: () => api.projectMoveStart({ ...body, repointDns, retainDays, confirmName: projectName, ...(warmBuild ? { warmBuild } : {}) }),
     onSuccess: () => {
       setStartBlockers(null);
       qc.invalidateQueries({ queryKey: ["project-moves", projectId] });
@@ -443,6 +444,12 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
               )}
               <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
                 <Checkbox checked={repointDns} onChange={setRepointDns} label={t("projectMove.repointDns")} />
+                {p.items.some((i) => i.kind === "application") && (
+                  <div>
+                    <Checkbox checked={warmBuild} onChange={setWarmBuild} label={t("projectMove.warmBuild")} />
+                    <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0 26px", lineHeight: 1.5 }}>{t("projectMove.warmBuildHint")}</p>
+                  </div>
+                )}
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, flexWrap: "wrap" }}>
                   <span>{t("projectMove.retain.label")}</span>
                   <input type="number" min={0} max={90} value={retainDays} onChange={(e) => setRetainDays(Math.min(90, Math.max(0, Math.trunc(Number(e.target.value) || 0))))} style={{ width: 80, minHeight: 44, boxSizing: "border-box" }} />

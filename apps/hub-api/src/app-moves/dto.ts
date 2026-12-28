@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { APP_MOVE_ACKS, APP_MOVE_PHASES } from "@tugra/shared";
+import { WARM_BUILD_REASONS, WARM_BUILD_STATES } from "./warm-build";
 
 /** The risks an operator can accept explicitly for a move (each one a documented consequence, not a toggle). */
 export const MoveAckSchema = z
@@ -35,6 +36,8 @@ export const StartAppMoveSchema = z
     confirmName: z.string().min(1).max(128),
     // matrix row 97 (opt-in): the volumes are copied once while the app still runs, and only what changed travels while it is stopped
     shortOutage: z.boolean().optional(),
+    // opt-in: once the move is over, build the running commit on the new server so the next deploy finds a build cache there
+    warmBuild: z.boolean().optional(),
   })
   .strict();
 export type StartAppMoveInput = z.infer<typeof StartAppMoveSchema>;
@@ -121,6 +124,8 @@ export const AppMoveViewSchema = z.object({
   snapshotKept: z.boolean(),
   /** Set when a rollback could not remove everything (state rollback_incomplete when the move is FAILED); null when nothing is left. WRITER-ONLY names are in it: null for read-only members. */
   rollback: RollbackReportSchema.nullable().optional(),
+  /** The optional build on the new server after the move; null when it was not asked for. */
+  warmBuild: z.object({ state: z.enum(WARM_BUILD_STATES), at: z.string(), reason: z.enum(WARM_BUILD_REASONS).optional() }).nullable().optional(),
   // WRITER-ONLY (apps:config): null for read-only members.
   plan: z.record(z.string(), z.unknown()).nullable(),
   acks: z.record(z.string(), z.boolean()).nullable(),

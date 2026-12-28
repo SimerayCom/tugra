@@ -2074,7 +2074,8 @@ describe("ApplicationsService", () => {
     const GIB = 1024 ** 3;
     const F24 = Math.round(2.4 * GIB);
     // claimNext against one QUEUED row of app a1 (GIT, on s1). `busy` = the RUNNING builds already on s1, each with `peak` measured.
-    function slotWorld(opts: { busy: number; free?: number | null; peak?: number | null; max?: number | null; kind?: string; key?: string | null; app?: Record<string, unknown>; waitReason?: unknown }) {
+    function slotWorld(opts: { busy: number; free?: number | null; peak?: number | null; max?: number | null; kind?: string; key?: string | null; app?: Record<string, unknown>; waitReason?: unknown; warm?: boolean }) {
+      const warmFind = jest.fn(async (args: { where: { targetServerId?: string } }) => (opts.warm && args.where.targetServerId ? { id: "m1" } : null));
       const queued = { id: "d1", appId: "a1", status: "QUEUED", kind: opts.kind ?? "DEPLOY", idempotencyKey: opts.key ?? null, createdAt: new Date(), waitReason: opts.waitReason ?? null };
       const findMany = jest.fn(async (args: { where: { status?: string; buildPeakBytes?: unknown } }) => {
         if (args.where.status === "RUNNING") return Array.from({ length: opts.busy }, (_, n) => ({ appId: `r${n}` }));
@@ -2087,6 +2088,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ id: "a1", source: "GIT", gitUrl: "https://g/x.git", serverId: "s1", buildServerId: null, clusterId: null, ...opts.app }) },
         server: { findUnique: jest.fn().mockResolvedValue({ maxConcurrentBuilds: opts.max ?? null }) },
+        appMove: { findFirst: warmFind },
         metric: { findFirst: jest.fn().mockResolvedValue(free === null ? null : { ts: new Date(), memUsed: BigInt(16 * GIB - free), memTotal: BigInt(16 * GIB) }) },
         deployment: { count: jest.fn().mockResolvedValue(0), findMany, updateMany, findFirst: jest.fn().mockResolvedValue(queued), findUnique: jest.fn().mockResolvedValue({ ...queued, status: "RUNNING" }) },
         $queryRaw: queryRaw,
@@ -2095,7 +2097,7 @@ describe("ApplicationsService", () => {
       const claim = () => (svc as unknown as { claimNext: (id: string) => Promise<unknown> }).claimNext("a1");
       const claimed = () => updateMany.mock.calls.some((c) => (c[0] as { data: { status?: string } }).data.status === "RUNNING");
       const waitWritten = () => updateMany.mock.calls.map((c) => (c[0] as { data: { waitReason?: unknown } }).data.waitReason).find((w) => w && typeof w === "object" && "code" in (w as object));
-      return { claim, claimed, waitWritten, updateMany, findMany, queryRaw };
+      return { claim, claimed, waitWritten, updateMany, findMany, queryRaw, warmFind };
     }
 
     it("starts the first build on a server whatever its memory", async () => {
@@ -2140,6 +2142,22 @@ describe("ApplicationsService", () => {
       const data = (w.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data;
       expect(data.status).toBe("RUNNING");
       expect("waitReason" in data).toBe(true);
+    });
+
+    it("waits, without a reason on the row, while the build after a move holds the server: it gives way by itself", async () => {
+      const w = slotWorld({ busy: 0, warm: true });
+      expect(await w.claim()).toBeNull();
+      expect(w.updateMany).not.toHaveBeenCalled();
+      const [{ where }] = w.warmFind.mock.calls.at(-1) as [{ where: Record<string, unknown> }];
+      expect(where).toEqual({ targetServerId: "s1", AND: [{ warmBuild: { path: ["state"], equals: "running" } }, { warmBuild: { path: ["owner"], equals: TEST_BOOT_ID } }] });
+    });
+
+    it("one that passed its gate asks for the server: the old gate reason is taken off while it waits for the build after a move", async () => {
+      const w = slotWorld({ busy: 0, warm: true, waitReason: { code: "gate", waits: [{ code: "approval", until: null }] } });
+      expect(await w.claim()).toBeNull();
+      expect(w.claimed()).toBe(false);
+      expect(w.updateMany).toHaveBeenCalledTimes(1);
+      expect((w.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data).toEqual({ waitReason: Prisma.DbNull });
     });
 
     it("locks the build host's row so two apps can never be admitted on the same free memory", async () => {

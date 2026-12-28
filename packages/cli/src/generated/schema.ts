@@ -49338,6 +49338,7 @@ export interface operations {
                     archiveRetainDays?: number;
                     confirmName: string;
                     shortOutage?: boolean;
+                    warmBuild?: boolean;
                 };
             };
         };
@@ -49489,6 +49490,13 @@ export interface operations {
                                 command: string;
                             }[];
                         } | null;
+                        warmBuild?: {
+                            /** @enum {string} */
+                            state: "asked" | "running" | "done" | "failed" | "skipped";
+                            at: string;
+                            /** @enum {string} */
+                            reason?: "app_elsewhere" | "not_built_here" | "cache_off" | "commit_unknown" | "deploy_active" | "agent_offline" | "build_failed" | "interrupted" | "server_busy" | "disk_short" | "move_unfinished";
+                        } | null;
                         plan: {
                             [key: string]: unknown;
                         } | null;
@@ -49622,6 +49630,13 @@ export interface operations {
                                 name: string;
                                 command: string;
                             }[];
+                        } | null;
+                        warmBuild?: {
+                            /** @enum {string} */
+                            state: "asked" | "running" | "done" | "failed" | "skipped";
+                            at: string;
+                            /** @enum {string} */
+                            reason?: "app_elsewhere" | "not_built_here" | "cache_off" | "commit_unknown" | "deploy_active" | "agent_offline" | "build_failed" | "interrupted" | "server_busy" | "disk_short" | "move_unfinished";
                         } | null;
                         plan: {
                             [key: string]: unknown;
@@ -64298,6 +64313,7 @@ export interface operations {
                     repointDns?: boolean;
                     /** @default 7 */
                     retainDays?: number;
+                    warmBuild?: boolean;
                     confirmName: string;
                 };
             };

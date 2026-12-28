@@ -42,6 +42,10 @@ export function matches(row: Row, where: Row | undefined): boolean {
     const v = row[k];
     if (cond && typeof cond === "object" && !(cond instanceof Date) && !Array.isArray(cond)) {
       const c = cond as Row;
+      if ("path" in c) {
+        if (v?.[(c.path as string[])[0]] !== c.equals) return false; // one level into a JSON column
+        continue;
+      }
       if ("in" in c && !(c.in as unknown[]).includes(v)) return false;
       if ("notIn" in c && (c.notIn as unknown[]).includes(v)) return false;
       if ("not" in c && (c.not === null ? v === null : typeof c.not === "object" ? matches({ x: v }, { x: c.not }) : v === c.not)) return false;
@@ -234,6 +238,13 @@ export class FakeWorld {
   lease = { bootId: "boot-1" };
   preflights: Row;
 
+  projectMoves: Row[] = [];
+  metrics: Row[] = [];
+  /** a secret of the app: the fake log mask hides it */
+  hidden: string | null = null;
+  /** the build queues driven again, with the state the build after the move had by then */
+  redrives: string[] = [];
+
   private tables: Record<string, Table>;
 
   constructor(o: WorldOptions = {}) {
@@ -274,6 +285,8 @@ export class FakeWorld {
       domain: new Table(this.domains),
       database: new Table(this.databases),
       backupDestination: new Table([{ id: "dest-local", teamId: "t1", type: "LOCAL" }, { id: "dest-s3", teamId: "t1", type: "S3" }]),
+      projectMove: new Table(this.projectMoves),
+      metric: new Table(this.metrics),
     };
     // otherApps live in the application table too (target-port reservations)
     this.appMove = this.tables.appMove.api(this, "appMove");
@@ -301,9 +314,10 @@ export class FakeWorld {
     this.agentWs = {
       isOnline: (id: string) => this.online[id] !== false,
       cancelCommand: jest.fn().mockReturnValue(true),
-      sendCommand: async (server: string, script: string, cap: string, timeoutMs: number, _c: unknown, onStart?: (id: string) => void) => {
+      sendCommand: async (server: string, script: string, cap: string, timeoutMs: number, _c: unknown, onStart?: (id: string) => void, opts?: { reqId: string; beforeSend: (id: string) => Promise<void> }) => {
         if (this.online[server] === false) throw new Error("agent offline");
-        onStart?.(`req-${this.commands.length}`);
+        if (opts) await opts.beforeSend(opts.reqId);
+        onStart?.(opts?.reqId ?? `req-${this.commands.length}`);
         const kind = kindOf(script);
         const rec: CommandRecord = { server, cap, script, kind, phase: this.move.phase, appServerId: this.app.serverId, timeoutMs };
         this.commands.push(rec);
@@ -329,11 +343,14 @@ export class FakeWorld {
         const pin = git && this.runningCommit ? { sha: this.runningCommit, message: "subject" } : null;
         return { git, pin, prebuild: !!pin };
       },
-      moveBuildScript: async (a: Row, moveId: string, pin: { sha: string }) => ({
-        script: `# TUGRA_PREBUILD ${pin.sha}\ndocker build -t tugra_${a.id}:mv${moveId} .`,
+      moveBuildScript: async (a: Row, moveId: string, pin: { sha: string }, version = `mv${moveId}`) => ({
+        script: `# TUGRA_PREBUILD ${pin.sha}\ndocker build -t tugra_${a.id}:${version} .`,
         timeoutMs: 1000,
         nonce: MOVE_BUILD_NONCE,
       }),
+      buildDiskNeed: async () => 5 * 1024 ** 3,
+      logForStorage: async () => (text: string) => (this.hidden ? text.split(this.hidden).join("***") : text),
+      redriveBuildHost: async (host: string) => void this.redrives.push(`${host}:${(this.move.warmBuild as Row | null)?.state}`),
       movePrebuildRemoveScript: (a: Row, moveId: string) => (a.source === "GIT" ? `docker rmi tugra_${a.id}:mv${moveId} 2>/dev/null || true` : null),
       submitMoveDeploy: async (appId: string, actor: string, key: string, pin: { sha: string; message: string | null } | null = null) => {
         this.deployPins[key] = pin;
@@ -524,7 +541,7 @@ export class FakeWorld {
         return { status: p.status, contentType: "text/html", location: null, body: Buffer.from(p.body), truncated: false, server: null, cfMitigated: false };
       },
     } as never;
-    this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, partRetryBackoffMaxMs: 4, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, agentReconnectWaitMs: 40, agentPollMs: 2, userDeployWaitMs: 60, ...this.timingOverride };
+    this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, partRetryBackoffMaxMs: 4, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, agentReconnectWaitMs: 40, agentPollMs: 2, userDeployWaitMs: 60, warmBuildWaitMs: 60, warmBuildPollMs: 2, ...this.timingOverride };
     return this.runner;
   }
 

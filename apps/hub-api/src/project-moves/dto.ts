@@ -27,6 +27,8 @@ export const StartProjectMoveSchema = PreviewProjectMoveSchema.extend({
   repointDns: z.boolean().default(false),
   /** Days the old copy is kept (the apps' source volumes, the old databases). */
   retainDays: z.number().int().min(0).max(90).default(7),
+  /** Once the whole project has moved, build each Git app's running commit on the new server, so its next deploy finds a build cache there. */
+  warmBuild: z.boolean().optional(),
   /** The project's exact name. */
   confirmName: z.string().min(1).max(128),
 }).strict();

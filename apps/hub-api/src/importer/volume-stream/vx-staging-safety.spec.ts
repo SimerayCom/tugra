@@ -32,7 +32,7 @@ describe("the shared staging root is never swept by directory listing", () => {
     expect(prisma.appMove.findMany).toHaveBeenCalled();
 
     const lease = { bootId: "boot" };
-    const runner = { isRunning: jest.fn(), run: jest.fn(), failNeedsAttention: jest.fn() };
+    const runner = { isRunning: jest.fn(), run: jest.fn(), failNeedsAttention: jest.fn(), settleWarmBuilds: jest.fn() };
     const recovery = new AppMoveRecoveryService(prisma as never, agentWs as never, lease as never, runner as never);
     expect(await recovery.recover()).toEqual([]);
     expect(runner.run).not.toHaveBeenCalled();

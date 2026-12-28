@@ -10,6 +10,7 @@ import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { assertTakesApps } from "../test-runs/test-worker-role";
 import { MovePreflightService } from "./move-preflight.service";
+import { warmBuildView } from "./warm-build";
 import { AppMoveRunnerService } from "./app-move-runner.service";
 import { hasKeptSnapshots, priorArchivesHeld, purgeMoveSource, releasePriorArchives, retryTargetCleanup, type PurgeOutcome } from "./app-move-archive";
 import { asArray, type StoredVolume } from "./move-types";
@@ -142,6 +143,7 @@ export class AppMovesService {
               repointDns: input.repointDns,
               retainDays: input.archiveRetainDays,
               ...(opts.parentId ? { parentId: opts.parentId } : {}),
+              ...(input.warmBuild ? { warmBuild: { state: "asked", at: new Date().toISOString() } } : {}),
               volumes: volumes as unknown as Prisma.InputJsonValue,
               warnings: pre.warnings as unknown as Prisma.InputJsonValue,
             },
@@ -276,6 +278,8 @@ export class AppMovesService {
       needsAttention: m.phase === "FAILED" && !m.sourcePurgedAt && !m.targetPurgedAt,
       snapshotKept: hasKeptSnapshots(m),
       rollback: canWrite ? rollbackView(m.rollbackRemaining) : null,
+      // an app of a project move waits for the project, not for its own end; a move that did not complete builds nothing
+      warmBuild: m.phase === "ROLLED_BACK" || m.phase === "FAILED" ? null : warmBuildView(m.warmBuild, m.parentId ? null : m.finishedAt),
       plan: canWrite ? ((m.plan as Record<string, unknown>) ?? null) : null,
       acks: canWrite ? ((m.acks as Record<string, boolean>) ?? null) : null,
       logTail: canWrite ? m.logTail : null,

@@ -176,6 +176,7 @@ function make(o: Opts = {}) {
     appMove: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.appMoves.get(where.id) ? { ...w.appMoves.get(where.id) } : null)),
       update: jest.fn(async ({ where, data }: { where: { id: string }; data: Row }) => void Object.assign(w.appMoves.get(where.id) ?? {}, data)),
+      findMany: jest.fn(async () => [...w.appMoves.values()].map((m) => ({ ...m }))),
     },
     database: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.dbs.get(where.id) ? { ...w.dbs.get(where.id) } : null)),
@@ -383,6 +384,7 @@ function make(o: Opts = {}) {
   const lease = { bootId: "boot1" };
   const appMoveRunner = o.prebuild || o.appRunner
     ? {
+        startWarmBuild: jest.fn((m: { id: string }) => void w.calls.push(`warm:${m.id}:${w.move.phase}`)),
         finishDeferredDomains: jest.fn(async (moveId: string, opts?: { notServing?: boolean }) => void w.calls.push(`domains:${moveId}${opts?.notServing ? ":notserving" : ""}`)),
         stagePrebuild: jest.fn(async (appId: string, _src: string, _dst: string, _staging: string, _idx: number, onStaged?: (tags: string[]) => Promise<void> | void, onCarry?: (d: number, t: number, b: number) => void) => {
           w.calls.push(`prebuild:${appId}`);
@@ -507,6 +509,19 @@ const inOrder = (w: World, ...calls: string[]): boolean => {
 };
 
 describe("ProjectMoveRunnerService: the good path", () => {
+  it("the builds the owner asked for start when the whole project has moved, and none starts otherwise", async () => {
+    const { svc, w, appMoves } = make({ appRunner: true, plan: { warmBuild: true } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(appMoves.start.mock.calls[0][2]).toMatchObject({ warmBuild: true });
+    const warm = w.calls.filter((c) => c.startsWith("warm:"));
+    expect(warm.length).toBeGreaterThan(0);
+    expect(warm.every((c) => c.endsWith(":COMPLETED"))).toBe(true);
+    const plain = make({ appRunner: true });
+    await plain.svc.run("pm1");
+    expect(plain.w.calls.filter((c) => c.startsWith("warm:"))).toEqual([]);
+  });
+
   it("row R10: an app whose link names a Redis logical database (redis://…/3) is linked to the copy with the same number", async () => {
     const { svc, w } = make();
     w.links[0].dbIndex = 3;
