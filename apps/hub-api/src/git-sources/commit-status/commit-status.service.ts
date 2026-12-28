@@ -15,7 +15,7 @@ import { RepoApiService, type RepoFields } from "./repo-api.service";
 import { commentBody, commentMark, describe, panelBase, reportState, statusContext } from "./report-text";
 
 const TICK_MS = 20_000;
-/** Older deployments are left alone: their commit has moved on. */
+/** Older deployments are left alone, their commit has moved on; not those whose commit was told to wait, which can take days at a gate. */
 const WINDOW_MS = 24 * 60 * 60_000;
 const PER_TICK = 200;
 const AT_ONCE = 8;
@@ -212,8 +212,12 @@ export class CommitStatusService implements OnApplicationBootstrap {
       if (!(await this.closeReport(app, row, now, reporter))) return false;
     }
     if (!app.gitReportSince) return true;
-    const from = new Date(Math.max(app.gitReportSince.getTime(), now.getTime() - WINDOW_MS));
-    const due = { kind: { not: "ROLLBACK" }, createdAt: { gte: from }, OR: [{ report: null }, { report: { settledAt: null, OR: [{ nextAt: null }, { nextAt: { lte: now } }] } }] } satisfies Prisma.DeploymentWhereInput; // a rollback says nothing about the newest commit
+    const open = { settledAt: null, OR: [{ nextAt: null }, { nextAt: { lte: now } }] } satisfies Prisma.DeploymentReportWhereInput;
+    const due = {
+      kind: { not: "ROLLBACK" },
+      createdAt: { gte: app.gitReportSince },
+      OR: [{ createdAt: { gte: new Date(now.getTime() - WINDOW_MS) }, OR: [{ report: null }, { report: open }] }, { report: { ...open, state: "pending" } }],
+    } satisfies Prisma.DeploymentWhereInput; // a rollback says nothing about the newest commit
     const rows = await this.prisma.deployment.findMany({
       where: { AND: [due, { OR: [{ appId: app.id }, { application: { isPreview: true, parentAppId: app.id } }] }] },
       orderBy: { createdAt: "desc" },

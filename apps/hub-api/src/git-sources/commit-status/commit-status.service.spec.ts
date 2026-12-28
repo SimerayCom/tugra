@@ -148,6 +148,18 @@ describe("a commit that was told to wait", () => {
     expect(underWay.host.setStatus).not.toHaveBeenCalled();
   });
 
+  it("still gets the result days later: a gate can hold a deployment that long. Nothing else that old is looked for", async () => {
+    const since = at(-9 * 24 * 60);
+    const w = make({ app: { gitReportSince: since }, deployments: [deployment({ createdAt: at(-5 * 24 * 60), report: { state: "pending", sha, context: "tugra/production/shop", attempts: 0 } })] });
+    await w.svc.tick(NOW);
+    expect(w.host.setStatus).toHaveBeenCalledWith(expect.objectContaining({ sha, state: "success" }));
+    expect(w.saved()[0]).toMatchObject({ state: "success", settledAt: NOW });
+    const [due] = w.prisma.deployment.findMany.mock.calls[0][0].where.AND as [{ createdAt: object; OR: object[] }];
+    const open = { settledAt: null, OR: [{ nextAt: null }, { nextAt: { lte: NOW } }] };
+    expect(due.createdAt).toEqual({ gte: since });
+    expect(due.OR).toEqual([{ createdAt: { gte: at(-24 * 60) }, OR: [{ report: null }, { report: open }] }, { report: { ...open, state: "pending" } }]);
+  });
+
   it("a refused \"pending\" does not keep the result from being sent", async () => {
     const w = make({ deployments: [deployment({ status: "RUNNING" })] });
     w.host.setStatus.mockRejectedValue(new ReportError("refused", 422));
