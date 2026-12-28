@@ -68,8 +68,10 @@ function setup(over: Partial<Settings> | null = {}) {
     return f;
   });
   const remove = jest.spyOn(s3Object, "remove").mockImplementation(async (_s3, key) => void files.delete(key));
-  const svc = new ObserveService(prisma as never, access as never, audit as never, crypto as never);
-  return { svc, prisma, access, audit, chunks, dests, files, put, get, remove, settings: () => settings, set: (s: Settings | null) => (settings = s), sender: { appId: "app1", name: "shop" } };
+  const make = () => new ObserveService(prisma as never, access as never, audit as never, crypto as never);
+  const svc = make();
+  /** `second`: another hub process on the same database. */
+  return { svc, second: make, prisma, access, audit, chunks, dests, files, put, get, remove, settings: () => settings, set: (s: Settings | null) => (settings = s), sender: { appId: "app1", name: "shop" } };
 }
 
 const hex = (n: number, length: number) => n.toString(16).padStart(length, "0");
@@ -105,6 +107,36 @@ describe("ObserveService: who may send", () => {
     await d.svc.admit(TOKEN, NOW);
     await d.svc.rotateToken("u1", "app1");
     await expect(d.svc.admit(TOKEN, NOW + 1)).rejects.toThrow(UnauthorizedException);
+  });
+
+  it("a second hub process refuses the old token as soon as the first has made a new one, and an app that is turned off", async () => {
+    const d = setup();
+    const other = d.second();
+    await other.admit(TOKEN, NOW);
+    await d.svc.rotateToken("u1", "app1");
+    await expect(other.admit(TOKEN, NOW + 1)).rejects.toThrow(UnauthorizedException);
+    const fresh = d.settings()!.tokenEnc.replace(/^enc:/, "");
+    expect(await other.admit(fresh, NOW + 1)).toEqual({ appId: "app1", name: "shop" });
+    await d.svc.update("u1", "app1", { enabled: false, retentionDays: 7, maxMb: 500 });
+    await expect(other.admit(fresh, NOW + 2)).rejects.toThrow(ForbiddenException);
+  });
+
+  it("lets nobody in from memory while the database does not answer", async () => {
+    const d = setup();
+    await d.svc.admit(TOKEN, NOW);
+    d.prisma.appObserve.findUnique.mockRejectedValueOnce(new Error("connection lost"));
+    await expect(d.svc.admit(TOKEN, NOW + 1)).rejects.toMatchObject({ status: 503 });
+    await expect(d.svc.admit(TOKEN, NOW + 2)).resolves.toMatchObject({ appId: "app1" }); // not remembered as unknown
+  });
+
+  it("asks once about a token nobody has, for a while", async () => {
+    const d = setup();
+    const ask = (at: number) => expect(d.svc.admit("x".repeat(43), at)).rejects.toThrow(UnauthorizedException);
+    await ask(NOW);
+    await ask(NOW + 1_000);
+    expect(d.prisma.appObserve.findUnique).toHaveBeenCalledTimes(1);
+    await ask(NOW + 31_000);
+    expect(d.prisma.appObserve.findUnique).toHaveBeenCalledTimes(2);
   });
 });
 

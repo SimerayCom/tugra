@@ -58,3 +58,7 @@ Errors in this data are also counted and grouped. See [Errors](errors.md).
 ## Who can see it
 
 Members who can see the app's logs. An API token needs `read:logs` to read, `deploy` to change the settings and `read:secrets` to see the sending token. The sending token can only send data for its own app; **New token** replaces it at once.
+
+## Stop a sender
+
+**New token** and turning collecting off count for every request that arrives after they were saved, also when several copies of the hub run: the old token gets `401`, and a valid one of an app that is turned off gets `403`. Each request is checked against the database. While the database cannot be reached the hub answers `503` and SDKs send again. A request that was let in before may still end and be stored. After **New token**, deploy the app once so that it sends with the new one.

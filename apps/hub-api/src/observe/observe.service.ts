@@ -40,7 +40,8 @@ const ALL_MAX_WAITING = 64 * 1024 * 1024;
 const BATCH_MAX = 12 * 1024 * 1024;
 /** Accepted from one app per minute, unpacked. */
 const APP_PER_MINUTE = 30 * 1024 * 1024;
-const TOKEN_CACHE_MS = 30_000;
+/** Only what is NOT a token is remembered, so that a sender with an old one does not ask the database each time. */
+const UNKNOWN_CACHE_MS = 30_000;
 const MASK_CACHE_MS = 15_000;
 /** One read: the longest window, the files and the unpacked bytes it goes through, newest first. */
 export const WINDOW_MAX_MS = 24 * 3_600_000;
@@ -117,7 +118,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   private ticks = 0;
   private sweeping: Promise<void> | null = null;
   private readonly waiting = new Map<string, Waiting>();
-  private readonly tokens = new Map<string, { at: number; sender: Sender | null; enabled: boolean }>();
+  private readonly unknown = new Map<string, number>();
   private readonly masks = new Map<string, { at: number; values: string[] | null }>();
   private readonly minutes = new Map<string, { minute: number; bytes: number; seen: boolean }>();
   private reads = 0;
@@ -204,7 +205,6 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     const values = { enabled: dto.enabled, destinationId, retentionDays: dto.retentionDays, maxMb: dto.maxMb };
     if (row) await this.prisma.appObserve.update({ where: { appId }, data: { ...values, error: null } });
     else await this.prisma.appObserve.create({ data: { appId, ...values, ...this.mint() } });
-    this.tokens.clear();
     if (!dto.enabled) for (const w of this.waiting.values()) if (w.appId === appId) void this.flush(w); // the rest is stored now, or given up (failed)
     await this.audit.log({ actor: userId, action: "app.observe.update", target: appId, meta: values });
     return this.viewOf(appId);
@@ -230,7 +230,6 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     await this.loadApp(userId, appId);
     const done = await this.prisma.appObserve.updateMany({ where: { appId }, data: this.mint() });
     if (!done.count) throw new NotFoundException("collecting was never turned on for this app");
-    this.tokens.clear();
     await this.audit.log({ actor: userId, action: "app.observe.rotate_token", target: appId });
     return this.viewOf(appId);
   }
@@ -277,19 +276,23 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // ---- taking in ----
 
-  /** Whose token it is. The answer is kept for a moment: an app sends every few seconds. */
+  /**
+   * Whose token it is, asked of the database for every request: a new token, or collecting turned off, counts from then on in every hub
+   * process. When the database does not answer nobody is let in; the sender tries again.
+   */
   async admit(token: string, now = Date.now()): Promise<Sender> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new UnauthorizedException("unknown token");
     const tokenHash = hashToken(token);
-    let known = this.tokens.get(tokenHash);
-    if (!known || now - known.at > TOKEN_CACHE_MS) {
-      const row = await this.prisma.appObserve.findUnique({ where: { tokenHash }, select: { enabled: true, appId: true, app: { select: { name: true } } } });
-      known = { at: now, sender: row ? { appId: row.appId, name: row.app.name } : null, enabled: row?.enabled ?? false };
-      setBounded(this.tokens, tokenHash, known, 5_000);
+    if (now - (this.unknown.get(tokenHash) ?? -Infinity) <= UNKNOWN_CACHE_MS) throw new UnauthorizedException("unknown token");
+    const row = await this.prisma.appObserve.findUnique({ where: { tokenHash }, select: { enabled: true, appId: true, app: { select: { name: true } } } }).catch(() => {
+      throw new ServiceUnavailableException("the token could not be checked; send it again");
+    });
+    if (!row) {
+      setBounded(this.unknown, tokenHash, now, 5_000);
+      throw new UnauthorizedException("unknown token");
     }
-    if (!known.sender) throw new UnauthorizedException("unknown token");
-    if (!known.enabled) throw new ForbiddenException("collecting is turned off for this app");
-    return known.sender;
+    if (!row.enabled) throw new ForbiddenException("collecting is turned off for this app");
+    return { appId: row.appId, name: row.app.name };
   }
 
   async ingest(sender: Sender, signal: Signal, json: boolean, body: Buffer, now = Date.now()): Promise<void> {
