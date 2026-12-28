@@ -32,6 +32,8 @@ export interface ObjStartBucket {
   src: string;
   dst: string;
   exclude: string[];
+  /** Set for a bucket that is copied version by version. */
+  history?: { locked: boolean };
 }
 
 function assertBucket(b: string): string {
@@ -104,6 +106,8 @@ export interface ObjDuBucket {
   src: string;
   dst: string;
   dstExists: boolean;
+  /** Also ask whether the existing destination bucket has object lock, and whether it holds any version. */
+  dstLock?: boolean;
 }
 
 /** 2. Sizes (du) + read-only config export, per bucket (the hub calls it with <= 3 buckets, 600 s timeout). */
@@ -117,6 +121,12 @@ export function buildObjDuScript(sides: ObjSides, buckets: ObjDuBucket[]): strin
       b.dstExists ? `MCT=240 mcr du --json ${shq(`dst/${d}`)} 2>/dev/null | out ${shq(`du_dst_${s}`)}` : `printf '' | out ${shq(`du_dst_${s}`)}`,
       `MCT=60 mcr version info ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`ver_${s}`)}`,
       `MCT=60 mcr retention info --default --json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`lock_${s}`)}`,
+      ...(b.dstLock && b.dstExists
+        ? [
+            `MCT=60 mcr retention info --default --json ${shq(`dst/${d}`)} 2>/dev/null | out ${shq(`lockd_${s}`)}`,
+            `{ MCT=60 mcr ls --versions --recursive --json ${shq(`dst/${d}`)} 2>/dev/null || echo TUGRA_LS_FAILED; } | head -n 1 | out ${shq(`dstv_${s}`)}`,
+          ]
+        : []),
       `MCT=60 mcr anonymous get-json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`cfg_policy_${s}`)}`,
       `MCT=60 mcr ilm rule export ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`cfg_ilm_${s}`)}`,
       `MCT=60 mcr tag list --json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`cfg_tags_${s}`)}`,
@@ -125,6 +135,134 @@ export function buildObjDuScript(sides: ObjSides, buckets: ObjDuBucket[]): strin
   }
   lines.push("echo TUGRA_OBJ_DU_END");
   return lines.join("\n");
+}
+
+/**
+ * The version by version copy (`copy`) and its check (`verify`), run as `bash -c` in one detached helper: $1 mode, $2 source bucket,
+ * $3 destination bucket, $4 exclude globs, $5 object lock (0 | 1), $6 final pass (0 | 1), $7 preserve (0 | 1).
+ *
+ * The destination is the record of progress: both histories are listed in key order and walked together, and what the destination holds of
+ * a key must be the oldest part of the source's history of it. Only what comes after that is written, oldest first, so a restart never writes
+ * a version twice. Anything else stops the bucket. A retention date is read back and never set from here (mc can only set a duration), and
+ * `--bypass` is never used. Version ids and dates are new on the destination. Prints counts and fixed codes only, never a key or mc's text.
+ */
+export const HISTORY_INNER = [
+  "set -o pipefail; export LC_ALL=C GOMAXPROCS=2; exec 2>/dev/null",
+  "MODE=$1; S=$2; D=$3; X=$4; LOCK=$5; FINAL=$6; KEEP=$7",
+  "n=0; bytes=0; bad=0; unread=0; skip=0; NOW=$(date -u +%s); PRES=()",
+  '[ "$KEEP" = 1 ] && PRES=(--preserve)',
+  'die() { [ "$MODE" = copy ] || echo "TUGRA_OBJ_HASH_END 1"; printf \'{"status":"error","error":{"message":"TUGRA_VER %s"}}\\n\' "$1"; exit 1; }',
+  'report() { if [ "$MODE" = copy ]; then echo "{\\"totalCount\\":$n,\\"totalSize\\":$bytes}"; else echo "TUGRA_OBJ_HASH $n $bad $unread $skip"; fi; }',
+  'left_out() { local g; while IFS= read -r g; do [ -n "$g" ] || continue; [[ $1 == $g || /$1 == $g ]] && return 0; done <<< "$X"; return 1; }',
+  // one line per version, newest first within a key, and END only after a listing that did not fail
+  'list() { mc ls --versions --recursive --json "$1" </dev/null | jq -r --unbuffered \'if .status != "success" then error("listing") elif .type == "folder" then empty else [(.key|@base64), ((.versionId // .versionID // "") | if . == "" then "null" else . end), (if .isDeleteMarker then "1" else "0" end), ((.size // 0)|tostring), (if (.etag // "") == "" then "-" else .etag end), ((.lastModified // "-")[0:19])] | join(" ")\' && echo END; }',
+  // every version of the next key of a listing: $1 the descriptor, $2 the name of its look-ahead line. Sets G and K (empty at the end).
+  'group() { local k; local -n look=$2; G=(); K=; [ "$look" = END ] && return 0; k=${look%% *}',
+  '  while [ "${look%% *}" = "$k" ]; do G+=("$look"); IFS= read -r -u "$1" look || die history-failed; done',
+  // the x keeps a key's own trailing newline, which $( ) would drop
+  '  K=$(printf %s "$k" | base64 -d && printf x) || die history-failed; K=${K%x}; }',
+  // the walk is only right while both listings are in strict key order
+  'next_src() { group 3 SL; SG=("${G[@]}"); SK=$K; [ -z "$SK" ] || [ -z "$SP" ] || [[ "$SK" > "$SP" ]] || die history-failed; SP=$SK; }',
+  'next_dst() { group 4 DL; DG=("${G[@]}"); DK=$K; [ -z "$DK" ] || [ -z "$DP" ] || [[ "$DK" > "$DP" ]] || die history-failed; DP=$DK; }',
+  'sum() { mc cat --version-id "$2" "$1" </dev/null | sha256sum; }',
+  'digest() { sum "$1" "$2" || { sleep 2; sum "$1" "$2"; }; }',
+  // "MODE UNTIL" of one version ("- -" without retention); nothing and a failure when it cannot be told
+  'ret_of() { local r; r=$(mc retention info --json --version-id "$2" "$1" </dev/null | jq -r \'if .status == "success" and has("mode") then [(if .mode == "" then "-" else (.mode|ascii_upcase) end), (.until // "-")] | join(" ") elif (((.error.message // "") + " " + (.error.cause.message // "")) | test("does not have an? object ?lock ?configuration|NoSuchObjectLockConfiguration"; "i")) then "- -" else empty end\'); [ -n "$r" ] && printf %s "$r"; }',
+  'hold_of() { local r; r=$(mc legalhold info --json --version-id "$2" "$1" </dev/null | jq -r \'if .status == "success" and has("legalhold") then (if .legalhold == "ON" then "ON" else "OFF" end) elif (((.error.message // "") + " " + (.error.cause.message // "")) | test("does not have an? object ?lock ?configuration|NoSuchObjectLockConfiguration"; "i")) then "OFF" else empty end\'); [ -n "$r" ] && printf %s "$r"; }',
+  'epoch() { case "$1" in -|0001-*) echo 0 ;; *) date -u -d "$1" +%s ;; esac; }',
+  // is the destination version locked at least as the source one is? 0 yes, 1 no, 2 cannot be told
+  'lock_same() { local sr dr sh dh sm su dm du se de',
+  '  sr=$(ret_of "$1" "$2") || return 2; dr=$(ret_of "$3" "$4") || return 2; sh=$(hold_of "$1" "$2") || return 2; dh=$(hold_of "$3" "$4") || return 2',
+  '  read -r sm su <<< "$sr"; read -r dm du <<< "$dr"',
+  // a legal hold can be carried exactly, so the copy sets one that is missing
+  '  if [ "$sh" = ON ] && [ "$dh" != ON ] && [ "$MODE" = copy ]; then mc legalhold set --version-id "$4" "$3" </dev/null >/dev/null || return 1; dh=$(hold_of "$3" "$4") || return 2; fi',
+  '  [ "$sh" != ON ] || [ "$dh" = ON ] || return 1',
+  '  [ "$sm" != - ] || return 0',
+  // a retention that has run out protects nothing any more
+  '  se=$(epoch "$su") || return 2; [ "$se" -gt "$NOW" ] || return 0',
+  '  [ "$dm" = "$sm" ] || return 1; de=$(epoch "$du") || return 2; [ "$de" -ge "$se" ] || return 1; }',
+  // the bucket's default retention as "mode validity" ("- 0" without one), "none" without object lock; a failed query is neither
+  'def_of() { local r; r=$(mc retention info --default --json "$1" </dev/null | jq -r \'if .status == "success" and .enabled == "Enabled" then [(if (.mode // "") == "" then "-" else (.mode|ascii_downcase) end), (.validity // "0")] | join(" ") elif ((.error.message // "") | test("does not support locking"; "i")) then "none" else empty end\'); [ -n "$r" ] && printf %s "$r"; }',
+  // did a copy fail on a version whose retention date has passed? a destination may refuse such a date
+  'expired() { local r m u e; [ "$LOCK" = 1 ] || return 1; r=$(ret_of "src/$S/$SK" "$1") || return 1; read -r m u <<< "$r"; [ "$m" != - ] && e=$(epoch "$u") && [ "$e" -le "$NOW" ]; }',
+  // the key has $1 versions on the destination and the newest is a delete marker (mc may treat a key without a live version as gone)
+  'marked() { local p= k=${SK##*/} got; [ "$k" = "$SK" ] || p=${SK%/*}/',
+  '  got=$(mc ls --versions --json "dst/$D/$p" </dev/null | jq -r --arg k "$k" \'select(.status == "success" and .type != "folder" and .key == $k) | if .isDeleteMarker then "1" else "0" end\') || return 1',
+  '  [ "${got%%[!01]*}" = 1 ] && [ "$(printf "%s\\n" "$got" | grep -c .)" -eq "$1" ]; }',
+  // write one version that the destination does not have yet: $1 source version id, $2 delete marker (0 | 1), $3 size, $4 for a marker that
+  // follows no live version the count the key must have afterwards (else 0)
+  'put() { local st dv dz',
+  '  if [ "$2" = 1 ]; then mc rm --force --quiet "dst/$D/$SK" </dev/null >/dev/null || die history-failed; [ "$4" = 0 ] || marked "$4" || die history-marker; return 0; fi',
+  '  mc cp --quiet "${PRES[@]}" --version-id "$1" "src/$S/$SK" "dst/$D/$SK" </dev/null >/dev/null || { expired "$1" && die lock-expired; die history-failed; }',
+  // it has to be the newest version of this very key (mc puts an object inside a folder of the same name)
+  '  st=$(mc stat --json "dst/$D/$SK" </dev/null | jq -r \'select(.status == "success" and .type != "folder") | [(.versionID // .versionId // "null"), (.size|tostring)] | join(" ")\') || die history-failed',
+  '  read -r dv dz <<< "$st"; [ -n "$dv" ] && [ "$dz" = "$3" ] || die history-failed',
+  '  [ "$LOCK" != 1 ] || lock_same "src/$S/$SK" "$1" "dst/$D/$SK" "$dv" || die lock-not-carried; }',
+  // one key: what the destination has (HAVE) against the source history (SG), oldest first
+  'key_versions() { local total=${#SG[@]} have=${#HAVE[@]} j sv sm ss se st dv dm dz de dt a z r pm=1 prev=',
+  '  if [ "$have" -gt "$total" ]; then [ "$MODE" = verify ] || die history-differs; bad=$((bad+have-total)); n=$((n+have-total)); fi',
+  "  for ((j=0; j<total; j++)); do",
+  '    read -r _ sv sm ss se st <<< "${SG[total-1-j]}"',
+  // oldest first is taken from the listing's order; dates that run backwards mean it is not what it is taken to be
+  '    [[ "$st" < "$prev" ]] && die history-failed; prev=$st',
+  "    if [ \"$j\" -lt \"$have\" ]; then",
+  '      read -r _ dv dm dz de dt <<< "${HAVE[have-1-j]}"; r=same',
+  '      if [ "$sm" != "$dm" ]; then r=differs',
+  '      elif [ "$sm" = 0 ]; then',
+  '        if [ "$ss" != "$dz" ]; then r=differs',
+  // the check always reads both sides; the copy takes an equal ETag as the same bytes
+  '        elif [ "$MODE" != copy ] || [ "$se" != "$de" ] || [ "$se" = - ]; then',
+  '          if a=$(digest "src/$S/$SK" "$sv") && z=$(digest "dst/$D/$SK" "$dv"); then [ "$a" = "$z" ] || r=differs; else r=unread; fi',
+  "        fi",
+  '        if [ "$r" = same ] && [ "$LOCK" = 1 ]; then lock_same "src/$S/$SK" "$sv" "dst/$D/$SK" "$dv"; case $? in 1) r=unlocked ;; 2) r=unread ;; esac; fi',
+  "      fi",
+  '      if [ "$MODE" = copy ]; then case $r in differs) die history-differs ;; unlocked) die lock-not-carried ;; unread) die history-failed ;; esac',
+  '      else case $r in differs|unlocked) bad=$((bad+1)) ;; unread) unread=$((unread+1)) ;; esac; fi',
+  '    elif [ "$MODE" = copy ]; then put "$sv" "$sm" "$ss" $((pm*(j+1)))',
+  "    else bad=$((bad+1)); fi",
+  '    pm=$sm; n=$((n+1)); bytes=$((bytes+ss)); [ $((n % 20)) -ne 0 ] || report',
+  "  done; }",
+  // a bucket taken for unlocked has to be seen to be so: a lock that could not be read would otherwise be dropped
+  'if [ "$LOCK" != 1 ]; then s=$(def_of "src/$S") || die history-failed; [ "$s" = none ] || die lock-not-carried; fi',
+  'if [ "$MODE" = copy ]; then',
+  // nothing is written into a bucket for a locked source before it is seen to have the lock
+  '  if [ "$LOCK" = 1 ]; then mc mb --ignore-existing --with-lock "dst/$D" </dev/null >/dev/null; s=$(def_of "dst/$D") && [ "$s" != none ] || die dst-no-lock',
+  '  else mc mb --ignore-existing "dst/$D" </dev/null >/dev/null || die history-failed; fi',
+  '  mc version enable "dst/$D" </dev/null >/dev/null || die history-failed',
+  "fi",
+  "report",
+  'exec 3< <(list "src/$S"); exec 4< <(list "dst/$D")',
+  "IFS= read -r -u 3 SL || die history-failed; IFS= read -r -u 4 DL || die history-failed",
+  "SP=; DP=; next_src; next_dst",
+  'while [ -n "$SK" ] || [ -n "$DK" ]; do',
+  '  if [ -n "$DK" ] && { [ -z "$SK" ] || [[ "$DK" < "$SK" ]]; }; then',
+  // a key only the destination has
+  '    if ! left_out "$DK"; then [ "$MODE" = verify ] || die history-differs; bad=$((bad+${#DG[@]})); n=$((n+${#DG[@]})); fi',
+  "    next_dst; continue",
+  "  fi",
+  '  HAVE=(); both=0; if [ -n "$DK" ] && [ "$DK" = "$SK" ]; then HAVE=("${DG[@]}"); both=1; fi',
+  '  if left_out "$SK"; then skip=$((skip+${#SG[@]})); else key_versions; fi',
+  '  [ "$both" = 0 ] || next_dst',
+  "  next_src",
+  "done",
+  // the default retention goes on last: set earlier it would also lock the versions that have none on the source
+  'if [ "$LOCK" = 1 ] && { [ "$MODE" = verify ] || [ "$FINAL" = 1 ]; }; then',
+  '  want=$(def_of "src/$S") && [ "$want" != none ] || want=; read -r dm dv <<< "$want"',
+  '  if [ "$MODE" = copy ]; then',
+  '    [ -n "$want" ] || die lock-not-carried',
+  '    if [ "$dm" != - ]; then case $dv in *DAYS) u=${dv%DAYS}d ;; *YEARS) u=${dv%YEARS}y ;; *) die lock-not-carried ;; esac',
+  '      mc retention set --default "$dm" "$u" "dst/$D" </dev/null >/dev/null || die lock-not-carried; [ "$(def_of "dst/$D")" = "$want" ] || die lock-not-carried; fi',
+  '  elif [ -z "$want" ]; then unread=$((unread+1))',
+  '  elif [ "$dm" != - ]; then if got=$(def_of "dst/$D"); then [ "$got" = "$want" ] || bad=$((bad+1)); else unread=$((unread+1)); fi; fi',
+  "fi",
+  "report",
+  '[ "$MODE" = copy ] || echo "TUGRA_OBJ_HASH_END 0"',
+].join("\n");
+
+/** The arguments of {@link HISTORY_INNER}, validated and quoted. */
+function historyArgs(mode: "copy" | "verify", b: ObjStartBucket, final: boolean, preserve: boolean): string {
+  const bit = (v: boolean | undefined): number => (v ? 1 : 0);
+  return [mode, shq(assertBucket(b.src)), shq(assertBucket(b.dst)), shq(b.exclude.join("\n")), bit(b.history?.locked), bit(final), bit(preserve)].join(" ");
 }
 
 /** 3. Start (detached) one helper per bucket. `--overwrite` and `--remove` appear ONLY in phase `final` (`--remove` only
@@ -152,11 +290,16 @@ export function buildObjStartScript(
       flags.push("--exclude", shq(g));
     }
     const name = `tugra-objmig-${id}-${idx}`;
+    // A history copy never takes --remove or --overwrite: it only appends what the destination does not have yet.
+    const entry = b.history ? "bash" : "mc";
+    const args = b.history
+      ? `-c ${shq(HISTORY_INNER)} history ${historyArgs("copy", b, opts.phase === "final", opts.preserve)}`
+      : `${flags.join(" ")} ${shq(`src/${src}`)} ${shq(`dst/${dst}`)}`;
     lines.push(
       `docker rm -f ${name} >/dev/null 2>&1 || true`,
       `CID=$(docker run -d --name ${name} --label tugra.role=objmig --label tugra.objmig=${id} --label tugra.objmig.idx=${idx} \\`,
-      `  $HELPER_FLAGS --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 --entrypoint mc "$IMG" \\`,
-      `  ${flags.join(" ")} ${shq(`src/${src}`)} ${shq(`dst/${dst}`)}) \\`,
+      `  $HELPER_FLAGS --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 --entrypoint ${entry} "$IMG" \\`,
+      `  ${args}) \\`,
       `  && printf 'TUGRA_OBJ_STARTED %s %.12s\\n' ${idx} "$CID" || echo "TUGRA_OBJ_ERR ${idx} run-failed"`,
     );
   }
@@ -292,11 +435,14 @@ export function buildObjContentStartScript(sides: ObjSides, opts: { id: string; 
     const idx = assertIdx(b.idx);
     for (const g of b.exclude) if (!GLOB_RE.test(g) || g.includes("..")) throw new Error("invalid exclude glob");
     const name = `tugra-objmig-${id}-${idx}-content`;
+    const args = b.history
+      ? `-c ${shq(HISTORY_INNER)} history ${historyArgs("verify", b, true, false)}`
+      : `-c ${shq(CONTENT_INNER)} content ${shq(assertBucket(b.src))} ${shq(assertBucket(b.dst))} ${shq(b.exclude.join("\n"))} ${shq(CONTENT_WORKER)}`;
     lines.push(
       `docker rm -f ${name} >/dev/null 2>&1 || true`,
       `CID=$(docker run -d --name ${name} --label tugra.role=objmig --label tugra.objmig=${id} --label tugra.objmig.idx=${idx} \\`,
       `  $HELPER_FLAGS --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 --entrypoint bash "$IMG" \\`,
-      `  -c ${shq(CONTENT_INNER)} content ${shq(assertBucket(b.src))} ${shq(assertBucket(b.dst))} ${shq(b.exclude.join("\n"))} ${shq(CONTENT_WORKER)}) \\`,
+      `  ${args}) \\`,
       `  && printf 'TUGRA_OBJ_STARTED %s %.12s\\n' ${idx} "$CID" || echo "TUGRA_OBJ_ERR ${idx} run-failed"`,
     );
   }

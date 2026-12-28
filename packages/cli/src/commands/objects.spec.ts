@@ -87,6 +87,13 @@ describe("tugra objects", () => {
     ]);
   });
 
+  it("preflight sends the version choice only when a flag asks for it", async () => {
+    const fn = stub();
+    await run(["objects", "preflight", "m1", "--keep-versions"]);
+    await run(["objects", "preflight", "m1", "--no-keep-versions"]);
+    expect(calls(fn).map((c) => JSON.parse(c.init.body!))).toEqual([{ keepVersions: true }, { keepVersions: false }]);
+  });
+
   it("iam-check lists what would move; iam-move asks to overwrite only with --overwrite and fails on a reported error", async () => {
     const none = { total: 0, conflicts: 0, names: [] };
     const iam = { error: null, skippedServiceAccounts: 0, kinds: { users: { total: 1, conflicts: 1, names: [{ name: "alice", exists: true }] }, groups: none, policies: none, svcaccts: none } };

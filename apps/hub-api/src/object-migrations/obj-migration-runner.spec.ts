@@ -778,3 +778,99 @@ describe("secrets", () => {
     h.runner.onModuleDestroy();
   });
 });
+
+describe("keeping every version", () => {
+  const codes = (w: Array<{ code: string; bucket?: string }>, bucket: string) => w.filter((x) => x.bucket === bucket).map((x) => x.code);
+
+  it("says what is carried, and blocks a locked bucket whose destination exists without a confirmed lock", async () => {
+    const h = setup();
+    h.agent.state.locked.add("bk1"); // bk1 exists on the destination, bk2 does not
+    h.agent.state.locked.add("bk2");
+    const m = await h.mk({ keepVersions: true });
+    const w = await h.runner.preflight(m as never);
+    expect(codes(w, "bk1")).toContain("object_lock_dst_unsupported");
+    expect(codes(w, "bk2")).toContain("object_lock_carried");
+    expect(w.some((x) => x.code === "versions_not_carried" || x.code === "object_lock_not_carried")).toBe(false);
+    expect((await h.reload(m.id)).keepVersions).toBe(true);
+  });
+
+  it("copies version by version, checks it by itself after the final pass, and only that check verifies it", async () => {
+    const h = setup();
+    const m = await h.mk({ keepVersions: true, status: "SEEDED", warnings: [] });
+    await h.addBucket(m.id, 0, "bk1", { status: "SEEDED", versioning: "enabled" });
+    await h.runner.start(m.id, { phase: "final", remove: false, bucketIds: (await h.reload(m.id)).buckets.map((b: any) => b.id) });
+    expect(h.agent.calls.some((c) => c.includes("history copy 'bk1' 'bk1'"))).toBe(true);
+    h.agent.state.helpers.set(0, ["exited", 0, 0, ""]);
+    await h.runner.tick(m.id);
+    expect(bucketsOf(await h.reload(m.id)).bk1).toMatchObject({ status: "FINAL", contentStatus: "RUNNING" });
+    expect(h.agent.calls.some((c) => c.includes("history verify 'bk1' 'bk1'"))).toBe(true);
+    h.agent.state.content.set(0, { state: "exited", exit: 0, sum: "4 0 0 0", rc: 0 });
+    await h.runner.tick(m.id);
+    const done = await h.reload(m.id);
+    expect(bucketsOf(done).bk1).toMatchObject({ status: "VERIFIED", contentStatus: "CLEAN" });
+    expect(done.status).toBe("DONE");
+    h.runner.onModuleDestroy();
+  });
+
+  it("verify queues the version check instead of a diff of current objects", async () => {
+    const h = setup();
+    const m = await h.mk({ keepVersions: true, status: "FINAL", warnings: [] });
+    await h.addBucket(m.id, 0, "bk1", { status: "FINAL", versioning: "enabled" });
+    await h.runner.verify(m.id);
+    expect(h.agent.calls.some((c) => c.includes("mcr diff"))).toBe(false);
+    expect(bucketsOf(await h.reload(m.id)).bk1).toMatchObject({ status: "FINAL", contentStatus: "RUNNING" });
+    h.runner.onModuleDestroy();
+  });
+
+  it("remembers a lock it has seen when a later preflight fails", async () => {
+    const h = setup();
+    h.agent.state.locked.add("bk2");
+    const m = await h.mk({ keepVersions: true });
+    await h.runner.preflight(m as never);
+    const bk2 = bucketsOf(await h.reload(m.id)).bk2;
+    await h.prisma.objectMigrationBucket.update({ where: { id: bk2.id }, data: { selected: true, status: "FINAL" } });
+    h.agent.state.probe = () => "TUGRA_OBJ_PROBE v1\nTUGRA_OBJ_TOOL mc 0 -\nTUGRA_OBJ_PROBE_END";
+    await h.runner.preflight((await h.reload(m.id)) as never);
+    await h.runner.verify(m.id);
+    expect(h.agent.calls.some((c) => c.includes("history verify 'bk2' 'bk2' '' 1 1 0"))).toBe(true);
+    h.runner.onModuleDestroy();
+  });
+
+  it("blocks a versioned bucket whose lock cannot be read", async () => {
+    const h = setup();
+    h.agent.state.lockUnreadable.add("bk2");
+    const w = await h.runner.preflight((await h.mk({ keepVersions: true })) as never);
+    expect(codes(w, "bk2")).toContain("object_lock_unreadable");
+    expect(codes(w, "bk2")).not.toContain("object_lock_unknown");
+  });
+
+  it("blocks suspended versioning", async () => {
+    const h = setup();
+    const du = h.agent.state.du;
+    h.agent.state.du = (s: string) => du(s).split(b64(MC_VERSION_INFO_ENABLED)).join(b64(MC_VERSION_INFO_ENABLED.replace("Enabled", "Suspended")));
+    const w = await h.runner.preflight((await h.mk({ keepVersions: true })) as never);
+    expect(codes(w, "bk2")).toContain("versions_suspended");
+    expect(codes(w, "bk2")).not.toContain("versions_carried");
+  });
+
+  it("wants an empty destination until this migration has copied into it", async () => {
+    const h = setup();
+    const m = await h.mk({ keepVersions: true });
+    const first = await h.runner.preflight(m as never); // bk1 exists on the destination and was not listed
+    expect(codes(first, "bk1")).toContain("history_dst_not_empty");
+    expect(codes(first, "bk2")).not.toContain("history_dst_not_empty");
+    const bk1 = bucketsOf(await h.reload(m.id)).bk1;
+    await h.prisma.objectMigrationBucket.update({ where: { id: bk1.id }, data: { dispatched: true } });
+    expect(codes(await h.runner.preflight((await h.reload(m.id)) as never), "bk1")).not.toContain("history_dst_not_empty");
+  });
+
+  it("a cancel keeps the record that a copy was started", async () => {
+    const h = setup();
+    const m = await h.mk({ status: "PREFLIGHTED" });
+    await h.addBucket(m.id, 0, "bk1");
+    await h.runner.start(m.id, { phase: "seed", remove: false, bucketIds: (await h.reload(m.id)).buckets.map((b: any) => b.id) });
+    await h.runner.cancel(m.id);
+    expect(bucketsOf(await h.reload(m.id)).bk1).toMatchObject({ status: "PENDING", dispatched: true });
+    h.runner.onModuleDestroy();
+  });
+});

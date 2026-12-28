@@ -3964,6 +3964,10 @@ export interface ObjectBucketView {
   contentUnread?: number | null;
   contentFinishedAt?: string | null;
   versioning: string | null;
+  /** Copied version by version: its copy and full check count versions. Absent from an older hub. */
+  history?: boolean;
+  /** A copy into the destination has been started. Absent from an older hub. */
+  copied?: boolean;
   configSummary: { policy: boolean; lifecycle: boolean; tags: boolean } | null;
   configStatus: string | null;
   lastError: string | null;
@@ -3994,6 +3998,8 @@ export interface ObjectMigrationView {
   preserve: boolean;
   removeExtraneous: boolean;
   mergeIntoExisting: boolean;
+  /** Absent from a hub that cannot keep versions. */
+  keepVersions?: boolean;
   cancelRequested: boolean;
   warnings: ObjectMigrationWarning[];
   buckets: ObjectBucketView[];

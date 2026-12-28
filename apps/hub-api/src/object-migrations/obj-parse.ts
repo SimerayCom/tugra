@@ -107,6 +107,12 @@ export function parseObjectLock(text: string): "enabled" | "none" | null {
   return null;
 }
 
+/** The first line of `mc ls --versions --recursive --json`: nothing means an empty bucket, null that it could not be listed. */
+export function parseHasVersions(text: string): boolean | null {
+  if (!(text ?? "").trim()) return false;
+  return jsonLines(text).some((j) => j.status === "success") ? true : null;
+}
+
 export const CONFIG_DOC_MAX = 64 * 1024;
 
 export interface ExportedConfig {
@@ -188,6 +194,10 @@ export interface DuBucketResult {
   versioning: "enabled" | "suspended" | "unversioned" | null;
   /** Object lock (WORM retention) on the source bucket; see {@link parseObjectLock}. */
   objectLock: "enabled" | "none" | null;
+  /** The same on an existing destination bucket; only asked for when the history is kept. */
+  dstObjectLock?: "enabled" | "none" | null;
+  /** Whether an existing destination bucket holds any version or delete marker; asked for together with its lock. */
+  dstHasVersions?: boolean | null;
   config: ExportedConfig;
 }
 
@@ -205,6 +215,8 @@ export function parseDuOutput(output: string): Map<string, DuBucketResult> {
       dst: parseDu(outs.get(`du_dst_${b}`) ?? ""),
       versioning: parseVersioning(outs.get(`ver_${b}`) ?? ""),
       objectLock: parseObjectLock(outs.get(`lock_${b}`) ?? ""),
+      ...(outs.has(`lockd_${b}`) ? { dstObjectLock: parseObjectLock(outs.get(`lockd_${b}`) ?? "") } : {}),
+      ...(outs.has(`dstv_${b}`) ? { dstHasVersions: parseHasVersions(outs.get(`dstv_${b}`) ?? "") } : {}),
       config: parseExportedConfig(outs.get(`cfg_policy_${b}`), outs.get(`cfg_ilm_${b}`), outs.get(`cfg_tags_${b}`)),
     });
   }
@@ -328,14 +340,20 @@ export function contentVerdict(st: ContentStatus, srcObjects: number | null): "C
   return "CLEAN";
 }
 
+/** What the version by version copy itself reports (`TUGRA_VER <code>` in its last line). */
+const HISTORY_ERRORS = ["history-differs", "history-failed", "dst-no-lock", "lock-not-carried", "lock-expired", "history-marker"] as const;
+export type HistoryErrorCode = (typeof HISTORY_ERRORS)[number];
+
 /**
  * A FIXED classification of a failed mirror (never mc's text: it carries object keys, which are customer data). The code
  * set is closed; anything unrecognised is `mirror-failed`.
  */
-export type ObjErrorCode = "access-denied" | "no-such-bucket" | "unreachable" | "signature" | "quota" | "timeout" | "run-failed" | "mirror-failed" | "mirror-errors" | "helper-missing" | "agent-offline";
+export type ObjErrorCode = "access-denied" | "no-such-bucket" | "unreachable" | "signature" | "quota" | "timeout" | "run-failed" | "mirror-failed" | "mirror-errors" | "helper-missing" | "agent-offline" | HistoryErrorCode;
 
 export function classifyMirrorError(text: string): ObjErrorCode {
   const t = (text ?? "").toLowerCase();
+  const own = /tugra_ver ([a-z-]+)/.exec(t);
+  if (own) return HISTORY_ERRORS.find((c) => c === own[1]) ?? "history-failed";
   if (/access ?denied|forbidden|not authorized|invalidaccesskeyid/.test(t)) return "access-denied";
   if (/signaturedoesnotmatch|signature we calculated/.test(t)) return "signature";
   if (/nosuchbucket|bucket does not exist|specified bucket/.test(t)) return "no-such-bucket";

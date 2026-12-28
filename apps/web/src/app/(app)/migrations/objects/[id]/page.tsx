@@ -9,6 +9,7 @@ import { Btn, Card, SectionCard, Spinner } from "../../../../../components/ui";
 import { ErrorState } from "../../../../../components/error-state";
 import { PageHeader } from "../../../../../components/page-header";
 import { useToast } from "../../../../../components/toast";
+import { Checkbox } from "../../../../../components/form";
 import { useConfirm } from "../../../../../components/confirm";
 import { BucketTable } from "../../../../../components/object-migration/bucket-table";
 import { PhasePanel } from "../../../../../components/object-migration/phase-panel";
@@ -40,7 +41,9 @@ export default function ObjectMigrationPage() {
   const done = (v: ObjectMigrationView) => qc.setQueryData(key, v);
   const fail = (e: unknown) => toast((e as Error).message, "error");
 
-  const preflight = useMutation({ mutationFn: () => api.preflightObjectMigration(id), onSuccess: done, onError: fail });
+  // null until the box is touched: the next preflight then carries the new choice
+  const [keep, setKeep] = useState<boolean | null>(null);
+  const preflight = useMutation({ mutationFn: () => api.preflightObjectMigration(id, keep ?? undefined), onSuccess: (v) => { done(v); setKeep(null); }, onError: fail });
   const save = useMutation({ mutationFn: (rows: Array<{ srcBucket: string; dstBucket: string; selected: boolean; exclude: string[] }>) => api.setObjectMigrationBuckets(id, rows), onSuccess: done, onError: fail });
   const start = useMutation({ mutationFn: (input: Parameters<typeof api.startObjectMigration>[1]) => api.startObjectMigration(id, input), onSuccess: (v) => { done(v); setFinalOpen(false); }, onError: fail });
   const verify = useMutation({ mutationFn: () => api.verifyObjectMigration(id), onSuccess: done, onError: fail });
@@ -58,6 +61,8 @@ export default function ObjectMigrationPage() {
   const busy = preflight.isPending || save.isPending || start.isPending || verify.isPending || verifyContent.isPending || carry.isPending || checkIam.isPending || moveIam.isPending || cancel.isPending;
   const blockers = m.warnings.filter((w) => w.level === "blocker");
   const notices = m.warnings.filter((w) => w.level !== "blocker");
+  // offered only where there is something to keep, and only while no bucket has been copied
+  const hasHistory = !!m.keepVersions || m.warnings.some((w) => w.code === "versions_not_carried" || w.code === "object_lock_not_carried");
   const onDelete = async () => {
     if (await confirm({ title: t("objectMigration.delete"), body: t("objectMigration.deleteConfirm"), danger: true })) remove.mutate();
   };
@@ -84,6 +89,12 @@ export default function ObjectMigrationPage() {
             ))}
           </ul>
         )}
+        {m.canWrite && hasHistory && (
+          <div style={{ marginBottom: 10 }}>
+            <Checkbox checked={keep ?? !!m.keepVersions} onChange={setKeep} disabled={!act.preflight || busy || m.buckets.some((b) => b.status !== "PENDING" || b.copied)} label={t("objectMigration.history.keep")} />
+            <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("objectMigration.history.keepHint")}</p>
+          </div>
+        )}
         <Btn onClick={() => preflight.mutate()} disabled={!act.preflight || busy} loading={preflight.isPending}>{preflight.isPending ? t("objectMigration.preflight.running") : t("objectMigration.preflight.run")}</Btn>
       </SectionCard>
 
@@ -93,7 +104,7 @@ export default function ObjectMigrationPage() {
           canEdit={act.select}
           saving={save.isPending}
           onSave={(rows) => save.mutate(rows)}
-          objectLocked={new Set(blockers.filter((w) => w.code === "object_lock_not_carried" && w.bucket).map((w) => w.bucket as string))}
+          objectLocked={new Set(blockers.filter((w) => (w.code === "object_lock_not_carried" || w.code === "object_lock_dst_unsupported") && w.bucket).map((w) => w.bucket as string))}
         />
       )}
 

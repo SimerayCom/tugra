@@ -50,6 +50,12 @@ export const StartObjectMigrationSchema = z.object({
 });
 export type StartObjectMigrationInput = z.infer<typeof StartObjectMigrationSchema>;
 
+export const PreflightObjectMigrationSchema = z.object({
+  /** Versioned and locked buckets are copied with every version, delete marker, retention and legal hold. Left out: unchanged. */
+  keepVersions: z.boolean().optional(),
+});
+export type PreflightObjectMigrationInput = z.infer<typeof PreflightObjectMigrationSchema>;
+
 export const MoveObjectIamSchema = z.object({
   /** Names that already exist on the destination are overwritten. Off by default: the move then refuses. */
   overwriteExisting: z.boolean().optional(),
@@ -123,6 +129,10 @@ export interface ObjectBucketView {
   contentUnread: number | null;
   contentFinishedAt: Date | null;
   versioning: string | null;
+  /** This bucket is copied version by version; its counts in the copy and the full check are versions, not objects. */
+  history: boolean;
+  /** A helper has been started for this destination: keeping every version can no longer be switched. */
+  copied: boolean;
   /** What was exported from the source (presence only; the documents themselves are not returned). */
   configSummary: { policy: boolean; lifecycle: boolean; tags: boolean } | null;
   configStatus: string | null;
@@ -144,6 +154,7 @@ export interface ObjectMigrationView {
   preserve: boolean;
   removeExtraneous: boolean;
   mergeIntoExisting: boolean;
+  keepVersions: boolean;
   cancelRequested: boolean;
   warnings: ObjectMigrationWarning[];
   buckets: ObjectBucketView[];

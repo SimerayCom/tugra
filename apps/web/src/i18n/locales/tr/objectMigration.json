@@ -33,5 +33,30 @@
       "helper": "Adım hedef sunucuda çalıştırılamadı. Yeniden kontrol edin.",
       "incomplete": "Adım tamamlanmadı. Yeniden kontrol edin."
     }
+  },
+  "warn": {
+    "history_dst_not_empty": "{bucket} için hedef bucket boş değil ya da listelenemedi. Sürüm sürüm kopyalama boş bir bucket ister: başka bir hedef adı seçip ön kontrolü yeniden çalıştırın.",
+    "object_lock_unreadable": "{bucket} bucket'ında nesne kilidi olup olmadığı okunamadı; bu yüzden bütün sürümler korunurken kopyalanamaz. Kaynak anahtarına kilit ayarını okuma izni verip ön kontrolü yeniden çalıştırın ya da bu bucket'ı dışarıda bırakın.",
+    "versions_suspended": "{bucket} bucket'ında sürümleme askıya alınmış. Orada üzerine yazma ya da silme bir sürümü yerinde değiştirir, bu yüzden sürüm sürüm kopyalanamaz. Bu bucket'ı dışarıda bırakın.",
+    "versions_carried": "{bucket}: bütün sürümler ve silme işaretleri en eskiden başlayarak kopyalanır. Hedefte sürüm kimlikleri ve tarihler yeni olur.",
+    "versions_unknown": "{bucket} bucket'ında nesne sürümü olup olmadığı okunamadı; bu yüzden bütün sürümler korunurken kopyalanamaz. Ön kontrolü yeniden çalıştırın ya da bu bucket'ı dışarıda bırakın.",
+    "object_lock_carried": "{bucket} bucket'ında nesne kilidi var: hedef bucket'ta da nesne kilidi gerekir ve her saklama süresi ile yasal bekletme yazıldıktan sonra geri okunur.",
+    "object_lock_dst_unsupported": "{bucket} için hedef bucket nesne kilidi olmadan zaten var; saklama süresini tutacağına güvenilemez. Henüz var olmayan bir hedef adı seçip ön kontrolü yeniden çalıştırın."
+  },
+  "error": {
+    "history-marker": "Bir silme işareti hedefte yerine yazılamadı, bu yüzden sıra bozulmadan kopyalama durduruldu. Bu bucket burada tamamlanamaz.",
+    "lock-expired": "Saklama süresi dolmuş bir sürümün kopyalanması başarısız oldu. Hedef geçmişteki bir tarihi reddediyor olabilir. Bir kez daha başlatın; aynı şekilde durursa bu bucket burada tamamlanamaz.",
+    "history-differs": "Hedefte kaynak geçmişinin başlangıcı olmayan bir şey var, bu yüzden başka bir şey yazılmadı. Bu, hedef bucket'ta zaten veri varsa ya da kaynakta sürümler silindiyse olur. Boş bir bucket'a yeni bir taşıma başlatın.",
+    "history-failed": "Sürüm sürüm kopyalama durdu. Yeniden başlatın: kopyalanmış olanlar ikinci kez yazılmaz.",
+    "dst-no-lock": "Hedef bucket'ta nesne kilidi yok, bu yüzden içine hiçbir şey kopyalanmadı.",
+    "lock-not-carried": "Bir saklama süresi ya da yasal bekletme hedefte doğrulanamadı, bu yüzden bucket tamamlanmış değil. Bu bucket'a geçiş yapmayın."
+  },
+  "history": {
+    "keep": "Bütün sürümleri ve nesne kilidini koru",
+    "keepHint": "Bütün sürümleri ve silme işaretlerini sırasıyla, kilitli bucket'larda saklama süresi ve yasal bekletmeyle kopyalar. Sürüm kimlikleri ve tarihler değişir. Hedefteki fazla nesneleri silme seçeneği bu bucket'lara uygulanmaz. Son geçişten sonra her sürüm karşılaştırılır. Uygulamak için ön kontrolü çalıştırın.",
+    "progress": "{n} sürüm tamamlandı",
+    "checking": "Sürüm kontrolü: şu ana kadar {n} sürüm karşılaştırıldı",
+    "clean": "Sürüm kontrolü: {n} sürümün tamamı iki tarafta aynı",
+    "differs": "Sürüm kontrolü: karşılaştırılan {n} sürümde {bad} fark var. Bu bucket'a geçiş yapmayın."
   }
 }

@@ -19,6 +19,7 @@ import {
   buildObjStatusScript,
   type ObjConfigApply,
   type ObjSides,
+  type ObjStartBucket,
 } from "./obj-scripts";
 import { classifyMirrorError, contentVerdict, parseCfgResults, parseContentStatus, parseDiff, parseDuOutput, parseIam, parseProbe, parseStarted, parseStatus, type ContentStatus, type ExportedConfig, type HelperStatus, type ObjErrorCode } from "./obj-parse";
 
@@ -40,6 +41,20 @@ const CONTENT_CLEAR = { contentStatus: null, contentChecked: null, contentMismat
 export const CONTENT_RESET = { ...CONTENT_CLEAR, contentDiffers: false } as const;
 /** The full content check compares a source that stands still, so only a bucket whose final pass is done can be checked. */
 export const contentEligible = (b: { selected: boolean; status: string }): boolean => b.selected && ["FINAL", "VERIFIED", "DIFFERS"].includes(b.status);
+
+type HistoryRow = { versioning: string | null; objectLock?: string | null };
+
+/** Is this bucket copied and checked version by version? Only with the setting on, and only for a bucket that has a history or a lock.
+ *  Both are read from the bucket row, so a later preflight that fails or cannot tell changes nothing. */
+export function keepsHistory(m: { keepVersions?: boolean }, b: HistoryRow): boolean {
+  return !!m.keepVersions && (b.versioning === "enabled" || b.versioning === "suspended" || b.objectLock === "enabled");
+}
+
+/** A bucket row as the script builders take it. */
+function scriptBucket(m: ObjectMigration, b: ObjectMigrationBucket): ObjStartBucket {
+  const history = keepsHistory(m, b) ? { history: { locked: b.objectLock === "enabled" } } : {};
+  return { idx: b.idx, src: b.srcBucket, dst: b.dstBucket, exclude: b.exclude, ...history };
+}
 
 const TIMEOUTS = { probe: 240_000, du: 620_000, start: 60_000, status: 60_000, diff: 620_000, cfg: 180_000, clean: 60_000, iam: 660_000 };
 
@@ -187,7 +202,7 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       const group = rows.slice(i, i + DU_GROUP);
       let parsed: ReturnType<typeof parseDuOutput> | null = null;
       try {
-        const r = await this.run(m, buildObjDuScript(sides, group.map((b) => ({ src: b.srcBucket, dst: b.dstBucket, dstExists: dstSet.has(b.dstBucket) }))), TIMEOUTS.du);
+        const r = await this.run(m, buildObjDuScript(sides, group.map((b) => ({ src: b.srcBucket, dst: b.dstBucket, dstExists: dstSet.has(b.dstBucket), ...(m.keepVersions ? { dstLock: true } : {}) }))), TIMEOUTS.du);
         parsed = parseDuOutput(r.output);
       } catch (e) {
         if (e instanceof Error && /offline/i.test(e.message)) throw e; // the agent went away: surface it, do not pretend sizes are unknown
@@ -198,11 +213,30 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
         if (!res || !res.src) {
           warnings.push({ code: "size_unknown", level: "warn", bucket: b.srcBucket });
         } else totalBytes += res.src.bytes;
-        if (res?.versioning === "enabled" || res?.versioning === "suspended") warnings.push({ code: "versions_not_carried", level: "warn", bucket: b.srcBucket });
-        // a locked (WORM) bucket: the copy would land in a bucket without the lock and its retention would be gone without a word; refused
-        if (res?.objectLock === "enabled") warnings.push({ code: "object_lock_not_carried", level: "blocker", bucket: b.srcBucket });
+        const versioned = res?.versioning === "enabled" || res?.versioning === "suspended";
+        const locked = res?.objectLock === "enabled";
+        if (!m.keepVersions) {
+          if (versioned) warnings.push({ code: "versions_not_carried", level: "warn", bucket: b.srcBucket });
+          // a locked (WORM) bucket: the copy would land in a bucket without the lock and its retention would be gone without a word; refused
+          if (locked) warnings.push({ code: "object_lock_not_carried", level: "blocker", bucket: b.srcBucket });
+        } else {
+          // asked to keep every version and unable to tell whether there are any: never fall back to the current objects in silence
+          if (!res?.versioning) warnings.push({ code: "versions_unknown", level: "blocker", bucket: b.srcBucket });
+          // an overwrite or delete there replaces a version in place, so the copy could never be continued
+          else if (res.versioning === "suspended") warnings.push({ code: "versions_suspended", level: "blocker", bucket: b.srcBucket });
+          else if (versioned && !locked) warnings.push({ code: "versions_carried", level: "info", bucket: b.srcBucket });
+          // a destination bucket that does not exist yet is made with the lock, and nothing is written before the lock is seen on it
+          if (locked && dstSet.has(b.dstBucket) && res?.dstObjectLock !== "enabled") warnings.push({ code: "object_lock_dst_unsupported", level: "blocker", bucket: b.srcBucket });
+          else if (locked) warnings.push({ code: "object_lock_carried", level: "info", bucket: b.srcBucket });
+          // the walk takes over nothing it did not write: a destination that already holds versions or markers would stop it midway
+          if ((versioned || locked) && !b.dispatched && dstSet.has(b.dstBucket) && res?.dstHasVersions !== false) warnings.push({ code: "history_dst_not_empty", level: "blocker", bucket: b.srcBucket });
+        }
         // could not be told (no permission, a provider without the call, a script that failed): said, so a locked bucket is never copied in silence
-        else if (res?.objectLock !== "none") warnings.push({ code: "object_lock_unknown", level: "warn", bucket: b.srcBucket });
+        if (!locked && res?.objectLock !== "none") {
+          // a versioned bucket can be a locked one: copied with its history it must not be taken for unlocked
+          if (m.keepVersions && versioned) warnings.push({ code: "object_lock_unreadable", level: "blocker", bucket: b.srcBucket });
+          else warnings.push({ code: "object_lock_unknown", level: "warn", bucket: b.srcBucket });
+        }
         if (res?.dst && res.dst.objects > 0) warnings.push({ code: "dst_not_empty", level: "info", bucket: b.srcBucket });
         const cfg = res?.config ?? ({} as ExportedConfig);
         const hasCfg = !!(cfg.policy || cfg.lifecycle || cfg.tags);
@@ -215,6 +249,7 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
             dstObjects: dstSet.has(b.dstBucket) ? (res?.dst ? big(res.dst.objects) : null) : big(0),
             dstBytes: dstSet.has(b.dstBucket) ? (res?.dst ? big(res.dst.bytes) : null) : big(0),
             versioning: res?.versioning ?? null,
+            ...(res?.objectLock ? { objectLock: res.objectLock } : {}),
             config: hasCfg ? ({ policy: cfg.policy ?? null, lifecycle: cfg.lifecycle ?? null, tags: cfg.tags ?? null } as unknown as Prisma.InputJsonValue) : undefined,
             configStatus: !res ? prevStatus : hasCfg ? (prevStatus === "APPLIED" || prevStatus === "FAILED" ? prevStatus : "EXPORTED") : "NONE",
           },
@@ -228,7 +263,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
     }
     // the lock check ran for every bucket above (a lock, "unknown" or nothing): this marker is what lets `start` trust the record
     warnings.push({ code: OBJECT_LOCK_CHECKED, level: "info" });
-    await this.prisma.objectMigration.update({ where: { id: m.id }, data: { warnings: warnings as unknown as Prisma.InputJsonValue } });
+    // saved together with the warnings it produced, so the setting never stands next to the answers of the other one
+    await this.prisma.objectMigration.update({ where: { id: m.id }, data: { warnings: warnings as unknown as Prisma.InputJsonValue, keepVersions: !!m.keepVersions } });
     await this.refreshStatus(m.id, {});
     const after = await this.prisma.objectMigration.findUnique({ where: { id: m.id }, select: { status: true } });
     if (after?.status === "DRAFT") await this.prisma.objectMigration.update({ where: { id: m.id }, data: { status: "PREFLIGHTED" } });
@@ -298,13 +334,20 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       phase,
       remove: phase === "final" && m.removeExtraneous,
       preserve: m.preserve,
-      buckets: buckets.map((b) => ({ idx: b.idx, src: b.srcBucket, dst: b.dstBucket, exclude: b.exclude })),
+      buckets: buckets.map((b) => scriptBucket(m, b)),
     });
-    const r = await this.run(m, script, TIMEOUTS.start);
+    let r: { output: string };
+    try {
+      r = await this.run(m, script, TIMEOUTS.start);
+    } catch (e) {
+      // an answer that got lost may hide a helper that did start; an offline agent was never sent anything
+      if (!(e instanceof Error && /offline/i.test(e.message))) await this.prisma.objectMigrationBucket.updateMany({ where: { id: { in: buckets.map((b) => b.id) } }, data: { dispatched: true } });
+      throw e;
+    }
     const parsed = parseStarted(r.output);
     for (const b of buckets) {
       if (parsed.started.has(b.idx) && parsed.complete) {
-        await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: phase === "final" ? "FINALIZING" : "SEEDING", startedAt: b.startedAt ?? new Date(), lastError: null } });
+        await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: phase === "final" ? "FINALIZING" : "SEEDING", dispatched: true, startedAt: b.startedAt ?? new Date(), lastError: null } });
       } else {
         const code: ObjErrorCode = parsed.noAgentImage ? "helper-missing" : "run-failed";
         await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: "FAILED", lastError: code, finishedAt: new Date() } });
@@ -372,7 +415,9 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       const ok = st.exitCode === 0 && st.errors === 0;
       if (ok) {
         const done = m.phase === "final" ? "FINAL" : "SEEDED";
-        await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: done, finishedAt: new Date(), lastError: null, ...progress } });
+        // a history is only right when every version of it was compared, so its check follows the final pass by itself
+        const check = done === "FINAL" && keepsHistory(m, b) ? { ...CONTENT_CLEAR, contentStatus: "QUEUED" } : {};
+        await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: done, finishedAt: new Date(), lastError: null, ...progress, ...check } });
       } else {
         const code: ObjErrorCode = st.exitCode === 0 ? "mirror-errors" : classifyMirrorError(st.last);
         await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { status: "FAILED", finishedAt: new Date(), lastError: code, ...progress } });
@@ -410,9 +455,13 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
     const m = await this.load(id);
     if (!m) return;
     const sides = this.sides(m);
-    const targets = m.buckets.filter((b) => b.selected && ["SEEDED", "FINAL", "VERIFIED", "DIFFERS"].includes(b.status));
+    const eligible = m.buckets.filter((b) => b.selected && ["SEEDED", "FINAL", "VERIFIED", "DIFFERS"].includes(b.status));
+    // `mc diff` sees current objects only: a finally copied history is verified by its own check, in the background
+    const histories = eligible.filter((b) => b.status !== "SEEDED" && keepsHistory(m, b));
+    const targets = eligible.filter((b) => !histories.includes(b));
     await this.prisma.objectMigration.update({ where: { id }, data: { status: "VERIFYING" } });
     try {
+      if (histories.length > 0) await this.prisma.objectMigrationBucket.updateMany({ where: { id: { in: histories.map((b) => b.id) } }, data: { ...CONTENT_CLEAR, contentStatus: "QUEUED" } });
       for (let i = 0; i < targets.length; i += DU_GROUP) {
         const group = targets.slice(i, i + DU_GROUP);
         const r = await this.run(m, buildObjDiffScript(sides, group.map((b) => ({ src: b.srcBucket, dst: b.dstBucket }))), TIMEOUTS.diff);
@@ -451,6 +500,10 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
         }
       }
     } finally {
+      if (histories.length > 0) {
+        await this.fillContentSlot(m.targetServerId).catch(() => undefined);
+        this.ensurePolling(id);
+      }
       await this.refreshStatus(id, {});
     }
   }
@@ -514,7 +567,7 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
 
   /** Start one content helper. The row only moves on from the state it was read in: a cancel in between wins, and its helper is removed. */
   private async dispatchContent(m: ObjectMigration, b: ObjectMigrationBucket, from: "QUEUED" | "RUNNING"): Promise<void> {
-    const r = await this.run(m, buildObjContentStartScript(this.sides(m), { id: m.id, buckets: [{ idx: b.idx, src: b.srcBucket, dst: b.dstBucket, exclude: b.exclude }] }), TIMEOUTS.start);
+    const r = await this.run(m, buildObjContentStartScript(this.sides(m), { id: m.id, buckets: [scriptBucket(m, b)] }), TIMEOUTS.start);
     const parsed = parseStarted(r.output);
     const started = parsed.complete && parsed.started.has(b.idx);
     const moved = await this.prisma.objectMigrationBucket.updateMany({
@@ -547,7 +600,7 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
     const verdict = contentVerdict(st, b.srcObjects === null ? null : Number(b.srcObjects));
     await this.prisma.objectMigrationBucket.updateMany({
       where,
-      data: { ...counts, contentStatus: verdict, contentFinishedAt: new Date(), ...(verdict === "FAILED" ? {} : { contentDiffers: verdict === "DIFFERS" }), ...(verdict === "DIFFERS" && contentEligible(b) ? { status: "DIFFERS" } : {}) },
+      data: { ...counts, contentStatus: verdict, contentFinishedAt: new Date(), ...(verdict === "FAILED" ? {} : { contentDiffers: verdict === "DIFFERS" }), ...(verdict === "DIFFERS" && contentEligible(b) ? { status: "DIFFERS" } : {}), ...(verdict === "CLEAN" && contentEligible(b) && keepsHistory(m, b) ? { status: "VERIFIED" } : {}) },
     });
     this.reissues.delete(key);
     await this.run(m, buildObjCleanupScript(m.id, b.idx), TIMEOUTS.clean).catch(() => undefined);

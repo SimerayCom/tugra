@@ -66,7 +66,7 @@ const sortBy = (rows: Row[], orderBy: any, store: Store): Row[] => {
 
 export function makeFakePrisma(store = new Store()) {
   const withBuckets = (m: Row, include?: any): Row => (include?.buckets ? { ...m, buckets: sortBy([...store.buckets.values()].filter((b) => b.migrationId === m.id), include.buckets.orderBy ?? { idx: "asc" }, store).map((b) => ({ ...b })) } : { ...m });
-  const bucketDefaults = (): Row => ({ exclude: [], selected: false, status: "PENDING", srcObjects: null, srcBytes: null, dstObjects: null, dstBytes: null, doneObjects: null, doneBytes: null, diffMissing: null, diffDiffer: null, diffExtra: null, contentStatus: null, contentChecked: null, contentMismatched: null, contentUnread: null, contentFinishedAt: null, contentDiffers: false, versioning: null, config: null, configStatus: null, lastError: null, startedAt: null, finishedAt: null });
+  const bucketDefaults = (): Row => ({ exclude: [], selected: false, status: "PENDING", srcObjects: null, srcBytes: null, dstObjects: null, dstBytes: null, doneObjects: null, doneBytes: null, diffMissing: null, diffDiffer: null, diffExtra: null, contentStatus: null, contentChecked: null, contentMismatched: null, contentUnread: null, contentFinishedAt: null, contentDiffers: false, versioning: null, objectLock: null, dispatched: false, config: null, configStatus: null, lastError: null, startedAt: null, finishedAt: null });
   const apply = (row: Row, data: Row) => {
     for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v;
   };

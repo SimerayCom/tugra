@@ -384,3 +384,38 @@ describe("view", () => {
     expect(v.buckets[0].configSummary).toBeNull();
   });
 });
+
+describe("keeping every version", () => {
+  it("can be switched only before a bucket has been copied, and the choice goes to the preflight", async () => {
+    const h = setup();
+    const id = (await created(h)).id;
+    await h.svc.preflight("u1", id, { keepVersions: true });
+    expect(h.runner.preflight).toHaveBeenLastCalledWith(expect.objectContaining({ keepVersions: true }));
+    await addBuckets(h, id, [{ status: "SEEDED" }]);
+    await expect(h.svc.preflight("u1", id, { keepVersions: true })).rejects.toBeInstanceOf(ConflictException);
+    await h.svc.preflight("u1", id);
+    expect(h.runner.preflight).toHaveBeenLastCalledWith(expect.objectContaining({ keepVersions: false }));
+  });
+
+  it("is not switched after a cancelled copy, and a history copy takes no merge into a non-empty destination", async () => {
+    const h = setup();
+    const id = (await created(h)).id;
+    await addBuckets(h, id, [{ status: "PENDING", dispatched: true }]);
+    await expect(h.svc.preflight("u1", id, { keepVersions: true })).rejects.toBeInstanceOf(ConflictException);
+    const other = setup();
+    const id2 = (await created(other)).id;
+    await addBuckets(other, id2, [{ status: "PENDING", versioning: "enabled", dstObjects: 3n }]);
+    await other.prisma.objectMigration.update({ where: { id: id2 }, data: { status: "PREFLIGHTED", keepVersions: true, warnings: [{ code: "object_lock_checked", level: "info" }] } });
+    await expect(other.svc.start("u1", id2, { phase: "seed", mergeIntoExisting: true })).rejects.toBeInstanceOf(BadRequestException);
+    expect(other.runner.start).not.toHaveBeenCalled();
+  });
+
+  it.each(["object_lock_dst_unsupported", "versions_unknown", "versions_suspended", "object_lock_unreadable", "history_dst_not_empty"])("start refuses a selected bucket with %s", async (code) => {
+    const h = setup();
+    const id = (await created(h)).id;
+    await addBuckets(h, id, [{ status: "PENDING" }]);
+    await h.prisma.objectMigration.update({ where: { id }, data: { status: "PREFLIGHTED", warnings: [{ code: "object_lock_checked", level: "info" }, { code, level: "blocker", bucket: "bk1" }] } });
+    await expect(h.svc.start("u1", id, { phase: "seed" })).rejects.toBeInstanceOf(ConflictException);
+    expect(h.runner.start).not.toHaveBeenCalled();
+  });
+});

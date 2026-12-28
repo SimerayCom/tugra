@@ -3508,8 +3508,8 @@ export const api = {
   createObjectMigration(input: CreateObjectMigrationInput) {
     return apiFetch<ObjectMigrationView>("/object-migrations", { method: "POST", body: JSON.stringify(input) });
   },
-  preflightObjectMigration(id: string) {
-    return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/preflight`, { method: "POST" });
+  preflightObjectMigration(id: string, keepVersions?: boolean) {
+    return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/preflight`, { method: "POST", ...(keepVersions === undefined ? {} : { body: JSON.stringify({ keepVersions }) }) });
   },
   setObjectMigrationBuckets(id: string, buckets: Array<{ srcBucket: string; dstBucket?: string; selected: boolean; exclude?: string[] }>) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/buckets`, { method: "PUT", body: JSON.stringify({ buckets }) });

@@ -12,10 +12,12 @@ import {
   CreateObjectMigrationSchema,
   ListObjectMigrationsQuerySchema,
   MoveObjectIamSchema,
+  PreflightObjectMigrationSchema,
   SetBucketsSchema,
   StartObjectMigrationSchema,
   type CreateObjectMigrationInput,
   type MoveObjectIamInput,
+  type PreflightObjectMigrationInput,
   type SetBucketsInput,
   type StartObjectMigrationInput,
 } from "./dto";
@@ -53,8 +55,9 @@ export class ObjectMigrationsController {
   @Post(":id/preflight")
   @HttpCode(200)
   @RequireScopes("write")
-  preflight(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.svc.preflight(user.userId, id);
+  @ApiZodBody(PreflightObjectMigrationSchema, { required: false })
+  preflight(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(PreflightObjectMigrationSchema.optional())) body?: PreflightObjectMigrationInput) {
+    return body?.keepVersions === undefined ? this.svc.preflight(user.userId, id) : this.svc.preflight(user.userId, id, body);
   }
 
   @Put(":id/buckets")

@@ -3200,6 +3200,7 @@ model ObjectMigration {
   removeExtraneous  Boolean                 @default(false) // final pass --remove (explicit ack)
   mergeIntoExisting Boolean                 @default(false) // explicit ack when a destination bucket already has objects
   cancelRequested   Boolean                 @default(false)
+  keepVersions      Boolean                 @default(false) // versioned and locked buckets are copied version by version
   warnings          Json? // [{code, level, bucket?}] fixed codes, secret-free
   iam               Json? // last look at / move of users and policies: names and counts, never a secret key
   createdAt         DateTime                @default(now())
@@ -3240,7 +3241,9 @@ model ObjectMigrationBucket {
   contentUnread     BigInt?
   contentFinishedAt DateTime?
   contentDiffers    Boolean   @default(false) // the last finished check found a difference; stands until a clean check or a new copy
-  versioning   String? // informational; versions are NOT carried
+  versioning   String? // source state; versions travel only when the migration keeps every version
+  objectLock   String? // source lock state, enabled|none; only a definite answer of a preflight writes it
+  dispatched   Boolean @default(false) // a helper has been started for this destination; a cancel keeps it
   config       Json? // exported anonymous policy / ilm / tags, each <=64 KiB, secret-free
   configStatus String? // NONE|EXPORTED|APPLIED|FAILED
   lastError    String? // fixed classification code, <=1 KiB, never creds, never object keys

@@ -109,7 +109,6 @@ export function register(program: Command): void {
       ]);
     });
   for (const [name, path, desc] of [
-    ["preflight", "preflight", "Probe both endpoints and size every bucket (nothing is selected)"],
     ["verify", "verify", "Compare keys and sizes per selected bucket, then the content of a random sample of objects"],
     ["verify-content", "verify-content", "After the final pass: read every object on both sides and compare its sha256 (runs in the background, see status)"],
     ["carry-config", "carry-config", "Apply the exported policy / lifecycle / tags to the destination buckets"],
@@ -125,6 +124,17 @@ export function register(program: Command): void {
         printLine(`${m.name}: ${m.status}`);
       });
   }
+  obj
+    .command("preflight <id>")
+    .description("Probe both endpoints and size every bucket (nothing is selected)")
+    .option("--keep-versions", "copy versioned and locked buckets with every version, delete marker, retention and legal hold")
+    .option("--no-keep-versions", "copy current objects only (the default)")
+    .option("--json", "output as JSON")
+    .action(async (id: string, o: { keepVersions?: boolean; json?: boolean }) => {
+      const m = await api().requestRaw<ObjView>("POST", `${base(id)}/preflight`, o.keepVersions === undefined ? undefined : { keepVersions: o.keepVersions });
+      if (o.json) return printJson(m);
+      printLine(`${m.name}: ${m.status}`);
+    });
   obj
     .command("iam-check <id>")
     .description("Show which users, groups, policies and service accounts a move would carry (nothing is changed)")

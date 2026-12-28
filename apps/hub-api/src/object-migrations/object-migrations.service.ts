@@ -4,7 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService, isScoped } from "../common/team-access.service";
-import { ObjMigrationRunnerService, ACTIVE_CONTENT, CONTENT_RESET, LIVE_BUCKET, contentEligible } from "./obj-migration-runner.service";
+import { ObjMigrationRunnerService, ACTIVE_CONTENT, CONTENT_RESET, LIVE_BUCKET, contentEligible, keepsHistory } from "./obj-migration-runner.service";
 import type {
   CreateObjectMigrationInput,
   MoveObjectIamInput,
@@ -16,6 +16,7 @@ import type {
   ObjectMigrationStatus,
   ObjectMigrationView,
   ObjectMigrationWarning,
+  PreflightObjectMigrationInput,
   SetBucketsInput,
   StartObjectMigrationInput,
 } from "./dto";
@@ -82,6 +83,8 @@ export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigratio
       diffDiffer: b.diffDiffer,
       diffExtra: b.diffExtra,
       versioning: b.versioning,
+      history: keepsHistory(m, b),
+      copied: !!b.dispatched,
       configSummary: cfg ? { policy: !!cfg.policy, lifecycle: !!cfg.lifecycle, tags: Array.isArray(cfg.tags) && cfg.tags.length > 0 } : null,
       configStatus: b.configStatus,
       lastError: b.lastError,
@@ -101,6 +104,7 @@ export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigratio
     preserve: m.preserve,
     removeExtraneous: m.removeExtraneous,
     mergeIntoExisting: m.mergeIntoExisting,
+    keepVersions: !!m.keepVersions,
     cancelRequested: m.cancelRequested,
     warnings: Array.isArray(m.warnings) ? (m.warnings as unknown as ObjectMigrationWarning[]).filter((w) => w?.code !== OBJECT_LOCK_CHECKED) : [],
     buckets: [...m.buckets].sort((a, b) => a.idx - b.idx).map(bucket),
@@ -202,11 +206,15 @@ export class ObjectMigrationsService {
 
   // ───────────────────────────── preflight / buckets ─────────────────────────────
 
-  async preflight(userId: string, id: string): Promise<ObjectMigrationView> {
+  async preflight(userId: string, id: string, input?: PreflightObjectMigrationInput): Promise<ObjectMigrationView> {
     const m = await this.authorizeWrite(userId, id);
     this.assertIdle(m, "re-run preflight");
-    const warnings = await this.runner.preflight(m);
-    await this.audit.log({ actor: userId, action: "object_migration.preflight", target: id, meta: { blockers: warnings.filter((w) => w.level === "blocker").map((w) => w.code), buckets: m.buckets.length } });
+    const keepVersions = input?.keepVersions ?? !!m.keepVersions;
+    const switched = keepVersions !== !!m.keepVersions;
+    // a destination copied one way cannot be continued the other way
+    if (switched && m.buckets.some((b) => b.status !== "PENDING" || b.dispatched)) throw new ConflictException("keeping every version can only be switched before a bucket has been copied: start a new migration");
+    const warnings = await this.runner.preflight({ ...m, keepVersions });
+    await this.audit.log({ actor: userId, action: "object_migration.preflight", target: id, meta: { blockers: warnings.filter((w) => w.level === "blocker").map((w) => w.code), buckets: m.buckets.length, ...(keepVersions || switched ? { keepVersions } : {}) } });
     return this.get(userId, id);
   }
 
@@ -238,7 +246,7 @@ export class ObjectMigrationsService {
           dstBucket: v.dst,
           exclude: v.exclude,
           // a changed destination invalidates the measured destination counts: the next start demands a fresh preflight
-          ...(v.dstChanged ? { dstObjects: null, dstBytes: null, ...CONTENT_RESET } : {}),
+          ...(v.dstChanged ? { dstObjects: null, dstBytes: null, dispatched: false, ...CONTENT_RESET } : {}),
         },
       });
     }
@@ -267,6 +275,7 @@ export class ObjectMigrationsService {
       if (b.status === "PENDING") {
         // Only a bucket this migration never touched: a started one holds OUR OWN partial copy, which is not "existing" data.
         if (b.dstObjects === null) throw new ConflictException("the destination size of a selected bucket is unknown (changed or not measured): run preflight again");
+        if (b.dstObjects > 0n && !b.dispatched && keepsHistory(m, b)) throw new BadRequestException("a destination bucket already has objects: a version by version copy needs an empty one");
         if (b.dstObjects > 0n && !merge) throw new BadRequestException("a destination bucket already has objects: acknowledge mergeIntoExisting to copy into it");
       }
     }
@@ -278,6 +287,12 @@ export class ObjectMigrationsService {
       (Array.isArray(m.warnings) ? (m.warnings as Array<{ code?: unknown; bucket?: unknown }>) : []).filter((w) => w?.code === "object_lock_not_carried" && typeof w.bucket === "string").map((w) => w.bucket as string),
     );
     if (selected.some((b) => locked.has(b.srcBucket))) throw new ConflictException("a selected bucket has object lock (WORM retention), which a copy does not carry: leave it out of the move");
+    const blockedBy = (code: string): boolean => (stored as Array<{ code?: unknown; bucket?: unknown }>).some((w) => w?.code === code && selected.some((b) => b.srcBucket === w.bucket));
+    if (blockedBy("object_lock_dst_unsupported")) throw new ConflictException("the destination of a locked bucket exists without object lock: choose another destination name and run preflight again");
+    if (blockedBy("versions_unknown")) throw new ConflictException("whether a selected bucket has versions could not be read: leave it out, or run preflight again");
+    if (blockedBy("versions_suspended")) throw new ConflictException("versioning of a selected bucket is suspended, which cannot be copied version by version: leave it out");
+    if (blockedBy("object_lock_unreadable")) throw new ConflictException("whether a selected bucket has object lock could not be read: leave it out, or run preflight again");
+    if (blockedBy("history_dst_not_empty")) throw new ConflictException("the destination of a selected bucket is not empty or could not be listed: choose another destination name and run preflight again");
     // One active migration per (target server, source bucket, destination bucket).
     for (const b of selected) {
       const clash = await this.prisma.objectMigrationBucket.findFirst({

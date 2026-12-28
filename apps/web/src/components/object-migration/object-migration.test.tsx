@@ -304,3 +304,12 @@ describe("SourceDestinationForm", () => {
     expect(within(form).getByText(/Use a read-only key/)).toBeTruthy();
   });
 });
+
+describe("a bucket copied version by version", () => {
+  it("shows the version counts and not a percentage of the current objects", () => {
+    const rows = [b({ selected: true, status: "FINAL", history: true, contentStatus: "CLEAN", contentChecked: 7 })];
+    const h = { onSeed: vi.fn(), onFinal: vi.fn(), onVerify: vi.fn(), onVerifyContent: vi.fn(), onCancel: vi.fn(), mergeAck: false, onMergeAck: vi.fn(), needsMergeAck: false, busy: false } as PhaseHandlers;
+    wrap(<PhasePanel m={m({ status: "FINAL" }, rows)} h={h} />);
+    expect(screen.getByText("Version check: all 7 versions are the same on both sides")).toBeTruthy();
+  });
+});

@@ -29,6 +29,8 @@ export function sortBySize(buckets: ObjectBucketView[]): ObjectBucketView[] {
 /** 0..100 copy progress of one bucket, or null when it is not measurable (size unknown or nothing done yet). */
 export function bucketPct(b: ObjectBucketView): number | null {
   if (b.status === "SEEDED" || b.status === "FINAL" || b.status === "VERIFIED") return 100;
+  // versions copied are not measured against the size of the current objects
+  if (b.history) return null;
   if (b.srcBytes && b.srcBytes > 0 && b.doneBytes !== null) return Math.min(100, Math.round((b.doneBytes / b.srcBytes) * 100));
   if (b.srcObjects && b.srcObjects > 0 && b.doneObjects !== null) return Math.min(100, Math.round((b.doneObjects / b.srcObjects) * 100));
   return null;
@@ -93,7 +95,7 @@ export function nextActions(m: ObjectMigrationView): { preflight: boolean; seed:
 
 /** Does any selected bucket's destination already hold objects (a merge needs its own acknowledgement)? */
 export function needsMergeAck(m: ObjectMigrationView): boolean {
-  return m.buckets.some((b) => b.selected && b.status === "PENDING" && (b.dstObjects ?? 0) > 0);
+  return m.buckets.some((b) => b.selected && !b.history && b.status === "PENDING" && (b.dstObjects ?? 0) > 0);
 }
 
 /** Parse the exclude-globs input ("a/*, b.tmp") into the list the API takes. */

@@ -54,9 +54,16 @@
     "dstUnreachable": "The destination endpoint could not be reached from the target server.",
     "noMc": "The agent image on this server has no mc binary: update the agent.",
     "noSpace": "The destination is on this host and its free disk space may not fit the selected data.",
-    "notCarried": "Mirrors object data (keys, sizes, metadata, timestamps). Object versions, replication, event notifications, SSE keys and object lock are NOT carried. IAM users and access keys are not part of the copy: between MinIO-compatible stores they can be moved in a separate step below. Writes made to the source after the final pass are NOT copied: Tugra cannot freeze an object store, so stop the writers (or the apps) before the final pass."
+    "notCarried": "Mirrors object data (keys, sizes, metadata, timestamps). Object versions, replication, event notifications, SSE keys and object lock are NOT carried, except that versions and object lock travel when you keep every version. IAM users and access keys are not part of the copy: between MinIO-compatible stores they can be moved in a separate step below. Writes made to the source after the final pass are NOT copied: Tugra cannot freeze an object store, so stop the writers (or the apps) before the final pass."
   },
   "warn": {
+    "history_dst_not_empty": "The destination bucket for {bucket} is not empty, or could not be listed. A version by version copy needs an empty one: choose another destination name and run preflight again.",
+    "object_lock_unreadable": "Whether {bucket} has object lock could not be read, so it cannot be copied while every version is kept. Give the source key permission to read the lock configuration and run preflight again, or leave this bucket out.",
+    "versions_suspended": "Versioning on {bucket} is suspended. An overwrite or delete there replaces a version in place, so it cannot be copied version by version. Leave this bucket out.",
+    "versions_carried": "{bucket}: every version and delete marker is copied, oldest first. Version ids and dates will be new on the destination.",
+    "versions_unknown": "Whether {bucket} has object versions could not be read, so it cannot be copied while every version is kept. Run preflight again, or leave this bucket out.",
+    "object_lock_carried": "{bucket} has object lock: the destination bucket needs object lock too, and every retention and legal hold is read back after it is written.",
+    "object_lock_dst_unsupported": "The destination bucket for {bucket} already exists without object lock, so it cannot be trusted to hold the retention. Choose a destination name that does not exist yet and run preflight again.",
     "no_agent_image": "The agent does not know its own image: update the agent.",
     "probe_incomplete": "The check did not finish: try again.",
     "too_many_buckets": "Only the first 500 buckets are listed.",
@@ -115,6 +122,14 @@
     "differs": "Full content check: {bad} of {n} compared objects differ. Run the final pass again, then compare again.",
     "unread": "Full content check: {n} objects could not be read on one side, so the bucket is not confirmed. Try again.",
     "failed": "Full content check did not finish. Try again."
+  },
+  "history": {
+    "keep": "Keep every version and object lock",
+    "keepHint": "Copies all versions and delete markers in order, with retention and legal hold on locked buckets. Version ids and dates change. Deleting extra destination objects does not apply to these buckets. After the final pass every version is compared. Run preflight to apply.",
+    "progress": "{n} versions done",
+    "checking": "Version check: {n} versions compared so far",
+    "clean": "Version check: all {n} versions are the same on both sides",
+    "differs": "Version check: {bad} differences across {n} compared versions. Do not switch over to this bucket."
   },
   "config": {
     "title": "Bucket settings",
@@ -196,6 +211,12 @@
     "FAILED": "Failed"
   },
   "error": {
+    "history-marker": "A delete marker could not be written in its place on the destination, so the copy stopped before the order was broken. This bucket cannot be finished here.",
+    "lock-expired": "Copying a version whose retention date has passed failed. The destination may refuse a date in the past. Start it once more; if it stops the same way, this bucket cannot be finished here.",
+    "history-differs": "The destination holds something that is not the start of the source history, so nothing more was written. This happens with a bucket that already has data, or when versions were removed on the source. Start a new migration into an empty bucket.",
+    "history-failed": "The version by version copy stopped. Start it again: what was already copied is not written twice.",
+    "dst-no-lock": "The destination bucket does not have object lock, so nothing was copied into it.",
+    "lock-not-carried": "A retention or legal hold could not be confirmed on the destination, so the bucket is not complete. Do not switch over to it.",
     "access-denied": "Access denied by one of the endpoints.",
     "no-such-bucket": "A bucket does not exist.",
     "unreachable": "An endpoint could not be reached.",

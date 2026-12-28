@@ -22,6 +22,8 @@ describe("ObjectMigrationsController", () => {
     expect(svc.list).toHaveBeenLastCalledWith("u1", undefined);
     await ctl.get(user, "m1");
     await ctl.preflight(user, "m1");
+    await ctl.preflight(user, "m2", { keepVersions: true });
+    expect(svc.preflight).toHaveBeenLastCalledWith("u1", "m2", { keepVersions: true });
     await ctl.setBuckets(user, "m1", pipe<never>(SetBucketsSchema as never, { buckets: [{ srcBucket: "bk1", selected: true }] }));
     await ctl.start(user, "m1", pipe<never>(StartObjectMigrationSchema as never, { phase: "final", acknowledgeWritesFrozen: true }));
     await ctl.verify(user, "m1");

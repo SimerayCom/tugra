@@ -659,7 +659,17 @@ is not one of the moved users, and temporary or external (STS, LDAP) mappings ar
 it stays in the in-memory `/tmp` of a one-off helper and is removed with it. Policies keep the source bucket names, so
 check them if you renamed a bucket.
 
-**Not carried:** object versions, replication, event notifications, SSE keys and object lock.
+**Versions and object lock** (off unless you ask): tick "Keep every version and object lock" before anything is copied
+and run preflight again, or `tugra objects preflight <id> --keep-versions`. A versioned or locked bucket is then copied version
+by version, oldest first, delete markers included. Retention and legal hold are read back on every version, the default
+retention is set after the final pass, and every version is compared by digest afterwards. A locked bucket needs a destination
+that has object lock; a retention that cannot be confirmed there stops the bucket, and governance mode is never bypassed.
+A restart continues from what the destination already holds.
+Buckets with suspended versioning, or whose lock state cannot be read, are not copied this way. A version whose retention
+date has passed may be refused by the destination; the bucket then stops. **Version ids and dates are new on the destination.** The
+destination bucket has to be empty at the start. Deleting extra destination objects does not apply to these buckets.
+
+**Not carried:** replication, event notifications and SSE keys; object versions and object lock unless you keep every version.
 Writes made to the source after the final pass are not copied. The copy runs in a detached helper container
 (`--cap-drop ALL`, read-only root, no docker socket or host mount); the credentials live only in its environment, which is
 visible to `docker inspect` on the target host until the helper is removed, exactly like any Tugra app's environment there.

@@ -32,6 +32,12 @@ const ERROR_KEY: Record<string, string> = {
   "mirror-errors": "objectMigration.error.mirror-errors",
   "helper-missing": "objectMigration.error.helper-missing",
   "verify-failed": "objectMigration.error.verify-failed",
+  "history-differs": "objectMigration.error.history-differs",
+  "history-failed": "objectMigration.error.history-failed",
+  "dst-no-lock": "objectMigration.error.dst-no-lock",
+  "lock-not-carried": "objectMigration.error.lock-not-carried",
+  "lock-expired": "objectMigration.error.lock-expired",
+  "history-marker": "objectMigration.error.history-marker",
 };
 const statusColor = (s: ObjectBucketStatus): string => (s === "FAILED" || s === "DIFFERS" ? "var(--c-r)" : s === "SEEDED" || s === "FINAL" || s === "VERIFIED" ? "var(--c-g)" : s === "PENDING" ? "var(--c-tx3)" : "var(--c-run)");
 
@@ -43,11 +49,12 @@ function contentLine(b: ObjectBucketView, t: ReturnType<typeof useT>): { text: s
     case "QUEUED":
       return { text: t("objectMigration.content.queued"), color: "var(--c-tx3)" };
     case "RUNNING":
+      if (b.history) return { text: t("objectMigration.history.checking", { n }), color: "var(--c-run)" };
       return { text: b.srcObjects ? t("objectMigration.content.runningOf", { n, total: b.srcObjects }) : t("objectMigration.content.running", { n }), color: "var(--c-run)" };
     case "CLEAN":
-      return { text: t("objectMigration.content.clean", { n }), color: "var(--c-g)" };
+      return { text: t(b.history ? "objectMigration.history.clean" : "objectMigration.content.clean", { n }), color: "var(--c-g)" };
     case "DIFFERS":
-      return { text: t("objectMigration.content.differs", { bad, n }), color: "var(--c-r)" };
+      return { text: t(b.history ? "objectMigration.history.differs" : "objectMigration.content.differs", { bad, n }), color: "var(--c-r)" };
     case "FAILED":
       return { text: (b.contentUnread ?? 0) > 0 ? t("objectMigration.content.unread", { n: b.contentUnread ?? 0 }) : t("objectMigration.content.failed"), color: "var(--c-r)" };
     default:
@@ -105,7 +112,8 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
                 <span className="mono" style={{ fontWeight: 600, wordBreak: "break-all" }}>{b.srcBucket}{b.dstBucket !== b.srcBucket ? ` -> ${b.dstBucket}` : ""}</span>
                 <span style={{ color: statusColor(b.status), fontWeight: 600 }}>{t(BUCKET_STATUS_KEY[b.status])}</span>
                 {pct !== null && <span style={{ color: "var(--c-tx3)" }}>{pct}%</span>}
-                {b.doneBytes !== null && b.srcBytes !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && <span style={{ color: "var(--c-tx3)" }}>{fmtBytes(b.doneBytes)} / {fmtBytes(b.srcBytes)}</span>}
+                {b.history && b.doneObjects !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && <span style={{ color: "var(--c-tx3)" }}>{t("objectMigration.history.progress", { n: b.doneObjects })}</span>}
+                {!b.history && b.doneBytes !== null && b.srcBytes !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && <span style={{ color: "var(--c-tx3)" }}>{fmtBytes(b.doneBytes)} / {fmtBytes(b.srcBytes)}</span>}
               </div>
               {pct !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && (
                 <ProgressBar value={pct} max={100} label={b.srcBucket} height={5} track="var(--c-sur)" color="var(--c-run)" style={{ marginTop: 4 }} />
