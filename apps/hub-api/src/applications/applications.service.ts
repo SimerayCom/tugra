@@ -3490,7 +3490,7 @@ export class ApplicationsService {
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
             registryImage: ok ? sd.registryRef : null,
             imageDigest: ok && pullsPublishedImage(app.source) ? sd.digest : null,
-            commitSha: sc?.sha ?? null,
+            commitSha: sc?.sha ?? pinnedSha(dep),
             commitMessage: sc?.message ?? null,
             treeSha: sc ? parseTree(sd.output, markNonce) : null,
             inputFingerprint: ok ? inputFingerprint : null,
@@ -3760,7 +3760,7 @@ export class ApplicationsService {
           // The resolved upstream digest the deploy script echoed (IMAGE pulls only) — provenance +
           // a byte-exact rollback source when the local tag is later pruned.
           imageDigest: ok && !isCompose && pullsPublishedImage(app.source) ? parseImageDigest(combinedOutput) : null,
-          commitSha: cc?.sha ?? null,
+          commitSha: cc?.sha ?? pinnedSha(dep),
           commitMessage: cc?.message ?? null,
           treeSha: cc ? parseTree(combinedOutput, markNonce) : null,
           inputFingerprint: ok ? inputFingerprint : null,
@@ -3850,7 +3850,7 @@ export class ApplicationsService {
             status: "CANCELLED",
             logs: (await this.logForStorage(app.id))(`${e instanceof Error ? e.message : "cancelled"}\nCancelled by user`.slice(0, 65536)),
             ...this.stageData(app.id),
-            commitSha: cc?.sha ?? null,
+            commitSha: cc?.sha ?? pinnedSha(dep),
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
           },
@@ -3869,7 +3869,7 @@ export class ApplicationsService {
             failureEvidence: failure.evidence,
             ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
             ...this.stageData(app.id),
-            commitSha: cc?.sha ?? null,
+            commitSha: cc?.sha ?? pinnedSha(dep),
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
           },
@@ -3960,7 +3960,7 @@ export class ApplicationsService {
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
         registryImage: ok ? plan.registryRef : null,
         imageDigest: ok && !plan.isCompose && pullsPublishedImage(app.source) ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
-        commitSha: cc?.sha ?? null,
+        commitSha: cc?.sha ?? pinnedSha(dep),
         commitMessage: cc?.message ?? null,
         treeSha: cc ? parseTree(fullOutput, plan.markNonce) : null,
         inputFingerprint: ok ? plan.inputFingerprint ?? null : null,
@@ -8794,4 +8794,9 @@ function masked(text: string, hide: string[] | null): string {
   const cut = text.lastIndexOf("\n…(truncated)");
   const whole = cut >= 0 ? `${text.slice(0, text.lastIndexOf("\n", cut - 1) + 1)}…(truncated)` : text;
   return maskLogText(whole, hide);
+}
+
+/** The commit a deployment was pinned to: also what it was about when it ended before its build printed one. */
+function pinnedSha(dep: Pick<Deployment, "commitPinned" | "commitSha">): string | null {
+  return dep.commitPinned ? dep.commitSha : null;
 }

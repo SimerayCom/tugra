@@ -677,14 +677,14 @@ describe("ApplicationsService", () => {
   });
 
   /** A deploy whose agent answers with `output(nonce)`: the nonce is the one the hub gave this deploy (DeployLogHub.begin's second argument). */
-  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null, shared: unknown[] = [], extra: Record<string, unknown> = {}) {
+  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null, shared: unknown[] = [], extra: Record<string, unknown> = {}, row: object = {}) {
     const deployLogs = makeDeployLogs();
     const depUpdate = jest.fn().mockResolvedValue({});
     const nonceNow = () => (deployLogs.begin as jest.Mock).mock.calls.at(-1)?.[1] as string;
     const sendCommand = jest.fn().mockImplementation(async (_s: string, script: string) => answer(nonceNow(), script));
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(appRow), update: jest.fn().mockResolvedValue({}) },
-      deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(prior), findMany: jest.fn().mockResolvedValue([]) },
+      deployment: { create: jest.fn().mockResolvedValue({ id: "d1", ...row }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED", ...row }), findFirst: jest.fn().mockResolvedValue(prior), findMany: jest.fn().mockResolvedValue([]) },
       projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
       ...extra,
     } as unknown as PrismaService;
@@ -693,6 +693,21 @@ describe("ApplicationsService", () => {
     const data = (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
     return { data, sendCommand, deployLogs, nonce: nonceNow() };
   }
+
+  it("a deployment that was pinned to a commit keeps it when it ends before the build says one; any other has none then", async () => {
+    const sha = "c".repeat(40);
+    const gitApp = { ...app, source: "GIT", gitUrl: "https://github.com/x/y.git", gitBranch: "main", buildType: "DOCKERFILE" };
+    const run = async (commitPinned: boolean, answer: () => { exitCode: number; output: string }) =>
+      (await deployWith(gitApp, answer, null, [], {}, { commitSha: sha, commitPinned })).data;
+    const fails = () => ({ exitCode: 1, output: "no such branch" });
+    const throws = () => {
+      throw new Error("the agent is offline");
+    };
+    for (const answer of [fails, throws]) {
+      expect(await run(true, answer)).toMatchObject({ status: "FAILED", commitSha: sha });
+      expect(await run(false, answer)).toMatchObject({ status: "FAILED", commitSha: null });
+    }
+  });
 
   describe("the tree of a deployed commit", () => {
     const T = "e".repeat(40);
@@ -8845,6 +8860,9 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       await a.svc.finalizeAdopted(row(), { exitCode: 3, output: "gate failed", killed: false });
       expect(a.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", kind: "AUTO_ROLLBACK", imageTag: null }) }));
       expect(a.appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { status: "RUNNING" } });
+      const pinned = fx();
+      await pinned.svc.finalizeAdopted(row({ commitSha: "c".repeat(40), commitPinned: true }), { exitCode: 1, output: "boom", killed: false });
+      expect(pinned.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", commitSha: "c".repeat(40) }) }));
       const b = fx();
       await b.svc.finalizeAdopted(row(), { exitCode: 1, output: "boom", killed: false });
       expect(b.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", kind: "DEPLOY" }) }));
