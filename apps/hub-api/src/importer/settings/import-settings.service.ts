@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { TeamAccessService } from "../../common/team-access.service";
 import { AuditService } from "../../audit/audit.service";
@@ -17,6 +17,7 @@ import { channelName, providerConfig } from "./coolify-settings-map";
 import { buildSettingsPlan, destinationKey, taskKey, type PlannedEntry, type SettingsPlan } from "./settings-plan";
 import type { ImportSettingsApplyInput, ImportSettingsPreviewInput } from "./settings.dto";
 import { SETTINGS_SECTIONS, type RawSettings, type SettingsPreview, type SettingsSection, type TargetContext } from "./settings-types";
+import { RunProgressService, withProgress } from "../../run-progress/run-progress.service";
 
 /** Outcome of one selected entry. Codes are fixed strings (the web translates them); no source text, no secret. */
 export interface SettingsEntryResult {
@@ -108,6 +109,7 @@ export class ImportSettingsService {
     private readonly databases: DatabasesService,
     private readonly access: TeamAccessService,
     private readonly backups: BackupsService,
+    @Optional() private readonly runs?: RunProgressService,
   ) {}
 
   async preview(userId: string, input: ImportSettingsPreviewInput): Promise<SettingsPreview> {
@@ -126,19 +128,28 @@ export class ImportSettingsService {
     const made: AppliedSoFar = { destinations: new Map() };
     // in section order: a storage is created before the backup schedules that upload to it
     const order = (id: string): number => SETTINGS_SECTIONS.indexOf(sectionOf(id));
-    for (const id of [...new Set(input.select)].sort((a, b) => order(a) - order(b))) {
-      const entry = plan.planned.get(id);
-      if (!entry) {
-        results.push({ id, section: sectionOf(id), status: "skipped", code: blockedById.get(id) ?? "unknown_entry" });
-        continue;
+    const ids = [...new Set(input.select)].sort((a, b) => order(a) - order(b));
+    const names = new Map(plan.sections.flatMap((s) => s.entries.map((e) => [e.id, e.name] as const)));
+    const lines = ids.filter((id) => plan.planned.has(id)).map((id) => ({ id, name: names.get(id) || sectionOf(id) }));
+    await withProgress(this.runs, { kind: "import.settings", userId, teamId, items: lines }, async (run) => {
+      for (const id of ids) {
+        const entry = plan.planned.get(id);
+        if (!entry) {
+          results.push({ id, section: sectionOf(id), status: "skipped", code: blockedById.get(id) ?? "unknown_entry" });
+          continue;
+        }
+        run.start(id);
+        try {
+          const row = await this.applyOne(userId, teamId, id, entry, input, usedServers, made);
+          results.push(row);
+          run.end(id, row.status === "failed" ? (row.code ?? row.status) : null);
+        } catch (e) {
+          run.end(id, failureCode(e));
+          this.logger.warn(`settings import: ${entry.section} entry failed (${failureCode(e)})`);
+          results.push({ id, section: entry.section, status: "failed", code: failureCode(e) });
+        }
       }
-      try {
-        results.push(await this.applyOne(userId, teamId, id, entry, input, usedServers, made));
-      } catch (e) {
-        this.logger.warn(`settings import: ${entry.section} entry failed (${failureCode(e)})`);
-        results.push({ id, section: entry.section, status: "failed", code: failureCode(e) });
-      }
-    }
+    });
     const counts = { created: 0, skipped: 0, failed: 0 };
     for (const r of results) counts[r.status] += 1;
     const bySection: Record<string, number> = {};

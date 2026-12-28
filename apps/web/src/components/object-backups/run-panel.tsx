@@ -6,7 +6,7 @@ import { formatNumber } from "../../lib/format";
 import { errorKey, issueKey, progressPct, statusKey, statusTone } from "../../lib/object-backup";
 import type { ObkRunView } from "../../lib/types";
 import { BucketResults } from "./bucket-results";
-import { ProgressBar } from "../progress-view";
+import { OpProgress, ProgressView } from "../progress-view";
 
 /** One run: status, who started it, live progress while it runs, the fixed-code reason when it failed, and its per-bucket results. */
 export function RunPanel({ run }: { run: ObkRunView }) {
@@ -28,14 +28,18 @@ export function RunPanel({ run }: { run: ObkRunView }) {
         </span>
       </div>
       {run.status === "RUNNING" && (
-        <div role="status" aria-live="polite">
+        <div>
           {prog ? (
             <>
-              <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.detail.progress", { bucket: prog.bucket, done: formatNumber(prog.done), total: formatNumber(prog.total) })}</div>
-              <ProgressBar value={pct ?? 0} max={100} color="var(--c-run)" fillTestId="obk-progress-bar" label={t("objectBackups.detail.progress", { bucket: prog.bucket, done: formatNumber(prog.done), total: formatNumber(prog.total) })} />
+              <ProgressView
+                summaryOnly
+                title={t("objectBackups.detail.progress", { bucket: prog.bucket, done: formatNumber(prog.done), total: formatNumber(prog.total) })}
+                bar={{ value: pct ?? 0, max: 100 }}
+                data={{ items: [], total: prog.total, done: prog.done, failed: 0, startedAt: run.startedAt }}
+              />
             </>
           ) : (
-            <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.detail.progressWaiting")}</div>
+            <OpProgress title={t("objectBackups.detail.progressWaiting")} since={run.startedAt} />
           )}
         </div>
       )}

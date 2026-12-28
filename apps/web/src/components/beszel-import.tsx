@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import { Badge, Btn, SectionCard } from "./ui";
 import { Field, fieldStyle } from "./form";
 import { useToast } from "./toast";
+import { FollowedRun, useFollowedRun } from "./followed-run";
 import {
   buildApplyInput,
   connectErrorCode,
@@ -140,10 +141,17 @@ export function BeszelImport() {
       previewM.mutate({ sid: s.sessionId, overrides: {} });
     },
   });
+  const run = useFollowedRun("import.beszel");
   const applyM = useMutation({
-    mutationFn: () => api.beszelApply(buildApplyInput(preview!, { overrides, parts, excluded })),
-    onSuccess: setResult,
-    onError: (e) => toast((e as Error).message, "error"),
+    mutationFn: () => api.beszelApply(buildApplyInput(preview!, { overrides, parts, excluded }), run.begin()),
+    onSuccess: (r) => {
+      run.forget();
+      setResult(r);
+    },
+    onError: (e) => {
+      run.refused();
+      toast((e as Error).message, "error");
+    },
   });
   const forgetM = useMutation({
     mutationFn: () => api.beszelDisconnect(sessionId!),
@@ -196,6 +204,7 @@ export function BeszelImport() {
     const err = connectM.isError ? connectErrorCode(connectM.error) : null;
     return (
       <>
+      <FollowedRun run={run} title={t("progressRun.importRunning")} pending={false} />
       {saved.length > 0 && (
         <SectionCard title={t("beszelImport.saved.title")} desc={t("beszelImport.saved.desc")} style={{ maxWidth: 560 }}>
           {saved.map((c) => (
@@ -378,6 +387,7 @@ export function BeszelImport() {
       {applyM.isError && (applyM.error as { status?: number }).status === 409 && (
         <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginBottom: 10 }}>{t("beszelImport.apply.stale")}</div>
       )}
+      <FollowedRun run={run} title={t("progressRun.importRunning")} pending={applyM.isPending} />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <Btn loading={applyM.isPending} disabled={noneSelected || refreshing} onClick={() => applyM.mutate()}>
           {applyM.isPending ? t("beszelImport.apply.applying") : t("beszelImport.apply.button")}

@@ -10,6 +10,7 @@ import { useT } from "../i18n/provider";
 import { blockText, serverBlock } from "../lib/cta-readiness";
 import { rememberImportFocus } from "../lib/import-focus";
 import { BlockedNote } from "./cta-parts";
+import { OpProgress } from "./progress-view";
 import { Card, Btn, Badge, EmptyState } from "./ui";
 import { Modal } from "./modal";
 import { useToast } from "./toast";
@@ -143,6 +144,7 @@ export function DiscoverAdoptCard({ id, autoScan = 0, teamId, server }: { id: st
       </p>
       {block && <p style={{ margin: "0 0 12px" }}><BlockedNote block={block} serverId={id} /></p>}
 
+      {scan.isPending && <OpProgress title={t("progressRun.discoverRunning")} since={scan.submittedAt} />}
       {scan.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginBottom: 8 }}>{(scan.error as Error).message}</div>}
 
       {rows && rows.length === 0 && <EmptyState>{t("servers.noForeignContainers")}</EmptyState>}
@@ -215,6 +217,7 @@ function AdoptStackModal({ id, stack, onClose, onDone }: { id: string; stack: Di
         <div>{t("servers.stackFilesStay")}</div>
       </div>
 
+      {adopt.isPending && <OpProgress title={t("progressRun.adoptRunning")} since={adopt.submittedAt} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <Btn variant="ghost" onClick={onClose} disabled={adopt.isPending}>{t("servers.cancel")}</Btn>
         <Btn onClick={() => adopt.mutate()} disabled={adopt.isPending || !name.trim()}>
@@ -305,6 +308,7 @@ function AdoptModal({
         <div>{t("servers.adoptImageWarning")}</div>
       </div>
 
+      {adopt.isPending && <OpProgress title={t("progressRun.adoptRunning")} since={adopt.submittedAt} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <Btn variant="ghost" onClick={onClose} disabled={adopt.isPending}>{t("servers.cancel")}</Btn>
         <Btn onClick={() => adopt.mutate()} disabled={adopt.isPending || !name.trim()}>

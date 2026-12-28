@@ -7,7 +7,7 @@ const bodiesOf = (fn: jest.Mock): Body[] => fn.mock.calls.map((c) => c[1] as Bod
 
 const backupText = JSON.stringify(BACKUP);
 
-function make(opts: { perms?: string[]; servers?: Array<{ id: string; teamId: string }>; sendCommand?: jest.Mock } = {}) {
+function make(opts: { perms?: string[]; servers?: Array<{ id: string; teamId: string }>; sendCommand?: jest.Mock; runs?: unknown } = {}) {
   const perms = new Set(opts.perms ?? ["monitors", "integrations", "servers:ops"]);
   const access = {
     requirePermission: jest.fn(async (_u: string, _t: string, p: string) => {
@@ -26,7 +26,7 @@ function make(opts: { perms?: string[]; servers?: Array<{ id: string; teamId: st
   const monitors = { create: jest.fn(async (_u: string, _b: unknown) => ({ id: `mon${++n}` })) };
   let c = 0;
   const notifications = { create: jest.fn(async (_u: string, _b: unknown) => ({ id: `chan${++c}` })) };
-  const svc = new KumaImportService(prisma as never, access as never, audit as never, config as never, agentWs as never, monitors as never, notifications as never);
+  const svc = new KumaImportService(prisma as never, access as never, audit as never, config as never, agentWs as never, monitors as never, notifications as never, opts.runs as never);
   return { svc, access, prisma, audit, agentWs, monitors, notifications };
 }
 
@@ -102,6 +102,19 @@ describe("KumaImportService.apply", () => {
     const { svc, monitors } = make({ perms: ["monitors"] });
     await expect(svc.apply("u1", { teamId: "t1", source, createChannelRefs: ["1"] })).rejects.toBeInstanceOf(ForbiddenException);
     expect(monitors.create).not.toHaveBeenCalled();
+  });
+
+  it("tells the live progress one line per monitor and channel it makes, a refused one with its reason", async () => {
+    const run = { start: jest.fn(), end: jest.fn() };
+    const track = jest.fn((_of: unknown, work: (r: typeof run) => Promise<unknown>) => work(run));
+    const { svc, monitors } = make({ runs: { track } });
+    monitors.create.mockRejectedValueOnce(new BadRequestException("not a public address"));
+    const r = await svc.apply("u1", { teamId: "t1", source: { kind: "backup", json: backupText } });
+    const { items } = track.mock.calls[0][0] as { items: { id: string }[] };
+    expect(track.mock.calls[0][0]).toMatchObject({ kind: "import.kuma", userId: "u1", teamId: "t1" });
+    expect(items).toHaveLength(r.totals.monitorsCreated + r.totals.monitorsFailed);
+    expect(run.end.mock.calls.map((c) => c[0]).sort()).toEqual(items.map((i) => i.id).sort());
+    expect(run.end.mock.calls.filter((c) => c[1])).toEqual([[expect.stringMatching(/^monitor:/), "not a public address"]]);
   });
 
   it("imports only the selected monitors", async () => {

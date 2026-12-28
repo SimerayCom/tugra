@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import { api, ApiError } from "../lib/api";
 import { MAX_PROJECT_FILE_BYTES, needsByKind, needsServer, split, type ProjectFileInput, type ProjectFileItem, type ProjectFilePlan, type ProjectFileResult } from "../lib/project-file";
 import { useConfirm } from "./confirm";
+import { FollowedRun, useFollowedRun, type FollowedRunState } from "./followed-run";
 import { Checkbox, Field, Select } from "./form";
 import { Badge, Btn, Card, SectionCard } from "./ui";
 
@@ -33,15 +34,18 @@ export function ProjectFile({ projectId, teamId }: { projectId: string; teamId: 
   const [round, setRound] = useState(0);
   const [asked, setAsked] = useState<{ input: ProjectFileInput; plan: ProjectFilePlan } | null>(null);
   const [result, setResult] = useState<ProjectFileResult | null>(null);
+  const t = useT();
+  const run = useFollowedRun(`project.file:${projectId}`);
   if (result) {
     return <Done projectId={projectId} plan={asked?.plan} result={result} onAgain={() => { setResult(null); setAsked(null); setRound((n) => n + 1); }} />;
   }
   return (
     <>
+      {!asked && <FollowedRun run={run} title={t("progressRun.fileRunning")} pending={false} />}
       <div hidden={!!asked}>
         <Choose key={round} projectId={projectId} onCompared={(input, plan) => setAsked({ input, plan })} />
       </div>
-      {asked && <Review {...asked} teamId={teamId} onCompared={(input, plan) => setAsked({ input, plan })} onBack={() => setAsked(null)} onDone={setResult} />}
+      {asked && <Review {...asked} teamId={teamId} run={run} onCompared={(input, plan) => setAsked({ input, plan })} onBack={() => setAsked(null)} onDone={setResult} />}
     </>
   );
 }
@@ -72,17 +76,19 @@ function Choose({ projectId, onCompared }: { projectId: string; onCompared: (inp
   );
 }
 
-function Review({ input, plan, teamId, onCompared, onBack, onDone }: { input: ProjectFileInput; plan: ProjectFilePlan; teamId: string; onCompared: (input: ProjectFileInput, plan: ProjectFilePlan) => void; onBack: () => void; onDone: (r: ProjectFileResult) => void }) {
+function Review({ input, plan, teamId, run, onCompared, onBack, onDone }: { input: ProjectFileInput; plan: ProjectFilePlan; teamId: string; run: FollowedRunState; onCompared: (input: ProjectFileInput, plan: ProjectFilePlan) => void; onBack: () => void; onDone: (r: ProjectFileResult) => void }) {
   const t = useT();
   const qc = useQueryClient();
   const errorText = useErrorText();
   const [doomed, setDoomed] = useState<ReadonlySet<string>>(new Set());
   const apply = useMutation({
-    mutationFn: () => api.applyProjectFile({ ...input, fingerprint: plan.fingerprint, delete: [...doomed] }),
+    mutationFn: () => api.applyProjectFile({ ...input, fingerprint: plan.fingerprint, delete: [...doomed] }, run.begin()),
     onSuccess: (r) => {
+      run.forget();
       for (const queryKey of [["apps"], ["databases"], ["projects"], ["project", input.projectId]]) void qc.invalidateQueries({ queryKey });
       onDone(r);
     },
+    onError: run.refused,
   });
   const again = useMutation({ mutationFn: (i: ProjectFileInput) => api.planProjectFile(i), onSuccess: (p, i) => {
       apply.reset();
@@ -142,6 +148,7 @@ function Review({ input, plan, teamId, onCompared, onBack, onDone }: { input: Pr
         )}
         <Btn className="phone-wide" variant="ghost" disabled={apply.isPending || again.isPending} onClick={onBack}>{t("projectFile.back")}</Btn>
       </div>
+      <FollowedRun run={run} title={t("progressRun.fileRunning")} pending={apply.isPending} />
       {apply.isError && <p role="alert" style={alert}>{errorText(apply.error)}</p>}
     </div>
   );

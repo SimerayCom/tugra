@@ -9,6 +9,7 @@ import { api } from "../lib/api";
 import { relativeTime } from "../lib/fleet";
 import { SEVERITIES, advisoryUrl, countsOf, distroName, isMalware, totalOf, type AppImageScan, type ImageFinding, type ImageScanRow, type LibraryFinding, type LibraryUpdate, type Severity, type SeverityCounts } from "../lib/image-scan";
 import { useToast } from "./toast";
+import { ProgressView } from "./progress-view";
 import { Btn, SectionCard } from "./ui";
 import { formatFixed } from "../lib/format";
 
@@ -175,10 +176,19 @@ export function AppImageScanCard({ id, onRebuild }: { id: string; onRebuild?: ()
   });
   const data = q.data;
   if (!data?.enabled) return null;
+  const waiting = data.images.filter((i) => i.status === "pending" || i.libraries.status === "pending").length;
   const oldest = data.images.map((i) => i.readAt).sort()[0];
   const list = data.images.flatMap(listDates).sort()[0];
   return (
     <SectionCard title={t("imageScan.title")} desc={t("imageScan.desc")}>
+      {(scan.isPending || waiting > 0) && (
+        <ProgressView
+          summaryOnly
+          title={scan.isPending ? t("progressRun.scanRunning") : undefined}
+          indeterminate={scan.isPending || data.images.length < 2}
+          data={{ items: [], total: data.images.length, done: data.images.length - waiting, failed: 0, startedAt: scan.isPending ? new Date(scan.submittedAt).toISOString() : undefined }}
+        />
+      )}
       {data.images.length === 0 && <p style={{ ...note, margin: 0 }}>{t("imageScan.notYet")}</p>}
       {data.images.map((row) => <ImageRow key={row.container} row={row} named={data.images.length > 1} onRebuild={onRebuild} />)}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 8 }}>

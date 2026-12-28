@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { TeamPermission } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -14,6 +14,7 @@ import { buildHistory, STATS_TYPES, toFiveMinute, type BeszelStatsRecord } from 
 import { metricTiers } from "../metrics/metric-tiers";
 import { buildPlan, channelKey, metricLabel, type PlanView } from "./beszel-plan";
 import type { BeszelApplyInput, BeszelConnectInput, BeszelPreviewInput } from "./dto";
+import { RunProgressService, withProgress } from "../run-progress/run-progress.service";
 
 export const BESZEL_SOURCE_KIND = "beszel";
 const SESSION_TTL_MS = 60 * 60_000;
@@ -54,6 +55,9 @@ export interface BeszelApplyResult {
 
 const zero = (): Record<Outcome, number> => ({ created: 0, existing: 0, failed: 0, skipped: 0 });
 
+/** A line's reason: the hub's own refusals are repeated, anything else is not. */
+const failureText = (e: unknown): string => (e instanceof HttpException ? e.message : "it could not be created");
+
 /**
  * Beszel → Tugra import: a dry-run preview of systems, alert rules, notification channels and 30 days of history, then an
  * apply that is bound to the reviewed preview (hash) and idempotent (an equal monitor or channel is reused, history never
@@ -72,6 +76,7 @@ export class BeszelImportService {
     private readonly notifications: NotificationsService,
     private readonly monitors: MonitorsService,
     @Optional() @Inject(BESZEL_SOURCE_FACTORY) private readonly factory: BeszelSourceFactory = (url) => new BeszelClient(url),
+    @Optional() private readonly runs?: RunProgressService,
   ) {}
 
   // ── permissions ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -167,117 +172,133 @@ export class BeszelImportService {
       const inScope = (systemId: string) => !chosen || chosen.has(systemId);
       const result: BeszelApplyResult = { channels: zero(), monitors: { ...zero(), covered: 0 }, history: { systems: 0, points: 0 }, failures: [], credentialsDropped: false };
 
-      // 1. channels (their ids feed the alert monitors)
-      const channelIds: string[] = [];
-      const existing = await this.existingChannels(session.teamId);
-      for (const c of ctx.view.channels) {
-        const cfg = ctx.internals.channelConfigs.get(c.index);
-        if (c.outcome === "skip" || !cfg) {
-          result.channels.skipped++;
-          continue;
-        }
-        if (c.outcome === "exists") {
-          const found = existing.get(ctx.internals.channelKeys.get(c.index) ?? "");
-          if (found) {
-            channelIds.push(found.id);
-            // a reused channel must also hear about a server going down, since the Status alert is covered by that
-            const missing = STATUS_EVENTS.filter((e) => !found.eventTypes.includes(e));
-            if (ctx.internals.hasStatusAlert && input.parts.channels && missing.length) {
-              try {
-                await this.notifications.update(userId, found.id, { eventTypes: [...found.eventTypes, ...missing] });
-              } catch {
-                result.failures.push({ kind: "channel", ref: String(c.index), reason: "error" });
-              }
-            }
-          }
-          result.channels.existing++;
-          continue;
-        }
-        if (!input.parts.channels) {
-          result.channels.skipped++;
-          continue;
-        }
-        try {
-          const created = await this.notifications.create(userId, {
-            name: `Beszel · ${c.service} · ${c.label}`.slice(0, 120),
-            type: cfg.type,
-            teamId: session.teamId,
-            config: cfg.config,
-            eventTypes: ctx.internals.hasStatusAlert ? [...STATUS_EVENTS] : [],
-          });
-          channelIds.push(created.id);
-          result.channels.created++;
-        } catch (e) {
-          result.channels.failed++;
-          result.failures.push({ kind: "channel", ref: String(c.index), reason: e instanceof BadRequestException ? "rejected" : "error" });
-        }
-      }
-
-      // 2. alert rules → metric monitors
-      for (const a of ctx.view.alerts) {
-        if (!inScope(a.systemId)) continue;
-        if (a.outcome === "covered") result.monitors.covered++;
-        else if (a.outcome === "exists") result.monitors.existing++;
-        else if (a.outcome !== "create") result.monitors.skipped++;
-        else if (!input.parts.alerts) result.monitors.skipped++;
-        else {
-          const m = ctx.internals.monitors.get(a.id);
-          if (!m) {
-            result.monitors.skipped++;
+      const matched = input.parts.history ? ctx.view.systems.filter((s) => s.match && inScope(s.id)) : [];
+      const lines = [
+        ...(input.parts.channels ? ctx.view.channels.filter((c) => c.outcome === "create").map((c) => ({ id: `channel:${c.index}`, name: `${c.service} · ${c.label}` })) : []),
+        ...(input.parts.alerts ? ctx.view.alerts.filter((a) => a.outcome === "create" && inScope(a.systemId)).map((a) => ({ id: `alert:${a.id}`, name: `${a.systemName} · ${a.name}` })) : []),
+        ...matched.map((s) => ({ id: `history:${s.id}`, name: s.match!.serverName })),
+      ];
+      await withProgress(this.runs, { kind: "import.beszel", userId, teamId: session.teamId, items: lines }, async (run) => {
+        // 1. channels (their ids feed the alert monitors)
+        const channelIds: string[] = [];
+        const existing = await this.existingChannels(session.teamId);
+        for (const c of ctx.view.channels) {
+          const cfg = ctx.internals.channelConfigs.get(c.index);
+          if (c.outcome === "skip" || !cfg) {
+            result.channels.skipped++;
             continue;
           }
+          if (c.outcome === "exists") {
+            const found = existing.get(ctx.internals.channelKeys.get(c.index) ?? "");
+            if (found) {
+              channelIds.push(found.id);
+              // a reused channel must also hear about a server going down, since the Status alert is covered by that
+              const missing = STATUS_EVENTS.filter((e) => !found.eventTypes.includes(e));
+              if (ctx.internals.hasStatusAlert && input.parts.channels && missing.length) {
+                try {
+                  await this.notifications.update(userId, found.id, { eventTypes: [...found.eventTypes, ...missing] });
+                } catch {
+                  result.failures.push({ kind: "channel", ref: String(c.index), reason: "error" });
+                }
+              }
+            }
+            result.channels.existing++;
+            continue;
+          }
+          if (!input.parts.channels) {
+            result.channels.skipped++;
+            continue;
+          }
+          run.start(`channel:${c.index}`);
           try {
-            await this.monitors.create(userId, {
-              name: `${m.serverName} · ${metricLabel(m.metric)} ≥ ${m.limit}${m.unit ? (m.unit === "%" ? "%" : ` ${m.unit}`) : ""}`,
-              type: "METRIC",
+            const created = await this.notifications.create(userId, {
+              name: `Beszel · ${c.service} · ${c.label}`.slice(0, 120),
+              type: cfg.type,
               teamId: session.teamId,
-              serverId: m.serverId,
-              metric: m.metric,
-              ...(m.thresholdPct != null ? { thresholdPct: m.thresholdPct } : {}),
-              ...(m.thresholdValue != null ? { thresholdValue: m.thresholdValue } : {}),
-              intervalSec: m.intervalSec,
-              retries: m.retries,
-              channelIds,
+              config: cfg.config,
+              eventTypes: ctx.internals.hasStatusAlert ? [...STATUS_EVENTS] : [],
             });
-            result.monitors.created++;
+            channelIds.push(created.id);
+            result.channels.created++;
+            run.end(`channel:${c.index}`);
           } catch (e) {
-            result.monitors.failed++;
-            result.failures.push({ kind: "alert", ref: a.id, reason: e instanceof BadRequestException || e instanceof ForbiddenException ? "rejected" : "error" });
+            result.channels.failed++;
+            run.end(`channel:${c.index}`, failureText(e));
+            result.failures.push({ kind: "channel", ref: String(c.index), reason: e instanceof BadRequestException ? "rejected" : "error" });
           }
         }
-      }
 
-      // 3. history
-      if (input.parts.history) {
-        const matched = ctx.view.systems.filter((s) => s.match && inScope(s.id));
-        await mapLimit(matched, 3, async (s) => {
-          try {
-            const { rows, before } = await this.historyRows(source, s.id, s.match!.serverId);
-            // Long-range tier: every imported minute, folded to 5-minute buckets. The last 48 h also go to the
-            // 1-minute tier, which serves the 24 h chart; older minutes would be pruned from it at once.
-            // A 5-minute bucket that straddles `before` would be written from only its imported minutes and the
-            // rollup (ON CONFLICT DO NOTHING) could never complete it, so only buckets that END at or before
-            // `before` are written; the straddling one is folded later from Tugra's own minutes.
-            const serverId = s.match!.serverId;
-            const fiveEnd = Math.floor(before / 300_000) * 300_000;
-            const five = toFiveMinute(rows).filter((r) => r.bucket.getTime() < fiveEnd);
-            for (let i = 0; i < five.length; i += 500) {
-              await this.prisma.metricRollup5m.createMany({ data: five.slice(i, i + 500).map((r) => ({ ...r, serverId })), skipDuplicates: true });
+        // 2. alert rules → metric monitors
+        for (const a of ctx.view.alerts) {
+          if (!inScope(a.systemId)) continue;
+          if (a.outcome === "covered") result.monitors.covered++;
+          else if (a.outcome === "exists") result.monitors.existing++;
+          else if (a.outcome !== "create") result.monitors.skipped++;
+          else if (!input.parts.alerts) result.monitors.skipped++;
+          else {
+            const m = ctx.internals.monitors.get(a.id);
+            if (!m) {
+              result.monitors.skipped++;
+              continue;
             }
-            const recentFrom = Date.now() - metricTiers().rollup1mMs;
-            const recent = rows.filter((r) => r.bucket.getTime() >= recentFrom);
-            for (let i = 0; i < recent.length; i += 500) {
-              await this.prisma.metricRollup.createMany({ data: recent.slice(i, i + 500).map((r) => ({ ...r, serverId })), skipDuplicates: true });
+            run.start(`alert:${a.id}`);
+            try {
+              await this.monitors.create(userId, {
+                name: `${m.serverName} · ${metricLabel(m.metric)} ≥ ${m.limit}${m.unit ? (m.unit === "%" ? "%" : ` ${m.unit}`) : ""}`,
+                type: "METRIC",
+                teamId: session.teamId,
+                serverId: m.serverId,
+                metric: m.metric,
+                ...(m.thresholdPct != null ? { thresholdPct: m.thresholdPct } : {}),
+                ...(m.thresholdValue != null ? { thresholdValue: m.thresholdValue } : {}),
+                intervalSec: m.intervalSec,
+                retries: m.retries,
+                channelIds,
+              });
+              result.monitors.created++;
+              run.end(`alert:${a.id}`);
+            } catch (e) {
+              result.monitors.failed++;
+              run.end(`alert:${a.id}`, failureText(e));
+              result.failures.push({ kind: "alert", ref: a.id, reason: e instanceof BadRequestException || e instanceof ForbiddenException ? "rejected" : "error" });
             }
-            if (rows.length) {
-              result.history.systems++;
-              result.history.points += rows.length;
-            }
-          } catch {
-            result.failures.push({ kind: "history", ref: s.id, reason: "error" });
           }
-        });
-      }
+        }
+
+        // 3. history
+        if (input.parts.history) {
+          await mapLimit(matched, 3, async (s) => {
+            run.start(`history:${s.id}`);
+            try {
+              const { rows, before } = await this.historyRows(source, s.id, s.match!.serverId);
+              // Long-range tier: every imported minute, folded to 5-minute buckets. The last 48 h also go to the
+              // 1-minute tier, which serves the 24 h chart; older minutes would be pruned from it at once.
+              // A 5-minute bucket that straddles `before` would be written from only its imported minutes and the
+              // rollup (ON CONFLICT DO NOTHING) could never complete it, so only buckets that END at or before
+              // `before` are written; the straddling one is folded later from Tugra's own minutes.
+              const serverId = s.match!.serverId;
+              const fiveEnd = Math.floor(before / 300_000) * 300_000;
+              const five = toFiveMinute(rows).filter((r) => r.bucket.getTime() < fiveEnd);
+              for (let i = 0; i < five.length; i += 500) {
+                await this.prisma.metricRollup5m.createMany({ data: five.slice(i, i + 500).map((r) => ({ ...r, serverId })), skipDuplicates: true });
+              }
+              const recentFrom = Date.now() - metricTiers().rollup1mMs;
+              const recent = rows.filter((r) => r.bucket.getTime() >= recentFrom);
+              for (let i = 0; i < recent.length; i += 500) {
+                await this.prisma.metricRollup.createMany({ data: recent.slice(i, i + 500).map((r) => ({ ...r, serverId })), skipDuplicates: true });
+              }
+              if (rows.length) {
+                result.history.systems++;
+                result.history.points += rows.length;
+              }
+              run.end(`history:${s.id}`);
+            } catch {
+              result.failures.push({ kind: "history", ref: s.id, reason: "error" });
+              run.end(`history:${s.id}`, "the history could not be read or stored");
+            }
+          });
+        }
+      });
 
       // Credentials are dropped now unless the operator chose to keep them.
       const row = await this.prisma.importSession.findUnique({ where: { id: session.id }, select: { scopeKey: true } });

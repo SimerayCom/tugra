@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
+import { FollowedRun, useFollowedRun } from "../../../../components/followed-run";
 import { OpProgress } from "../../../../components/progress-view";
 import { BackupPolicyCard } from "../../../../components/backups/backup-policy-card";
 import { ComposeDumpsEditor } from "../../../../components/backups/compose-dumps-editor";
@@ -171,10 +172,16 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
   });
   // Restore overwrites the volume and only returns when the agent is done: announce the start, then the end, and
   // keep every Restore button locked while it runs so a second click can never fire a second overwrite.
+  const restoreRun = useFollowedRun(`volume.restore:${id}`);
+  const importRun = useFollowedRun(`volume.import:${id}`);
   const restore = useMutation({
-    mutationFn: ({ bid }: { bid: string; dump: boolean }) => api.restoreVolumeBackup(id, bid),
+    mutationFn: ({ bid }: { bid: string; dump: boolean }) => api.restoreVolumeBackup(id, bid, restoreRun.begin()),
     onMutate: ({ dump }) => { toast(t(dump ? "apps.dumpRestoreStarted" : "apps.volRestoreStarted"), "info"); },
-    onSuccess: (_r, { dump }) => toast(t(dump ? "apps.dumpRestoreDone" : "apps.volRestoreDone"), "success"),
+    onSuccess: (_r, { dump }) => {
+      restoreRun.forget();
+      toast(t(dump ? "apps.dumpRestoreDone" : "apps.volRestoreDone"), "success");
+    },
+    onError: restoreRun.refused,
     onSettled: invalidate,
   });
   // A compose database dump is told by its file (the hub writes `<ts>.dump.gz[.gpg]` for a dump, never for a volume: a volume may
@@ -223,8 +230,9 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
         gzip: impGzip,
         encrypted: impEnc,
         encryptionKey: impEnc ? impKey : undefined,
-      }),
-    onSuccess: () => { setShowImport(false); setImpUrl(""); setImpKey(""); invalidate(); },
+      }, importRun.begin()),
+    onSuccess: () => { importRun.forget(); setShowImport(false); setImpUrl(""); setImpKey(""); invalidate(); },
+    onError: importRun.refused,
   });
 
   return (
@@ -244,7 +252,8 @@ export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServi
         {t("apps.volBackupsWarn")}
       </div>
       {(backupNow.isPending || running) && <OpProgress title={t("progressRun.backupRunning")} since={running?.createdAt ?? backupNow.submittedAt} />}
-      {restore.isPending && <OpProgress title={t("progressRun.restoreRunning")} since={restore.submittedAt} />}
+      <FollowedRun run={restoreRun} title={t("progressRun.restoreRunning")} pending={restore.isPending} />
+      <FollowedRun run={importRun} title={t("progressRun.importRunning")} pending={importMut.isPending} />
       {runDetail && (
         <BackupRunModal
           run={runDetail}

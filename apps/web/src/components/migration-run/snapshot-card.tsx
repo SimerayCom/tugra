@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { formatBytes } from "../../lib/import";
+import { OpProgress } from "../progress-view";
 import { Btn, SectionCard, Spinner } from "../ui";
 import { Field, Select } from "../form";
 import { isTerminalRun } from "../../lib/migration-run";
@@ -123,7 +124,7 @@ export function SnapshotCard({ run }: { run: MigrationRunView }) {
             <div role="status" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               {snap.status === "SKIPPED" && <div style={{ fontSize: 14, fontWeight: 600 }}>{snap.note ? t(NOTE_KEY[snap.note] ?? NOTE_KEY["internal-error"]) : t("migrationRun.snapshot.skipped")}</div>}
               {snap.status === "PLANNED" && (<><div style={{ fontSize: 14, fontWeight: 600 }}>{t("migrationRun.snapshot.reassure")}</div><div style={muted}>{t("migrationRun.snapshot.planned")}</div></>)}
-              {snap.status === "CAPTURING" && <div style={{ fontSize: 14, fontWeight: 600 }}>{t("migrationRun.snapshot.capturing")}</div>}
+              {snap.status === "CAPTURING" && <OpProgress title={t("migrationRun.snapshot.capturing")} since={null} />}
               {snap.status === "SUCCESS" && (<><div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-g)" }}>{t("migrationRun.snapshot.success")}</div><div style={muted}>{t("migrationRun.snapshot.successDesc", { date: snap.expiresAt ? formatDate(snap.expiresAt) : "—", where })}</div></>)}
               {snap.status === "PARTIAL" && <div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-am)" }}>{t("migrationRun.snapshot.partial")}</div>}
               {snap.status === "FAILED" && (<><div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-r)" }}>{t("migrationRun.snapshot.failed")}</div>{snap.note && <div style={muted}>{t(NOTE_KEY[snap.note] ?? NOTE_KEY["internal-error"])}</div>}</>)}

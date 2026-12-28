@@ -5,6 +5,7 @@ import { CheckCircle2, CircleAlert, CircleHelp } from "lucide-react";
 import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { formatBytes } from "../../lib/import";
+import { OpProgress } from "../progress-view";
 import { Btn, SectionCard, Spinner } from "../ui";
 import { useRunPlumbing } from "./use-run-actions";
 import type { MigrationRunView, VerificationReport, VerificationView, VerifyPageSample, VerifyVerdict } from "../../lib/types";
@@ -215,7 +216,7 @@ export function VerifyReportCard({ run }: { run: MigrationRunView }) {
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {q.isLoading && <Spinner />}
-        {run_.isPending && <div role="status" style={muted}>{t("migrationRun.verifyReport.running")}</div>}
+        {run_.isPending && <OpProgress title={t("migrationRun.verifyReport.running")} since={run_.submittedAt} />}
         {q.isError && <div role="alert" style={{ fontSize: 13, color: "var(--c-r)" }}>{t("migrationRun.verifyReport.error")}</div>}
         {!q.isLoading && !report && <div style={muted}>{t("migrationRun.verifyReport.never")}</div>}
         {report && (

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, Optional } from "@nestjs/common";
 import { assertScopes } from "../../api-tokens/scopes.guard";
 import { AppDatabaseLinksService } from "../../applications/app-database-links.service";
 import { ApplicationsService } from "../../applications/applications.service";
@@ -20,6 +20,7 @@ import { placeOf, planOf, type OnlyHere, type Plan, type Planned, type TeamNames
 import { BlueprintFileError, readBlueprint, type BlueprintFile } from "../plan/read";
 import { PlanProblem, type Made, type Services } from "../plan/settle";
 import type { ProjectFileApplyInput, ProjectFilePlan, ProjectFilePlanInput, ProjectFileResult } from "./dto";
+import { RunProgressService, withProgress, type RunTracker } from "../../run-progress/run-progress.service";
 
 type ResultItem = ProjectFileResult["items"][number];
 type Deleted = ProjectFileResult["deleted"][number];
@@ -35,6 +36,9 @@ const REASONS: Partial<Record<PlanProblem["code"], string>> = {
  * deleted only when it is asked for by its ref, and the data on the volumes is kept even then. Every write goes through the service that owns the
  * setting, so permissions, checks and the audit log are the usual ones. Nothing is deployed.
  */
+/** The line of the live progress an item has: what is new has no reference yet. */
+const lineOf = (i: Planned): string => i.ref ?? `new:${i.kind}:${i.environment ?? ""}:${i.name}`;
+
 @Injectable()
 export class ProjectFileService {
   private readonly logger = new Logger(ProjectFileService.name);
@@ -57,6 +61,7 @@ export class ProjectFileService {
     reports: CommitStatusService,
     private readonly tasks: ScheduledTasksService,
     links: AppDatabaseLinksService,
+    @Optional() private readonly runs?: RunProgressService,
   ) {
     this.services = { apps, databases, backups, volumeBackups, gates, checks, reports, tasks, links };
   }
@@ -82,10 +87,14 @@ export class ProjectFileService {
     try {
       this.assertSame(first.fingerprint, input.fingerprint);
       // read again now that no other file can be applied in between
-      const { plan, fingerprint } = await this.compare(userId, input);
+      const { plan, fingerprint, teamId } = await this.compare(userId, input);
       this.assertSame(fingerprint, input.fingerprint);
       const chosen = this.toDelete(plan, input.delete);
-      const result = await this.write(userId, input.projectId, plan, chosen);
+      const lines = [
+        ...plan.items.filter((i) => i.action === "create" || i.action === "change").map((i) => ({ id: lineOf(i), name: i.name })),
+        ...chosen.map((o) => ({ id: `delete:${o.ref}`, name: o.name })),
+      ];
+      const result = await withProgress(this.runs, { kind: "project.file", userId, teamId, items: lines }, (run) => this.write(userId, input.projectId, plan, chosen, run));
       const count = (status: ResultItem["status"]) => result.items.filter((i) => i.status === status).length;
       await this.audit.log({
         actor: userId,
@@ -111,7 +120,7 @@ export class ProjectFileService {
     return chosen.filter((o) => o.kind !== "task" || !apps.has(`app:${plan.taskApps.get(o.ref)}`));
   }
 
-  private async compare(userId: string, input: ProjectFilePlanInput): Promise<{ plan: Plan; file: BlueprintFile; fingerprint: string }> {
+  private async compare(userId: string, input: ProjectFilePlanInput): Promise<{ plan: Plan; file: BlueprintFile; fingerprint: string; teamId: string }> {
     const now = await this.exports.read(userId, input.projectId); // asks for every permission first
     const names = await this.namesOf(now.project.teamId, now.project.id);
     const imageScanOff = !(await this.services.gates.imageScanOn());
@@ -123,7 +132,7 @@ export class ProjectFileService {
       if (e instanceof BlueprintFileError) throw new BadRequestException({ statusCode: 400, code: e.code, message: e.message, line: e.line ?? null });
       throw e;
     }
-    return this.exports.readable(() => ({ file, plan: planOf(file, now, names, { serverId: input.serverId, imageScanOff }), fingerprint: this.fingerprint(now, names, imageScanOff, input) }));
+    return this.exports.readable(() => ({ file, plan: planOf(file, now, names, { serverId: input.serverId, imageScanOff }), fingerprint: this.fingerprint(now, names, imageScanOff, input), teamId: now.project.teamId }));
   }
 
   /** Changes with everything the comparison looks at. It is keyed: the settings can hold secrets, and a bare hash of them could be guessed at. */
@@ -147,18 +156,26 @@ export class ProjectFileService {
     return { server, cluster, gitSource, registry, destination, secretStore, testProfile };
   }
 
-  private async write(userId: string, projectId: string, plan: Plan, chosen: readonly OnlyHere[]): Promise<ProjectFileResult> {
+  private async write(userId: string, projectId: string, plan: Plan, chosen: readonly OnlyHere[], run: RunTracker): Promise<ProjectFileResult> {
     const items: ResultItem[] = [];
+    /** One line of the live progress: a part that went in with a refused setting counts as failed, as in the result. */
+    const tell = async (i: Planned, work: () => Promise<ResultItem>): Promise<ResultItem> => {
+      run.start(lineOf(i));
+      const row = await work();
+      const bad = row.status === "failed" || row.status === "blocked" || row.problems.length > 0;
+      run.end(lineOf(i), bad ? (row.problems[0]?.error ?? row.status) : null);
+      return row;
+    };
     const environments = new Map<string, string>();
     const databaseIds = new Map(plan.databaseIds);
     const made: Made = { databaseId: (environment, name) => databaseIds.get(placeOf(environment, name)) };
 
     const heads = plan.items.filter((i) => i.kind === "project" || i.kind === "environment");
-    for (const i of heads) items.push(await this.head(userId, projectId, i, environments));
+    for (const i of heads) items.push(await tell(i, () => this.head(userId, projectId, i, environments)));
     // every database is there before the first app is linked to one
     const resources = [...plan.items.filter((i) => i.kind === "database"), ...plan.items.filter((i) => i.kind === "app")];
     for (const i of resources) {
-      const row = await this.resource(userId, i, environments.get(i.environment ?? ""), made);
+      const row = await tell(i, () => this.resource(userId, i, environments.get(i.environment ?? ""), made));
       if (i.kind === "database" && row.id && row.status === "created") databaseIds.set(placeOf(i.environment ?? "", i.name), row.id);
       items.push(row);
     }
@@ -167,7 +184,17 @@ export class ProjectFileService {
     const deleted: Deleted[] = [];
     // apps before the databases they are linked to; and nothing goes while its replacement may not be there
     const order = { task: 0, app: 1, database: 2 } as const;
-    for (const o of [...chosen].sort((a, b) => order[a.kind] - order[b.kind])) deleted.push(failed ? { ref: o.ref, kind: o.kind, name: o.name, status: "skipped" } : await this.remove(userId, plan, o));
+    for (const o of [...chosen].sort((a, b) => order[a.kind] - order[b.kind])) {
+      if (failed) {
+        run.end(`delete:${o.ref}`, "left alone: something above it failed");
+        deleted.push({ ref: o.ref, kind: o.kind, name: o.name, status: "skipped" });
+        continue;
+      }
+      run.start(`delete:${o.ref}`);
+      const gone = await this.remove(userId, plan, o);
+      run.end(`delete:${o.ref}`, gone.status === "deleted" ? null : (gone.error ?? gone.status));
+      deleted.push(gone);
+    }
     return { items, deleted, complete: !failed && deleted.every((d) => d.status === "deleted") };
   }
 

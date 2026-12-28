@@ -1054,6 +1054,18 @@ export interface FleetJob<R = unknown> {
   /** Its starter stopped it: the servers that had not started are "halted". */
   stoppedAt?: string;
 }
+/** How far one long request got (GET /run-progress/:key); the work goes on in the hub when the request itself is cut off. */
+export interface RunProgress {
+  kind: string;
+  startedAt: string;
+  finishedAt?: string;
+  total: number;
+  done: number;
+  failed: number;
+  /** The hub stopped while it ran. */
+  interrupted?: boolean;
+  items: { id: string; name: string; state: "pending" | "running" | "done" | "failed" | "halted"; startedAt?: string; finishedAt?: string; error?: string }[];
+}
 /** One row of GET /fleet/jobs: a job the caller started, without its per-server lines. */
 export type FleetJobSummary = Pick<FleetJob, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
 export interface FleetPatchCheckRow {

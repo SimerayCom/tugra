@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowDown, ExternalLink, Lock } from "lucide-react";
 import { useToast } from "../../../../components/toast";
 import { LevelLog } from "../../../../components/level-log";
+import { OpProgress } from "../../../../components/progress-view";
 import { Btn, Card, StatusPill } from "../../../../components/ui";
 import { Chip } from "@/components/choice";
 import { useT } from "../../../../i18n/provider";
@@ -171,6 +172,7 @@ export function DeploymentDetailView({
         {d.kind && d.kind !== "DEPLOY" && <span className="tg-cap" style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)" }}>{t(`apps.kind_${d.kind}`)}</span>}
         {d.rollout && <StatusPill label={ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout} color={rolloutColor(d.rollout)} />}
         {d.isCurrent && <StatusPill label={t("apps.depCurrentVersion")} color="var(--c-g)" />}
+        {d.status === "RUNNING" && <OpProgress title={t("progressRun.deployRunning")} since={d.startedAt ?? null} />}
         {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} />}
         <span style={{ flex: 1 }} />
         {d.cancellable && app.canWrite && (

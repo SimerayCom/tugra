@@ -97,6 +97,7 @@ import { CryptoModule } from "./crypto/crypto.module";
 import { LicenseModule } from "./license/license.module";
 import { ClustersModule } from "./clusters/clusters.module";
 import { CoalesceModule } from "./common/coalesce.module";
+import { RunProgressModule } from "./run-progress/run-progress.module";
 import { HubHealthModule } from "./hub-health/hub-health.module";
 import { McpModule } from "./mcp/mcp.module";
 import { McpOAuthModule } from "./mcp-oauth/mcp-oauth.module";
@@ -202,6 +203,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     LicenseModule, // verifies the signed license at boot + backs the /instance/license endpoints
     ClustersModule, // team-scoped server groups (fleet organization + health rollup)
     HubHealthModule, // owner-only hub self-health (heap, event loop, restarts, Postgres, Redis, queues)
+    RunProgressModule, // how far a long request got, for the client that named it (x-run-key)
     CoalesceModule, // short single-flight cache for the polled panel reads (+ write invalidation)
     McpOAuthModule, // OAuth 2.1 (dynamic registration, authorization code + PKCE, refresh rotation) for MCP clients
     McpModule, // read-only MCP server — AI-agent management over the same team-scoped services

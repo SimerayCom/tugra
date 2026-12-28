@@ -96,7 +96,9 @@ export default function DatabaseDetailPage() {
     // A point-in-time replay runs for minutes to hours in the background — keep the history live while one runs.
     refetchInterval: (q) => (q.state.data?.some((r) => r.status === "RUNNING") ? 5000 : false),
   });
-  const pitrRunning = restores.some((r) => r.kind === "PITR" && r.status === "RUNNING");
+  const pitrRunning = restores.find((r) => r.kind === "PITR" && r.status === "RUNNING");
+  const testRunning = restores.find((r) => r.kind === "VERIFY" && r.status === "RUNNING");
+  const restoreRunning = restores.find((r) => r.kind !== "PITR" && r.kind !== "VERIFY" && r.status === "RUNNING");
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["database", id] });
   const invalidateBackups = () => qc.invalidateQueries({ queryKey: ["backups", id] });
@@ -156,6 +158,12 @@ export default function DatabaseDetailPage() {
     onError: (e) => toast(errMsg(e), "error"),
     onSettled: invalidateRestores,
   });
+  // the hub writes the row of the test when it starts: read it, so the live line has its own time and its page
+  useEffect(() => {
+    if (!verifyLatest.isPending) return;
+    const timer = setTimeout(() => void qc.invalidateQueries({ queryKey: ["restores", id] }), 2000);
+    return () => clearTimeout(timer);
+  }, [verifyLatest.isPending, qc, id]);
   const [cloneOpen, setCloneOpen] = useState(false);
   const clone = useMutation({
     mutationFn: (name: string) => api.cloneDatabase(id, { name }),
@@ -356,10 +364,7 @@ export default function DatabaseDetailPage() {
       {tab === "overview" && (
         provision.isPending || (isDbTransitional(db.status) && !db.connectionUri && db.status !== "NEW") ? (
           <Card style={{ padding: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-              <Spinner />
-              <div style={{ fontWeight: 600 }}>{t("databases.provisioningCardTitle")}</div>
-            </div>
+            <OpProgress title={t("databases.provisioningCardTitle")} since={provision.isPending ? provision.submittedAt : null} />
             <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("databases.provisioningCardBody")}</p>
           </Card>
         ) : db.canWrite && db.connectionUri ? (
@@ -454,7 +459,8 @@ export default function DatabaseDetailPage() {
 
       {tab === "backups" && db.canWrite && pitrAvailable(db) && (
         <div style={{ marginBottom: 16 }}>
-          <DbPitrCard id={id} db={db} running={pitrRunning} destinationType={destinations.find((d) => d.id === db.backupDestinationId)?.type} />
+          {pitrRunning && <OpProgress title={t("progressRun.replayRunning")} since={pitrRunning.createdAt} />}
+          <DbPitrCard id={id} db={db} running={!!pitrRunning} destinationType={destinations.find((d) => d.id === db.backupDestinationId)?.type} />
         </div>
       )}
 
@@ -478,10 +484,18 @@ export default function DatabaseDetailPage() {
           {(backupNow.isPending || backups.some((b) => b.status === "RUNNING")) && (
             <OpProgress title={t("progressRun.backupRunning")} since={backups.find((b) => b.status === "RUNNING")?.createdAt ?? backupNow.submittedAt} />
           )}
-          {(restore.isPending || restoreToMut.isPending || importMut.isPending || restores.some((r) => r.kind !== "PITR" && r.status === "RUNNING")) && (
+          {(verifyLatest.isPending || testRunning) && (
+            <>
+              <OpProgress title={t("progressRun.restoreTestRunning")} since={testRunning?.createdAt ?? verifyLatest.submittedAt} />
+              {testRunning?.databaseId === id && (
+                <Link href={`/databases/${id}/restore-tests/${testRunning.id}`} className="tg-link" style={{ fontSize: 12 }}>{t("restoreTests.details")}</Link>
+              )}
+            </>
+          )}
+          {(restore.isPending || restoreToMut.isPending || importMut.isPending || restoreRunning) && (
             <OpProgress
               title={t("progressRun.restoreRunning")}
-              since={restores.find((r) => r.kind !== "PITR" && r.status === "RUNNING")?.createdAt ?? [restore, restoreToMut, importMut].find((m) => m.isPending)?.submittedAt}
+              since={restoreRunning?.createdAt ?? [restore, restoreToMut, importMut].find((m) => m.isPending)?.submittedAt}
             />
           )}
 

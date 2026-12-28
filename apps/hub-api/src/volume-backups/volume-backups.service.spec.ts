@@ -100,6 +100,15 @@ describe("VolumeBackupsService.importFromUrl", () => {
     expect(cmd).toContain("gpg --batch --yes --passphrase-fd 3 --decrypt 3<<<\"${TUGRA_GPG_KEY:?the backup passphrase is not set}\"");
   });
 
+  it("is recorded as a followed run of its own volume", async () => {
+    const t = make();
+    const track = jest.fn((_of: unknown, work: (r: { start: jest.Mock; end: jest.Mock }) => Promise<unknown>) => work({ start: jest.fn(), end: jest.fn() }));
+    const service = new VolumeBackupsService(t.prisma, t.access, t.audit, t.agentWs, { whileOverwriting: passThrough } as unknown as VolumeBackupRunnerService, {} as VolumeBackupSchedulerService, fakeAlerts, undefined, { track } as never);
+    await service.importFromUrl("u1", "a1", { ...input });
+    expect(track.mock.calls[0][0]).toEqual({ kind: "volume.import", userId: "u1", teamId: "t1", items: [{ id: "data", name: "data" }] });
+    expect(t.agentWs.sendCommand).toHaveBeenCalledTimes(1);
+  });
+
   it("throws (no false success) when the agent import command exits non-zero", async () => {
     const t = make();
     (t.agentWs.sendCommand as jest.Mock).mockResolvedValue({ exitCode: 1, output: "curl: (22) 404" });

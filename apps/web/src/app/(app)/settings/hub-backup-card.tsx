@@ -6,6 +6,7 @@ import { api } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
+import { OpProgress } from "../../../components/progress-view";
 import { Btn, Card } from "../../../components/ui";
 import { ScheduleField, scheduleFromFields, scheduleToFields, type ScheduleValue } from "../../../components/backups/schedule-field";
 import { KeysExportModal } from "./keys-export-modal";
@@ -25,7 +26,10 @@ export function HubBackupCard() {
   const { user } = useAuth();
   const isOwner = !!user?.isInstanceOwner;
 
-  const { data } = useQuery({ queryKey: ["hubBackup"], queryFn: () => api.getHubBackup(), enabled: isOwner, refetchOnWindowFocus: false });
+  const { data } = useQuery({ queryKey: ["hubBackup"], queryFn: () => api.getHubBackup(), enabled: isOwner, refetchOnWindowFocus: false,
+    // both go on in the hub: followed until they end, also after a reload
+    refetchInterval: (q) => (q.state.data && (q.state.data.items.some((b) => b.status === "RUNNING") || q.state.data.drill.last?.status === "RUNNING") ? 4000 : false),
+  });
   const { data: destinations } = useQuery({ queryKey: ["destinations"], queryFn: () => api.listDestinations(), enabled: isOwner, refetchOnWindowFocus: false });
 
   const [enabled, setEnabled] = useState(false);
@@ -75,6 +79,8 @@ export function HubBackupCard() {
     onSuccess: (r) => { invalidate(); toast(r.status === "SUCCESS" ? t("settings.hubBackup_runOk") : t("settings.hubBackup_runStarted"), r.status === "FAILED" ? "error" : "success"); },
     onError: (e) => toast(e instanceof Error ? e.message : t("settings.hubBackup_runFailed"), "error"),
   });
+
+  const running = data?.items.find((b) => b.status === "RUNNING");
 
   if (!isOwner) return null;
 
@@ -138,9 +144,10 @@ export function HubBackupCard() {
 
       <div style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("settings.save")}</Btn>
-        <Btn variant="ghost" onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? "…" : t("settings.hubBackup_runNow")}</Btn>
+        <Btn variant="ghost" onClick={() => run.mutate()} disabled={run.isPending || !!running}>{run.isPending ? "…" : t("settings.hubBackup_runNow")}</Btn>
         <Btn variant="ghost" onClick={() => setShowKeys(true)}>{t("settings.keysExport_title")}</Btn>
       </div>
+      {(run.isPending || running) && <OpProgress title={t("progressRun.hubBackupRunning")} since={running?.createdAt ?? run.submittedAt} />}
       {showKeys && <KeysExportModal onClose={() => setShowKeys(false)} />}
       {data && <RestoreDrillSection data={data} />}
       {data && <DeadmanSection data={data} />}

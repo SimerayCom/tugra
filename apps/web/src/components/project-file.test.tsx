@@ -44,7 +44,7 @@ describe("applying a settings file", () => {
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("The file is applied")).toBeTruthy();
-    expect(apply).toHaveBeenCalledWith({ projectId: "p1", file: "version: 1", fingerprint: "f".repeat(64), delete: [] });
+    expect(apply).toHaveBeenCalledWith({ projectId: "p1", file: "version: 1", fingerprint: "f".repeat(64), delete: [] }, expect.any(String));
     expect(screen.getByRole("link", { name: "web" }).getAttribute("href")).toBe("/apps/a1");
   });
 
@@ -60,7 +60,7 @@ describe("applying a settings file", () => {
     expect(await screen.findByText(/This deletes: Database old \(production\)/)).toBeTruthy();
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByRole("button", { name: "Apply and delete 1 item" }).at(-1)!);
-    await waitFor(() => expect(apply).toHaveBeenCalledWith(expect.objectContaining({ delete: ["database:d1"] })));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith(expect.objectContaining({ delete: ["database:d1"] }), expect.any(String)));
   });
 
   it("offers to compare again when the project changed meanwhile", async () => {

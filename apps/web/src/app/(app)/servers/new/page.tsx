@@ -9,6 +9,7 @@ import { api } from "../../../../lib/api";
 import { roleLabel } from "../../../../lib/status";
 import { useT } from "../../../../i18n/provider";
 import { Button } from "@/components/shadcn/button";
+import { OpProgress } from "../../../../components/progress-view";
 import { BackLink, Btn } from "../../../../components/ui";
 import { Field, Select, TextInput, fieldStyle } from "../../../../components/form";
 import { CopyBtn } from "../../../../components/copy-row";
@@ -229,6 +230,7 @@ function CloudForm() {
             <Select value={serverType} onChange={setServerType} options={HETZNER_SERVER_TYPES} />
           </Field>
           {err && <div style={{ color: "var(--c-r)", fontSize: 13 }}>{err}</div>}
+          {busy && <OpProgress title={t("progressRun.orderRunning")} />}
           <div><Btn type="submit" disabled={busy || !credentialId}>{busy ? "…" : t("servers.provision")}</Btn></div>
         </>
       )}

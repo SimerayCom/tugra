@@ -10,6 +10,7 @@ import { defaultEnvId } from "../lib/resource-new";
 import { scopeByTeam } from "../lib/team-scope";
 import { CopyBtn } from "./copy-row";
 import { Checkbox, Field, Select, Textarea, TextInput } from "./form";
+import { FollowedRun, useFollowedRun, type FollowedRunState } from "./followed-run";
 import { ProjectPicker } from "./project-picker";
 import { Badge, Btn, Card, EmptyState, SectionCard, Spinner } from "./ui";
 
@@ -38,6 +39,8 @@ export function PlatformFileImport() {
   const [preview, setPreview] = useState<PlatformFilePreview | null>(null);
   const [result, setResult] = useState<PlatformFileResult | null>(null);
   const [round, setRound] = useState(0);
+  const t = useT();
+  const run = useFollowedRun("import.platform_file");
   if (result) {
     return (
       <Done
@@ -54,6 +57,7 @@ export function PlatformFileImport() {
   return (
     <>
       {/* kept while the preview is shown: going back finds everything as it was */}
+      {!preview && <FollowedRun run={run} title={t("progressRun.importRunning")} pending={false} />}
       <div hidden={!!preview}>
         <Choose
           key={round}
@@ -63,7 +67,7 @@ export function PlatformFileImport() {
           }}
         />
       </div>
-      {preview && input && <Review input={input} preview={preview} onBack={() => setPreview(null)} onDone={setResult} />}
+      {preview && input && <Review input={input} preview={preview} run={run} onBack={() => setPreview(null)} onDone={setResult} />}
     </>
   );
 }
@@ -190,18 +194,20 @@ function FromDokku() {
   );
 }
 
-function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; preview: PlatformFilePreview; onBack: () => void; onDone: (r: PlatformFileResult) => void }) {
+function Review({ input, preview, run, onBack, onDone }: { input: PlatformFileInput; preview: PlatformFilePreview; run: FollowedRunState; onBack: () => void; onDone: (r: PlatformFileResult) => void }) {
   const t = useT();
   const qc = useQueryClient();
   const errorText = useErrorText();
   const [picked, setPicked] = useState(() => firstChoice(preview));
   const [repositories, setRepositories] = useState<Record<string, RepositoryText>>({});
   const apply = useMutation({
-    mutationFn: () => api.applyPlatformFile({ ...input, ...chosenRefs(preview, picked), ...repositoriesOf(repositories, picked) }),
+    mutationFn: () => api.applyPlatformFile({ ...input, ...chosenRefs(preview, picked), ...repositoriesOf(repositories, picked) }, run.begin()),
     onSuccess: (r) => {
+      run.forget();
       for (const queryKey of [["apps"], ["databases"], ["projects"]]) void qc.invalidateQueries({ queryKey });
       onDone(r);
     },
+    onError: run.refused,
   });
   const flip = (ref: string) =>
     setPicked((had) => {
@@ -260,6 +266,7 @@ function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; 
         )}
         <Btn className="phone-wide" variant="ghost" disabled={apply.isPending} onClick={onBack}>{t("platformFile.back")}</Btn>
       </div>
+      <FollowedRun run={run} title={t("progressRun.importRunning")} pending={apply.isPending} />
       {apply.isError && <span role="alert" style={{ fontSize: 13, color: "var(--c-r)" }}>{errorText(apply.error)}</span>}
     </div>
   );

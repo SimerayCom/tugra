@@ -107,7 +107,6 @@
   "cancel": "Cancel",
   "cancelling": "Cancelling…",
   "unresolvedEnv": "{n} env vars need a value",
-  "failedCount": "{n} failed",
   "rollback": "Roll back",
   "rollingBack": "Rolling back…",
   "rollbackTitle": "Roll back this import?",

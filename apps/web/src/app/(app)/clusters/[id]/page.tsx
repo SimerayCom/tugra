@@ -238,6 +238,7 @@ export default function ClusterDetailPage() {
             )}
           </div>
         </div>
+        {dissolve.isPending && <OpProgress title={t("progressRun.dissolveRunning")} since={dissolve.submittedAt} />}
         {swarmLoading || !swarm ? (
           <Spinner />
         ) : swarm.swarmStatus === "NONE" ? (

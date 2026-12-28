@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { ErrorState } from "../../../../components/error-state";
 import { PageHeader } from "../../../../components/page-header";
 import { useToast } from "../../../../components/toast";
+import { OpProgress } from "../../../../components/progress-view";
 import { Btn, SectionCard, Spinner } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { api, ApiError } from "../../../../lib/api";
@@ -58,6 +59,8 @@ export default function TestRunPage() {
         }
       />
       {r.reason && <p role="status" style={{ fontSize: 13, color: "var(--c-tx2)", margin: "0 0 16px" }}>{t(`testRuns.reason.${r.reason}`)}</p>}
+
+      {r.startedAt && testRunActive(r) && <OpProgress title={t("progressRun.testsRunning")} since={r.startedAt} />}
 
       <SectionCard title={t("testRuns.detailTitle")}>
         <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, margin: 0 }}>

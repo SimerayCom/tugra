@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
 import type { NodeDrainEffect, NodeDrainPreview } from "../lib/types";
+import { OpProgress } from "./progress-view";
 import { Btn, Working } from "./ui";
 import { useToast } from "./toast";
 import { CheckInput } from "@/components/native-controls";
@@ -102,7 +103,7 @@ export function NodeDrainPanel({ clusterId, serverId, name, action, onClose, onD
           <span>{t(action === "drain" ? "clusters.drainAccept" : "clusters.removeAccept")}</span>
         </label>
       )}
-      {go.isPending && <Working text={t("clusters.drainWorking")} />}
+      {go.isPending && <OpProgress title={t("clusters.drainWorking")} since={go.submittedAt} />}
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {preview && !preview.blocked ? (

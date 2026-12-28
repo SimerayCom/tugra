@@ -125,7 +125,7 @@ describe("BeszelImport", () => {
     fireEvent.click(screen.getByLabelText(messages.parts.history));
     fireEvent.click(screen.getByRole("button", { name: messages.apply.button }));
     await screen.findByText(messages.result.title);
-    expect(apply).toHaveBeenCalledWith({ sessionId: "s1", previewHash: "a".repeat(32), parts: { alerts: true, channels: true, history: false }, systemIds: ["sysA"] });
+    expect(apply).toHaveBeenCalledWith({ sessionId: "s1", previewHash: "a".repeat(32), parts: { alerts: true, channels: true, history: false }, systemIds: ["sysA"] }, expect.any(String));
     expect(screen.getByText("1 monitors created, 0 already existed, 1 covered by the built-in offline alert.")).toBeTruthy();
     expect(screen.getByText(messages.result.dropped)).toBeTruthy();
   });

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, HttpException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../../audit/audit.service";
@@ -20,6 +20,7 @@ import {
   type DetectedKuma,
 } from "./kuma-sqlite";
 import { buildPlan, type ImportPlan, type InternalPlan } from "./kuma-plan";
+import { RunProgressService, withProgress, type RunTracker } from "../../run-progress/run-progress.service";
 
 const DETECT_TIMEOUT_MS = 30_000;
 // The first run may have to pull the SQLite image; generous, but bounded.
@@ -58,6 +59,7 @@ export class KumaImportService {
     private readonly agentWs: AgentWsServer,
     private readonly monitors: MonitorsService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly runs?: RunProgressService,
   ) {}
 
   /** Find Uptime Kuma containers on one of the team's servers. */
@@ -83,7 +85,16 @@ export class KumaImportService {
 
     const plan = await this.plan(userId, input.teamId, input.source);
     const selected = input.monitorRefs ? new Set(input.monitorRefs) : null;
+    const wantsChannel = (c: { ref: string; action: string }) => c.action === "create" && createRefs.has(c.ref) && plan.channels.has(c.ref);
+    const wantsMonitor = (m: { ref: string; action: string }) => m.action === "create" && plan.drafts.has(m.ref) && (!selected || selected.has(m.ref));
+    const items = [
+      ...plan.view.channels.filter(wantsChannel).map((c) => ({ id: `channel:${c.ref}`, name: c.name })),
+      ...plan.view.monitors.filter(wantsMonitor).map((m) => ({ id: `monitor:${m.ref}`, name: m.name })),
+    ];
+    return withProgress(this.runs, { kind: "import.kuma", userId, teamId: input.teamId, items }, (run) => this.create(userId, input, plan, createRefs, selected, run));
+  }
 
+  private async create(userId: string, input: KumaApplyInput, plan: InternalPlan, createRefs: ReadonlySet<string>, selected: ReadonlySet<string> | null, run: RunTracker): Promise<ApplyResult> {
     // 1. Channels the user confirmed. Channels that already exist in the team are reused without asking.
     const channelIds = new Map<string, string>();
     const channelResults: ApplyItemResult[] = [];
@@ -99,6 +110,7 @@ export class KumaImportService {
         channelResults.push({ ref: c.ref, name: c.name, status: "skipped" });
         continue;
       }
+      run.start(`channel:${c.ref}`);
       try {
         const created = await this.notifications.create(userId, {
           name: mapped.name,
@@ -109,8 +121,10 @@ export class KumaImportService {
         });
         channelIds.set(c.ref, created.id);
         channelResults.push({ ref: c.ref, name: c.name, status: "created", id: created.id });
+        run.end(`channel:${c.ref}`);
       } catch (e) {
         channelResults.push({ ref: c.ref, name: c.name, status: "failed", error: errorText(e) });
+        run.end(`channel:${c.ref}`, ownAnswer(e));
       }
     }
 
@@ -130,14 +144,19 @@ export class KumaImportService {
       const linked = [...new Set(entry.channelRefs.map((r) => channelIds.get(r)).filter((id): id is string => !!id))];
       const body = CreateMonitorSchema.safeParse({ ...entry.draft, teamId: input.teamId, channelIds: linked });
       if (!body.success) {
-        monitorResults.push({ ref: m.ref, name: m.name, status: "failed", error: body.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+        const error = body.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+        monitorResults.push({ ref: m.ref, name: m.name, status: "failed", error });
+        run.end(`monitor:${m.ref}`, error);
         continue;
       }
+      run.start(`monitor:${m.ref}`);
       try {
         const created = await this.monitors.create(userId, body.data);
         monitorResults.push({ ref: m.ref, name: m.name, status: "created", id: created.id });
+        run.end(`monitor:${m.ref}`);
       } catch (e) {
         monitorResults.push({ ref: m.ref, name: m.name, status: "failed", error: errorText(e) });
+        run.end(`monitor:${m.ref}`, ownAnswer(e));
       }
     }
 
@@ -219,6 +238,9 @@ export class KumaImportService {
     if (!server) throw new NotFoundException("server not found");
   }
 }
+
+/** What the live progress keeps: only the hub's own answers, an unexpected error may carry anything. */
+const ownAnswer = (e: unknown): string => (e instanceof HttpException ? errorText(e) : "failed");
 
 function errorText(e: unknown): string {
   if (e && typeof e === "object") {

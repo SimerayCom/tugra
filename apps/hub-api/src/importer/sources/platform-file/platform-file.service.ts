@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { BadRequestException, HttpException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, HttpException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { AppDatabaseLinksService } from "../../../applications/app-database-links.service";
 import { ApplicationsService } from "../../../applications/applications.service";
 import { AuditService } from "../../../audit/audit.service";
@@ -13,6 +13,7 @@ import { PlatformFileError } from "./fields";
 import { NOTE_LEVELS, type FileDatabase } from "./model";
 import { readPlatformFiles, type PlatformRead } from "./read";
 import type { SettledApp } from "./settle";
+import { RunProgressService, withProgress } from "../../../run-progress/run-progress.service";
 
 type AppResult = PlatformFileResult["apps"][number];
 
@@ -33,6 +34,7 @@ export class PlatformFileService {
     private readonly databases: DatabasesService,
     private readonly links: AppDatabaseLinksService,
     private readonly tasks: ScheduledTasksService,
+    @Optional() private readonly runs?: RunProgressService,
   ) {}
 
   async preview(userId: string, input: PlatformFilePreviewInput): Promise<PlatformFilePreviewView> {
@@ -82,24 +84,34 @@ export class PlatformFileService {
     if (wanted.length || chosen.some((a) => a.databases.length)) await this.access.requirePermission(userId, teamId, "databases");
     const existing = await this.existing(teamId, input.environmentId, read);
 
-    const databases: PlatformFileResult["databases"] = [];
-    const databaseIds = new Map<string, string>();
-    for (const d of wanted) {
-      const row = await this.createDatabase(userId, input, d, existing.databases.get(d.name));
-      databases.push(row);
-      if (row.id) databaseIds.set(d.ref, row.id);
-    }
-    // A value made for an app that exists already cannot be made again: whoever shares it has to be given the same one by hand.
-    const spent = new Set(read.apps.filter((a) => existing.apps.has(a.name)).flatMap((a) => [...a.variables.values()].flatMap((v) => v.secrets ?? [])));
-    const apps: AppResult[] = [];
-    for (const a of chosen) {
-      const had = existing.apps.get(a.name);
-      if (had) apps.push({ ref: a.ref, name: a.name, status: "exists", id: had, missing: [], problems: [] });
-      else apps.push(await this.createApp(userId, input, a, databaseIds, spent));
-    }
-    const made = (rows: { status: string }[]) => rows.filter((r) => r.status === "created").length;
-    await this.audit.log({ actor: userId, action: "import.platform_file", target: teamId, meta: { format: read.format, apps: made(apps), databases: made(databases) } });
-    return { apps, databases };
+    const lines = [...wanted.map((d) => ({ id: `database:${d.ref}`, name: d.name })), ...chosen.map((a) => ({ id: `app:${a.ref}`, name: a.name }))];
+    return withProgress(this.runs, { kind: "import.platform_file", userId, teamId, items: lines }, async (run) => {
+      const databases: PlatformFileResult["databases"] = [];
+      const databaseIds = new Map<string, string>();
+      for (const d of wanted) {
+        run.start(`database:${d.ref}`);
+        const row = await this.createDatabase(userId, input, d, existing.databases.get(d.name));
+        run.end(`database:${d.ref}`, row.status === "failed" ? (row.error ?? row.status) : null);
+        databases.push(row);
+        if (row.id) databaseIds.set(d.ref, row.id);
+      }
+      // A value made for an app that exists already cannot be made again: whoever shares it has to be given the same one by hand.
+      const spent = new Set(read.apps.filter((a) => existing.apps.has(a.name)).flatMap((a) => [...a.variables.values()].flatMap((v) => v.secrets ?? [])));
+      const apps: AppResult[] = [];
+      for (const a of chosen) {
+        const had = existing.apps.get(a.name);
+        if (had) apps.push({ ref: a.ref, name: a.name, status: "exists", id: had, missing: [], problems: [] });
+        else {
+          run.start(`app:${a.ref}`);
+          const row = await this.createApp(userId, input, a, databaseIds, spent);
+          apps.push(row);
+          run.end(`app:${a.ref}`, row.status === "failed" ? (row.error ?? row.status) : row.problems.length ? row.problems[0]!.error : null);
+        }
+      }
+      const made = (rows: { status: string }[]) => rows.filter((r) => r.status === "created").length;
+      await this.audit.log({ actor: userId, action: "import.platform_file", target: teamId, meta: { format: read.format, apps: made(apps), databases: made(databases) } });
+      return { apps, databases };
+    });
   }
 
   private async createDatabase(userId: string, input: PlatformFileApplyInput, d: FileDatabase, had: string | undefined): Promise<PlatformFileResult["databases"][number]> {

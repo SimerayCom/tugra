@@ -32,7 +32,7 @@ import { AgentConnectPanel } from "./import/agent-connect";
 import { ResumeNote } from "./import/resume-note";
 import { StackSteps } from "./import/stack-steps";
 import { NotMovedList } from "./import/not-moved-list";
-import { ProgressBar } from "./progress-view";
+import { ProgressView } from "./progress-view";
 import { coolifyTeams, settingsTeamOf, teamScope } from "../lib/import-team";
 import { TeamMapStep } from "./import/team-map-step";
 import { AgentMatchStep } from "./import/agent-match-step";
@@ -1131,10 +1131,11 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
         {prog.settled && report && <Btn onClick={() => document.getElementById("import-report")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{t("import.stacks.viewReport")}</Btn>}
       </div>
 
-      <ProgressBar value={prog.pct} max={100} height={8} track="var(--c-sur)" color={prog.failed > 0 ? "var(--c-am)" : "var(--c-g)"} label={t("import.timelineTitle")} style={{ marginBottom: 6 }} />
-      <div role="status" aria-live="polite" style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 14 }}>
-        {prog.done}/{prog.total} · {prog.pct}%{prog.failed > 0 ? ` · ${t("import.failedCount", { n: prog.failed })}` : ""}
-      </div>
+      <ProgressView
+        summaryOnly
+        bar={{ value: prog.pct, max: 100 }}
+        data={{ items: [], total: prog.total, done: prog.done, failed: prog.failed, startedAt: prog.settled ? undefined : op.createdAt, over: prog.settled }}
+      />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {op.tasks.map((task, i) => (

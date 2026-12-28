@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../lib/api";
 import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
+import { OpProgress } from "../../../components/progress-view";
 import { Btn } from "../../../components/ui";
 import type { HubBackupView } from "../../../lib/types";
 import { formatDateTime } from "../../../lib/format-time";
@@ -49,10 +50,14 @@ export function RestoreDrillSection({ data }: { data: HubBackupView }) {
     <section aria-label={t("settings.hubBackup_drillTitle")} style={{ marginTop: 18, borderTop: "1px solid var(--c-bd)", paddingTop: 14 }}>
       <div style={{ fontWeight: 600, fontSize: 13 }}>{t("settings.hubBackup_drillTitle")}</div>
       <p style={{ ...note, margin: "4px 0 8px" }}>{t("settings.hubBackup_drillDesc")}</p>
-      <div role="status" style={{ fontSize: 12, color: tone }}>{line}</div>
+      {run.isPending || last?.status === "RUNNING" ? (
+        <OpProgress title={t("progressRun.hubDrillRunning")} since={last?.status === "RUNNING" ? last.createdAt : run.submittedAt} />
+      ) : (
+        <div role="status" style={{ fontSize: 12, color: tone }}>{line}</div>
+      )}
       {data.drill.overdue && <div style={{ ...note, color: "var(--c-am)", marginTop: 4 }}>{t("settings.hubBackup_drillOverdue")}</div>}
       <div style={{ marginTop: 10 }}>
-        <Btn variant="ghost" onClick={() => run.mutate()} disabled={run.isPending || data.items.length === 0}>{run.isPending ? t("settings.hubBackup_drillRunning") : t("settings.hubBackup_drillRun")}</Btn>
+        <Btn variant="ghost" onClick={() => run.mutate()} disabled={run.isPending || last?.status === "RUNNING" || data.items.length === 0}>{run.isPending ? t("settings.hubBackup_drillRunning") : t("settings.hubBackup_drillRun")}</Btn>
       </div>
     </section>
   );

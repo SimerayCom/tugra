@@ -7,6 +7,7 @@ import { sessionGone } from "../../lib/import-recovery";
 import { useT } from "../../i18n/provider";
 import { SectionCard, Btn, Spinner } from "../ui";
 import { useToast } from "../toast";
+import { FollowedRun, useFollowedRun } from "../followed-run";
 import { CopyBtn } from "../copy-row";
 import type { ImportRemoteKind } from "../../lib/types";
 import {
@@ -158,9 +159,11 @@ export function ImportSettingsPanel({ sessionId, kind, opId, teamId, teamName, s
   }, [entries, selected, s3, serverPick, roles, confirmInvites]);
   const dupServers = useMemo(() => (preview ? duplicateServerEntries(preview, inputs) : new Set<string>()), [preview, inputs]);
 
+  const run = useFollowedRun(`import.settings:${sessionId}`);
   const apply = useMutation({
-    mutationFn: () => api.importSettingsApply(buildApplyBody(preview!, inputs, { sessionId, sourceKind: kind, ...(opId ? { opId } : {}), ...(teamId ? { teamId } : {}) })),
+    mutationFn: () => api.importSettingsApply(buildApplyBody(preview!, inputs, { sessionId, sourceKind: kind, ...(opId ? { opId } : {}), ...(teamId ? { teamId } : {}) }), run.begin()),
     onSuccess: (data) => {
+      run.forget();
       const names = Object.fromEntries(entries.map((e) => [e.id, entryTitle(t, e)]));
       setResult({ data, names });
       setS3({}); // the keys are not kept around after they were sent
@@ -168,7 +171,10 @@ export function ImportSettingsPanel({ sessionId, kind, opId, teamId, teamName, s
       toast(t("import.settings.importDone", data.counts), data.counts.failed > 0 ? "error" : "success");
       void q.refetch();
     },
-    onError: (e) => toast((e as Error).message, "error"),
+    onError: (e) => {
+      run.refused();
+      toast((e as Error).message, "error");
+    },
   });
 
   if (kind !== "coolify") return null;
@@ -224,6 +230,7 @@ export function ImportSettingsPanel({ sessionId, kind, opId, teamId, teamName, s
         <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("import.settings.selected", { n: ready.length })}</span>
       </div>
 
+      <FollowedRun run={run} title={t("progressRun.importRunning")} pending={apply.isPending} />
       {result && <ResultList result={result} t={t} />}
     </SectionCard>
   );

@@ -15,6 +15,7 @@ import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetwork
 import { observeServerDate } from "./clock-skew";
 import { hubErrorText } from "../i18n/active";
 import { browserTimeZone } from "./time-zone";
+import { followedBy } from "./run-key";
 import type { WriteOnlyChange } from "./write-only";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
@@ -173,6 +174,7 @@ import type {
   CleanupRunResult,
   FleetJob,
   FleetJobSummary,
+  RunProgress,
   FleetPatchApplyResult,
   AgentUpdateResponse,
   AgentFleetStatus,
@@ -1961,8 +1963,12 @@ export const api = {
   kumaPreview(input: { teamId: string; source: KumaSource }) {
     return apiFetch<KumaPlan>("/monitors/import/kuma/preview", { method: "POST", body: JSON.stringify(input) });
   },
-  kumaApply(input: { teamId: string; source: KumaSource; monitorRefs?: string[]; createChannelRefs?: string[] }) {
-    return apiFetch<KumaApplyResult>("/monitors/import/kuma/apply", { method: "POST", body: JSON.stringify(input) });
+  /** How far one long request of ours got, by the id it was sent with (components/followed-run). */
+  getRunProgress(key: string) {
+    return apiFetch<RunProgress>(`/run-progress/${encodeURIComponent(key)}`);
+  },
+  kumaApply(input: { teamId: string; source: KumaSource; monitorRefs?: string[]; createChannelRefs?: string[] }, runKey?: string) {
+    return apiFetch<KumaApplyResult>("/monitors/import/kuma/apply", { ...followedBy(runKey), method: "POST", body: JSON.stringify(input) });
   },
   // "Read this Coolify": a read-only inventory read through the agent on the Coolify host (owner/admin; explicit opt-in per server).
   coolifyDetect(serverId: string) {
@@ -2480,8 +2486,8 @@ export const api = {
   volumeBackupNow(appId: string) {
     return apiFetch<VolumeBackup[]>(`/apps/${appId}/volume-backups`, { method: "POST" });
   },
-  restoreVolumeBackup(appId: string, id: string) {
-    return apiFetch<{ ok: true }>(`/apps/${appId}/volume-backups/${id}/restore`, { method: "POST" });
+  restoreVolumeBackup(appId: string, id: string, runKey?: string) {
+    return apiFetch<{ ok: true }>(`/apps/${appId}/volume-backups/${id}/restore`, { ...followedBy(runKey), method: "POST" });
   },
   deleteVolumeBackup(appId: string, id: string) {
     return apiFetch<{ ok: true }>(`/apps/${appId}/volume-backups/${id}`, { method: "DELETE" });
@@ -2515,8 +2521,8 @@ export const api = {
   previewSchedule(cron: string, count = 3) {
     return apiFetch<SchedulePreview>(`/backup-schedules/preview?cron=${encodeURIComponent(cron)}&count=${count}`);
   },
-  importVolumeFromUrl(appId: string, body: { volumeName: string; url: string; gzip: boolean; encrypted: boolean; encryptionKey?: string }) {
-    return apiFetch<{ ok: true }>(`/apps/${appId}/volume-backups/import-from-url`, { method: "POST", body: JSON.stringify(body) });
+  importVolumeFromUrl(appId: string, body: { volumeName: string; url: string; gzip: boolean; encrypted: boolean; encryptionKey?: string }, runKey?: string) {
+    return apiFetch<{ ok: true }>(`/apps/${appId}/volume-backups/import-from-url`, { ...followedBy(runKey), method: "POST", body: JSON.stringify(body) });
   },
   exportVolumeBackupUrl(appId: string, id: string, expireHours?: number) {
     return apiFetch<{ url: string; expiresAt: string }>(`/apps/${appId}/volume-backups/${id}/export-url`, {
@@ -2972,8 +2978,8 @@ export const api = {
   planProjectFile(input: ProjectFileInput) {
     return apiFetch<ProjectFilePlan>("/project-file/plan", { method: "POST", body: JSON.stringify(input) });
   },
-  applyProjectFile(input: ProjectFileInput & { fingerprint: string; delete: string[] }) {
-    return apiFetch<ProjectFileResult>("/project-file/apply", { method: "POST", body: JSON.stringify(input) });
+  applyProjectFile(input: ProjectFileInput & { fingerprint: string; delete: string[] }, runKey?: string) {
+    return apiFetch<ProjectFileResult>("/project-file/apply", { ...followedBy(runKey), method: "POST", body: JSON.stringify(input) });
   },
   createProject(teamId: string, name: string) {
     return apiFetch<Project>("/projects", { method: "POST", body: JSON.stringify({ teamId, name }) });
@@ -3318,8 +3324,8 @@ export const api = {
   beszelPreview(input: { sessionId: string; serverOverrides?: Record<string, string | null> }) {
     return apiFetch<BeszelPreview>("/import/beszel/preview", { method: "POST", body: JSON.stringify(input) });
   },
-  beszelApply(input: BeszelApplyInput) {
-    return apiFetch<BeszelApplyResult>("/import/beszel/apply", { method: "POST", body: JSON.stringify(input) });
+  beszelApply(input: BeszelApplyInput, runKey?: string) {
+    return apiFetch<BeszelApplyResult>("/import/beszel/apply", { ...followedBy(runKey), method: "POST", body: JSON.stringify(input) });
   },
   beszelDisconnect(sessionId: string) {
     return apiFetch<void>(`/import/beszel/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
@@ -3328,8 +3334,8 @@ export const api = {
   previewPlatformFile(input: PlatformFileInput) {
     return apiFetch<PlatformFilePreview>("/import/platform-file/preview", { method: "POST", body: JSON.stringify(input) });
   },
-  applyPlatformFile(input: PlatformFileInput & { apps: string[]; databases: string[] }) {
-    return apiFetch<PlatformFileResult>("/import/platform-file/apply", { method: "POST", body: JSON.stringify(input) });
+  applyPlatformFile(input: PlatformFileInput & { apps: string[]; databases: string[] }, runKey?: string) {
+    return apiFetch<PlatformFileResult>("/import/platform-file/apply", { ...followedBy(runKey), method: "POST", body: JSON.stringify(input) });
   },
   // The connection test: checks a pasted token (team, counts, read:sensitive) without storing anything.
   importTest(input: { sourceKind: ImportRemoteKind; teamId: string; baseUrl: string; token: string }) {
@@ -3402,8 +3408,8 @@ export const api = {
   importSettingsPreview(input: { sessionId: string; sourceKind?: ImportRemoteKind; opId?: string; teamId?: string }) {
     return apiFetch<SettingsPreview>("/import/settings/preview", { method: "POST", body: JSON.stringify(input) });
   },
-  importSettingsApply(input: SettingsApplyBody) {
-    return apiFetch<SettingsApplyResult>("/import/settings/apply", { method: "POST", body: JSON.stringify(input) });
+  importSettingsApply(input: SettingsApplyBody, runKey?: string) {
+    return apiFetch<SettingsApplyResult>("/import/settings/apply", { ...followedBy(runKey), method: "POST", body: JSON.stringify(input) });
   },
   getImportOperation(opId: string) {
     return apiFetch<ImportOperation>(`/import/operations/${encodeURIComponent(opId)}`);

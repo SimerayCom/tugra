@@ -9,7 +9,7 @@ const plain = (over: Row = {}): Row => ({ source: "IMAGE", image: "nginx:1", ser
 const state = (apps: Row[] = [plain()], databases: Row[] = [], more: Row[] = []): ExportInput =>
   input(project({ teamId: "t1", environments: [environment({ applications: apps.map((a, i) => app({ id: `a${i + 1}`, ...a })), databases: databases.map((d, i) => database({ id: `d${i + 1}`, engine: "POSTGRES", version: "16", image: "postgres:16", serverId: "s1", ...d })) }), ...more.map((e) => environment(e))] }), NAMES);
 
-function make(first: ExportInput = state()) {
+function make(first: ExportInput = state(), runs?: object) {
   let now = first;
   const list = (rows: object[] = []) => ({ findMany: jest.fn(async () => rows) });
   const prisma = { server: list([{ id: "s1", name: "fra-1" }]), cluster: list(), gitSource: list(), registry: list(), backupDestination: list(), secretProvider: list(), testProfile: list() };
@@ -23,7 +23,7 @@ function make(first: ExportInput = state()) {
   const tasks = { create: ok(), update: ok(), remove: ok() };
   const gates = { imageScanOn: jest.fn(async () => true), set: ok() };
   const links = { create: jest.fn(async (_u: string, _a: string, i: { envVar: string }) => ({ envVar: i.envVar })) };
-  const svc = new ProjectFileService(prisma as never, audit as never, crypto as never, exports as never, projects as never, apps as never, databases as never, {} as never, {} as never, gates as never, {} as never, {} as never, tasks as never, links as never);
+  const svc = new ProjectFileService(prisma as never, audit as never, crypto as never, exports as never, projects as never, apps as never, databases as never, {} as never, {} as never, gates as never, {} as never, {} as never, tasks as never, links as never, runs as never);
   return { svc, prisma, audit, exports, projects, apps, databases, gates, tasks, links, change: (next: ExportInput) => (now = next) };
 }
 
@@ -143,6 +143,27 @@ describe("ProjectFileService", () => {
     expect(w.databases.createPinned.mock.calls[0]![1]).toMatchObject({ name: "main", environmentId: "e9", serverId: "s1" });
     expect(w.apps.create.mock.calls[0]![1]).toMatchObject({ name: "web", environmentId: "e9", deploy: false });
     expect(w.links.create).toHaveBeenCalledWith("u1", "a9", { databaseId: "d9", envVar: "DATABASE_URL" });
+  });
+
+  it("each new part has a progress line of its own", async () => {
+    const said: Array<[string, string | null]> = [];
+    const asked: Array<{ id: string; name: string }> = [];
+    const runs = {
+      track: async (of: { items: Array<{ id: string; name: string }> }, work: (r: object) => Promise<unknown>) => {
+        asked.push(...of.items);
+        return work({ start: () => undefined, end: (id: string, error?: string | null) => said.push([id, error ?? null]) });
+      },
+    };
+    const w = make(state(), runs);
+    w.apps.create.mockRejectedValueOnce(new BadRequestException("no room"));
+    await run(w, fileOf(state(), (f) => {
+      for (const name of ["one", "two"]) f.environments[0].apps.push({ name, server: "fra-1", source: { type: "IMAGE", image: "nginx:1" }, domains: { expose: "none" } });
+    }));
+    expect(asked.map((i) => i.name)).toEqual(["one", "two"]);
+    expect(new Set(asked.map((i) => i.id)).size).toBe(2);
+    const lines = asked.map((a) => said.find(([id]) => id === a.id)?.[1] ?? null);
+    expect(lines[0]).not.toBeNull();
+    expect(lines[1]).toBeNull();
   });
 
   it("what belongs into an environment that could not be made is not made elsewhere", async () => {

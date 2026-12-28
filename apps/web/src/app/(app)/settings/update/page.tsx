@@ -21,7 +21,8 @@ import { NoteBox, ProblemRow, SeverityMark } from "../../../../components/status
 import { AffectedAppsCard } from "../../../../components/update/affected-apps";
 import { CommandSteps } from "../../../../components/update/command-steps";
 import { UpdateRunReport } from "../../../../components/update/update-run";
-import { Btn, EmptyState, LinkBtn, SectionCard, Working } from "../../../../components/ui";
+import { OpProgress } from "../../../../components/progress-view";
+import { Btn, EmptyState, LinkBtn, SectionCard } from "../../../../components/ui";
 
 const text = { margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5, overflowWrap: "anywhere" } as const;
 
@@ -125,7 +126,7 @@ function Review() {
       <StaleNote query={pre} />
       <Answers p={p} checking={checking} />
       {checking ? (
-        <SectionCard title={t("instanceUpdate.apps.title")}><Working text={t("instanceUpdate.apps.checking")} /></SectionCard>
+        <SectionCard title={t("instanceUpdate.apps.title")}><OpProgress title={t("instanceUpdate.apps.checking")} since={p.check.startedAt ?? (check.isPending ? check.submittedAt : undefined)} /></SectionCard>
       ) : p.check.state === "checked" && p.apps ? (
         <AffectedAppsCard apps={p.apps} />
       ) : (

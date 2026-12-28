@@ -24,6 +24,7 @@ import { GIB, planRetention } from "../backups/retention";
 import { nextRuns } from "../common/cron";
 import type { VolumeBackupConfigInput, VolumeImportFromUrlInput, VolumePolicyInput } from "./dto";
 import { SHARED_POOL, policyAlertId, poolBudgetGb, poolKeyOf } from "./policy";
+import { RunProgressService, withProgress } from "../run-progress/run-progress.service";
 
 export const VolumeBackupViewSchema = z.object({
   id: z.string(),
@@ -116,6 +117,7 @@ export class VolumeBackupsService {
     private readonly scheduler: VolumeBackupSchedulerService,
     private readonly alerts: BackupAlertsService,
     @Optional() private readonly commands?: RestoreCommandsService,
+    @Optional() private readonly runs?: RunProgressService,
   ) {}
 
   /** Send a script that overwrites `target`; it stays on the "in flight" list until the agent has said how it ended, across a restart of the hub too. */
@@ -123,6 +125,14 @@ export class VolumeBackupsService {
     if (!this.commands) return this.agentWs.sendCommand(serverId, command, "backup", timeoutMs);
     const item = { id: target, label: `${app.name}:${target}`, serverIds: [serverId], teamId: app.teamId };
     return this.commands.run({ serverId, item, audit: { ...audit, failed: `${audit.action}_failed`, target: app.id } }, command, timeoutMs);
+  }
+
+  /** The restore or import of one volume as a followed run: one line, there after a reload too. */
+  private recorded(kind: string, userId: string, app: Application, volumeName: string, work: () => Promise<void>): Promise<void> {
+    return withProgress(this.runs, { kind, userId, teamId: app.teamId, items: [{ id: volumeName, name: volumeName }] }, (run) => {
+      run.start(volumeName);
+      return work();
+    });
   }
 
   async backupNow(userId: string, appId: string): Promise<VolumeBackupView[]> {
@@ -166,7 +176,7 @@ export class VolumeBackupsService {
     if (!target && !item?.dump) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
     const home = requireDataServer(app); // another server has no such volume, or an old copy of it
     // One restore or import per volume at a time (two concurrent wipe+extracts corrupt each other), and no backup of it meanwhile.
-    await this.runner.whileOverwriting(home, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), app, async () => {
+    await this.recorded("volume.restore", userId, app, backup.volumeName, () => this.runner.whileOverwriting(home, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), app, async () => {
       // Read from the backup's OWN destination, not the app's current one.
       const dest = await this.runner.destinationSpecById(backup.destinationId);
       // A LOCAL file lives on the disk of the server that ran the backup; after an app move that is no longer this
@@ -239,7 +249,7 @@ export class VolumeBackupsService {
         );
       }
       await this.audit.log({ actor: userId, action: "app.volume_restore", target: appId, meta: { backupId } });
-    });
+    }));
   }
 
   /**
@@ -276,10 +286,13 @@ export class VolumeBackupsService {
    * `opts.timeoutMs` lets the migration ingest scale the restore window to the artifact size (default 5 min).
    */
   async importFromUrl(userId: string, appId: string, input: VolumeImportFromUrlInput, opts: { timeoutMs?: number; maxDecodedBytes?: number } = {}): Promise<void> {
-    const res = await this.importFromUrlDetailed(userId, appId, input, opts);
-    if (res.exitCode === VOLUME_BUSY_EXIT) throw volumeBusy();
-    if (res.exitCode === VOLUME_IN_USE_EXIT) throw volumeInUse();
-    if (!res.ok) throw new BadGatewayException("volume import failed");
+    const app = await this.requireWrite(userId, appId);
+    await this.recorded("volume.import", userId, app, input.volumeName, async () => {
+      const res = await this.importFromUrlDetailed(userId, appId, input, opts);
+      if (res.exitCode === VOLUME_BUSY_EXIT) throw volumeBusy();
+      if (res.exitCode === VOLUME_IN_USE_EXIT) throw volumeInUse();
+      if (!res.ok) throw new BadGatewayException("volume import failed");
+    });
   }
 
   /**

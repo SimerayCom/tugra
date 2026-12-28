@@ -10,6 +10,7 @@ import { scheduleSentence } from "../lib/job-ping";
 import { defaultChannelSelection, defaultMonitorSelection } from "../lib/monitors";
 import type { KumaApplyResult, KumaContainer, KumaPlan, KumaSource, KumaWarning } from "../lib/types";
 import { Btn, Card, Working, LinkBtn } from "./ui";
+import { FollowedRun, useFollowedRun } from "./followed-run";
 import { Checkbox, Field, Select } from "./form";
 import { RadioInput } from "@/components/native-controls";
 
@@ -121,6 +122,7 @@ export function KumaImport() {
     },
   });
 
+  const run = useFollowedRun("import.kuma");
   const apply = useMutation({
     mutationFn: () =>
       api.kumaApply({
@@ -128,12 +130,14 @@ export function KumaImport() {
         source: source as KumaSource,
         monitorRefs: [...selected],
         createChannelRefs: [...channelSel],
-      }),
+      }, run.begin()),
     onSuccess: (r) => {
+      run.forget();
       setResult(r);
       qc.invalidateQueries({ queryKey: ["monitors"] });
       qc.invalidateQueries({ queryKey: ["channels"] });
     },
+    onError: run.refused,
   });
 
   const onFile = async (file: File | undefined) => {
@@ -330,6 +334,7 @@ export function KumaImport() {
           <Btn variant="ghost" onClick={startOver} disabled={apply.isPending}>{t("monitors.kuma.startOver")}</Btn>
           {importable.length > 0 && selected.size === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("monitors.kuma.noneSelected")}</span>}
         </div>
+        <FollowedRun run={run} title={t("progressRun.importRunning")} pending={apply.isPending} />
         {apply.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 13 }}>{errorText(t, apply.error)}</div>}
       </div>
     );
@@ -338,6 +343,7 @@ export function KumaImport() {
   // ── source ──
   return (
     <Card style={{ padding: 16 }}>
+      <FollowedRun run={run} title={t("progressRun.importRunning")} pending={false} />
       <form
         onSubmit={(e) => {
           e.preventDefault();

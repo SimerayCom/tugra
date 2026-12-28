@@ -95,7 +95,7 @@ describe("KumaImport — backup file", () => {
       source: { kind: "backup", json: '{"monitorList":[]}' },
       monitorRefs: ["1"],
       createChannelRefs: ["10", "11"],
-    });
+    }, expect.any(String));
     expect(await screen.findByText("Imported 1 monitors and 1 alerts.")).toBeTruthy();
     expect(screen.getByText(/1 could not be imported\./)).toBeTruthy();
     expect(screen.getByRole("link", { name: /View uptime/ }).getAttribute("href")).toBe("/monitors");

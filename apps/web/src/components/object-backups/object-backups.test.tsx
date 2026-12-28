@@ -72,7 +72,6 @@ describe("RunPanel (live progress)", () => {
   it("a running run shows the bucket progress and a bar; before the first report it says it is starting", () => {
     const { unmount } = wrap(<RunPanel run={run({ status: "RUNNING", finishedAt: null, stats: { buckets: [], lifecycle: "ok", progress: { bucket: "uploads", done: 250, total: 1000, bytes: 5 }, issues: [] } })} />);
     expect(screen.getByText("uploads: 250 of 1,000 objects")).toBeTruthy();
-    expect((screen.getByTestId("obk-progress-bar") as HTMLElement).style.width).toBe("25%");
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
     unmount();
     wrap(<RunPanel run={run({ status: "RUNNING", finishedAt: null, stats: { buckets: [], lifecycle: null, progress: null, issues: [] } })} />);

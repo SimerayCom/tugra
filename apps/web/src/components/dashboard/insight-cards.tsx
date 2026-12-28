@@ -10,9 +10,11 @@ import { fmtBytes, formatUptime, relativeTime } from "../../lib/fleet";
 import { formatDuration } from "../../lib/backups";
 import { LIST_LIMIT, limitRows } from "../../lib/dashboard-lists";
 import { domainCheckHref } from "../../lib/domain-check";
-import { CERT_WARN_DAYS, certsExpiringSoon, checkUpdatesBatched, migrationDigest, osUpdateDigest, outdatedAgents, uptimeSummary } from "../../lib/dashboard-health";
-import type { DashboardBackupRow, DashboardDeployRow, DomainView, Monitor, ServerView } from "../../lib/types";
+import { CERT_WARN_DAYS, certsExpiringSoon, checkUpdatesBatched, migrationDigest, OS_CHECK_BATCH, osUpdateDigest, outdatedAgents, uptimeSummary } from "../../lib/dashboard-health";
+import type { DashboardBackupRow, DashboardDeployRow, DomainView, FleetPatchCheckResult, FleetPatchCheckRow, Monitor, ServerView } from "../../lib/types";
 import { useT } from "../../i18n/provider";
+import { ProgressRun, useFleetJob } from "../progress-run";
+import { OpProgress } from "../progress-view";
 import { ActivitySpinner, Btn, StatusPill } from "../ui";
 import { ListCard, ListRow } from "../list";
 import { ErrorState } from "../error-state";
@@ -173,12 +175,25 @@ export function UpdatesCard({ servers }: { servers: ServerView[] }) {
   const behind = outdatedAgents(servers, version?.current);
   const { shown, total } = limitRows(behind);
   const onlineIds = servers.filter((s) => s.status === "ONLINE").map((s) => s.id);
-  const os = useMutation({ mutationFn: (ids: string[]) => checkUpdatesBatched(ids, (batch) => api.bulkCheckUpdates(batch)) });
-  const digest = os.data ? osUpdateDigest(onlineIds.length, os.data) : null;
+  // the check of this card, apart from the one of a few selected servers in the update window. One check runs in the hub and is followed line by line; a fleet above its size is asked for in parts
+  const { job, begin } = useFleetJob<FleetPatchCheckRow>("patch-check:dashboard");
+  const os = useMutation({
+    mutationFn: async (ids: string[]): Promise<FleetPatchCheckResult | null> => {
+      if (ids.length > OS_CHECK_BATCH) return checkUpdatesBatched(ids, (batch) => api.bulkCheckUpdates(batch));
+      begin(await api.startCheckUpdatesJob(ids));
+      return null;
+    },
+  });
+  const running = !!job && !job.finishedAt;
+  const checkedRows: FleetPatchCheckResult | null = os.data ?? (job?.finishedAt
+    ? { results: job.items.map((i) => i.result ?? { serverId: i.serverId, online: i.state === "failed", ...(i.state === "failed" ? { error: "failed" } : {}) }), skipped: job.skipped }
+    : null);
+  const asked = os.data ? onlineIds.length : (job?.total ?? 0) + (job?.skipped.length ?? 0);
+  const digest = checkedRows ? osUpdateDigest(asked, checkedRows) : null;
   const withUpdates = digest?.withUpdates ?? 0;
   const partial = !!digest && digest.checked < digest.total && !digest.failed;
   const failed = os.isError || !!digest?.failed;
-  const osText = os.isPending ? t("dashboard.updatesOsChecking")
+  const osText = os.isPending || running ? t("dashboard.updatesOsChecking")
     : digest ? (withUpdates > 0 ? (withUpdates === 1 ? t("dashboard.updatesOsSomeOne") : t("dashboard.updatesOsSome", { n: withUpdates }))
       : failed ? t("dashboard.updatesOsFailed")
       : digest.checked === 0 && digest.total > 0 ? t("dashboard.updatesOsNoAccess")
@@ -205,9 +220,23 @@ export function UpdatesCard({ servers }: { servers: ServerView[] }) {
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", padding: "10px 16px" }}>
         <div style={grow}>
           <div style={{ fontSize: 12, fontWeight: 600 }}>{t("dashboard.updatesOs")}</div>
-          <div role="status" style={{ ...sub, color: withUpdates > 0 || failed || partial ? "var(--c-am)" : "var(--c-tx3)" }}>{osText}</div>
+          <div role="status" style={{ ...sub, color: withUpdates > 0 || failed || partial ? "var(--c-am)" : "var(--c-tx3)" }}>
+            <span>{osText}</span>
+            {digest && !os.isPending && !running && job?.finishedAt && !os.data && <span> · {relativeTime(job.finishedAt)}</span>}
+          </div>
         </div>
-        <Btn variant="ghost" disabled={onlineIds.length === 0} loading={os.isPending} onClick={() => os.mutate(onlineIds)}>{t("dashboard.updatesOsCheck")}</Btn>
+        <Btn variant="ghost" disabled={onlineIds.length === 0} loading={os.isPending || running} onClick={() => os.mutate(onlineIds)}>{t("dashboard.updatesOsCheck")}</Btn>
+        {running ? (
+          <div style={{ flexBasis: "100%" }}>
+            <ProgressRun
+              job={job}
+              nameOf={(id) => servers.find((s) => s.id === id)?.name ?? id}
+              resultOf={(i) => (i.result?.error ? { text: t("progressRun.state_failed"), tone: "bad", detail: i.result.error } : null)}
+            />
+          </div>
+        ) : os.isPending ? (
+          <div style={{ flexBasis: "100%" }}><OpProgress title={t("dashboard.updatesOsChecking")} since={os.submittedAt} /></div>
+        ) : null}
       </div>
     </DashCard>
   );
