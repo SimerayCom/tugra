@@ -21,6 +21,8 @@ export interface HealthRow {
   state: HealthState;
   problems: HealthProblem[];
   unknown: "first_backup_pending" | "schedule_unreadable" | "destination_removed" | "volumes_unreadable" | null;
+  /** Why the alert about it has not reached every channel; absent on an older hub. */
+  alertWait?: "no_channel" | "refused" | null;
   canWrite: boolean;
 }
 export interface DatabaseHealth extends HealthRow {

@@ -8,10 +8,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { backupVolumesOf, composeOptInOf } from "../volume-backups/backup-volumes";
 import { dataServerOf } from "../volume-backups/data-server";
 import { hasOwnSchedule, policyAlertId } from "../volume-backups/policy";
-import { BackupAlertsService, missingWindowMs } from "./backup-alerts.service";
+import { BackupAlertsService, missingWindowMs, type BackupKind } from "./backup-alerts.service";
 import { BACKUP_PLACES, backupPlace, HEALTH_PROBLEMS, HEALTH_STATES, HEALTH_UNKNOWNS, judgeHealth, type HealthSchedule, type HealthVerdict } from "./backup-health";
 import { BackupsService } from "./backups.service";
 import type { BackupFixInput } from "./dto";
+import { ALERT_WAITS, type AlertWait } from "./missing-alert";
 import { nextRestoreTest, RESTORE_TEST_SELECT, restoreTestOn, restoreTestSchedule } from "./restore-test-plan";
 import { RestoreTestResultSchema } from "./restore-test-runs";
 
@@ -28,6 +29,8 @@ const Stored = {
   /** Everything that is wrong, worst first. */
   problems: z.array(z.enum(HEALTH_PROBLEMS)),
   unknown: z.enum(HEALTH_UNKNOWNS).nullable(),
+  /** The alert about the overdue backup or restore test has not reached every channel: `no_channel` none takes it, `refused` one could not. */
+  alertWait: z.enum(ALERT_WAITS).nullable(),
   canWrite: z.boolean(),
 };
 export const DatabaseHealthSchema = z.object({
@@ -118,7 +121,7 @@ export class BackupHealthService {
     const dests = new Map((await this.prisma.backupDestination.findMany({ where: { id: { in: [...destIds] } }, select: DEST_SELECT })).map((d) => [d.id, d]));
     const serverById = new Map(servers.map((s) => [s.id, s]));
     const placeOf = (serverId: string, r: Run, homeId = serverId) => backupPlace(r.destinationId, r.destinationId ? dests.get(r.destinationId) : null, serverById.get(homeId), (r.hostServerId ?? serverId) !== homeId);
-    const stored = (x: { serverId: string; teamId: string; homeId?: string }, ok: Run | undefined, schedules: HealthSchedule[], verdict: HealthVerdict, canWrite: boolean) => {
+    const stored = (x: { serverId: string; teamId: string; homeId?: string }, ok: Run | undefined, schedules: HealthSchedule[], verdict: HealthVerdict, canWrite: boolean, alertWait: AlertWait | null = null) => {
       const dest: Dest | undefined = ok?.destinationId ? dests.get(ok.destinationId) : undefined;
       const next = schedules.map((s) => (s.cron || s.intervalHours ? nextRestoreTest(s.cron ? { cron: s.cron } : { intervalHours: s.intervalHours! }, now) : null)).filter((d): d is Date => !!d);
       return {
@@ -131,8 +134,16 @@ export class BackupHealthService {
         state: verdict.state,
         problems: verdict.problems,
         unknown: verdict.unknown,
+        alertWait,
         canWrite,
       };
+    };
+    const waitOf = async (v: HealthVerdict, ...of: ["overdue" | "test_missing", BackupKind, string][]) => {
+      for (const [problem, kind, id] of of) {
+        const wait = v.problems.includes(problem) ? await this.alerts.missingAlertWait(kind, id) : null;
+        if (wait) return wait;
+      }
+      return null;
     };
     const none: HealthVerdict = { state: "healthy", problems: [], unknown: null };
 
@@ -167,7 +178,7 @@ export class BackupHealthService {
           serverName: serverById.get(d.serverId)?.name ?? null,
           serverOnline: serverById.get(d.serverId)?.status === "ONLINE",
           stopped: d.status === "STOPPED",
-          ...stored(d, ok, schedules, state ? none : verdict, !!p?.has("backups") && !!p.has("databases")),
+          ...stored(d, ok, schedules, state ? none : verdict, !!p?.has("backups") && !!p.has("databases"), state ? null : await waitOf(verdict, ["overdue", "database", d.id], ["test_missing", "verify", d.id])),
           ...(state ? { state } : {}),
           testsOn,
           testable: logical.ok.has(d.id),
@@ -214,7 +225,7 @@ export class BackupHealthService {
           now,
         );
         const state = p?.enabled === false ? "excluded" : a.status === "NEW" ? "not_started" : null;
-        volumes.push({ ...base, volume, ...stored(a, ok, schedules, state ? none : verdict, canWrite), ...(state ? { state } : {}) });
+        volumes.push({ ...base, volume, ...stored(a, ok, schedules, state ? none : verdict, canWrite, state ? null : await waitOf(verdict, ["overdue", "volume", own ? key : a.id])), ...(state ? { state } : {}) });
       }
     }
     return { databases, volumes };

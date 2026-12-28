@@ -64,6 +64,15 @@ describe("backup health", () => {
     expect(screen.queryByText(/Every database has/)).toBeNull();
   });
 
+  it("says that nobody was told of an overdue backup, and where to change that", async () => {
+    show({ databases: [db("late", { state: "problem", problems: ["overdue"], alertWait: "no_channel" }), db("later", { state: "problem", problems: ["overdue"], alertWait: "refused" }), db("told", { state: "problem", problems: ["overdue"], alertWait: null })], volumes: [] });
+    const rows = await list();
+    expect(rows[0]).toHaveTextContent(/No notification channel takes this alert/);
+    expect(within(rows[0]).getByRole("link", { name: "Notification channels" })).toHaveAttribute("href", "/notifications");
+    expect(rows[1]).toHaveTextContent(/did not reach every channel/);
+    expect(rows[2]).not.toHaveTextContent(/alert/);
+  });
+
   it("the tiles count and filter", async () => {
     show(SAMPLE);
     await list();

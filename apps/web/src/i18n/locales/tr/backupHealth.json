@@ -25,6 +25,11 @@
     "destination_removed": "Son yedeğin gönderildiği depo artık burada tanımlı değil; bu yüzden yedeğin hâlâ durup durmadığını söyleyemiyoruz",
     "volumes_unreadable": "Bu uygulamanın birimleri okunamadı"
   },
+  "alertWait": {
+    "no_channel": "Kimseye haber verilemedi: bu uyarıyı alan bir bildirim kanalı yok. Kanal eklendikten sonra bir saat içinde gönderilir.",
+    "refused": "Uyarı bütün kanallara ulaşmadı. Her saat yeniden denenir.",
+    "channels": "Bildirim kanalları"
+  },
   "statusUnknown": "Durum bilinmiyor",
   "ok": "Sağlıklı",
   "needsLook": "Bakılmalı",

@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Injectable, Logger } from "@nestjs/common";
 import { RestoreKind } from "@prisma/client";
 import { parseExpression } from "cron-parser";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { isSettled, missingTargets, parseMissingAlert, type AlertWait, type MissingAlert } from "./missing-alert";
 import { RESTORE_TEST_SELECT, restoreTestOn, restoreTestSchedule } from "./restore-test-plan";
 import { hasOwnSchedule, isCarvedOut, policyAlertId } from "../volume-backups/policy";
 import { backupVolumesOf, composeOptInOf } from "../volume-backups/backup-volumes";
@@ -19,6 +22,10 @@ const DAY_MS = 24 * HOUR_MS;
 const FAIL_TTL_SEC = 30 * 86_400;
 /** `backup_missing` is re-armed after this long even without a recovery (a monthly reminder, not a spam loop). */
 const MISSING_TTL_SEC = 30 * 86_400;
+/** Who works on one missing alert, for the short time of handing it over; a hub that stopped there gives it up by itself. */
+const LEASE_SEC = 120;
+/** How long a success waits for an alert that is being handed over at that moment. */
+const LEASE_WAIT_MS = 10_000;
 /** A schedule is "missing" when no SUCCESS backup exists within WINDOW_FACTOR × its interval. */
 export const MISSING_WINDOW_FACTOR = 2;
 /** Floor so a 1-hour schedule isn't flagged by a single slow run. */
@@ -28,6 +35,7 @@ const CRON_SAMPLES = 12;
 
 const failKey = (kind: BackupKind, id: string) => `backupalert:fail:${kind}:${id}`;
 const missingKey = (kind: BackupKind, id: string) => `backupalert:missing:${kind}:${id}`;
+const missingLease = (kind: BackupKind, id: string) => `backupalert:missing-lease:${kind}:${id}`;
 const watchKey = (kind: BackupKind, id: string) => `backupalert:watch:${kind}:${id}`;
 
 /**
@@ -68,7 +76,8 @@ export function missingWindowMs(opts: { intervalHours?: number | null; cron?: st
  *     alert clears the state and fires ONE `backup_recovered`.
  *  3. MISSING-BACKUP WATCHDOG — {@link checkDatabases}/{@link checkApps}: for every resource with backups
  *     ENABLED and no SUCCESS inside its window, fire `backup_missing` ONCE (state-deduped, re-armed only by
- *     a success), catching a schedule that silently stopped producing runs at all.
+ *     a success), catching a schedule that silently stopped producing runs at all. Once = once per channel
+ *     that took it: with no channel, or one that refused it, it stays owed ({@link tellMissing}).
  *
  * State lives in Redis (like the notification dedupe). Failure paths are FAIL-OPEN (a Redis hiccup sends the
  * alert rather than dropping it); the watchdog is FAIL-CLOSED (a hiccup skips this tick — it re-checks next
@@ -104,20 +113,23 @@ export class BackupAlertsService {
    */
   async recover(kind: BackupKind, id: string, teamId: string, ctx: Record<string, unknown>): Promise<boolean> {
     let failed = false;
-    let missing = false;
+    let missing: "all" | string[] = [];
     try {
       failed = (await this.redis.get(failKey(kind, id))) != null;
-      missing = (await this.redis.get(missingKey(kind, id))) != null;
-      if (failed || missing) await this.redis.del(failKey(kind, id), missingKey(kind, id));
+      if ((await this.redis.get(missingKey(kind, id))) != null) missing = await this.takeMissing(kind, id);
+      if (failed) await this.redis.del(failKey(kind, id));
     } catch {
       return false; // can't read state → stay silent (a missed recovery beats a false one)
     }
-    if (!failed && !missing) return false;
     // The verify drill has its own recovery event; database + volume share backup_recovered.
     const event = kind === "verify" ? "verify_recovered" : "backup_recovered";
-    await this.notifications
-      .fireForEvent(teamId, event, { ...ctx, kind, reason: missing ? "missing" : "failed" })
-      .catch(() => undefined);
+    const said = { ...ctx, kind, reason: missing.length ? "missing" : "failed" };
+    if (failed || missing === "all") {
+      await this.notifications.fireForEvent(teamId, event, said).catch(() => undefined);
+      return true;
+    }
+    if (!missing.length) return false; // healthy, or nobody was told that it was missing
+    await this.notifications.fireForEventFailed(teamId, event, said, { only: missing }).catch(() => undefined);
     return true;
   }
 
@@ -131,29 +143,29 @@ export class BackupAlertsService {
     for (const d of dbs) {
       const window = missingWindowMs({ intervalHours: d.backupIntervalHours, cron: d.backupCron }, now);
       if (window == null) continue;
-      const lastOk = await this.prisma.backup.findFirst({
-        where: { databaseId: d.id, status: "SUCCESS" },
-        orderBy: { createdAt: "desc" },
-        select: { createdAt: true, completedAt: true },
-      });
-      const first = lastOk
-        ? null
-        : await this.prisma.backup.findFirst({ where: { databaseId: d.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
-      const ref = await this.referenceTime("database", d.id, lastOk, first, now);
-      if (ref == null || now.getTime() - ref.getTime() <= window) continue;
-      if (!(await this.claimMissing("database", d.id))) continue;
-      await this.notifications
-        .fireForEvent(d.teamId, "backup_missing", {
-          kind: "database",
-          dbId: d.id,
-          dbName: d.name,
-          engine: d.engine,
-          version: d.version,
-          lastSuccessAt: lastOk ? (lastOk.completedAt ?? lastOk.createdAt).toISOString() : "",
-          windowHours: String(Math.round(window / HOUR_MS)),
-        })
-        .catch(() => undefined);
-      fired++;
+      const look = async (): Promise<Overdue | null> => {
+        const lastOk = await this.prisma.backup.findFirst({
+          where: { databaseId: d.id, status: "SUCCESS" },
+          orderBy: { createdAt: "desc" },
+          select: { createdAt: true, completedAt: true },
+        });
+        const first = lastOk
+          ? null
+          : await this.prisma.backup.findFirst({ where: { databaseId: d.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+        return overdue(await this.referenceTime("database", d.id, lastOk, first, now), window, now, lastOk);
+      };
+      const due = await look();
+      if (!due) continue;
+      const told = await this.tellMissing("database", d.id, d.teamId, "backup_missing", {
+        kind: "database",
+        dbId: d.id,
+        dbName: d.name,
+        engine: d.engine,
+        version: d.version,
+        lastSuccessAt: due.lastAt,
+        windowHours: String(Math.round(window / HOUR_MS)),
+      }, look);
+      if (told) fired++;
     }
     if (fired) this.logger.warn(`backup watchdog: ${fired} database(s) with no recent successful backup`);
     return fired;
@@ -203,28 +215,27 @@ export class BackupAlertsService {
     now: Date,
     volumeName: string,
   ): Promise<boolean> {
-    const lastOk = await this.prisma.volumeBackup.findFirst({
-      where: { appId: a.id, ...scope, status: "SUCCESS" },
-      orderBy: { createdAt: "desc" },
-      select: { createdAt: true, completedAt: true },
-    });
-    const first = lastOk
-      ? null
-      : await this.prisma.volumeBackup.findFirst({ where: { appId: a.id, ...scope }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
-    const ref = await this.referenceTime("volume", alertId, lastOk, first, now);
-    if (ref == null || now.getTime() - ref.getTime() <= window) return false;
-    if (!(await this.claimMissing("volume", alertId))) return false;
-    await this.notifications
-      .fireForEvent(a.teamId, "backup_missing", {
-        kind: "volume",
-        appId: a.id,
-        appName: a.name,
-        ...(volumeName ? { volumeName } : {}),
-        lastSuccessAt: lastOk ? (lastOk.completedAt ?? lastOk.createdAt).toISOString() : "",
-        windowHours: String(Math.round(window / HOUR_MS)),
-      })
-      .catch(() => undefined);
-    return true;
+    const look = async (): Promise<Overdue | null> => {
+      const lastOk = await this.prisma.volumeBackup.findFirst({
+        where: { appId: a.id, ...scope, status: "SUCCESS" },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true, completedAt: true },
+      });
+      const first = lastOk
+        ? null
+        : await this.prisma.volumeBackup.findFirst({ where: { appId: a.id, ...scope }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+      return overdue(await this.referenceTime("volume", alertId, lastOk, first, now), window, now, lastOk);
+    };
+    const due = await look();
+    if (!due) return false;
+    return this.tellMissing("volume", alertId, a.teamId, "backup_missing", {
+      kind: "volume",
+      appId: a.id,
+      appName: a.name,
+      ...(volumeName ? { volumeName } : {}),
+      lastSuccessAt: due.lastAt,
+      windowHours: String(Math.round(window / HOUR_MS)),
+    }, look);
   }
 
   /**
@@ -238,32 +249,27 @@ export class BackupAlertsService {
     for (const p of policies) {
       const window = missingWindowMs({ cron: p.cron }, now);
       if (window == null) continue;
-      const lastOk = await this.prisma.objectBackupRun.findFirst({
-        where: { policyId: p.id, kind: "BACKUP", status: "SUCCESS" },
-        orderBy: { startedAt: "desc" },
-        select: { startedAt: true, finishedAt: true },
-      });
-      const first = lastOk ? null : await this.prisma.objectBackupRun.findFirst({ where: { policyId: p.id, kind: "BACKUP" }, orderBy: { startedAt: "asc" }, select: { startedAt: true } });
-      const ref = await this.referenceTime(
-        "object",
-        p.id,
-        lastOk ? { createdAt: lastOk.startedAt, completedAt: lastOk.finishedAt } : null,
-        first ? { createdAt: first.startedAt } : null,
-        now,
-      );
-      if (ref == null || now.getTime() - ref.getTime() <= window) continue;
-      if (!(await this.claimMissing("object", p.id))) continue;
-      await this.notifications
-        .fireForEvent(p.teamId, "backup_missing", {
-          kind: "object",
-          dbName: `Object storage: ${p.name}`,
-          engine: "Object storage",
-          version: "",
-          lastSuccessAt: lastOk ? (lastOk.finishedAt ?? lastOk.startedAt).toISOString() : "",
-          windowHours: String(Math.round(window / HOUR_MS)),
-        })
-        .catch(() => undefined);
-      fired++;
+      const look = async (): Promise<Overdue | null> => {
+        const run = await this.prisma.objectBackupRun.findFirst({
+          where: { policyId: p.id, kind: "BACKUP", status: "SUCCESS" },
+          orderBy: { startedAt: "desc" },
+          select: { startedAt: true, finishedAt: true },
+        });
+        const first = run ? null : await this.prisma.objectBackupRun.findFirst({ where: { policyId: p.id, kind: "BACKUP" }, orderBy: { startedAt: "asc" }, select: { startedAt: true } });
+        const lastOk = run ? { createdAt: run.startedAt, completedAt: run.finishedAt } : null;
+        return overdue(await this.referenceTime("object", p.id, lastOk, first ? { createdAt: first.startedAt } : null, now), window, now, lastOk);
+      };
+      const due = await look();
+      if (!due) continue;
+      const told = await this.tellMissing("object", p.id, p.teamId, "backup_missing", {
+        kind: "object",
+        dbName: `Object storage: ${p.name}`,
+        engine: "Object storage",
+        version: "",
+        lastSuccessAt: due.lastAt,
+        windowHours: String(Math.round(window / HOUR_MS)),
+      }, look);
+      if (told) fired++;
     }
     if (fired) this.logger.warn(`backup watchdog: ${fired} object backup polic(ies) with no recent successful run`);
     return fired;
@@ -286,32 +292,31 @@ export class BackupAlertsService {
       if (!restoreTestOn(d, d.team)) continue;
       const window = missingWindowMs(restoreTestSchedule(d, d.team).schedule, now);
       if (window == null) continue;
-      const lastAttempt = await this.prisma.restore.findFirst({
-        where: { databaseId: d.id, kind: RestoreKind.VERIFY },
-        orderBy: { createdAt: "desc" },
-        select: { createdAt: true, completedAt: true },
-      });
-      // Never tested, but it came due and was skipped (no room, server away): waiting is counted from the first skip. Neither: there was no
-      // backup to test yet, and that is not an overdue test.
-      const firstSkip = lastAttempt ? null : await this.prisma.restoreSkip.findFirst({ where: { databaseId: d.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
-      // referenceTime: latest attempt → its time; none ever → first-seen watch marker (skip the first tick so
-      // enabling verify on an old db does not alert instantly).
-      const ref = await this.referenceTime("verify", d.id, lastAttempt, firstSkip, now);
-      if (!lastAttempt && !firstSkip) continue;
-      if (ref == null || now.getTime() - ref.getTime() <= window) continue;
-      if (!(await this.claimMissing("verify", d.id))) continue;
-      await this.notifications
-        .fireForEvent(d.teamId, "verify_missing", {
-          kind: "verify",
-          dbId: d.id,
-          dbName: d.name,
-          engine: d.engine,
-          version: d.version,
-          lastVerifiedAt: d.lastVerifiedAt ? d.lastVerifiedAt.toISOString() : "",
-          windowHours: String(Math.round(window / HOUR_MS)),
-        })
-        .catch(() => undefined);
-      fired++;
+      const look = async (): Promise<Overdue | null> => {
+        const lastAttempt = await this.prisma.restore.findFirst({
+          where: { databaseId: d.id, kind: RestoreKind.VERIFY },
+          orderBy: { createdAt: "desc" },
+          select: { createdAt: true, completedAt: true },
+        });
+        // Never tested, but it came due and was skipped (no room, server away): waiting is counted from the first skip. Neither: there was no
+        // backup to test yet, and that is not an overdue test.
+        const firstSkip = lastAttempt ? null : await this.prisma.restoreSkip.findFirst({ where: { databaseId: d.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+        // referenceTime: latest attempt → its time; none ever → first-seen watch marker (skip the first tick so
+        // enabling verify on an old db does not alert instantly).
+        const ref = await this.referenceTime("verify", d.id, lastAttempt, firstSkip, now);
+        return lastAttempt || firstSkip ? overdue(ref, window, now, lastAttempt) : null;
+      };
+      if (!(await look())) continue;
+      const told = await this.tellMissing("verify", d.id, d.teamId, "verify_missing", {
+        kind: "verify",
+        dbId: d.id,
+        dbName: d.name,
+        engine: d.engine,
+        version: d.version,
+        lastVerifiedAt: d.lastVerifiedAt ? d.lastVerifiedAt.toISOString() : "",
+        windowHours: String(Math.round(window / HOUR_MS)),
+      }, look);
+      if (told) fired++;
     }
     if (fired) this.logger.warn(`verify watchdog: ${fired} database(s) with no recent restore-verify drill`);
     return fired;
@@ -368,8 +373,69 @@ export class BackupAlertsService {
     return Number.isFinite(v) && v > 0 ? new Date(v) : null;
   }
 
-  /** Atomically claim the right to fire `backup_missing` (true only the first time until a success clears it). */
-  private async claimMissing(kind: BackupKind, id: string): Promise<boolean> {
-    return this.redis.firstInWindow(missingKey(kind, id), MISSING_TTL_SEC).catch(() => false);
+  /** Why the alert about this missing backup (or restore test) has not reached every channel yet; null when nothing waits, or it cannot be told. */
+  async missingAlertWait(kind: BackupKind, id: string): Promise<AlertWait | null> {
+    const a = parseMissingAlert(await this.redis.get(missingKey(kind, id)).catch(() => null));
+    return a && a !== "all" ? (a.wait ?? null) : null;
   }
+
+  /**
+   * Hand the alert to the channels that take it and do not have it yet, and keep which ones took it. True when at least one did now.
+   * One worker at a time (the lease). `stillMissing` is asked after it is written down that the alert goes out: a backup that succeeded
+   * before that stops it here, and one that succeeds later finds the record and tells the same channels ({@link recover}).
+   */
+  private async tellMissing(kind: BackupKind, id: string, teamId: string, event: string, ctx: Record<string, unknown>, stillMissing: () => Promise<unknown>): Promise<boolean> {
+    const key = missingKey(kind, id);
+    const token = randomUUID();
+    if (!(await this.redis.acquireLease(missingLease(kind, id), token, LEASE_SEC).catch(() => false))) return false;
+    try {
+      const raw = await this.redis.get(key);
+      const before = parseMissingAlert(raw);
+      if (before === "all" || (before && isSettled(before))) return false;
+      const to = missingTargets(before, await this.notifications.subscribed(teamId, event, ctx));
+      const sent = before?.sent ?? [];
+      const going: MissingAlert = to.length ? { sent, owed: to, trying: true } : { sent, owed: [], ...(sent.length ? {} : { wait: "no_channel" as const }) };
+      const kept = JSON.stringify(going);
+      if (!(await this.redis.compareAndSet(key, raw, kept, MISSING_TTL_SEC))) return false; // the schedule was changed meanwhile
+      if (!(await stillMissing())) {
+        if (raw === null) await this.redis.compareAndDelete(key, kept);
+        else await this.redis.compareAndSet(key, kept, raw, MISSING_TTL_SEC);
+        return false;
+      }
+      if (!to.length) return false;
+      const refused = await this.notifications.fireForEventFailed(teamId, event, ctx, { only: to }).catch(() => to);
+      const took = to.filter((c) => !refused.includes(c));
+      const after: MissingAlert = { sent: [...sent, ...took], owed: refused, ...(refused.length ? { wait: "refused" as const } : {}) };
+      await this.redis.compareAndSet(key, kept, JSON.stringify(after), MISSING_TTL_SEC);
+      return took.length > 0;
+    } catch {
+      return false; // fail-closed: the next look tries again
+    } finally {
+      await this.redis.releaseLease(missingLease(kind, id), token).catch(() => undefined);
+    }
+  }
+
+  /** End the missing state: which channels have the alert. Waits for one that is being handed over; when that takes too long the next success ends it. */
+  private async takeMissing(kind: BackupKind, id: string): Promise<"all" | string[]> {
+    const token = randomUUID();
+    const until = Date.now() + LEASE_WAIT_MS;
+    while (!(await this.redis.acquireLease(missingLease(kind, id), token, LEASE_SEC))) {
+      if (Date.now() >= until) return [];
+      await sleep(100);
+    }
+    try {
+      const a = parseMissingAlert(await this.redis.get(missingKey(kind, id)));
+      if (!a) return [];
+      await this.redis.del(missingKey(kind, id));
+      return a === "all" ? a : a.trying ? [...a.sent, ...a.owed] : a.sent;
+    } finally {
+      await this.redis.releaseLease(missingLease(kind, id), token).catch(() => undefined);
+    }
+  }
+}
+
+type Overdue = { lastAt: string };
+function overdue(ref: Date | null, window: number, now: Date, last: { createdAt: Date; completedAt: Date | null } | null): Overdue | null {
+  if (ref == null || now.getTime() - ref.getTime() <= window) return null;
+  return { lastAt: last ? (last.completedAt ?? last.createdAt).toISOString() : "" };
 }

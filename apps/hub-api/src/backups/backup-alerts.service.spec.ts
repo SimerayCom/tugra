@@ -1,4 +1,5 @@
 import { Logger } from "@nestjs/common";
+import { fakeChannels, fakeRedis } from "./testing/alerts-fixture";
 import { BackupAlertsService, cronMaxGapMs, missingWindowMs } from "./backup-alerts.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -9,25 +10,9 @@ beforeAll(() => void jest.spyOn(Logger.prototype, "warn").mockImplementation(() 
 const H = 3_600_000;
 const DAY = 24 * H;
 
-/** In-memory RedisService stand-in (TTL ignored; firstInWindow = SET NX). */
-function fakeRedis() {
-  const m = new Map<string, string>();
-  return {
-    m,
-    get: jest.fn(async (k: string) => m.get(k) ?? null),
-    set: jest.fn(async (k: string, v: string) => void m.set(k, v)),
-    del: jest.fn(async (...ks: string[]) => void ks.forEach((k) => m.delete(k))),
-    firstInWindow: jest.fn(async (k: string) => {
-      if (m.has(k)) return false;
-      m.set(k, "1");
-      return true;
-    }),
-  };
-}
-
 function make(opts: { dbs?: unknown[]; apps?: unknown[]; policies?: unknown[]; lastOk?: unknown; firstRow?: unknown } = {}) {
   const redis = fakeRedis();
-  const fireForEvent = jest.fn().mockResolvedValue(undefined);
+  const { world, fireForEvent, notifications } = fakeChannels();
   const findFirst = jest.fn(async (args: { where: { status?: string }; orderBy: { createdAt: string } }) =>
     args.where.status === "SUCCESS" ? (opts.lastOk ?? null) : (opts.firstRow ?? null),
   );
@@ -38,8 +23,8 @@ function make(opts: { dbs?: unknown[]; apps?: unknown[]; policies?: unknown[]; l
     volumeBackup: { findFirst },
     volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue(opts.policies ?? []) },
   } as unknown as PrismaService;
-  const svc = new BackupAlertsService(prisma, redis as unknown as RedisService, { fireForEvent } as unknown as NotificationsService);
-  return { svc, redis, fireForEvent, prisma, findFirst };
+  const svc = new BackupAlertsService(prisma, redis as unknown as RedisService, notifications as unknown as NotificationsService);
+  return { svc, redis, fireForEvent, world, notifications, prisma, findFirst };
 }
 
 const dbRow = { id: "db1", name: "shop", teamId: "t1", engine: "POSTGRES", version: "16", backupIntervalHours: 24, backupCron: null };
@@ -175,7 +160,7 @@ describe("BackupAlertsService.checkDatabases — missing-backup watchdog", () =>
 
   it("fails CLOSED: a Redis error on the claim skips the alert instead of risking one per tick", async () => {
     const { svc, redis, fireForEvent } = make({ dbs: [dbRow], lastOk: { createdAt: ago(60 * H), completedAt: ago(60 * H) } });
-    redis.firstInWindow.mockRejectedValue(new Error("redis down"));
+    redis.acquireLease.mockRejectedValue(new Error("redis down"));
     expect(await svc.checkDatabases(now)).toBe(0);
     expect(fireForEvent).not.toHaveBeenCalled();
   });
@@ -184,6 +169,119 @@ describe("BackupAlertsService.checkDatabases — missing-backup watchdog", () =>
     const { svc, fireForEvent } = make({ dbs: [{ ...dbRow, backupIntervalHours: null, backupCron: "bad cron" }], lastOk: null, firstRow: { createdAt: ago(9 * DAY) } });
     expect(await svc.checkDatabases(now)).toBe(0);
     expect(fireForEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("BackupAlertsService: a missing-backup alert is sent when a channel took it", () => {
+  const stale = { dbs: [dbRow], lastOk: { createdAt: ago(60 * H), completedAt: ago(60 * H) } };
+  const later = (h: number) => new Date(now.getTime() + h * H);
+
+  it("no channel at the first look: it stays owed, says why, and goes out once a channel is there", async () => {
+    const t = make(stale);
+    t.world.channels = [];
+    expect(await t.svc.checkDatabases(now)).toBe(0);
+    expect(t.fireForEvent).not.toHaveBeenCalled();
+    expect(await t.svc.missingAlertWait("database", "db1")).toBe("no_channel");
+    t.world.channels = ["c1"];
+    expect(await t.svc.checkDatabases(later(1))).toBe(1);
+    expect(await t.svc.missingAlertWait("database", "db1")).toBeNull();
+    expect(await t.svc.checkDatabases(later(2))).toBe(0);
+    expect(t.world.got).toEqual(["c1:backup_missing"]);
+  });
+
+  it("of two channels only the one that refused is tried again; a third added later hears of the next one", async () => {
+    const t = make(stale);
+    t.world.channels = ["a", "b"];
+    t.world.refusing = ["b"];
+    expect(await t.svc.checkDatabases(now)).toBe(1);
+    expect(await t.svc.missingAlertWait("database", "db1")).toBe("refused");
+    t.world.channels = ["a", "b", "c"];
+    expect(await t.svc.checkDatabases(later(1))).toBe(0); // b still refuses
+    t.world.refusing = [];
+    expect(await t.svc.checkDatabases(later(2))).toBe(1);
+    expect(await t.svc.checkDatabases(later(3))).toBe(0);
+    expect(t.world.got).toEqual(["a:backup_missing", "b:backup_missing"]);
+  });
+
+  it("a channel that refused and is gone is no longer waited for", async () => {
+    const t = make(stale);
+    t.world.channels = ["a", "b"];
+    t.world.refusing = ["b"];
+    await t.svc.checkDatabases(now);
+    t.world.channels = ["a"];
+    await t.svc.checkDatabases(later(1));
+    expect(await t.svc.missingAlertWait("database", "db1")).toBeNull();
+  });
+
+  it("the recovery goes to the channels that got the alert, and to nobody when nobody did", async () => {
+    const t = make(stale);
+    t.world.channels = ["a", "b"];
+    t.world.refusing = ["b"];
+    await t.svc.checkDatabases(now);
+    t.world.refusing = [];
+    expect(await t.svc.recover("database", "db1", "t1", { dbId: "db1" })).toBe(true);
+    expect(t.world.got).toEqual(["a:backup_missing", "a:backup_recovered"]);
+    const silent = make(stale);
+    silent.world.channels = [];
+    await silent.svc.checkDatabases(now);
+    silent.world.channels = ["a"];
+    expect(await silent.svc.recover("database", "db1", "t1", { dbId: "db1" })).toBe(false);
+    expect(silent.world.got).toEqual([]);
+    expect(silent.redis.m.has("backupalert:missing:database:db1")).toBe(false);
+  });
+
+  it("two workers at once send it once", async () => {
+    const t = make(stale);
+    const other = new BackupAlertsService(t.prisma, t.redis as unknown as RedisService, t.notifications as unknown as NotificationsService);
+    const fired = await Promise.all([t.svc.checkDatabases(now), other.checkDatabases(now)]);
+    expect(fired.reduce((a, b) => a + b)).toBe(1);
+    expect(t.world.got).toEqual(["c1:backup_missing"]);
+  });
+
+  it("a backup that succeeds between the look and the sending stops the alert", async () => {
+    const t = make(stale);
+    t.notifications.subscribed.mockImplementationOnce(async () => {
+      t.findFirst.mockResolvedValue({ createdAt: now, completedAt: now }); // the success is stored now
+      return ["c1"];
+    });
+    expect(await t.svc.checkDatabases(now)).toBe(0);
+    expect(t.world.got).toEqual([]);
+    expect(await t.svc.recover("database", "db1", "t1", {})).toBe(false);
+  });
+
+  it("a backup that succeeds while the alert is handed over is followed by its recovery", async () => {
+    const t = make(stale);
+    let recovered: Promise<boolean> | undefined;
+    t.fireForEvent.mockImplementationOnce(async () => void (recovered = t.svc.recover("database", "db1", "t1", { dbId: "db1" })));
+    expect(await t.svc.checkDatabases(now)).toBe(1);
+    expect(await recovered).toBe(true);
+    expect(t.world.got).toEqual(["c1:backup_missing", "c1:backup_recovered"]);
+    expect([...t.redis.m.keys()].filter((k) => k.includes("missing"))).toEqual([]);
+  });
+
+  it("the marker of an older hub is not sent again, and its recovery goes to everyone", async () => {
+    const t = make(stale);
+    t.redis.m.set("backupalert:missing:database:db1", "1");
+    expect(await t.svc.checkDatabases(now)).toBe(0);
+    expect(await t.svc.missingAlertWait("database", "db1")).toBeNull();
+    expect(await t.svc.recover("database", "db1", "t1", {})).toBe(true);
+    expect(t.fireForEvent.mock.calls.map((c) => c[1])).toEqual(["backup_recovered"]);
+  });
+
+  it("an alert a stopped hub left half handed over is taken up again", async () => {
+    const t = make(stale);
+    t.redis.m.set("backupalert:missing:database:db1", JSON.stringify({ sent: [], owed: ["c1"], trying: true }));
+    expect(await t.svc.checkDatabases(now)).toBe(1);
+    expect(t.world.got).toEqual(["c1:backup_missing"]);
+  });
+
+  it("app volumes wait for a channel too", async () => {
+    const t = make({ apps: [{ id: "app1", name: "blog", teamId: "t1", volumes: [{ name: "data" }], volumeBackupIntervalHours: 12 }], lastOk: { createdAt: ago(30 * H), completedAt: null } });
+    t.world.channels = [];
+    expect(await t.svc.checkApps(now)).toBe(0);
+    expect(await t.svc.missingAlertWait("volume", "app1")).toBe("no_channel");
+    t.world.channels = ["c1"];
+    expect(await t.svc.checkApps(now)).toBe(1);
   });
 });
 
@@ -254,8 +352,7 @@ describe("BackupAlertsService.checkApps — cron schedules and per-volume polici
     expect(await svc.checkApps(now)).toBe(2);
     const vol = fireForEvent.mock.calls.find((c) => (c[2] as { volumeName?: string }).volumeName === "media");
     expect(vol).toBeTruthy();
-    expect(redis.firstInWindow).toHaveBeenCalledWith("backupalert:missing:volume:app1:media", expect.anything());
-    expect(redis.firstInWindow).toHaveBeenCalledWith("backupalert:missing:volume:app1", expect.anything());
+    expect([...redis.m.keys()].filter((k) => k.startsWith("backupalert:missing:")).sort()).toEqual(["backupalert:missing:volume:app1", "backupalert:missing:volume:app1:media"]);
     // the app-wide check excludes the carved-out volume
     expect(findFirst.mock.calls[0][0].where).toMatchObject({ appId: "app1", volumeName: { in: ["data"] } });
   });
@@ -271,13 +368,13 @@ describe("BackupAlertsService.checkApps — cron schedules and per-volume polici
 describe("BackupAlertsService — restore-verify watchdog + recovery", () => {
   function makeVerify(opts: { dbs?: unknown[]; lastAttempt?: unknown; firstSkip?: unknown } = {}) {
     const redis = fakeRedis();
-    const fireForEvent = jest.fn().mockResolvedValue(undefined);
+    const { fireForEvent, notifications } = fakeChannels();
     const prisma = {
       database: { findMany: jest.fn().mockResolvedValue(opts.dbs ?? []) },
       restore: { findFirst: jest.fn().mockResolvedValue(opts.lastAttempt ?? null) },
       restoreSkip: { findFirst: jest.fn().mockResolvedValue(opts.firstSkip ?? null) },
     } as unknown as PrismaService;
-    const svc = new BackupAlertsService(prisma, redis as unknown as RedisService, { fireForEvent } as unknown as NotificationsService);
+    const svc = new BackupAlertsService(prisma, redis as unknown as RedisService, notifications as unknown as NotificationsService);
     return { svc, redis, fireForEvent };
   }
   const vdb = { id: "db1", name: "shop", teamId: "t1", engine: "POSTGRES", version: "16", restoreTestMode: null as string | null, verifyEnabled: true, verifyIntervalHours: 24, verifyCron: null, lastVerifiedAt: null, team: { restoreTestEnabled: false, restoreTestCron: null as string | null } };

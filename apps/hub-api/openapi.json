@@ -67142,6 +67142,14 @@
                               "volumes_unreadable"
                             ]
                           },
+                          "alertWait": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "no_channel",
+                              "refused"
+                            ]
+                          },
                           "canWrite": {
                             "type": "boolean"
                           },
@@ -67218,6 +67226,7 @@
                           "state",
                           "problems",
                           "unknown",
+                          "alertWait",
                           "canWrite",
                           "testsOn",
                           "testable",
@@ -67318,6 +67327,14 @@
                               "volumes_unreadable"
                             ]
                           },
+                          "alertWait": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "no_channel",
+                              "refused"
+                            ]
+                          },
                           "canWrite": {
                             "type": "boolean"
                           }
@@ -67338,6 +67355,7 @@
                           "state",
                           "problems",
                           "unknown",
+                          "alertWait",
                           "canWrite"
                         ],
                         "additionalProperties": false

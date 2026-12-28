@@ -82,7 +82,7 @@ describe("backupPlace", () => {
 });
 
 describe("the volumes of a clustered app", () => {
-  const health = async (run: Record<string, unknown>, dest: Record<string, unknown>[] = []) => {
+  const health = async (run: Record<string, unknown>, dest: Record<string, unknown>[] = [], missingAlertWait = jest.fn().mockResolvedValue(null)) => {
     const none = { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) };
     const servers = [{ id: "own", name: "old-box", publicIp: "192.0.2.1" }, { id: "w1", name: "worker-1", publicIp: "192.0.2.2" }].map((s) => ({ hostname: null, publicIpv6: null, reportedIps: [], status: "ONLINE", ...s }));
     const row = { appId: "a1", volumeName: "data", status: "SUCCESS", createdAt: ago(2) };
@@ -98,13 +98,22 @@ describe("the volumes of a clustered app", () => {
       },
     };
     const access = { accessByTeam: async () => new Map([["t1", { teamRole: "OWNER", accessedProjects: [], accessedResources: [] }]]), permissionsByTeam: async () => new Map() };
-    const svc = new BackupHealthService(prisma as never, access as never, { watchedSince: async () => null } as never, {} as never);
+    const svc = new BackupHealthService(prisma as never, access as never, { watchedSince: async () => null, missingAlertWait } as never, {} as never);
     return (await svc.health("u1", now)).volumes[0]!;
   };
 
   it("a copy on the disk that holds the data is on the same server, not on another one", async () => {
     expect(await health({ hostServerId: "w1" })).toMatchObject({ place: "local", problems: ["same_server"], serverName: "worker-1" });
     expect(await health({ hostServerId: null })).toMatchObject({ place: "other_server" }); // made on the app's own server
+  });
+
+  it("an overdue backup says why its alert waits; one that is not overdue is not asked about", async () => {
+    const wait = jest.fn().mockResolvedValue("no_channel");
+    expect(await health({ createdAt: ago(100) }, [], wait)).toMatchObject({ problems: expect.arrayContaining(["overdue"]), alertWait: "no_channel" });
+    expect(wait).toHaveBeenCalledWith("volume", "a1");
+    wait.mockClear();
+    expect(await health({}, [], wait)).toMatchObject({ alertWait: null });
+    expect(wait).not.toHaveBeenCalled();
   });
 
   it("a storage server that runs on that machine counts as the same server", async () => {

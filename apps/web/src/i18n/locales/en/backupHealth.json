@@ -25,6 +25,11 @@
     "destination_removed": "The storage the last backup was sent to is no longer set up here, so we cannot tell whether it still exists",
     "volumes_unreadable": "The volumes of this app could not be read"
   },
+  "alertWait": {
+    "no_channel": "Nobody was told: no notification channel takes this alert. It is sent within an hour of one being set up.",
+    "refused": "The alert did not reach every channel. It is tried again every hour.",
+    "channels": "Notification channels"
+  },
   "statusUnknown": "Status unknown",
   "ok": "Healthy",
   "needsLook": "Needs a look",

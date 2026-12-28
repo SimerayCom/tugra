@@ -46656,6 +46656,8 @@ export interface operations {
                             problems: ("test_failed" | "no_schedule" | "overdue" | "backup_failed" | "same_server" | "test_missing")[];
                             /** @enum {string|null} */
                             unknown: "first_backup_pending" | "schedule_unreadable" | "destination_removed" | "volumes_unreadable" | null;
+                            /** @enum {string|null} */
+                            alertWait: "no_channel" | "refused" | null;
                             canWrite: boolean;
                             testsOn: boolean;
                             testable: boolean;
@@ -46690,6 +46692,8 @@ export interface operations {
                             problems: ("test_failed" | "no_schedule" | "overdue" | "backup_failed" | "same_server" | "test_missing")[];
                             /** @enum {string|null} */
                             unknown: "first_backup_pending" | "schedule_unreadable" | "destination_removed" | "volumes_unreadable" | null;
+                            /** @enum {string|null} */
+                            alertWait: "no_channel" | "refused" | null;
                             canWrite: boolean;
                         }[];
                     };

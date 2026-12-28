@@ -1,3 +1,4 @@
+import { fakeChannels, fakeRedis } from "./testing/alerts-fixture";
 import { BackupAlertsService } from "./backup-alerts.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { RedisService } from "../redis/redis.service";
@@ -7,20 +8,14 @@ const H = 3_600_000;
 const now = new Date("2026-12-03T12:00:00Z");
 
 function make(o: { policies?: unknown[]; lastOk?: unknown; first?: unknown } = {}) {
-  const m = new Map<string, string>();
-  const redis = {
-    get: jest.fn(async (k: string) => m.get(k) ?? null),
-    set: jest.fn(async (k: string, v: string) => void m.set(k, v)),
-    del: jest.fn(async (...ks: string[]) => void ks.forEach((k) => m.delete(k))),
-    firstInWindow: jest.fn(async (k: string) => (m.has(k) ? false : (m.set(k, "1"), true))),
-  };
-  const fireForEvent = jest.fn().mockResolvedValue(undefined);
+  const redis = fakeRedis();
+  const { world, fireForEvent, notifications } = fakeChannels();
   const prisma = {
     objectBackupPolicy: { findMany: jest.fn().mockResolvedValue(o.policies ?? [{ id: "p1", name: "xcinex", teamId: "t1", cron: "0 1 * * *" }]) },
     objectBackupRun: { findFirst: jest.fn(async (a: { where: { status?: string } }) => (a.where.status === "SUCCESS" ? (o.lastOk ?? null) : (o.first ?? null))) },
   };
-  const svc = new BackupAlertsService(prisma as unknown as PrismaService, redis as unknown as RedisService, { fireForEvent } as unknown as NotificationsService);
-  return { svc, fireForEvent, prisma };
+  const svc = new BackupAlertsService(prisma as unknown as PrismaService, redis as unknown as RedisService, notifications as unknown as NotificationsService);
+  return { svc, world, fireForEvent, prisma };
 }
 
 describe("BackupAlertsService.checkObjectBackups (missing-run watchdog)", () => {
@@ -29,6 +24,14 @@ describe("BackupAlertsService.checkObjectBackups (missing-run watchdog)", () => 
     expect(await t.svc.checkObjectBackups(now)).toBe(1);
     expect(t.fireForEvent).toHaveBeenCalledWith("t1", "backup_missing", expect.objectContaining({ kind: "object", dbName: "Object storage: xcinex", windowHours: "48" }));
     expect(await t.svc.checkObjectBackups(now)).toBe(0); // de-duplicated until a success clears it
+  });
+
+  it("waits for a channel that takes it", async () => {
+    const t = make({ lastOk: { startedAt: new Date(now.getTime() - 60 * H), finishedAt: new Date(now.getTime() - 59 * H) } });
+    t.world.channels = [];
+    expect(await t.svc.checkObjectBackups(now)).toBe(0);
+    t.world.channels = ["c1"];
+    expect(await t.svc.checkObjectBackups(now)).toBe(1);
   });
 
   it("is silent while the last SUCCESS is inside the window, and for a policy that has never run (first-seen marker only)", async () => {

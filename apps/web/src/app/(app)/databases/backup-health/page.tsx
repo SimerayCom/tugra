@@ -246,6 +246,11 @@ function Row({ row, href, name, what, check, badge, facts = [], action }: { row:
             {[...rest.map((p) => t(`backupHealth.problem.${p}`)), ...(row.unknown ? [t(`backupHealth.unknown.${row.unknown}`)] : [])].join(". ")}
           </span>
         )}
+        {row.alertWait && (
+          <span style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>
+            {t(`backupHealth.alertWait.${row.alertWait}`)} <Link href="/notifications" className="tg-link">{t("backupHealth.alertWait.channels")}</Link>
+          </span>
+        )}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", fontSize: 12, color: "var(--c-tx3)" }}>{all.map((f, i) => <span key={i} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{f}</span>)}</div>
       </div>
       {action && <div className="tg-row-action" style={{ flexShrink: 0, maxWidth: "100%" }}>{action}</div>}
