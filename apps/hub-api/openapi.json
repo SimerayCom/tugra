@@ -58194,6 +58194,49 @@
                                 "dbIdentifier": {
                                   "type": "string",
                                   "maxLength": 63
+                                },
+                                "secrets": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                      "providerId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "remoteKey": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      }
+                                    },
+                                    "required": [
+                                      "providerId",
+                                      "remoteKey"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "passwordFrom": {
+                                  "type": "object",
+                                  "properties": {
+                                    "providerId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    },
+                                    "remoteKey": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    }
+                                  },
+                                  "required": [
+                                    "providerId",
+                                    "remoteKey"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "additionalProperties": false
@@ -58534,6 +58577,49 @@
                                 "dbIdentifier": {
                                   "type": "string",
                                   "maxLength": 63
+                                },
+                                "secrets": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                      "providerId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "remoteKey": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      }
+                                    },
+                                    "required": [
+                                      "providerId",
+                                      "remoteKey"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "passwordFrom": {
+                                  "type": "object",
+                                  "properties": {
+                                    "providerId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    },
+                                    "remoteKey": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    }
+                                  },
+                                  "required": [
+                                    "providerId",
+                                    "remoteKey"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "additionalProperties": false
@@ -58874,6 +58960,49 @@
                                 "dbIdentifier": {
                                   "type": "string",
                                   "maxLength": 63
+                                },
+                                "secrets": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                      "providerId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "remoteKey": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      }
+                                    },
+                                    "required": [
+                                      "providerId",
+                                      "remoteKey"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "passwordFrom": {
+                                  "type": "object",
+                                  "properties": {
+                                    "providerId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    },
+                                    "remoteKey": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    }
+                                  },
+                                  "required": [
+                                    "providerId",
+                                    "remoteKey"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "additionalProperties": false
@@ -59214,6 +59343,49 @@
                                 "dbIdentifier": {
                                   "type": "string",
                                   "maxLength": 63
+                                },
+                                "secrets": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                      "providerId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "remoteKey": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      }
+                                    },
+                                    "required": [
+                                      "providerId",
+                                      "remoteKey"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "passwordFrom": {
+                                  "type": "object",
+                                  "properties": {
+                                    "providerId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    },
+                                    "remoteKey": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    }
+                                  },
+                                  "required": [
+                                    "providerId",
+                                    "remoteKey"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "additionalProperties": false
@@ -59725,6 +59897,49 @@
                             "dbIdentifier": {
                               "type": "string",
                               "maxLength": 63
+                            },
+                            "secrets": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "providerId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  "remoteKey": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  }
+                                },
+                                "required": [
+                                  "providerId",
+                                  "remoteKey"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "passwordFrom": {
+                              "type": "object",
+                              "properties": {
+                                "providerId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "remoteKey": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                }
+                              },
+                              "required": [
+                                "providerId",
+                                "remoteKey"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "additionalProperties": false
@@ -60342,6 +60557,49 @@
                             "dbIdentifier": {
                               "type": "string",
                               "maxLength": 63
+                            },
+                            "secrets": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "providerId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  "remoteKey": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  }
+                                },
+                                "required": [
+                                  "providerId",
+                                  "remoteKey"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "passwordFrom": {
+                              "type": "object",
+                              "properties": {
+                                "providerId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "remoteKey": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                }
+                              },
+                              "required": [
+                                "providerId",
+                                "remoteKey"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "additionalProperties": false
@@ -89358,6 +89616,49 @@
                             "dbIdentifier": {
                               "type": "string",
                               "maxLength": 63
+                            },
+                            "secrets": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "providerId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  "remoteKey": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  }
+                                },
+                                "required": [
+                                  "providerId",
+                                  "remoteKey"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "passwordFrom": {
+                              "type": "object",
+                              "properties": {
+                                "providerId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "remoteKey": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                }
+                              },
+                              "required": [
+                                "providerId",
+                                "remoteKey"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "additionalProperties": false

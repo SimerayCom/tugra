@@ -41567,6 +41567,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
@@ -41662,6 +41672,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
@@ -41757,6 +41777,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
@@ -41852,6 +41882,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
@@ -42134,6 +42174,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
@@ -42531,6 +42581,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
@@ -59391,6 +59451,16 @@ export interface operations {
                                 environment?: string;
                                 containerAlias?: string | null;
                                 dbIdentifier?: string;
+                                secrets?: {
+                                    [key: string]: {
+                                        providerId: string;
+                                        remoteKey: string;
+                                    };
+                                };
+                                passwordFrom?: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
                             };
                         };
                         /** @default {} */
