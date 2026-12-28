@@ -9,5 +9,6 @@ import { DeployGatesService } from "./deploy-gates.service";
   imports: [ApplicationsModule, CommitStatusModule, NotificationsModule],
   controllers: [DeployGatesController],
   providers: [DeployGatesService],
+  exports: [DeployGatesService],
 })
 export class DeployGatesModule {}

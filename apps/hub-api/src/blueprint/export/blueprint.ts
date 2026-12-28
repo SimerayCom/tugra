@@ -55,31 +55,37 @@ export interface ExportInput {
   open: (stored: string) => string;
 }
 
-type Obj = Record<string, unknown>;
+export type Obj = Record<string, unknown>;
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const byName = <T extends { name: string; createdAt: Date; id: string }>(rows: readonly T[]): T[] => [...rows].sort((a, b) => compare(a.name, b.name) || a.createdAt.getTime() - b.createdAt.getTime() || compare(a.id, b.id));
 const sortedBy = <T>(rows: readonly T[], key: (x: T) => string): T[] => [...rows].sort((a, b) => compare(key(a), key(b)));
 
 /** Nothing was set: the field is left out. `false` and `0` are settings. */
-const unset = (v: unknown): boolean => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !(v instanceof Date) && !Array.isArray(v) && !Object.keys(v as object).length);
+export const unset = (v: unknown): boolean => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !(v instanceof Date) && !Array.isArray(v) && !Object.keys(v as object).length);
 
 /** JSON with its keys in one order, so that the same settings are the same bytes. */
-function ordered(v: unknown): unknown {
+export function ordered(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(ordered);
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).sort(([a], [b]) => compare(a, b)).map(([k, x]) => [k, ordered(x)]));
   return v;
 }
 
 function put(out: Obj, path: string, value: unknown): void {
-  if (unset(value)) return;
+  if (!unset(value)) setAt(out, path, value);
+}
+
+function setAt(out: Obj, path: string, value: unknown): void {
   const parts = path.split(".");
   let at = out;
   for (const p of parts.slice(0, -1)) at = (at[p] ??= {}) as Obj;
   at[parts[parts.length - 1]!] = value;
 }
 
+/** The values to hide in the texts; null = the texts as they are stored, which only a comparison inside the hub reads (see nodesOf). */
+type Hide = readonly string[] | null;
+
 /** Everything the maps in fields.ts decide without code of their own. */
-function copy(row: object, fields: Record<string, Rule>, names: ExportNames, hide: readonly string[], special: Record<string, unknown> = {}): Obj {
+function copy(row: object, fields: Record<string, Rule>, names: ExportNames, hide: Hide, special: Record<string, unknown> = {}): Obj {
   const out: Obj = {};
   const secrets: string[] = [];
   const missing: string[] = [];
@@ -91,6 +97,10 @@ function copy(row: object, fields: Record<string, Rule>, names: ExportNames, hid
     }
     const value = (row as Obj)[column];
     if (value === false && ("secret" in rule || "missing" in rule)) continue;
+    if ("to" in rule && "emptyIsSet" in rule && rule.emptyIsSet && Array.isArray(value) && !value.length) {
+      setAt(out, rule.to, value);
+      continue;
+    }
     if (unset(value)) continue;
     if ("secret" in rule) secrets.push(rule.secret);
     else if ("missing" in rule) missing.push(rule.missing);
@@ -98,7 +108,8 @@ function copy(row: object, fields: Record<string, Rule>, names: ExportNames, hid
       const name = names[rule.ref].get(value as string);
       if (name === undefined) missing.push(rule.to); // what it named is gone
       else put(out, rule.to, name);
-    } else if (rule.as === "address") put(out, rule.to, hideInText(cleanGitUrl(value as string)!, hide));
+    } else if (rule.as === "address") put(out, rule.to, hide ? hideInText(cleanGitUrl(value as string)!, hide) : cleanGitUrl(value as string));
+    else if (!hide) put(out, rule.to, ordered(value));
     else put(out, rule.to, ordered(rule.as === "written" ? hideInJson(value, hide) : hideInField(value, hide)));
   }
   put(out, "secrets", secrets.sort(compare));
@@ -154,7 +165,7 @@ function secretsOf(input: ExportInput): string[] {
   return secretValues(variables, certain);
 }
 
-function appNode(app: ExportApp, env: ExportEnvironment, input: ExportInput, hide: readonly string[]): Obj {
+function appNode(app: ExportApp, env: ExportEnvironment, input: ExportInput, hide: Hide): Obj {
   const { names, open, project } = input;
   const { own, args, buildSecrets } = ownOf(app, open);
   const gate = readSettings(app.deployGate);
@@ -204,13 +215,30 @@ function userNames(stored: unknown): string[] {
   return stored.flatMap((u: { user?: unknown } | null) => (typeof u?.user === "string" ? [u.user] : [])).sort(compare);
 }
 
-function databaseNode(db: Database, input: ExportInput, hide: readonly string[]): Obj {
+function databaseNode(db: Database, input: ExportInput, hide: Hide): Obj {
   const { names, open } = input;
   const login = JSON.parse(open(db.credentials)) as DbCredentials;
   const own = record(db.envEnc, open);
   const out = copy(db, DATABASE_FIELDS, names, hide, { login: { ...(login.username ? { user: login.username } : {}), ...(login.database ? { database: login.database } : {}) }, variables: variables(Object.keys(own)) });
   out.secrets = [...((out.secrets as string[] | undefined) ?? []), "password"].sort(compare);
   return last(out);
+}
+
+/** One app or database as the file has it: `shown` as it is exported, `stored` with its texts unchanged. `stored` is only compared with. */
+export interface Nodes {
+  shown: Obj;
+  stored: Obj;
+}
+
+/** What the project has now, by id, to compare a file with, and the values no answer may contain. */
+export function nodesOf(input: ExportInput): { hide: readonly string[]; byId: Map<string, Nodes> } {
+  const hide = secretsOf(input);
+  const byId = new Map<string, Nodes>([[input.project.id, { shown: copy(input.project, PROJECT_FIELDS, input.names, hide), stored: copy(input.project, PROJECT_FIELDS, input.names, null) }]]);
+  for (const env of input.project.environments) {
+    for (const a of env.applications) if (!a.isPreview) byId.set(a.id, { shown: appNode(a, env, input, hide), stored: appNode(a, env, input, null) });
+    for (const d of env.databases) if (!d.temporary) byId.set(d.id, { shown: databaseNode(d, input, hide), stored: databaseNode(d, input, null) });
+  }
+  return { hide, byId };
 }
 
 /** The project as plain data, in the order the file has. */

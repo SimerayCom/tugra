@@ -224,6 +224,11 @@ describe("the same project is the same file", () => {
 describe("what is left out, and what stands for it", () => {
   const appOf = (over: Row, names: ExportNames = NAMES, others: Row[] = []) => (blueprintOf(input(project({ environments: [environment({ applications: [app(over)] }), ...others.map((o) => environment(o))] }), names)) as any).environments.find((e: any) => e.name === "production").apps[0]; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+  it("an app that runs without the entrypoint of its image says so", () => {
+    expect(appOf({ containerEntrypoint: [] }).run.entrypoint).toEqual([]);
+    expect(appOf({ containerEntrypoint: null }).run?.entrypoint).toBeUndefined();
+  });
+
   it("previews and the databases of restore tests are not in it", () => {
     const env = (blueprintOf(input(project({ environments: [environment({ applications: [app({ isPreview: true })], databases: [database({ temporary: true })] })] }))) as any).environments[0]; // eslint-disable-line @typescript-eslint/no-explicit-any
     expect(env.apps).toBeUndefined();

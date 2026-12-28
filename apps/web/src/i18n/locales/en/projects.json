@@ -34,6 +34,7 @@
   "searchResources": "Search resources…",
   "export": "Export settings",
   "exportHint": "The settings of all apps and databases as one file, without the values of variables and other secrets",
+  "applyFile": "Apply a settings file",
   "exported": "Settings exported without secret values. Read the file before you share it.",
   "deleteProject": "Delete project",
   "envDeleted": "Environment {name} deleted",

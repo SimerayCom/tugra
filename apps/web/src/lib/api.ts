@@ -5,6 +5,7 @@ import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestore
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
+import type { ProjectFileInput, ProjectFilePlan, ProjectFileResult } from "./project-file";
 import type { PlatformFileInput, PlatformFilePreview, PlatformFileResult } from "./platform-file";
 import type { BeszelApplyInput, BeszelApplyResult, BeszelConnectResult, BeszelPreview, BeszelSavedConnection } from "./beszel-import";
 import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./coolify-takeover";
@@ -2921,6 +2922,13 @@ export const api = {
   /** The settings of the project as one YAML file; no values of variables and other secrets are in it. */
   exportProject(id: string) {
     return apiFetch<{ fileName: string; yaml: string }>(`/projects/${id}/export`);
+  },
+  /** What applying the file would change. Nothing is written. */
+  planProjectFile(input: ProjectFileInput) {
+    return apiFetch<ProjectFilePlan>("/project-file/plan", { method: "POST", body: JSON.stringify(input) });
+  },
+  applyProjectFile(input: ProjectFileInput & { fingerprint: string; delete: string[] }) {
+    return apiFetch<ProjectFileResult>("/project-file/apply", { method: "POST", body: JSON.stringify(input) });
   },
   createProject(teamId: string, name: string) {
     return apiFetch<Project>("/projects", { method: "POST", body: JSON.stringify({ teamId, name }) });

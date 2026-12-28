@@ -9,6 +9,6 @@ import { RepoApiService } from "./repo-api.service";
   imports: [CryptoModule, GitSourcesModule],
   controllers: [CommitStatusController],
   providers: [CommitStatusService, RepoApiService],
-  exports: [RepoApiService],
+  exports: [RepoApiService, CommitStatusService],
 })
 export class CommitStatusModule {}

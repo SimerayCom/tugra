@@ -34,7 +34,7 @@ Short, in-order guides with the steps, what each one changes, how to undo it and
 - [Test runs](test-runs.md) — run a project's tests in throwaway containers on a server you choose, from the panel, the API, the CLI or MCP; limits, queueing and what is verified afterwards.
 - [Traffic Analytics geo](traffic-analytics.md) — built-in country geolocation (DB-IP Lite), optional city database, and how to refresh it.
 - [Before a deployment starts](deploy-gate.md) — approval, passed tests and freeze hours, and how to get past them.
-- [Export the settings of a project](export-settings.md) — one YAML file per project: what is in it, what is not, and its format.
+- [Export and apply the settings of a project](export-settings.md) — one YAML file per project: what is in it, how to bring a project to it, and its format.
 - [Alerts](alerting.md) — planned maintenance, taking an outage, escalation and several status pages.
 - [Import from a file](import-from-a-file.md) — make apps and databases from render.yaml, fly.toml, app.json and Procfile, railway.json, a Zeabur template or the apps of a Dokku server; preview first.
 - [Importing from Uptime Kuma](uptime-kuma-import.md) — bring monitors and alert links over from a Kuma backup file or straight from its database; preview first.

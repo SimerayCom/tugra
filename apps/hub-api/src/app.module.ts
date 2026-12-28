@@ -59,6 +59,7 @@ import { MigratorModule } from "./migrator/migrator.module";
 import { Pm2MoveModule } from "./pm2-move/pm2-move.module";
 import { ImporterModule } from "./importer/importer.module";
 import { BeszelImportModule } from "./beszel-import/beszel-import.module";
+import { BlueprintApplyModule } from "./blueprint/apply/apply.module";
 import { BlueprintExportModule } from "./blueprint/export/export.module";
 import { DeployGatesModule } from "./deploy-gates/deploy-gates.module";
 import { CommitStatusModule } from "./git-sources/commit-status/commit-status.module";
@@ -165,6 +166,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     ImporterModule, // fleet importer (Coolify / local Docker)
     BeszelImportModule, // Beszel hub import (systems, alert rules, channels, history)
     BlueprintExportModule, // a project's settings as one file
+    BlueprintApplyModule, // and from one
     DeployGatesModule, // what a deployment has to pass before it starts
     CommitStatusModule, // a deploy's result on its commit and pull request
     PlatformFileModule, // apps and databases from the project file of another platform

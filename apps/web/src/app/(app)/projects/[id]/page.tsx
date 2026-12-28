@@ -113,11 +113,12 @@ export default function ProjectDetailPage() {
         accent={project.color}
         badge={<ScopedTeamBadge teamId={project.teamId} />}
         actions={
-          project.canWrite || canExport ? (
+          project.canWrite || project.canExport ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {project.canWrite && <Btn variant="ghost" onClick={() => { setRname(project.name); setRenaming(true); setMoving(false); }}>{t("projects.rename")}</Btn>}
               {project.canWrite && <Btn variant="ghost" aria-expanded={styling} onClick={() => setStyling((v) => !v)}>{t("projects.iconAndColor")}</Btn>}
               {canExport && <Btn variant="ghost" title={t("projects.exportHint")} loading={exportSettings.isPending} onClick={() => exportSettings.mutate()}>{t("projects.export")}</Btn>}
+              {project.canExport && <Btn variant="ghost" onClick={() => router.push(`/projects/${id}/apply`)}>{t("projects.applyFile")}</Btn>}
               {targets.length > 0 && (
                 <Btn variant="ghost" onClick={() => { setMoving(true); setRenaming(false); setMoveTeam(targets[0].id); }}>{t("projects.moveToTeam")}</Btn>
               )}

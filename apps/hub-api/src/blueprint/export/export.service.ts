@@ -6,7 +6,7 @@ import { TeamAccessService } from "../../common/team-access.service";
 import { CryptoService } from "../../crypto/crypto.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { readSettings } from "../../deploy-gates/settings";
-import { blueprintYaml, type ExportNames, type ExportProject } from "./blueprint";
+import { blueprintYaml, type ExportInput, type ExportNames, type ExportProject } from "./blueprint";
 
 export const ProjectExportSchema = z.object({
   /** The name the file is meant to have. */
@@ -27,8 +27,19 @@ export class ProjectExportService {
     private readonly crypto: CryptoService,
   ) {}
 
-  /** It holds what the configuration pages of every app and database show, so it asks for the permissions of both. */
+  /** The file. */
   async export(userId: string, projectId: string): Promise<ProjectExport> {
+    const input = await this.read(userId, projectId);
+    const yaml = this.readable(() => blueprintYaml(input));
+    await this.audit.log({ actor: userId, action: "project.export", target: projectId });
+    return { fileName: "tugra.yaml", yaml };
+  }
+
+  /**
+   * Everything the file is made of, for a caller who may see it. It holds what the configuration pages of every app and database show, so it asks
+   * for the permissions of both.
+   */
+  async read(userId: string, projectId: string): Promise<ExportInput> {
     const head = await this.prisma.project.findUnique({ where: { id: projectId }, select: { teamId: true } });
     if (!head) throw new NotFoundException("project not found");
     if (!(await this.access.teamRole(userId, head.teamId))) throw new ForbiddenException("not a member of this team");
@@ -66,16 +77,17 @@ export class ProjectExportService {
       this.prisma.sharedVariable.findMany({ where: { teamId: head.teamId }, select: { key: true, valueEnc: true, writeOnly: true } }),
       this.prisma.testProfile.count({ where: { teamId: head.teamId, projectId } }),
     ]);
-    let yaml: string;
+    return { project, names, teamVariables, teamSecrets, testProfiles, open: (stored) => this.open(stored) };
+  }
+
+  /** Without its secrets nobody knows what to hide in the texts of a project: then there is no answer. */
+  readable<T>(make: () => T): T {
     try {
-      yaml = blueprintYaml({ project, names, teamVariables, teamSecrets, testProfiles, open: (stored) => this.open(stored) });
+      return make();
     } catch (e) {
-      // Without its secrets nobody knows what to hide in the texts of a project: then there is no file.
-      if (e instanceof Unreadable || e instanceof SyntaxError || e instanceof EnvMetaCorruptError) throw new ServiceUnavailableException("a stored secret of this project could not be read, so nothing was exported");
+      if (e instanceof Unreadable || e instanceof SyntaxError || e instanceof EnvMetaCorruptError) throw new ServiceUnavailableException("a stored secret of this project could not be read, and without it nobody knows what to hide: nothing was done");
       throw e;
     }
-    await this.audit.log({ actor: userId, action: "project.export", target: projectId });
-    return { fileName: "tugra.yaml", yaml };
   }
 
   private open(stored: string): string {

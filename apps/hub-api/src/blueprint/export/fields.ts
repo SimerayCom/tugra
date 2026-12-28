@@ -8,7 +8,7 @@ import type { Prisma } from "@prisma/client";
  */
 export type Rule =
   /** Written at this path. `written`: text or JSON somebody wrote, in which everything that looks like a secret is hidden. `address`: a URL, without its login. */
-  | { to: string; as?: "written" | "address" }
+  | { to: string; as?: "written" | "address"; /** An empty list is a setting of its own here, not "nothing set". */ emptyIsSet?: true }
   /** The name of what the id stands for, written at this path. */
   | { to: string; ref: RefKind }
   /** Written by code of its own in blueprint.ts. */
@@ -132,7 +132,7 @@ export const APP_FIELDS = {
   envMetaEnc: by("variables"),
   writeOnlyEnv: by("variables"),
 
-  containerEntrypoint: written("run.entrypoint"),
+  containerEntrypoint: { to: "run.entrypoint", as: "written", emptyIsSet: true }, // [] = without the entrypoint of the image
   containerCommand: written("run.command"),
   dockerOptions: written("run.dockerOptions"),
   customLabels: written("run.labels"),

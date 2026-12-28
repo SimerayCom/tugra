@@ -11,5 +11,6 @@ import { WebhooksService } from "./webhooks.service";
   imports: [CryptoModule, ApplicationsModule, GitSourcesModule],
   controllers: [WebhooksController, DeployChecksController],
   providers: [WebhooksService, DeployChecksService],
+  exports: [DeployChecksService],
 })
 export class WebhooksModule {}
