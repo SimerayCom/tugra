@@ -7,7 +7,7 @@ can drive directly from scripts or your own tools.
 
 - Base path: **`/api/v1`** (a stable contract; the OpenAPI `info.version` is `1.0.0`, independent of the
   build version).
-- ~250 endpoints covering servers, applications (incl. one-click domain DNS setup), databases, backups,
+- More than 800 endpoints covering servers, applications (incl. one-click domain DNS setup), databases, backups,
   deployments, monitors, notification channels, registries, Git sources, cloud & DNS credentials, teams,
   the audit log, saved views, projects, the Coolify import (connect · plan · services preview · apply · migration token),
   the app-store template catalog and instance settings.

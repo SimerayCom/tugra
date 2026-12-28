@@ -44,9 +44,8 @@ export function assertEdition(min: Edition): void {
 export const REQUIRE_EDITION = "require_edition";
 
 /**
- * Gate a route to a minimum edition, e.g. `@RequireEdition("pro")`. NOTE: nothing in the community OSS
- * build carries this decorator (every feature shipped today is community) — applying it to an existing
- * route would 403 it in community. It exists so future Pro/Cloud-only routes can opt in. Enforced by
+ * Gate a route to a minimum edition, e.g. `@RequireEdition("pro")`. Never put it on a route that ships in community today: it
+ * would answer 403 there. docs/open-core.md lists every route that carries it (docs-counts.spec.ts compares the two). Enforced by
  * RequireEditionGuard (add it to the route's `@UseGuards(...)`).
  */
 export const RequireEdition = (min: Edition) => SetMetadata(REQUIRE_EDITION, min);
