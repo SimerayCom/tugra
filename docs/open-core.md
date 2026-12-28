@@ -75,7 +75,7 @@ decorator; Community routes are un-gated. These routes of this repository need P
 | `POST /apps/:id/secret-refs` | Bind a secret of a store to an app |
 | `POST /apps/:id/secret-refs/fields` | List the field names of a secret to bind |
 
-`POST /databases` needs Pro only when it is sent with `passwordFrom`. Secret bindings that exist keep working below
+`POST /databases` needs Pro only when it is sent with `passwordFrom`, and `POST /import/apply` only when its mapping reads a value from a store. Secret bindings that exist keep working below
 Pro: a deploy still reads them, and stores and bindings can be listed and removed. An own brand is only shown under Pro.
 
 A gated route uses the decorator + guard:

@@ -46,6 +46,47 @@
   "reason_portainer_local_image": "{image} yalnız kaynak sunucuda var. Dağıtmadan önce hedef sunucunun ulaşabildiği bir kayıt deposuna gönderin",
   "reason_portainer_git_stack": "git deposu bağlantısı taşınmaz. Uygulama, compose dosyasının şu anki hâliyle başlar",
   "reason_portainer_no_containers": "bu yığının şu anda konteyneri yok; bu yüzden birimlerinin verisi kopyalanamaz. Portainer'da bir kez başlatın, sonra yığınları yeniden okuyun",
+  "remap": {
+    "secretStoreBound": "gizli değer deposundan okunduğu için denetlenmedi; buraya taşınan bir veritabanını gösteriyorsa depodaki değeri değiştirin ve uygulamayı veritabanı ağına bağlayın"
+  },
+  "review": {
+    "secrets": {
+      "addVariable": "Bir değişkeni gizli değer deposundan oku",
+      "addPassword": "Parolayı gizli değer deposundan oku",
+      "variable": "Değişken",
+      "store": "Gizli değer deposu",
+      "locator": "Depodaki konum",
+      "locatorHint": "Vault KV v2 yolu: <mount>/<yol>#<alan>, örneğin secret/myapp#DB_PASSWORD",
+      "locatorHintInfisical": "<proje kimliği>/<ortam>/<klasör>#<gizli değer adı>. Klasör isteğe bağlıdır. Proje kimliği projenin ayarlarında yazar.",
+      "locatorExample": "secret/myapp#DB_PASSWORD",
+      "locatorExampleInfisical": "<proje kimliği>/prod/backend#DB_PASSWORD",
+      "use": "Depodan oku",
+      "cancel": "Vazgeç",
+      "variableFrom": "{key}: {store} deposunda {locator} konumundan okunur",
+      "passwordFrom": "Parola: {store} deposunda {locator} konumundan okunur",
+      "copyVariable": "{key} değerini kopyala",
+      "copyPassword": "Kaynaktaki parolayı koru",
+      "unknownStore": "burada kullanamayacağınız bir depo",
+      "variableHint": "Değer Tugra'ya kopyalanmaz. Her dağıtımda depodan okunur ve yalnızca çalışma anında kullanılır.",
+      "passwordHint": "Veritabanı oluşturulurken bir kez okunur. Depodaki sonraki bir değişiklik veritabanını değiştirmez.",
+      "confirm": "Kopyalanmak yerine gizli değer deposundan okunacak değer sayısı: {count}."
+    }
+  },
+  "conflict": {
+    "secret": {
+      "edition": "Gizli değer depoları Pro sürümü gerektirir.",
+      "unavailable": "Seçilen depo hedef takımın depolarından biri değil ya da kullanma yetkiniz yok.",
+      "locator_invalid": "{key} için verilen konum deponun biçimine uymuyor.",
+      "password_locator_invalid": "Parola için verilen konum deponun biçimine uymuyor.",
+      "key_invalid": "{key} gizli değer deposundan okunamaz: ad ayrılmış ya da geçerli bir değişken adı değil.",
+      "key_unknown": "Kaynak uygulamada {key} adlı bir değişken yok.",
+      "on_database": "Depodan okunacak değişkenler yalnızca uygulamalarda olur.",
+      "password_on_app": "Depodan okunacak parola yalnızca veritabanında olur.",
+      "password_engine": "Bu veritabanı motorunda parola yoktur.",
+      "password_volume": "Birim kopyası kaynağın parolasını korur. Depodan okumak için mantıksal dökümü kullanın.",
+      "on_imported": "Bu öğe zaten içe aktarılmış: depo seçimi ona uygulanmaz."
+    }
+  },
   "tokenMorePortainer": "Bir belirteç, sahibinin gördüğünü görür; bütün yığınları okuyabilmek için yönetici belirteci gerekir. Uygularken değişken değerlerini ve yapılandırma dosyalarını almak için yeniden okunur. Yalnız adresi yazın; API yolu sizin için eklenir.",
   "stacks": {
     "stepsLabel": "İçe aktarma adımları",

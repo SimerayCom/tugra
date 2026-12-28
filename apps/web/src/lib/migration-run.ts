@@ -1189,6 +1189,7 @@ export const ERROR_CODE_KEY: Record<string, string> = {
   "swap-target-not-source-host": "migrationRun.errors.swap-target-not-source-host",
   "swap-placement-unreadable": "migrationRun.errors.swap-placement-unreadable",
   "rebuild-needs-in-place": "migrationRun.errors.rebuild-needs-in-place",
+  "mapping-secret-bindings": "migrationRun.errors.mapping-secret-bindings",
   "rebuild-unknown-item": "migrationRun.errors.rebuild-unknown-item",
   "session-expired": "migrationRun.errors.session-expired",
   "source-is-agent": "migrationRun.errors.source-is-agent",

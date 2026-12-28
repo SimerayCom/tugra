@@ -1,0 +1,5 @@
+{
+  "errors": {
+    "mapping-secret-bindings": "Adım adım taşıma, değerleri gizli değer deposundan okuyamaz. Eşlemedeki depo seçimlerini kaldırın ya da içe aktarma sihirbazını kullanın."
+  }
+}

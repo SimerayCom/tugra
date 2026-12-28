@@ -8,7 +8,7 @@ import { ImportBulkBar } from "./import-bulk-bar";
 import { ImportMappingRow } from "./import-mapping-row";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
 import { conflictsFor, dropProject, groupRows, mappableItems, type BulkOp, type BulkRow, type ItemField } from "../lib/import-mapping";
-import type { ImportMappingDoc, ImportPlan, ImportResolved } from "../lib/types";
+import type { ImportMappingDoc, ImportPlan, ImportResolved, ImportSecretBinding, SecretProvider } from "../lib/types";
 
 export type ReviewFilter = "all" | "changed" | "conflicts" | "excluded";
 const PAGE = 100;
@@ -26,6 +26,9 @@ export function ImportMappingTable({
   onResetItem,
   onBulk,
   onMoveGroup,
+  stores,
+  onSecret,
+  onPassword,
 }: {
   plan: ImportPlan;
   doc: ImportMappingDoc;
@@ -38,6 +41,10 @@ export function ImportMappingTable({
   onResetItem: (itemRef: string) => void;
   onBulk: (rows: BulkRow[], op: BulkOp) => void;
   onMoveGroup: (rows: BulkRow[], project: string) => void;
+  /** The secret stores of the target team, and the choice to read a value from one. */
+  stores?: SecretProvider[];
+  onSecret?: (itemRef: string, key: string, from: ImportSecretBinding | null) => void;
+  onPassword?: (itemRef: string, from: ImportSecretBinding | null) => void;
 }) {
   const t = useT();
   const [limit, setLimit] = useState(PAGE);
@@ -155,6 +162,9 @@ export function ImportMappingTable({
                       projects={projects}
                       onEdit={(field, value) => onEdit(r.item.itemRef, field, value, r.item.name)}
                       onReset={() => onResetItem(r.item.itemRef)}
+                      stores={stores}
+                      onSecret={onSecret && ((key, from) => onSecret(r.item.itemRef, key, from))}
+                      onPassword={onPassword && ((from) => onPassword(r.item.itemRef, from))}
                     />
                   </div>
                 </div>

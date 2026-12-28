@@ -2009,6 +2009,11 @@ export interface ImportPlan {
 }
 
 // ── editable import mapping (names + placement only — never a secret) ──
+/** Where one value is read from instead of being copied: a connected secret store and a locator in it. */
+export interface ImportSecretBinding {
+  providerId: string;
+  remoteKey: string;
+}
 export interface ImportMappingItem {
   include?: boolean;
   name?: string;
@@ -2016,6 +2021,10 @@ export interface ImportMappingItem {
   environment?: string;
   containerAlias?: string | null;
   dbIdentifier?: string;
+  /** apps: variable name to the store it is read from */
+  secrets?: Record<string, ImportSecretBinding>;
+  /** databases: the store the password is read from */
+  passwordFrom?: ImportSecretBinding;
 }
 export interface ImportMappingDoc {
   version: 1;
@@ -2031,7 +2040,7 @@ export interface ImportConflict {
   level: ImportConflictLevel;
   itemRef?: string;
   ref?: string;
-  field?: "name" | "project" | "environment" | "containerAlias" | "dbIdentifier";
+  field?: "name" | "project" | "environment" | "containerAlias" | "dbIdentifier" | "secrets" | "passwordFrom";
   params: Record<string, string | number>;
   requiresAck?: boolean;
   ackKey?: string;
@@ -2047,6 +2056,10 @@ export interface ImportEffectiveItem {
   environment: string | null;
   containerAlias?: string | null;
   dbIdentifier?: string;
+  /** The source's variable names (apps). Never a value. */
+  envKeys?: string[];
+  secrets?: Record<string, ImportSecretBinding>;
+  passwordFrom?: ImportSecretBinding;
   origin: { name: "source" | "mapping"; placement: "mapping" | "tree" | "default" | "selected"; alias?: "mapping"; dbIdentifier?: "mapping" | "derived" };
   status: "pending" | "blocked" | "already_imported" | "excluded";
   existing?: { resourceType: string; resourceId: string; name: string };

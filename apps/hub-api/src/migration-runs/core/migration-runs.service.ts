@@ -13,7 +13,7 @@ import { AGENT_SESSION_URL_PREFIX, isAgentSessionBaseUrl } from "@tugra/shared";
 import { scopeSatisfies, type Scope } from "../../api-tokens/scopes";
 import type { RemoteSourceKind, ServiceChoice } from "../../importer/dto";
 import { EXACT_UNAPPLIED_CODE } from "../../importer/exact-db-pin";
-import type { ImportMappingDoc } from "../../importer/import-mapping";
+import { hasSecretBindings, type ImportMappingDoc } from "../../importer/import-mapping";
 import {
   OwnerInputsSchema,
   RunApplyInputSchema,
@@ -228,6 +228,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
     const st = await this.env.standing(actor.userId, server.teamId);
     if (!st.member) throw new NotFoundException("server-not-found");
     if (!st.appsConfig || !st.databases) throw new ForbiddenException("insufficient-permission");
+    // a run applies with its consent kept, which the importer refuses for values read from a secret store: said now, not at IMPORT
+    if (body.mapping && hasSecretBindings(body.mapping)) throw unprocessable("mapping-secret-bindings");
     const serverMap = serverMapOf(body.serverMap ?? {});
     this.assertTopology(body.topology, body.sourceKind, [server.id, ...Object.values(serverMap)]);
     const session = await this.requireSession(actor, body.sessionId, body.sourceKind);

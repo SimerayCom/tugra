@@ -19,6 +19,7 @@ function harness(opts: {
   setDbNetworkFailIds?: string[]; // appIds whose setDbNetwork rejects (link-failure path)
   dbTaskResult?: Record<string, unknown>; // the database task's result flags (credentialsCarried, ...)
   dbAliases?: string[]; // the Tugra database row's network aliases
+  appTaskResult?: Record<string, unknown>; // extra fields of every app task's result (boundEnvKeys, ...)
 } = {}) {
   const appList = opts.apps ?? [{ id: "app-1", itemRef: `app:_:${APPUUID}`, name: "web", env: opts.env ?? { DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb` } }];
   const op = {
@@ -31,7 +32,7 @@ function harness(opts: {
     migrationTokenExpiresAt: null,
     tasks: [
       { id: "t-db", status: "DONE", resourceType: "database", resourceId: "db-1", itemRef: `database:_:${UUID}`, result: opts.dbTaskResult ?? {} },
-      ...appList.map((a) => ({ status: "DONE", resourceType: "application", resourceId: a.id, itemRef: a.itemRef, result: { name: a.name ?? a.id } })),
+      ...appList.map((a) => ({ status: "DONE", resourceType: "application", resourceId: a.id, itemRef: a.itemRef, result: { name: a.name ?? a.id, ...opts.appTaskResult } })),
     ],
     ...opts.op,
   };
@@ -193,6 +194,12 @@ describe("ImportExecutorService.remapEnvPlan", () => {
     expect(plan.databases[0].mode).toBe("preserve");
     expect(JSON.stringify(plan)).not.toContain("QueryPw");
     expect(JSON.stringify(plan)).not.toContain("newValue");
+  });
+
+  it("names a variable read from a secret store for a check by hand: it is not in the app env to be rewritten", async () => {
+    const { svc } = harness({ env: { PLAIN: "x" }, appTaskResult: { boundEnvKeys: ["DATABASE_URL"] } });
+    const plan = await svc.remapEnvPlan("user-1", "op-1");
+    expect(plan.apps[0].needsManual).toEqual([expect.objectContaining({ key: "DATABASE_URL", reason: "secret-store-bound" })]);
   });
 
   it("re-checks apps:config AND databases, and refuses when permission is denied", async () => {

@@ -6,6 +6,9 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { assertEdition } from "../common/edition";
+import { AppSecretRefsService } from "../applications/app-secret-refs.service";
+import { SecretProvidersService } from "../secret-providers/secret-providers.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { MigratorService } from "../migrator/migrator.service";
 import { ApplicationsService } from "../applications/applications.service";
@@ -54,7 +57,7 @@ import { hasServerMap, placementFor, serverRefOfItemRef, unplacedRefs } from "./
 import { assertPlacementTargetReady } from "./placement-target";
 import { planChanged } from "./import-errors";
 import { teamMapViolations } from "./team-map-guard";
-import type { EffectiveItem, ResolvedMapping } from "./import-mapping";
+import { sourceEnvKeys as sourceEnvKeysOf, type EffectiveItem, type ResolvedMapping, type SecretBinding } from "./import-mapping";
 import { isValidDbImage, slug as dbSlug } from "../databases/databases.service";
 import { resolveImage, type DbCredentials } from "../databases/database-script";
 import { VX_DATA_PREFIX, isVxDataTask, vxEnabled } from "./volume-stream/vx-constants";
@@ -211,6 +214,9 @@ export class ImportExecutorService {
     @Optional() private readonly vxApply?: VxApplyService,
     // The host's own words about a Coolify database container (an in-place import reads its login there). Absent in specs that never import in place.
     @Optional() private readonly agentWs?: AgentWsServer,
+    // Values read from a secret store instead of copied (a mapping that binds them).
+    @Optional() private readonly secretStores?: SecretProvidersService,
+    @Optional() private readonly secretRefs?: AppSecretRefsService,
   ) {}
 
   /**
@@ -301,6 +307,14 @@ export class ImportExecutorService {
           })
         : undefined;
       const effByRef = new Map((res?.effective ?? []).map((e) => [e.itemRef, e]));
+      // Values read from a secret store. A guided move and a takeover compare and realign values with the source, so they do not bind:
+      // refused before anything is created, never a quiet copy.
+      const bindings = (res?.effective ?? []).filter((e) => e.status === "pending" && (e.secrets || e.passwordFrom));
+      const boundValues = bindings.reduce((n, e) => n + Object.keys(e.secrets ?? {}).length + (e.passwordFrom ? 1 : 0), 0);
+      if (bindings.length) {
+        if (opts.keepConsent || opts.inPlace) throw new UnprocessableEntityException({ statusCode: 422, message: "a guided move cannot read values from a secret store: remove the secret store choices from the mapping, or import from the wizard", code: "import.secret_bindings_guided" });
+        assertEdition("pro");
+      }
       const gitNameByRef = res ? new Map(res.gitSources.map((g) => [g.ref, g.name])) : undefined;
       // The owner's Coolify team to Tugra team mapping holds here too, not only on the screens: a left-out Coolify team is never moved and a
       // mapped one only lands in its own Tugra team. Refused before anything is created (an excluded or skipped item places nothing).
@@ -464,7 +478,7 @@ export class ImportExecutorService {
         actor: userId,
         action: "import.apply",
         target: op.id,
-        meta: { sourceKind: input.sourceKind, serverId: input.targetServerId, run: runners.size, total: plan.items.length, ...(res ? { mappingHash: res.mappingHash, ...res.counts, reconcile } : {}) },
+        meta: { sourceKind: input.sourceKind, serverId: input.targetServerId, run: runners.size, total: plan.items.length, ...(res ? { mappingHash: res.mappingHash, ...res.counts, reconcile } : {}), ...(boundValues ? { secretBindings: boundValues } : {}) },
       });
       void this.fanout(op.id, [...runners.keys()], (taskId) => runners.get(taskId)!())
         .catch(() => undefined)
@@ -893,6 +907,53 @@ export class ImportExecutorService {
     }
   }
 
+  /** The team of the target server: a bound store must be one of its own. */
+  private async teamOfServer(serverId: string): Promise<string> {
+    const server = await this.prisma.server.findUnique({ where: { id: serverId }, select: { teamId: true } });
+    if (!server) throw new NotFoundException("target server not found");
+    return server.teamId;
+  }
+
+  /**
+   * The gates of the variables an app reads from a secret store, before it exists. Each reference is read once and the value dropped.
+   * A value from a store is only set at run time: a build-only variable is refused, a build and run time one is named in the note.
+   * Messages carry names, never a value.
+   */
+  private async checkBoundVariables(userId: string, targetServerId: string, app: ForeignApp, bindings: Array<[string, SecretBinding]>, known: ReadonlySet<string>, flags: Record<string, { buildTime?: boolean; runtime?: boolean }> | undefined): Promise<string | undefined> {
+    if (!this.secretStores || !this.secretRefs) throw new Error("no app was created: secret stores are not available");
+    const teamId = await this.teamOfServer(targetServerId);
+    const builds = mapBuildPack(app).source === "GIT";
+    const runTimeOnly: string[] = [];
+    for (const [key, from] of bindings) {
+      if (!known.has(key)) throw new Error(`no app was created: the source app has no variable ${key} to read from a secret store`);
+      if (builds && flags?.[key]?.buildTime) {
+        if (flags[key].runtime === false) throw new Error(`no app was created: ${key} is used at build time only, and a value from a secret store is only set at run time`);
+        runTimeOnly.push(key);
+      }
+      try {
+        await this.secretStores.readOnce(userId, teamId, from);
+      } catch (e) {
+        throw new Error(`no app was created: ${key}: ${msg(e)}`);
+      }
+    }
+    return runTimeOnly.length ? `set at run time only, not during the build (read from a secret store): ${keyList(runTimeOnly, 20)}` : undefined;
+  }
+
+  /** Bind the variables of a just created app, through the same service as a hand binding. All of them or no app. */
+  private async bindVariables(userId: string, app: { id: string; name: string }, bindings: Array<[string, SecretBinding]>): Promise<void> {
+    try {
+      for (const [envVar, from] of bindings) await this.secretRefs!.create(userId, app.id, { providerId: from.providerId, remoteKey: from.remoteKey, envVar });
+    } catch (e) {
+      const why = msg(e);
+      try {
+        await this.apps.remove(userId, app.id);
+      } catch {
+        throw new Error(`the secret store binding of "${app.name}" failed (${why}) and the new app could not be removed: delete it before you import again`);
+      }
+      throw new Error(`no app was created: the secret store binding of "${app.name}" failed (${why})`);
+    }
+  }
+
   private async runCopyApp(taskId: string, source: ImportSource, app: ForeignApp, userId: string, targetServerId: string, sourceKind: RemoteSourceKind, environmentId?: string, gitSourceByRef: ReadonlyMap<string, string> = new Map(), ackedCodes: ReadonlySet<string> = new Set(), gitLinks: ReadonlyMap<string, GitLinkRow> = new Map(), eff?: EffectiveItem, exactImage?: string, inPlace = false): Promise<void> {
     if (!(await this.claim(taskId))) return;
     try {
@@ -901,6 +962,10 @@ export class ImportExecutorService {
       let { values, flags } = fetched;
       // the NAMES the source app has (never a value), kept so the verification report can compare them with the target's
       const sourceEnvKeys = Object.keys(values).sort().slice(0, 500);
+      // variables the mapping reads from a secret store: they are not copied, and not counted as missing
+      const bindings = Object.entries(eff?.secrets ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+      const bound = new Set(bindings.map(([k]) => k));
+      const known = new Set([...Object.keys(values), ...unresolved.map((u) => u.key), ...sourceEnvKeysOf(app)]);
       // STRICT ENV (Coolify, Dokploy): never create an app that silently lacks variables. Keys that are not valid env names are
       // dropped here (this closes the importer's bypass of the zod env-key check), and any unresolved/invalid key that
       // the operator did not acknowledge for THIS item fails the task BEFORE apps.create: no row exists, so a retry can
@@ -922,7 +987,7 @@ export class ImportExecutorService {
             flags = kept;
           }
         }
-        unresolvedKeys = [...new Set(unresolved.map((u) => u.key))].sort();
+        unresolvedKeys = [...new Set(unresolved.map((u) => u.key))].filter((k) => !bound.has(k)).sort();
         const missing = [
           ...(unresolvedKeys.length && !ackedCodes.has(ENV_RISK_UNRESOLVED) ? unresolvedKeys : []),
           ...(droppedInvalid.length && !ackedCodes.has(ENV_RISK_INVALID) ? droppedInvalid : []),
@@ -934,19 +999,26 @@ export class ImportExecutorService {
       // An SSH GitHub URL that a connected installation covers is created as its https twin (an App token never
       // authenticates ssh). A COPY: the shared fleet object is never mutated.
       const createApp: ForeignApp = link?.status === "linked" && link.rewriteUrl && app.git ? { ...app, git: { ...app.git, url: link.rewriteUrl } } : app;
+      // Every bound reference is read now, before the app exists: one that cannot be read creates nothing.
+      const buildOnlyNote = bindings.length ? await this.checkBoundVariables(userId, targetServerId, app, bindings, known, flags) : undefined;
+      const copied: Record<string, string> = bound.size ? Object.fromEntries(Object.entries(values).filter(([k]) => !bound.has(k))) : values;
+      const copiedFlags: typeof flags = bound.size && flags ? Object.fromEntries(Object.entries(flags).filter(([k]) => !bound.has(k))) : flags;
       // Flags that could not be carried are reported by key name (never silently dropped); mapped once, used for both.
-      const mappedFlags = mapSourceEnvFlags(values, flags, mapBuildPack(app).source);
+      const mappedFlags = mapSourceEnvFlags(copied, copiedFlags, mapBuildPack(app).source);
       // A Dockerfile app with no repository is nothing but its text: read and checked BEFORE the app exists.
       const early = isRepolessDockerfile(app) ? await this.readExtras(source, app) : undefined;
       if (isRepolessDockerfile(app)) {
         const problem = repolessDockerfileProblem(early?.dockerfile);
         if (problem) throw new Error(`no app was created: ${problem}`);
       }
-      const createInput = foreignAppToCreateInput(createApp, values, { serverId: targetServerId, environmentId, sourceTag: sourceKind, gitSourceId, ...(eff ? { name: eff.name } : {}), ...(early?.dockerfile ? { inlineDockerfile: early.dockerfile } : {}) }, flags, mappedFlags);
+      const createInput = foreignAppToCreateInput(createApp, copied, { serverId: targetServerId, environmentId, sourceTag: sourceKind, gitSourceId, ...(eff ? { name: eff.name } : {}), ...(early?.dockerfile ? { inlineDockerfile: early.dockerfile } : {}) }, copiedFlags, mappedFlags);
+      // (what the source's runtime added under a bound name is not copied either)
+      for (const k of bound) delete createInput.env?.[k];
       const flagWarnings = mappedFlags.warnings;
       // The exact image the source runs, when one was given for this app and it is a pin of the app's own image (never another repository).
       if (exactImage && createInput.source === "IMAGE" && createInput.image && isExactPinFor(createInput.image, exactImage)) createInput.image = exactImage;
       const created = await this.apps.create(userId, createInput); // re-checks apps:config on the TARGET team; deploy:false
+      if (bindings.length) await this.bindVariables(userId, created, bindings);
       // Declare the app's volumes as EMPTY named mounts (their DATA is copied by a later slice). Best-effort,
       // mirroring resolveGitSourceId: a failure here must NEVER reach the outer catch, or it would leave an
       // orphan app with a FAILED task and no resourceId → a retry (alreadyImported trusts only DONE + live
@@ -1017,7 +1089,7 @@ export class ImportExecutorService {
               : undefined;
       const pullNote = pullLogin === "failed" ? "the team's registry login could not be set on this app: set it in the app's credentials" : undefined;
       const pushNote = push.webhookSecret ? "push webhook: the secret is kept; in the repository's webhook settings change only the URL to this app's deploy webhook (app → Git)" : undefined;
-      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, pin?.note, historyNote, pullNote, pushNote].filter(Boolean).join("; ") || undefined;
+      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, buildOnlyNote, aliasNote, git?.note, pin?.note, historyNote, pullNote, pushNote].filter(Boolean).join("; ") || undefined;
       await this.prisma.bulkTask.update({
         where: { id: taskId },
         data: {
@@ -1025,7 +1097,7 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(pin?.commit ? { commitPin: { commit: pin.commit, release: pin.release } } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept, deployLogs: history.logs } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}), ...(push.webhookSecret || push.deployKey ? { push: { webhookSecret: push.webhookSecret, deployKey: push.deployKey } } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.filter((u) => !bound.has(u.key)).length, ...(bound.size ? { boundEnvKeys: [...bound] } : {}), ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(pin?.commit ? { commitPin: { commit: pin.commit, release: pin.release } } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept, deployLogs: history.logs } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}), ...(push.webhookSecret || push.deployKey ? { push: { webhookSecret: push.webhookSecret, deployKey: push.deployKey } } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
@@ -1523,6 +1595,8 @@ export class ImportExecutorService {
       // The real login of the database at the source (see resolveDbLogin): never a fresh one for a Coolify database.
       const carried = await this.resolveDbLogin(source, db, targetServerId, inPlace);
       const notes: string[] = [];
+      // The password read from a secret store instead of the source's: read before anything is created.
+      const stored = eff?.passwordFrom ? await this.readBoundPassword(userId, targetServerId, eff.passwordFrom) : undefined;
       // R22: a PostgreSQL database whose source expects TLS (sslmode=require) is created serving TLS, or its clients are refused.
       const wantsTls = engine === "POSTGRES" && !!db.tls;
       let created: DatabaseView;
@@ -1550,9 +1624,10 @@ export class ImportExecutorService {
             version: db.version,
             image: dbImage, // verbatim; createForImport validates it as a shell-safe OCI ref and gates it behind apps:config
             username: login.user || db.credentials?.username || "tugra",
-            password: login.password,
+            password: stored?.password ?? login.password,
             database: login.database || db.credentials?.database || safeDbIdent(db.name),
-            ...(login.rootPassword ? { rootPassword: login.rootPassword } : {}),
+            // a root password that was the login's own follows it to the stored one
+            ...(login.rootPassword && !(stored && login.rootPassword === login.password) ? { rootPassword: login.rootPassword } : {}),
             hostPort,
             environmentId,
             ...(wantsTls ? { ssl: true } : {}),
@@ -1564,7 +1639,8 @@ export class ImportExecutorService {
           if (e instanceof BadRequestException) throw new Error(`the login of the database "${db.name.slice(0, 80)}" cannot be carried as it is (${msg(e).slice(0, 80)}): a move never changes it, so the import stops here`);
           throw e;
         }
-        flags = { credentialsCarried: true, imageCarried: !!dbImage, hostPortCarried: hostPort !== undefined };
+        flags = { credentialsCarried: !stored, imageCarried: !!dbImage, hostPortCarried: hostPort !== undefined };
+        if (stored) notes.push("the password is the one read from the secret store, not the source's: apply the env remap or update the apps' connection strings");
       } else {
         const input: CreateDatabaseInput = { name: eff?.name ?? db.name, serverId: targetServerId, engine, version: db.version, environmentId };
         // Under a mapping the internal identifier is PINNED to what the un-renamed import would have produced
@@ -1581,19 +1657,20 @@ export class ImportExecutorService {
             version: db.version,
             image: dbImage,
             username: "tugra",
-            password: randomBytes(24).toString("base64url"),
+            password: stored?.password ?? randomBytes(24).toString("base64url"),
             database: identifier,
             environmentId,
             ...(wantsTls ? { ssl: true } : {}),
             ...(db.appendOnly && !inPlace ? { appendOnly: true } : {}),
           });
         } else {
+          if (stored) input.passwordFrom = eff!.passwordFrom;
           created = eff ? await this.dbs.createPinned(userId, input, { database: identifier }) : await this.dbs.create(userId, input); // re-checks `databases` on the TARGET team; no deploy
           // a NEW database: the flag is read at its first provision
           if (db.appendOnly && !inPlace && (engine === "REDIS" || engine === "KEYDB")) await this.prisma.database.update({ where: { id: created.id }, data: { appendOnly: true } });
         }
         flags = { credentialsCarried: false, ...(customImage ? { imageCarried: true } : {}) };
-        notes.push("DB credentials not carried — fresh password minted; rewire the app DB_PASSWORD");
+        notes.push(stored ? "DB credentials not carried — the password is the one read from the secret store; rewire the app DB_PASSWORD" : "DB credentials not carried — fresh password minted; rewire the app DB_PASSWORD");
         if (wantsTls && !customImage) {
           try {
             await this.dbs.setSsl(userId, created.id, true); // a NEW database: the flag is read at its first provision
@@ -1602,6 +1679,8 @@ export class ImportExecutorService {
           }
         }
       }
+      // which store, never the location or the value
+      if (stored) await this.audit.log({ actor: userId, action: "import.db_password_from_store", target: created.id, meta: { providerId: stored.providerId } });
       // Carry the DB's hard CPU/memory limits. Best-effort, like the app post-create setters: the DB row already
       // exists with its resourceId, so a setLimits failure must NOT fail the task (a retry would skip the DB).
       if (db.limits && (db.limits.memoryMb !== undefined || db.limits.cpus !== undefined)) {
@@ -1642,7 +1721,7 @@ export class ImportExecutorService {
           status: "DONE",
           resourceType: "database",
           resourceId: created.id,
-          result: { name: created.name, ...(eff ? { sourceName: db.name, mapped: true } : {}), databaseId: created.id, carry: IMPORT_CARRY_VERSION, ...flags, ...(wantsTls ? { tls: true } : {}), ...(configFile ? { configFile: true } : {}) }, // flags only — never a credential value
+          result: { name: created.name, ...(eff ? { sourceName: db.name, mapped: true } : {}), databaseId: created.id, carry: IMPORT_CARRY_VERSION, ...flags, ...(stored ? { passwordFromStore: true } : {}), ...(wantsTls ? { tls: true } : {}), ...(configFile ? { configFile: true } : {}) }, // flags only — never a credential value
           ...(notes.length ? { output: notes.join("; ") } : {}),
           finishedAt: new Date(),
         },
@@ -1650,6 +1729,15 @@ export class ImportExecutorService {
     } catch (e) {
       await this.prisma.bulkTask.update({ where: { id: taskId }, data: { status: "FAILED", output: msg(e), finishedAt: new Date() } });
     }
+  }
+
+  /** The password of an imported database from a secret store, held to the limits of a database created by hand. */
+  private async readBoundPassword(userId: string, targetServerId: string, from: SecretBinding): Promise<{ password: string; providerId: string }> {
+    if (!this.secretStores) throw new Error("secret stores are not available");
+    const { value, provider } = await this.secretStores.readOnce(userId, await this.teamOfServer(targetServerId), from);
+    if (value.length < 8) throw new Error("the secret is too short for a database password (at least 8 characters)");
+    if (value.length > 256) throw new Error("the secret is too long for a database password (at most 256 characters)");
+    return { password: value, providerId: provider.id };
   }
 
   /**
@@ -2454,6 +2542,14 @@ export class ImportExecutorService {
       const needsManual = res.needsManual.map((n) => ({ key: n.key, reason: n.reason, targetItemRef: n.target }));
       const roleDbs = [...(secondRoleApps.get(a.itemRef) ?? [])].sort();
       if (roleDbs.length) needsManual.push({ key: "(db-role)", reason: "db-role-missing", targetItemRef: roleDbs[0] });
+      // A variable read from a secret store is not in the app env, so nothing above saw it: its value may still name the source's
+      // database. Named (never read here) whenever this op moved a database.
+      if (dbInfos.length || skippedDbHosts.size) {
+        const bound = (op.tasks.find((t) => t.itemRef === a.itemRef)?.result as { boundEnvKeys?: unknown } | null | undefined)?.boundEnvKeys;
+        for (const key of Array.isArray(bound) ? bound : []) {
+          if (typeof key === "string" && !Object.hasOwn(a.env, key)) needsManual.push({ key, reason: "secret-store-bound", targetItemRef: undefined });
+        }
+      }
       // A value that references a DB we could NOT load looks "unchanged" but actually needs this DB — surface
       // it so an app is never shown as cleanly remapped while a referenced destination was skipped.
       let unchangedCount = res.unchanged.length;

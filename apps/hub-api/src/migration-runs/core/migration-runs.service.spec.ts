@@ -71,6 +71,16 @@ describe("create", () => {
     expect(await w.service.list(ACTOR, { limit: 10 })).toHaveLength(0);
   });
 
+  it("a mapping that reads from a secret store is refused before anything is written, a dry run too", async () => {
+    const w = new RunWorld();
+    const from = { providerId: "prov-1", remoteKey: "secret/web#API_KEY" };
+    const mapping = { version: 1 as const, items: { "app:h1:one": { secrets: { API_KEY: from } } }, projects: {}, gitSources: {}, acks: [] };
+    for (const dryRun of [false, true]) {
+      await expect(w.service.create(ACTOR, w.createBody({ mapping, mappingHash: "f".repeat(32), dryRun }))).rejects.toMatchObject({ response: { code: "mapping-secret-bindings" } });
+    }
+    expect(await w.service.list(ACTOR, { limit: 10 })).toHaveLength(0);
+  });
+
   it("when the importer can tell, a rebuild choice must be an app of the run's scope; otherwise only its shape is checked", async () => {
     const w = new RunWorld();
     const body = w.createBody({ topology: "swap-proxy", mode: "takeover", dryRun: true });

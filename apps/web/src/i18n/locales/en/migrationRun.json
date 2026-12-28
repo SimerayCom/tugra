@@ -875,6 +875,7 @@
     "swap-target-not-source-host": "A same-server move needs the target to be the machine the source runs on. Pick that server, or choose another server.",
     "swap-placement-unreadable": "Tugra could not read where the source servers run. Try again.",
     "rebuild-needs-in-place": "Building with Tugra is only for a same-server move.",
+    "mapping-secret-bindings": "A guided move cannot read values from a secret store. Remove the secret store choices from the mapping, or import from the wizard.",
     "rebuild-unknown-item": "An app you chose to build is no longer part of this move. Review the plan again.",
     "session-expired": "The connection to the source ended (it lasts one hour). Connect again, then start.",
     "source-is-agent": "This source is read through the agent. Reconnect it with the Reconnect to Coolify button.",

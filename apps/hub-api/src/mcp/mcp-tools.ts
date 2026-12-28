@@ -18,7 +18,7 @@ import type { MonitorsService } from "../monitors/monitors.service";
 import type { ImporterService } from "../importer/importer.service";
 import type { ImportExecutorService } from "../importer/import-executor.service";
 import { REMOTE_SOURCE_KINDS, ServiceChoicesSchema, ImportAckSchema, ImportDbDataModesSchema, isRemoteSourceKind, ImportMappingResolveSchema, ImportMappingPutSchema } from "../importer/dto";
-import { ImportMappingDocSchema } from "../importer/import-mapping";
+import { ImportMappingDocSchema, hasSecretBindings } from "../importer/import-mapping";
 import type { RebootService } from "../server-ops/reboot.service";
 import { RebootRequestSchema } from "../server-ops/dto";
 import type { OobService } from "../cloud/oob.service";
@@ -1102,6 +1102,8 @@ export const MCP_TOOLS: McpTool[] = [
         const mapping = a.mapping === undefined ? undefined : ImportMappingDocSchema.parse(a.mapping);
         const mappingHash = optStr(a, "mappingHash");
         if ((mapping !== undefined) !== (mappingHash !== undefined)) throw new Error("mapping and mappingHash must be sent together");
+        // no tool binds a secret by hand either: left to the web app and the REST API
+        if (mapping && hasSecretBindings(mapping)) throw new Error("this mapping reads values from a secret store: apply it from the web app or the REST API");
         return d.executor.apply(userId, {
           sourceKind: k,
           sessionId: reqStr(a, "sessionId"),

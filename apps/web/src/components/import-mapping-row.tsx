@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Box, CircleAlert, Database, RotateCcw, TriangleAlert } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { checkAlias, isValidDbIdentifier, validateName, type ItemField } from "../lib/import-mapping";
-import type { ImportConflict, ImportEffectiveItem, ImportMappingItem, ImportPlanItem } from "../lib/types";
+import type { ImportConflict, ImportEffectiveItem, ImportMappingItem, ImportPlanItem, ImportSecretBinding, SecretProvider } from "../lib/types";
+import { ImportSecretBindings } from "./import-secret-bindings";
 import { ResourceIcon } from "./resource-icon";
 import { importItemIcon } from "../lib/import-icon";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
@@ -134,6 +135,9 @@ export function ImportMappingRow({
   projects,
   onEdit,
   onReset,
+  stores = [],
+  onSecret,
+  onPassword,
 }: {
   item: ImportPlanItem;
   eff?: ImportEffectiveItem;
@@ -144,6 +148,10 @@ export function ImportMappingRow({
   projects: ProjectChoice[];
   onEdit: (field: ItemField, value: string | boolean | null | undefined) => void;
   onReset: () => void;
+  /** The secret stores of the target team the person may use. */
+  stores?: SecretProvider[];
+  onSecret?: (key: string, from: ImportSecretBinding | null) => void;
+  onPassword?: (from: ImportSecretBinding | null) => void;
 }) {
   const t = useT();
   const kind = item.kind === "database" ? "database" : "app";
@@ -271,6 +279,18 @@ export function ImportMappingRow({
           />
         )}
       </div>
+      {onSecret && onPassword && (
+        <ImportSecretBindings
+          idBase={rowKey}
+          kind={kind}
+          envKeys={eff?.envKeys ?? []}
+          entry={entry}
+          stores={stores}
+          disabled={!included || eff?.status === "already_imported"}
+          onSecret={onSecret}
+          onPassword={onPassword}
+        />
+      )}
       {conflicts.length > 0 && (
         <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {conflicts.map((c, i) => (

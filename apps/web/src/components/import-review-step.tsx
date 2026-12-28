@@ -13,10 +13,12 @@ import { ImportBulkBar } from "./import-bulk-bar";
 import { ImportConflictsPanel } from "./import-conflicts-panel";
 import { ImportMappingIo } from "./import-mapping-io";
 import { useProjectChoices } from "./project-picker";
+import { useIsPro } from "../hooks/useIsPro";
 import { applyScopeToDoc, mappedTeamsOf, projectChoicesFor, type ImportScope } from "../lib/import-scope";
 import { recoveryOf, type ImportRecovery } from "../lib/import-recovery";
 import {
   applyBulk,
+  boundValueCount,
   buildTemplate,
   canApply,
   emptyDoc,
@@ -30,6 +32,8 @@ import {
   reviewCounts,
   setAck,
   setItemField,
+  setPasswordFrom,
+  setSecret,
 } from "../lib/import-mapping";
 import { isConsentRequired, isEnvAgentUpdateRequired } from "../lib/coolify-agent";
 import type { ImportApplyExtras, ImportMappingDoc, ImportPlan, ImportRemoteKind, ImportResolved, Team } from "../lib/types";
@@ -134,6 +138,10 @@ export function ImportReviewStep({
   const target = servers.find((s) => s.id === serverId);
   const targetTeam = teams.find((x) => x.id === target?.teamId)?.name ?? target?.teamId ?? "";
 
+  // Stores the hub would accept: of the target server's team, with the right to use them.
+  const { isPro } = useIsPro();
+  const { data: secretProviders = [] } = useQuery({ queryKey: ["secretProviders"], queryFn: () => api.listSecretProviders(), enabled: isPro });
+  const stores = isPro && Array.isArray(secretProviders) ? secretProviders.filter((p) => p.canWrite && p.teamId === target?.teamId) : [];
   const existingProjects = useProjectChoices(target?.teamId);
   const projectChoices = useMemo(() => projectChoicesFor(existingProjects, rs.resolved?.projects, (plan.preflight?.projects ?? []).map((p) => p.name)), [existingProjects, rs.resolved, plan.preflight?.projects]);
 
@@ -165,6 +173,7 @@ export function ImportReviewStep({
   }, [docKey, ignoreSaved]);
 
   const resolved = rs.resolved;
+  const boundCount = ignoreSaved ? 0 : boundValueCount(resolved);
   const counts = reviewCounts(resolved);
   const fresh = rs.key === docKey && !rs.pending;
   const gateOk = ignoreSaved ? !!serverId : canApply({ fresh, inFlight: rs.pending, hasTarget: !!serverId, resolved });
@@ -234,7 +243,7 @@ export function ImportReviewStep({
     const body = ignoreSaved
       ? t("import.review.confirmBodyLegacy")
       : t("import.review.confirmBody", { renamed: counts.renamed, moved: counts.moved, excluded: counts.excluded, aliased: counts.aliased, projects: counts.newProjects, environments: counts.newEnvironments });
-    const ok = await confirm({ title: t("import.review.confirmTitle"), body });
+    const ok = await confirm({ title: t("import.review.confirmTitle"), body: boundCount ? `${body} ${t("import.review.secrets.confirm", { count: boundCount })}` : body });
     if (ok) apply.mutate();
   };
 
@@ -384,6 +393,9 @@ export function ImportReviewStep({
                 edit(op.type === "reset" ? inScopeDoc(next) : next);
               }}
               onMoveGroup={(rows, project) => edit(moveRows(doc, rows, project))}
+              stores={stores}
+              onSecret={(ref, key, from) => edit(setSecret(doc, ref, key, from))}
+              onPassword={(ref, from) => edit(setPasswordFrom(doc, ref, from))}
             />
 
             <div style={{ marginTop: 16 }}>
@@ -408,6 +420,8 @@ export function ImportReviewStep({
             <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "12px 0 0" }}>{t("import.review.hint.treeKept")}</p>
           </>
         )}
+
+        {boundCount > 0 && <p data-testid="review-bound-count" style={{ fontSize: 12, margin: "12px 0 0" }}>{t("import.review.secrets.confirm", { count: boundCount })}</p>}
 
         <div style={{ marginTop: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <Btn onClick={onApply} disabled={!gateOk} loading={apply.isPending} style={{ minHeight: 44 }}>

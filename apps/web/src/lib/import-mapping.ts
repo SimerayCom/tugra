@@ -1,4 +1,4 @@
-import type { ImportConflict, ImportMappingDoc, ImportMappingItem, ImportPlan, ImportPlanItem, ImportRemoteKind, ImportResolved } from "./types";
+import type { ImportConflict, ImportMappingDoc, ImportMappingItem, ImportPlan, ImportPlanItem, ImportRemoteKind, ImportResolved, ImportSecretBinding } from "./types";
 
 // Pure helpers for the import "Review & rename" step: the advisory validators (the hub is authoritative), the
 // mapping document operations (every bulk action expands into explicit per-item rows — WYSIWYG, no rules), a small
@@ -70,6 +70,34 @@ export function setItemField(doc: ImportMappingDoc, ref: string, field: ItemFiel
   else delete items[ref];
   return { ...doc, items };
 }
+
+const withItem = (doc: ImportMappingDoc, ref: string, item: ImportMappingItem): ImportMappingDoc => {
+  const items = { ...doc.items };
+  if (Object.keys(item).length) items[ref] = item;
+  else delete items[ref];
+  return { ...doc, items };
+};
+
+/** Read one variable of an app from a secret store (null: copy it again). Pure: returns a new doc. */
+export function setSecret(doc: ImportMappingDoc, ref: string, key: string, from: ImportSecretBinding | null): ImportMappingDoc {
+  const entry: ImportMappingItem = doc.items[ref] ?? {};
+  const { secrets: current, ...item } = entry;
+  const secrets = { ...current };
+  if (from) secrets[key] = from;
+  else delete secrets[key];
+  return withItem(doc, ref, Object.keys(secrets).length ? { ...item, secrets } : item);
+}
+
+/** Read a database's password from a secret store (null: the source's again). */
+export function setPasswordFrom(doc: ImportMappingDoc, ref: string, from: ImportSecretBinding | null): ImportMappingDoc {
+  const entry: ImportMappingItem = doc.items[ref] ?? {};
+  const { passwordFrom: _current, ...item } = entry;
+  return withItem(doc, ref, from ? { ...item, passwordFrom: from } : item);
+}
+
+/** How many values the items that will be created read from a secret store. */
+export const boundValueCount = (r: ImportResolved | null): number =>
+  (r?.effective ?? []).filter((e) => e.status === "pending").reduce((n, e) => n + Object.keys(e.secrets ?? {}).length + (e.passwordFrom ? 1 : 0), 0);
 
 export const resetItem = (doc: ImportMappingDoc, ref: string): ImportMappingDoc => {
   const items = { ...doc.items };
@@ -161,11 +189,17 @@ export function moveRows(doc: ImportMappingDoc, rows: BulkRow[], project: string
 
 export interface DocChange {
   itemRef: string;
-  field: ItemField;
+  field: ItemField | "secrets" | "passwordFrom";
   from: string | boolean | null | undefined;
   to: string | boolean | null | undefined;
 }
 const FIELDS: ItemField[] = ["include", "name", "project", "environment", "containerAlias", "dbIdentifier"];
+/** The store choices of an item as one line per field (variable names, store ids and locators; no value exists here). */
+const describeFrom = (b: ImportSecretBinding): string => `${b.providerId}:${b.remoteKey}`;
+const boundFields = (item: ImportMappingItem | undefined) => ({
+  secrets: Object.keys(item?.secrets ?? {}).sort().map((k) => `${k}=${describeFrom(item!.secrets![k])}`).join(", ") || undefined,
+  passwordFrom: item?.passwordFrom ? describeFrom(item.passwordFrom) : undefined,
+});
 /** Per-field differences between two documents (for the upload preview). Sorted for a stable display. */
 export function diffDoc(a: ImportMappingDoc, b: ImportMappingDoc): DocChange[] {
   const out: DocChange[] = [];
@@ -175,6 +209,9 @@ export function diffDoc(a: ImportMappingDoc, b: ImportMappingDoc): DocChange[] {
       const to = (b.items[ref] as Record<string, unknown> | undefined)?.[f] as DocChange["to"];
       if (from !== to) out.push({ itemRef: ref, field: f, from, to });
     }
+    const was = boundFields(a.items[ref]);
+    const is = boundFields(b.items[ref]);
+    for (const f of ["secrets", "passwordFrom"] as const) if (was[f] !== is[f]) out.push({ itemRef: ref, field: f, from: was[f], to: is[f] });
   }
   return out;
 }

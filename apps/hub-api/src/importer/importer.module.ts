@@ -43,6 +43,7 @@ import { TeamsModule } from "../teams/teams.module";
 import { CoolifyTakeoverModule } from "../coolify-takeover/coolify-takeover.module";
 import { AgentCoolifyReader } from "./agent-coolify.reader";
 import { AgentSecretsAdapter } from "./agent-secrets.adapter";
+import { SecretProvidersModule } from "../secret-providers/secret-providers.module";
 
 // Reuses MigratorService (MigratorModule) for local-docker adopt/unadopt, ApplicationsService
 // (ApplicationsModule) to create/remove apps and DatabasesService (DatabasesModule) to provision
@@ -50,7 +51,7 @@ import { AgentSecretsAdapter } from "./agent-secrets.adapter";
 // rest. PrismaService, TeamAccessService and AuditService are provided by @Global modules.
 // ImportSourceFactory maps a source kind → its adapter (it depends on CoolifyClientFactory).
 @Module({
-  imports: [MigratorModule, CryptoModule, ApplicationsModule, DatabasesModule, BackupsModule, VolumeBackupsModule, GitSourcesModule, ProjectsModule, AgentGatewayModule, AppMovesModule, NotificationsModule, DestinationsModule, SharedVariablesModule, ScheduledTasksModule, ServerOpsModule, TeamsModule, CoolifyTakeoverModule],
+  imports: [MigratorModule, CryptoModule, ApplicationsModule, DatabasesModule, BackupsModule, VolumeBackupsModule, GitSourcesModule, ProjectsModule, AgentGatewayModule, AppMovesModule, NotificationsModule, DestinationsModule, SharedVariablesModule, ScheduledTasksModule, ServerOpsModule, TeamsModule, CoolifyTakeoverModule, SecretProvidersModule],
   controllers: [ImporterController, MigrationIngestController, MigrationArtifactController, MigrationVolumeController],
   providers: [ImporterService, ImportExecutorService, GitLinkResolverService, ImportGitLinksService, MigrationTokenService, MigrationTokenGuard, MigrationIngestService, EgressIpService, CoolifyClientFactory, DokployClientFactory, CaproverClientFactory, PortainerClientFactory, ImportSourceFactory, AgentCoolifyReader, CutoverCertService, ImportMappingService, VxService, VxApplyService, VxRecoveryService, VxPartRegistry, ImportSettingsService, MoveHeldSettingsService, AgentSecretsAdapter],
   // ImportSettingsService and MoveHeldSettingsService: a guided move carries the settings and switches the held ones on at its switch

@@ -44,6 +44,20 @@ then shown like one too: whoever may change the team's databases sees it in the 
 permission. A later change in the store does not change the database. The secret must have 8 to 256 characters and no line break; if it
 cannot be read, no database is created. libSQL has no password.
 
+## While importing
+
+On the review step of an import you can read a value from a store of the target server's team instead of copying it: pick one variable of an
+app, or the password of a database, and enter its location, written as for one variable. The review names what will be read and never shows
+a value. It needs what binding by hand needs (Pro, permission to change app configuration, the `integrations` permission); a password needs
+the permission to create databases. A token that applies such a mapping over the API needs the `write` scope as well as `deploy`.
+
+- The reference is read before the app or database is created. If it cannot be read, that item is not created.
+- A bound variable is read at each deploy and is not copied into Tugra. It is set at run time only: a variable the source uses at build time
+  only cannot be bound.
+- A database password is read once, as for a new database. The source's password is then not carried, so the apps' connection strings are
+  rewritten with the new one, and that rewritten variable is stored in the app like any other. Bind it too if it must come from the store.
+- Not available for compose stacks, for a volume copy of a database, in a guided move, or through the MCP server.
+
 ## Which value wins
 
 From lowest to highest: team shared variables, linked databases, the app's own variables, external secrets.

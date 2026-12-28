@@ -1,8 +1,11 @@
 import { isReservedName } from "../deploy/reserved-names";
+import { isLinkEnvKeyAllowed } from "../common/env-key";
+import { parseInfisicalLocator } from "../secret-providers/infisical-api.client";
+import { parseVaultLocator } from "../secret-providers/vault-api.client";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
-import type { ForeignFleet, ImportPlan } from "./foreign-fleet";
+import type { ForeignApp, ForeignFleet, ImportPlan } from "./foreign-fleet";
 import { mapBuildPack } from "./buildpack-map";
 import { isRunnable, type RiskAck } from "./import-executor.logic";
 
@@ -12,7 +15,8 @@ import { isRunnable, type RiskAck } from "./import-executor.logic";
  * per-item names/placement plus every conflict. It never touches `planImport`: the planHash stays a pure
  * source-drift guard, and a separate `mappingHash` binds an apply to the reviewed mapping.
  *
- * A mapping carries NAMES and PLACEMENT only — never a secret. It is explicit rows only (no rules/globs/regex).
+ * A mapping carries NAMES, PLACEMENT and where in a connected secret store a value is read from (a store id and a locator), never a
+ * secret. It is explicit rows only (no rules/globs/regex).
  */
 
 // ── schema ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -29,6 +33,16 @@ const REF = z
  *  {@link validateName} in the resolver so each problem is a localized per-item conflict, not a whole-doc 400. */
 const NAME = z.string().max(400);
 
+/** Where one value is read from instead of being copied: a connected secret store of the target team and a locator in it. */
+export const SecretBindingSchema = z.object({ providerId: z.string().min(1).max(64), remoteKey: z.string().trim().min(1).max(512) }).strict();
+export type SecretBinding = z.infer<typeof SecretBindingSchema>;
+/** A variable name as a record key. Which names may be bound is decided by the resolver, per item. */
+const BOUND_KEY = z
+  .string()
+  .regex(/^[\x21-\x7e]{1,128}$/)
+  .refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype", "reserved key");
+export const MAX_ITEM_BINDINGS = 100;
+
 export const ImportMappingItemSchema = z
   .object({
     include: z.boolean().optional(), // false => the task is SKIPPED "excluded by mapping"
@@ -37,6 +51,9 @@ export const ImportMappingItemSchema = z
     environment: NAME.optional(), // target environment name (find-or-create)
     containerAlias: z.string().max(64).nullable().optional(), // apps only; null = none/clear
     dbIdentifier: z.string().max(63).optional(), // DBs only (fresh-credentials path)
+    // apps only: variable name -> the store it is read from at deploy (its value is not copied)
+    secrets: guardedRecord(BOUND_KEY, SecretBindingSchema).refine((r) => Object.keys(r).length <= MAX_ITEM_BINDINGS, "too many bound variables").optional(),
+    passwordFrom: SecretBindingSchema.optional(), // DBs only: the password, read once when the database is created
   })
   .strict();
 export type ImportMappingItem = z.infer<typeof ImportMappingItemSchema>;
@@ -56,6 +73,26 @@ export type ImportMappingDoc = z.infer<typeof ImportMappingDocSchema>;
 
 /** A document with nothing in it (what a fresh profile / a "reset all" is). */
 export const EMPTY_MAPPING: ImportMappingDoc = { version: 1, items: {}, projects: {}, gitSources: {}, acks: [] };
+
+/** Does the document read any value from a secret store? */
+export function hasSecretBindings(doc: ImportMappingDoc): boolean {
+  return Object.values(doc.items).some((v) => !!v.passwordFrom || Object.keys(v.secrets ?? {}).length > 0);
+}
+
+/** The variable names the source says an app has, those it cannot give a value for included. Names only. */
+export function sourceEnvKeys(app: ForeignApp): string[] {
+  return [...new Set([...(app.env ?? []).map((e) => e.key), ...(app.envReport?.unresolved ?? []).map((u) => u.key)])].sort();
+}
+
+const locatorFits = (kind: string, remoteKey: string): boolean => {
+  try {
+    if (kind === "infisical") parseInfisicalLocator(remoteKey);
+    else parseVaultLocator(remoteKey);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 // ── name policy ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -137,6 +174,8 @@ export function normalizeDoc(doc: ImportMappingDoc): Record<string, unknown> {
     if (v.environment !== undefined) e.environment = v.environment.normalize("NFC").trim();
     if (v.containerAlias !== undefined) e.containerAlias = v.containerAlias === null ? "" : v.containerAlias;
     if (v.dbIdentifier !== undefined) e.dbIdentifier = v.dbIdentifier;
+    if (v.secrets && Object.keys(v.secrets).length) e.secrets = v.secrets;
+    if (v.passwordFrom) e.passwordFrom = v.passwordFrom;
     if (Object.keys(e).length) items[k] = e;
   }
   return { items, projects: doc.projects, gitSources: doc.gitSources, acks: [...new Set(doc.acks)].sort() };
@@ -200,6 +239,10 @@ export interface TargetSnapshot {
   elsewhere: Map<string, { serverId: string; serverName: string }>;
   /** GitHub App ids that already have a Tugra GitSource on the team. */
   gitSourcesByAppId: Set<string>;
+  /** The team's secret stores the caller may bind (empty without the right to use them). Read only for a document that binds one. */
+  secretStores?: Map<string, { kind: string }>;
+  /** This edition does not offer secret stores. */
+  secretsNeedEdition?: boolean;
 }
 
 export type ConflictLevel = "error" | "warn" | "info";
@@ -208,7 +251,7 @@ export interface Conflict {
   level: ConflictLevel;
   itemRef?: string;
   ref?: string;
-  field?: "name" | "project" | "environment" | "containerAlias" | "dbIdentifier";
+  field?: "name" | "project" | "environment" | "containerAlias" | "dbIdentifier" | "secrets" | "passwordFrom";
   params: Record<string, string | number>;
   requiresAck?: boolean;
   ackKey?: string;
@@ -225,6 +268,12 @@ export interface EffectiveItem {
   environment: string | null;
   containerAlias?: string | null;
   dbIdentifier?: string;
+  /** The source's variable names (apps), so a variable can be picked for a secret store. Never a value. */
+  envKeys?: string[];
+  /** Variables read from a secret store instead of copied. */
+  secrets?: Record<string, SecretBinding>;
+  /** A database whose password is read from a secret store. */
+  passwordFrom?: SecretBinding;
   origin: { name: "source" | "mapping"; placement: "mapping" | "tree" | "default" | "selected"; alias?: "mapping"; dbIdentifier?: "mapping" | "derived" };
   status: "pending" | "blocked" | "already_imported" | "excluded";
   existing?: { resourceType: string; resourceId: string; name: string };
@@ -407,6 +456,36 @@ export function resolveMapping(fleet: ForeignFleet, plan: ImportPlan, doc: Impor
       add({ code: "db.rename_identifier_kept", level: "warn", itemRef: item.itemRef, field: "name", params: {} });
     }
 
+    // ── values read from a secret store instead of copied
+    const envKeys = app ? sourceEnvKeys(app) : [];
+    const bound = Object.entries(entry.secrets ?? {});
+    const passwordFrom = entry.passwordFrom;
+    if (include && (bound.length || passwordFrom)) {
+      const checkStore = (from: SecretBinding, field: "secrets" | "passwordFrom", key: string) => {
+        if (!snap) return;
+        if (snap.secretsNeedEdition) return bad("secret.edition", item.itemRef, field, { key });
+        const store = snap.secretStores?.get(from.providerId);
+        // one answer for unknown, another team's and no right to use it: nothing to probe
+        if (!store) bad("secret.unavailable", item.itemRef, field, { key });
+        else if (!locatorFits(store.kind, from.remoteKey)) bad(field === "secrets" ? "secret.locator_invalid" : "secret.password_locator_invalid", item.itemRef, field, { key });
+      };
+      if (bound.length && kind !== "app") bad("secret.on_database", item.itemRef, "secrets");
+      if (passwordFrom && kind !== "database") bad("secret.password_on_app", item.itemRef, "passwordFrom");
+      if (dup) add({ code: "secret.on_imported", level: "warn", itemRef: item.itemRef, params: {} });
+      else if (kind === "app") {
+        for (const [key, from] of bound) {
+          if (!isLinkEnvKeyAllowed(key)) bad("secret.key_invalid", item.itemRef, "secrets", { key });
+          else if (!envKeys.includes(key)) bad("secret.key_unknown", item.itemRef, "secrets", { key });
+          else checkStore(from, "secrets", key);
+        }
+      } else if (passwordFrom) {
+        if (db?.engine === "LIBSQL") bad("secret.password_engine", item.itemRef, "passwordFrom");
+        // a physical copy keeps the source's own password inside the data
+        else if (item.proposed.dataMode === "volume") bad("secret.password_volume", item.itemRef, "passwordFrom");
+        else checkStore(passwordFrom, "passwordFrom", "");
+      }
+    }
+
     // ── cross-server duplicate guard
     const elsewhere = snap?.elsewhere.get(item.itemRef);
     if (elsewhere && include && !dup) {
@@ -439,6 +518,9 @@ export function resolveMapping(fleet: ForeignFleet, plan: ImportPlan, doc: Impor
       environment,
       ...(kind === "app" && entry.containerAlias !== undefined ? { containerAlias } : {}),
       ...(dbIdentifier !== undefined ? { dbIdentifier } : {}),
+      ...(envKeys.length ? { envKeys } : {}),
+      ...(kind === "app" && bound.length ? { secrets: entry.secrets } : {}),
+      ...(kind === "database" && passwordFrom ? { passwordFrom } : {}),
       origin: { name: nameOrigin, placement, ...(entry.containerAlias !== undefined ? { alias: "mapping" as const } : {}), ...(dbIdentifier !== undefined ? { dbIdentifier: "mapping" as const } : {}) },
       status,
       ...(existing ? { existing: { resourceType: existing.resourceType, resourceId: existing.resourceId, name: existing.name } } : {}),
@@ -558,6 +640,8 @@ export function resolveMapping(fleet: ForeignFleet, plan: ImportPlan, doc: Impor
     if (en !== undefined && en !== d?.environment) e.environment = en;
     if (v.containerAlias !== undefined) e.containerAlias = v.containerAlias === null ? "" : v.containerAlias;
     if (v.dbIdentifier !== undefined) e.dbIdentifier = v.dbIdentifier;
+    if (v.secrets && Object.keys(v.secrets).length) e.secrets = v.secrets;
+    if (v.passwordFrom) e.passwordFrom = v.passwordFrom;
     if (Object.keys(e).length) normItems[k] = e;
   }
   const normProjects: Record<string, unknown> = {};

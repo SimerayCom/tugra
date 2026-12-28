@@ -3,6 +3,7 @@ import { ConflictException, Injectable, Logger, UnprocessableEntityException } f
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { currentEdition, editionAtLeast } from "../common/edition";
 import { TeamAccessService } from "../common/team-access.service";
 import type { ForeignFleet, ImportPlan } from "./foreign-fleet";
 import type { RiskAck } from "./import-executor.logic";
@@ -13,6 +14,7 @@ import {
   type TargetSnapshot,
   blockingErrors,
   docHash,
+  hasSecretBindings,
   isEmptyDoc,
   normalizeBaseUrl,
   resolveMapping,
@@ -58,7 +60,7 @@ const conflict = (code: string, message: string, extra: Record<string, unknown> 
  * The persisted, editable import mapping: one profile per (team, source kind, normalized base URL, scope label),
  * the target snapshot the resolver validates against, and the apply-time fail-closed gate. The profile key is
  * derived SERVER-SIDE from the import session (never client-supplied), so there is no cross-team id to guess.
- * A mapping carries names and placement only — never a secret.
+ * A mapping carries names, placement and secret store locators, never a secret.
  */
 @Injectable()
 export class ImportMappingService {
@@ -134,7 +136,7 @@ export class ImportMappingService {
    * checked FIRST — the same gate as apply — so a caller without it can never probe which names exist there.
    * Every query is team-scoped.
    */
-  async buildSnapshot(userId: string, server: { id: string; teamId: string }, itemRefs: string[], serverMap?: Readonly<Record<string, string>> | null): Promise<TargetSnapshot> {
+  async buildSnapshot(userId: string, server: { id: string; teamId: string }, itemRefs: string[], serverMap?: Readonly<Record<string, string>> | null, withSecretStores = false): Promise<TargetSnapshot> {
     await this.access.requirePermission(userId, server.teamId, "apps:config");
     const teamId = server.teamId;
     // Multi-host: every placement target must be a server of this team (a foreign server id is refused before anything is read).
@@ -236,7 +238,12 @@ export class ImportMappingService {
       for (const [ref, sid] of elsewhereRefs) if (!existing.has(ref) && nameOf.has(sid)) elsewhere.set(ref, { serverId: sid, serverName: nameOf.get(sid)! });
     }
 
+    // Using a store is gated as for a hand binding: the edition, and `integrations` on the store's team.
+    const secretsNeedEdition = withSecretStores && !editionAtLeast(currentEdition(), "pro");
+    const stores = withSecretStores && !secretsNeedEdition && perms?.has("integrations") ? await this.prisma.secretProvider.findMany({ where: { teamId }, select: { id: true, kind: true } }) : [];
+
     return {
+      ...(withSecretStores ? { secretStores: new Map(stores.map((s) => [s.id, { kind: s.kind }])), secretsNeedEdition } : {}),
       teamId,
       serverId: server.id,
       canCreateProjects: !!perms?.has("projects"),
@@ -261,7 +268,7 @@ export class ImportMappingService {
     server: { id: string; teamId: string },
     input: { mapping: ImportMappingDoc; environmentId?: string; reconcile?: boolean; acks?: readonly RiskAck[]; serverMap?: Readonly<Record<string, string>> },
   ): Promise<ResolvedMapping> {
-    const snap = await this.buildSnapshot(userId, server, plan.items.map((i) => i.itemRef), input.serverMap);
+    const snap = await this.buildSnapshot(userId, server, plan.items.map((i) => i.itemRef), input.serverMap, hasSecretBindings(input.mapping));
     return resolveMapping(fleet, plan, input.mapping, snap, {
       planHash: plan.planHash,
       targetServerId: server.id,

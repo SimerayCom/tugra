@@ -355,7 +355,8 @@
   "remap": {
     "serviceLinkReview": "points at an old service (e.g. MinIO); set the new endpoint after migrating its data",
     "unresolvedHost": "points at a source container that is not part of this import (a database or app the source API does not list); it will not resolve after the move — carry that container or set the new host by hand",
-    "dbRoleMissing": "signs in to a database as another user than the database's own login; a copy does not bring that user or its grants, so create it on the new database (same name, password and grants) before this app starts"
+    "dbRoleMissing": "signs in to a database as another user than the database's own login; a copy does not bring that user or its grants, so create it on the new database (same name, password and grants) before this app starts",
+    "secretStoreBound": "is read from a secret store and was not checked; if it points at a database moved here, change the value in the store and connect the app to the database network"
   },
   "git": {
     "title": "Git repositories",
@@ -540,8 +541,29 @@
     }
   },
   "review": {
+    "secrets": {
+      "addVariable": "Read a variable from a secret store",
+      "addPassword": "Read the password from a secret store",
+      "variable": "Variable",
+      "store": "Secret store",
+      "locator": "Location in the store",
+      "locatorHint": "Vault KV v2 path: <mount>/<path>#<field>, for example secret/myapp#DB_PASSWORD",
+      "locatorHintInfisical": "<project id>/<environment>/<folder>#<secret name>. The folder is optional. The project ID is in the project's settings.",
+      "locatorExample": "secret/myapp#DB_PASSWORD",
+      "locatorExampleInfisical": "<project id>/prod/backend#DB_PASSWORD",
+      "use": "Use secret store",
+      "cancel": "Cancel",
+      "variableFrom": "{key}: read from {store} at {locator}",
+      "passwordFrom": "Password: read from {store} at {locator}",
+      "copyVariable": "Copy {key} instead",
+      "copyPassword": "Keep the source's password",
+      "unknownStore": "a store you cannot use here",
+      "variableHint": "The value is not copied into Tugra. It is read from the store at each deploy, at run time only.",
+      "passwordHint": "Read once when the database is created. A later change in the store does not change the database.",
+      "confirm": "Values read from a secret store instead of copied: {count}."
+    },
     "title": "Review & rename",
-    "subtitle": "Rename and re-place what will be created. This changes names and placement only, nothing about what data or settings are copied.",
+    "subtitle": "Rename and re-place what will be created. This changes names and placement, and lets you read a value from a secret store instead of copying it. Nothing else about what is copied changes.",
     "continue": "Review & rename",
     "back": "Back to preview",
     "targetServer": "Target server",
@@ -653,7 +675,7 @@
       "alias": "Adds a stable DNS name on the Tugra network. Compose, swarm and apps with a custom --network cannot take one; you will see a note.",
       "database": "Databases have no alias; their host is tugra_db_<id>. The internal database name is kept from the source.",
       "treeKept": "Projects and environments created here are not removed by rollback.",
-      "scopeOnly": "This changes names and placement only. It does not change what data or settings are copied."
+      "scopeOnly": "Apart from values you read from a secret store, this changes names and placement only, not what data or settings are copied."
     },
     "status": {
       "pending": "Will import",
@@ -760,6 +782,19 @@
     },
     "tree": {
       "not_rolled_back": "{projects} projects and {environments} environments will be created. Rollback does not remove them."
+    },
+    "secret": {
+      "edition": "Secret stores need the Pro edition.",
+      "unavailable": "The chosen secret store is not one of the target team's, or you may not use it.",
+      "locator_invalid": "The location of {key} in the secret store is not in the store's format.",
+      "password_locator_invalid": "The password's location is not in the store's format.",
+      "key_invalid": "{key} cannot be read from a secret store: the name is reserved or not a valid variable name.",
+      "key_unknown": "The source app has no variable named {key}.",
+      "on_database": "Only apps have variables to read from a secret store.",
+      "password_on_app": "Only a database has a password to read from a secret store.",
+      "password_engine": "This database engine has no password.",
+      "password_volume": "A volume copy keeps the source's password. Use the logical dump to read it from a secret store.",
+      "on_imported": "This item is already imported: the secret store choice is not applied to it."
     },
     "level": {
       "error": "Error",

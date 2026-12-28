@@ -21,7 +21,7 @@ describe("import wizard i18n coverage", () => {
   it("the spec'd env/git/remap keys all exist", () => {
     const keys = [
       "env.blockers.title", "env.blockers.body", "env.reason.noValue", "env.reason.sharedUnexpanded", "env.reason.magic", "env.reason.locked", "env.reason.invalidKey",
-      "env.tokenReadOnly.title", "env.tokenReadOnly.body", "env.previewSkipped", "env.ackItem", "env.ackAll", "env.ackWarning", "env.taskNote", "env.keysMore", "remap.serviceLinkReview", "remap.unresolvedHost",
+      "env.tokenReadOnly.title", "env.tokenReadOnly.body", "env.previewSkipped", "env.ackItem", "env.ackAll", "env.ackWarning", "env.taskNote", "env.keysMore", "remap.serviceLinkReview", "remap.unresolvedHost", "remap.secretStoreBound",
       "git.title", "git.group.linked", "git.group.publicOk", "git.group.needsSource", "git.group.ambiguous", "git.group.sshDeployKey", "git.group.unsupportedHost", "git.group.unknown",
       "git.connectGithub", "git.recheck", "git.relink", "git.pickSource", "git.sshConverted", "git.deployKey.title", "git.deployKey.copy", "git.gitlabNote", "git.hosts",
     ];
@@ -50,6 +50,7 @@ const FILES = [
   "components/import-conflicts-panel.tsx",
   "components/import-mapping-io.tsx",
   "components/import-wizard.tsx",
+  "components/import-secret-bindings.tsx",
 ];
 
 describe("import review i18n coverage", () => {
@@ -80,7 +81,7 @@ describe("import review i18n coverage", () => {
   it("covers every conflict code the hub's resolver can emit (read from its source)", () => {
     const hub = readFileSync(path.resolve(SRC, "../../hub-api/src/importer/import-mapping.ts"), "utf8");
     const codes = new Set<string>();
-    for (const m of hub.matchAll(/"((?:name|alias|db|key|scope|perm|env|project|item|gitsource|dep|placement|tree)\.[a-z_]+)"/g)) codes.add(m[1]);
+    for (const m of hub.matchAll(/"((?:name|alias|db|key|scope|perm|env|project|item|gitsource|dep|placement|tree|secret)\.[a-z_]+)"/g)) codes.add(m[1]);
     expect(codes.size).toBeGreaterThan(20);
     const missing = [...codes].filter((c) => typeof inJson(`import.conflict.${c}`) !== "string");
     expect(missing).toEqual([]);
