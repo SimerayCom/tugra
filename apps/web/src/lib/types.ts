@@ -2415,6 +2415,8 @@ export interface Project {
   variableCount?: number;
   role: Role;
   canWrite: boolean;
+  /** The caller may export its settings; absent from a hub of an earlier version. */
+  canExport?: boolean;
   /** The caller may read the logs of the apps in it; absent from a hub of an earlier version. */
   canReadLogs?: boolean;
   iconUpdatedAt: string | null;

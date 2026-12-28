@@ -64,6 +64,9 @@ export const EnvironmentViewSchema = z.object({
 });
 export type EnvironmentView = z.infer<typeof EnvironmentViewSchema>;
 
+/** Exporting a project shows what the configuration pages of its apps and databases show. */
+const mayExport = (perms: ReadonlySet<string> | undefined): boolean => !!perms?.has("apps:config") && perms.has("databases");
+
 export const ProjectViewSchema = z.object({
   id: z.string(),
   teamId: z.string(),
@@ -73,6 +76,7 @@ export const ProjectViewSchema = z.object({
   variableCount: z.number().optional(), // the project's own shared variables, its environments' not included (detail view only)
   role: z.nativeEnum(Role),
   canWrite: z.boolean(),
+  canExport: z.boolean(), // the caller may export its settings (blueprint/export)
   canReadLogs: z.boolean(), // the caller may read the logs of the apps in it (the API token form asks)
   iconUpdatedAt: z.date().nullable(), // set when a custom icon was uploaded (list-view cache-bust marker)
   color: z.string().nullable(), // chosen accent colour (#rrggbb), null = default
@@ -143,6 +147,7 @@ export class ProjectsService {
       isDefault: p.isDefault,
       role: access.get(p.teamId)!.role,
       canWrite: perms.get(p.teamId)?.has("projects") ?? false,
+      canExport: mayExport(perms.get(p.teamId)),
       canReadLogs: perms.get(p.teamId)?.has("apps:config") ?? false,
       iconUpdatedAt: p.iconUpdatedAt,
       color: p.color,
@@ -200,6 +205,7 @@ export class ProjectsService {
       isDefault: project.isDefault,
       role,
       canWrite,
+      canExport: mayExport(perms.get(project.teamId)),
       canReadLogs: perms.get(project.teamId)?.has("apps:config") ?? false,
       iconUpdatedAt: project.iconUpdatedAt,
       color: project.color,

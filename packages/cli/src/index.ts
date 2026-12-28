@@ -13,6 +13,7 @@ import * as api from "./commands/api";
 import * as objects from "./commands/objects";
 import * as version from "./commands/version";
 import * as policy from "./commands/policy";
+import * as projects from "./commands/projects";
 import * as testRuns from "./commands/test-runs";
 import * as fleet from "./commands/fleet";
 import * as appDomains from "./commands/app-domains";
@@ -35,6 +36,7 @@ run.register(program);
 coolify.register(program);
 version.register(program);
 policy.register(program);
+projects.register(program);
 testRuns.register(program);
 fleet.register(program);
 

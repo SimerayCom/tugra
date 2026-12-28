@@ -2918,6 +2918,10 @@ export const api = {
   getProject(id: string) {
     return apiFetch<Project>(`/projects/${id}`);
   },
+  /** The settings of the project as one YAML file; no values of variables and other secrets are in it. */
+  exportProject(id: string) {
+    return apiFetch<{ fileName: string; yaml: string }>(`/projects/${id}/export`);
+  },
   createProject(teamId: string, name: string) {
     return apiFetch<Project>("/projects", { method: "POST", body: JSON.stringify({ teamId, name }) });
   },
