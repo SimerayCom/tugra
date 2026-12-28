@@ -17,7 +17,7 @@ import { assertDestinationUsable } from "../destinations/destination-use";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
 import { MAX_UNPACKED, pack, unpack } from "./chunk-file";
-import { LimitsSchema, type Limits, type ObserveLogs, type ObserveMetrics, type ObserveView, type TraceDetail, type TraceList, type UpdateObserveInput } from "./dto";
+import { LimitsSchema, type Limits, type StoreWait, type ObserveLogs, type ObserveMetrics, type ObserveView, type TraceDetail, type TraceList, type UpdateObserveInput } from "./dto";
 import { maskFor, maskLog, maskMetric, maskSpan, storedMask, type Mask } from "./mask";
 import { OTLP_PATH, otlpVariables } from "./observe-env";
 import { readLogs, readMetrics, readSpans, type LogLevel, type LogRecord, type MetricRecord, type Signal, type SpanRecord } from "./otlp";
@@ -43,6 +43,13 @@ const APP_PER_MINUTE = 30 * 1024 * 1024;
 /** Only what is NOT a token is remembered, so that a sender with an old one does not ask the database each time. */
 const UNKNOWN_CACHE_MS = 30_000;
 const MASK_CACHE_MS = 15_000;
+/** The next try after a store could not be reached or asked to wait: twice as late each time. */
+const RETRY_MIN_MS = 45_000;
+const RETRY_MAX_MS = 30 * 60_000;
+/** After a store said no: only other settings help, so it is asked again now and then. */
+const REFUSED_RETRY_MS = 30 * 60_000;
+/** How long data waits for a former store to say whether it has it already. */
+const OLD_STORE_WAIT_MS = 30 * 60_000;
 /** One read: the longest window, the files and the unpacked bytes it goes through, newest first. */
 export const WINDOW_MAX_MS = 24 * 3_600_000;
 const READ_FILES = 300;
@@ -63,6 +70,12 @@ interface Batch {
   to: number;
   /** Where it goes, once decided: a second attempt writes the same object. */
   target?: { key: string; destinationId: string };
+  /** A write to `target` ended without a clear no: the object may be there. */
+  maybe?: boolean;
+  /** The object is there, this many bytes; only the database does not know it yet. */
+  stored?: number;
+  /** Since when the former store is asked whether it has it. */
+  leaving?: number;
 }
 /** One request, ready to be kept. */
 interface Lines {
@@ -86,6 +99,9 @@ interface Waiting {
   /** Since when its store fails; null while it works. */
   failing: number | null;
   busy: Promise<void> | null;
+  /** No new try before `at`, as long as the store is the one of `print`. */
+  retry: { why: StoreWait; at: number; print: string } | null;
+  tries: number;
 }
 interface Store {
   s3: S3Config;
@@ -116,6 +132,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(ObserveService.name);
   private timer?: NodeJS.Timeout;
   private ticks = 0;
+  private stopping = false;
   private sweeping: Promise<void> | null = null;
   private readonly waiting = new Map<string, Waiting>();
   private readonly unknown = new Map<string, number>();
@@ -140,15 +157,17 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.timer);
+    this.stopping = true;
     // twice: the first round may only end a write that was under way while more came in
     for (let round = 0; round < 2; round++) await Promise.all([...this.waiting.values()].map((w) => this.flush(w)));
     const lost = [...this.waiting.values()].filter((w) => w.lines.length || w.sending).length;
     if (lost) this.logger.warn(`telemetry of ${lost} app signal(s) could not be stored before the stop`);
+    for (const w of this.waiting.values()) if (w.sending) await this.leave(w, w.sending);
   }
 
   async tick(now = Date.now()): Promise<void> {
     for (const w of this.waiting.values()) {
-      if (w.sending || (w.lines.length && now - w.since >= FILE_AGE_MS)) void this.flush(w);
+      if (w.sending || (w.lines.length && now - w.since >= FILE_AGE_MS)) void this.flush(w, now);
       else if (!w.lines.length && !w.busy) this.waiting.delete(`${w.appId} ${w.signal}`);
     }
     if (this.ticks++ % SWEEP_EVERY === 0) await this.sweep(now);
@@ -173,10 +192,11 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   private async viewOf(appId: string): Promise<ObserveView> {
     const [row, kept] = await Promise.all([
       this.prisma.appObserve.findUnique({ where: { appId } }),
-      this.prisma.observeChunk.aggregate({ where: { appId }, _sum: { bytes: true }, _min: { fromAt: true } }),
+      this.prisma.observeChunk.aggregate({ where: { appId, items: { gt: 0 } }, _sum: { bytes: true }, _min: { fromAt: true } }), // without what is only there to be deleted
     ]);
     const dest = row ? await this.prisma.backupDestination.findUnique({ where: { id: row.destinationId }, select: { name: true } }) : null;
     const hub = configuredHubUrl();
+    const late = [...this.waiting.values()].filter((w) => w.appId === appId && w.sending).flatMap((w) => w.retry ?? []).sort((a, b) => a.at - b.at)[0];
     const hasData = (kept._sum.bytes ?? 0) > 0 || [...this.waiting.values()].some((w) => w.appId === appId && (w.lines.length > 0 || w.sending !== null));
     return {
       enabled: row?.enabled ?? false,
@@ -191,6 +211,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       lastAt: row?.lastAt?.toISOString() ?? null,
       error: row?.error ?? null,
       onHold: row ? (LimitsSchema.safeParse(row).success ? null : "bad_limits") : hasData ? "no_settings" : null,
+      retry: late ? { why: late.why, at: new Date(late.at).toISOString() } : null,
     };
   }
 
@@ -388,18 +409,18 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     // a batch of an app that has nothing waiting is taken whatever its size, or it could never be stored
     const full = own > 0 && own + bytes > APP_MAX_WAITING;
     if (full || (all + bytes > ALL_MAX_WAITING && !this.makeRoom(all + bytes - ALL_MAX_WAITING))) {
-      for (const w of this.waiting.values()) if (w.appId === appId) void this.flush(w);
+      for (const w of this.waiting.values()) if (w.appId === appId) void this.flush(w, now);
       throw new ServiceUnavailableException("earlier data is still being stored; send it again");
     }
     const id = `${appId} ${signal}`;
     let w = this.waiting.get(id);
-    if (!w) this.waiting.set(id, (w = { id: randomUUID(), appId, signal, lines: [], bytes: 0, since: now, from: Infinity, to: 0, sending: null, sendingBytes: 0, failing: null, busy: null }));
+    if (!w) this.waiting.set(id, (w = { id: randomUUID(), appId, signal, lines: [], bytes: 0, since: now, from: Infinity, to: 0, sending: null, sendingBytes: 0, failing: null, busy: null, retry: null, tries: 0 }));
     if (!w.lines.length) Object.assign(w, { since: now, from: Infinity, to: 0 });
     for (const l of lines) w.lines.push(l);
     w.bytes += bytes;
     w.from = Math.min(w.from, from);
     w.to = Math.max(w.to, to);
-    if (w.bytes >= FILE_BYTES) void this.flush(w);
+    if (w.bytes >= FILE_BYTES) void this.flush(w, now);
   }
 
   /** Gives up what waits for stores that fail, the one that fails longest first. False, and nothing given up, when that is not enough. */
@@ -417,12 +438,13 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
 
   private giveUp(w: Waiting): void {
     if (w.bytes + w.sendingBytes > 0) this.logger.warn(`telemetry of app ${w.appId} (${w.signal}) given up: its store does not take it`);
-    Object.assign(w, { sending: null, sendingBytes: 0, lines: [], bytes: 0, failing: null });
+    if (w.sending) void this.leave(w, w.sending);
+    Object.assign(w, { sending: null, sendingBytes: 0, lines: [], bytes: 0, failing: null, retry: null, tries: 0 });
   }
 
-  /** Stores what waits, one file at a time. Never throws: what failed is tried again with the next tick. */
-  private flush(w: Waiting): Promise<void> {
-    w.busy ??= this.write(w)
+  /** Stores what waits, one file at a time. Never throws: what failed is tried again with a later tick. */
+  private flush(w: Waiting, now = Date.now()): Promise<void> {
+    w.busy ??= this.write(w, now)
       .catch((e) => {
         w.failing ??= Date.now();
         return this.failed(w.appId, e);
@@ -433,7 +455,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     return w.busy;
   }
 
-  private async write(w: Waiting): Promise<void> {
+  private async write(w: Waiting, now: number): Promise<void> {
     if (!w.sending) {
       if (!w.lines.length) return;
       w.sending = { id: w.id, lines: w.lines, from: w.from, to: w.to };
@@ -443,27 +465,111 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       w.bytes = 0;
     }
     const batch = w.sending;
-    const drop = () => {
-      w.sending = null;
-      w.sendingBytes = 0;
-      w.failing = null;
-    };
+    const drop = () => Object.assign(w, { sending: null, sendingBytes: 0, failing: null, retry: null, tries: 0 });
     const keeping = await this.keepingOf(w.appId);
-    if (keeping.state === "gone") return drop();
+    if (keeping.state === "gone") {
+      await this.leave(w, batch);
+      return void drop();
+    }
     if (keeping.state === "hold") throw new ServiceUnavailableException(keeping.why); // the batch waits, as for a store that fails
     const { row } = keeping;
-    // the settings point elsewhere since the last attempt: that is where it goes now
-    if (batch.target && batch.target.destinationId !== row.destinationId) batch.target = undefined;
-    const destinationId = row.destinationId;
-    const { s3, passphrase } = await this.store(destinationId);
-    batch.target ??= { destinationId, key: this.objectKey(s3, w.appId, w.signal, new Date(batch.from).toISOString().slice(0, 10), `${batch.from}-${batch.id}.jsonl.gz${passphrase === null ? "" : ".enc"}`) };
-    const file = await pack(batch.lines, passphrase);
-    await s3Object.put(s3, batch.target.key, file);
-    const about = { appId: w.appId, signal: w.signal, destinationId, key: batch.target.key, fromAt: new Date(batch.from), toAt: new Date(batch.to), items: batch.lines.length, bytes: file.length };
-    // an earlier attempt may have got this far without hearing back
-    await this.prisma.observeChunk.upsert({ where: { id: batch.id }, create: { id: batch.id, ...about }, update: about });
+    // an earlier attempt may have got through without hearing back
+    const indexed = batch.target && (await this.prisma.observeChunk.findUnique({ where: { id: batch.id }, select: { id: true } }));
+    if (!indexed) {
+      let there = false;
+      // the settings point elsewhere since the last attempt: that is where it goes now, unless the old store has it already
+      if (batch.target && batch.target.destinationId !== row.destinationId) {
+        const old = await this.inOldStore(w, batch, row.enabled, now);
+        if (old === "wait") return;
+        if (old === "absent") Object.assign(batch, { target: undefined, maybe: false, stored: undefined, leaving: undefined });
+        there = old === "there";
+      }
+      if (!there && !(await this.send(w, batch, row, now))) return;
+      await this.index(w, batch);
+    }
     drop();
     if (row.error) await this.prisma.appObserve.updateMany({ where: { appId: w.appId }, data: { error: null } }).catch(() => undefined);
+  }
+
+  /** Puts the file into the store of the settings, once. False: it is not time to try again yet. */
+  private async send(w: Waiting, batch: Batch, { destinationId, enabled }: AppObserve, now: number): Promise<boolean> {
+    const { s3, passphrase } = await this.store(destinationId);
+    if (batch.stored !== undefined) return true;
+    const print = digest(JSON.stringify([destinationId, s3, passphrase]));
+    // other settings may work where the last ones did not, so they are tried at once; what is turned off, or stops, has its last try now
+    if (w.retry && w.retry.print === print && now < w.retry.at && enabled && !this.stopping) return false;
+    batch.target ??= { destinationId, key: this.objectKey(s3, w.appId, w.signal, new Date(batch.from).toISOString().slice(0, 10), `${batch.from}-${batch.id}.jsonl.gz${passphrase === null ? "" : ".enc"}`) };
+    const file = await pack(batch.lines, passphrase);
+    try {
+      await s3Object.put(s3, batch.target.key, file);
+    } catch (e) {
+      if (!notStored(e)) batch.maybe = true;
+      if (w.sending === batch) this.putOff(w, refused(e) ? "refused" : "unavailable", print, now);
+      else await this.leave(w, batch); // given up meanwhile
+      throw e;
+    }
+    batch.stored = file.length;
+    if (w.sending === batch) Object.assign(w, { retry: null, tries: 0 }); // what may fail from here on is not the store
+    return true;
+  }
+
+  /**
+   * Whether a file that may have reached the store the settings named before is there. "wait": that store cannot say yet. After
+   * OLD_STORE_WAIT_MS the data goes to the new one, and the old object is written down to be deleted once its store can be reached.
+   */
+  private async inOldStore(w: Waiting, batch: Batch, enabled: boolean, now: number): Promise<"there" | "absent" | "wait"> {
+    const target = batch.target!;
+    if (!batch.maybe && batch.stored === undefined) return "absent"; // that store never had it
+    const known = await this.prisma.backupDestination.findUnique({ where: { id: target.destinationId }, select: { id: true } });
+    if (!known) return "absent"; // deleted in Tugra: nobody can reach it any more
+    if (batch.stored !== undefined) return "there";
+    if (w.retry?.why === "old_destination" && now < w.retry.at && enabled && !this.stopping) return "wait";
+    batch.leaving ??= now;
+    try {
+      const { s3, passphrase } = await this.store(target.destinationId);
+      const file = await s3Object.get(s3, target.key, MAX_UNPACKED);
+      const lines = await unpack(file, passphrase);
+      if (lines.length === batch.lines.length && lines.every((l, i) => l === batch.lines[i])) {
+        batch.stored = file.length;
+        return "there";
+      }
+      this.logger.warn(`telemetry of app ${w.appId}: the file in the former store is not the one this hub wrote; it is left as it is`);
+      return "absent";
+    } catch (e) {
+      if (e instanceof S3Error && e.status === 404) return "absent";
+      if (now - batch.leaving >= OLD_STORE_WAIT_MS) {
+        await this.toDelete(w, target, randomUUID());
+        return "absent";
+      }
+      this.putOff(w, "old_destination", "", now);
+      w.retry!.at = Math.min(w.retry!.at, batch.leaving + OLD_STORE_WAIT_MS);
+      throw e;
+    }
+  }
+
+  private putOff(w: Waiting, why: StoreWait, print: string, now: number): void {
+    w.tries = w.retry?.print === print ? w.tries + 1 : 1;
+    const wait = why === "refused" ? REFUSED_RETRY_MS : Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (w.tries - 1));
+    w.retry = { why, print, at: now + wait * (0.8 + Math.random() * 0.4) }; // not every app at the same moment
+  }
+
+  private async index(w: Waiting, batch: Batch): Promise<void> {
+    const about = { appId: w.appId, signal: w.signal, ...batch.target!, fromAt: new Date(batch.from), toAt: new Date(batch.to), items: batch.lines.length, bytes: batch.stored! };
+    await this.prisma.observeChunk.upsert({ where: { id: batch.id }, create: { id: batch.id, ...about }, update: about });
+  }
+
+  /** Writes down an object that may be in a store, as empty and older than anything is kept: no view reads it and the next cleaning deletes it. */
+  private async toDelete(w: Waiting, target: NonNullable<Batch["target"]>, id: string): Promise<void> {
+    const row = { id, appId: w.appId, signal: w.signal, ...target, fromAt: new Date(0), toAt: new Date(0), items: 0, bytes: 0 };
+    await this.prisma.observeChunk.upsert({ where: { id }, create: row, update: {} }); // one that is stored and known stays
+  }
+
+  /** The hub lets go of a file: what may be in a store must not be forgotten there. */
+  private async leave(w: Waiting, batch: Batch): Promise<void> {
+    if (!batch.target || (!batch.maybe && batch.stored === undefined)) return;
+    await (batch.stored === undefined ? this.toDelete(w, batch.target, batch.id) : this.index(w, batch)).catch((e) =>
+      this.logger.warn(`a telemetry file of app ${w.appId} may be left in its store: ${reason(e)}`),
+    );
   }
 
   private async failed(appId: string, e: unknown): Promise<void> {
@@ -699,6 +805,12 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
 }
 
 const tooMuch = (): HttpException => new HttpException("this app sends more than is accepted per minute", 429);
+
+/** The store said no, and will again until something is changed. Too much at once and a slow upload are not that. */
+const refused = (e: unknown): boolean => e instanceof S3Error && e.status >= 300 && e.status < 500 && ![408, 425, 429].includes(e.status);
+/** The object is certainly not there: the store did not take it, or was never reached. A lost answer or an error of the store says nothing. */
+const notStored = (e: unknown): boolean =>
+  e instanceof S3Error ? e.status >= 300 && e.status < 500 : (e as Error)?.message === NOT_PUBLIC || ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"].includes(String((e as { code?: string })?.code));
 
 /** What went wrong, in words that hold no address, key or bucket content. */
 function reason(e: unknown): string {

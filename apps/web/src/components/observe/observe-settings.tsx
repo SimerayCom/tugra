@@ -123,7 +123,12 @@ export function ObserveHold({ settings }: { settings: ObserveSettings }) {
 export function ObserveError({ settings }: { settings: ObserveSettings }) {
   const t = useT();
   if (!settings.enabled || !settings.error) return null;
-  return <p role="alert" style={{ ...text, color: "var(--c-r)", overflowWrap: "anywhere" }}>{t("observe.storeError", { error: settings.error })}</p>;
+  return (
+    <p role="alert" style={{ ...text, color: "var(--c-r)", overflowWrap: "anywhere" }}>
+      {t("observe.storeError", { error: settings.error })}
+      {settings.retry && ` ${t(`observe.retry_${settings.retry.why}`, { time: formatMedium(settings.retry.at) })}`}
+    </p>
+  );
 }
 
 /** The variables an SDK reads: a deploy sets them, a compose file has to pass them on. Read only when asked for, since they hold the token. */

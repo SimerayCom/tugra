@@ -110759,6 +110759,28 @@
                         "no_settings",
                         "bad_limits"
                       ]
+                    },
+                    "retry": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "why": {
+                          "type": "string",
+                          "enum": [
+                            "unavailable",
+                            "refused",
+                            "old_destination"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "why",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -110773,7 +110795,8 @@
                     "oldestAt",
                     "lastAt",
                     "error",
-                    "onHold"
+                    "onHold",
+                    "retry"
                   ],
                   "additionalProperties": false
                 }
@@ -110944,6 +110967,28 @@
                         "no_settings",
                         "bad_limits"
                       ]
+                    },
+                    "retry": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "why": {
+                          "type": "string",
+                          "enum": [
+                            "unavailable",
+                            "refused",
+                            "old_destination"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "why",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -110958,7 +111003,8 @@
                     "oldestAt",
                     "lastAt",
                     "error",
-                    "onHold"
+                    "onHold",
+                    "retry"
                   ],
                   "additionalProperties": false
                 }
@@ -111200,6 +111246,28 @@
                         "no_settings",
                         "bad_limits"
                       ]
+                    },
+                    "retry": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "why": {
+                          "type": "string",
+                          "enum": [
+                            "unavailable",
+                            "refused",
+                            "old_destination"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "why",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -111214,7 +111282,8 @@
                     "oldestAt",
                     "lastAt",
                     "error",
-                    "onHold"
+                    "onHold",
+                    "retry"
                   ],
                   "additionalProperties": false
                 }

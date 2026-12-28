@@ -70769,6 +70769,11 @@ export interface operations {
                         error: string | null;
                         /** @enum {string|null} */
                         onHold: "no_settings" | "bad_limits" | null;
+                        retry: {
+                            /** @enum {string} */
+                            why: "unavailable" | "refused" | "old_destination";
+                            at: string;
+                        } | null;
                     };
                 };
             };
@@ -70864,6 +70869,11 @@ export interface operations {
                         error: string | null;
                         /** @enum {string|null} */
                         onHold: "no_settings" | "bad_limits" | null;
+                        retry: {
+                            /** @enum {string} */
+                            why: "unavailable" | "refused" | "old_destination";
+                            at: string;
+                        } | null;
                     };
                 };
             };
@@ -71023,6 +71033,11 @@ export interface operations {
                         error: string | null;
                         /** @enum {string|null} */
                         onHold: "no_settings" | "bad_limits" | null;
+                        retry: {
+                            /** @enum {string} */
+                            why: "unavailable" | "refused" | "old_destination";
+                            at: string;
+                        } | null;
                     };
                 };
             };

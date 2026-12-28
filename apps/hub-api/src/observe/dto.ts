@@ -15,6 +15,9 @@ export const UpdateObserveSchema = z.object({
 });
 export type UpdateObserveInput = z.infer<typeof UpdateObserveSchema>;
 
+export const STORE_WAITS = ["unavailable", "refused", "old_destination"] as const;
+export type StoreWait = (typeof STORE_WAITS)[number];
+
 export const ObserveViewSchema = z.object({
   enabled: z.boolean(),
   /** It was turned on at least once; data may still be there. */
@@ -34,6 +37,11 @@ export const ObserveViewSchema = z.object({
    * (`no_settings`), or their days or size cannot be right (`bad_limits`).
    */
   onHold: z.enum(["no_settings", "bad_limits"]).nullable(),
+  /**
+   * Data waits for its store, and the next try is at `at`: it could not be reached or asked to wait (`unavailable`), it does not accept the
+   * data until something is changed (`refused`), or the store used before has to say first whether it has the data (`old_destination`).
+   */
+  retry: z.object({ why: z.enum(STORE_WAITS), at: z.string() }).nullable(),
 });
 export type ObserveView = z.infer<typeof ObserveViewSchema>;
 

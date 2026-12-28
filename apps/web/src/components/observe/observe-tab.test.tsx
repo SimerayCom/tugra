@@ -135,6 +135,13 @@ describe("ObserveTab", () => {
     expect(screen.getByText("No traces in this time range.")).toBeTruthy();
   });
 
+  it.each([["unavailable", /next try/], ["refused", /Correct the destination/], ["old_destination", /used before/]] as const)("says what data that could not be stored waits for: %s", async (why, words) => {
+    vi.spyOn(api, "getObserve").mockResolvedValue(on({ error: "the object store answered 503 (SlowDown)", retry: { why, at: "2026-12-28T20:30:00.000Z" } }));
+    vi.spyOn(api, "getObserveTraces").mockResolvedValue({ traces: [], count: 0, failed: 0, p50: null, p95: null, ...read });
+    wrap();
+    expect(await screen.findByText(/SlowDown/)).toHaveTextContent(words);
+  });
+
   it("asks for one metric by its name", async () => {
     vi.spyOn(api, "getObserve").mockResolvedValue(on());
     vi.spyOn(api, "getObserveTraces").mockResolvedValue({ traces: [], count: 0, failed: 0, p50: null, p95: null, ...read });

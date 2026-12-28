@@ -41,7 +41,8 @@ function setup(over: Partial<Settings> | null = {}) {
       }),
     },
     observeChunk: {
-      upsert: jest.fn(async ({ create }: { create: Chunk }) => void chunks.set(create.id, create)),
+      upsert: jest.fn(async ({ create, update }: { create: Chunk; update: Partial<Chunk> }) => void chunks.set(create.id, { ...(chunks.get(create.id) ?? create), ...(chunks.has(create.id) ? update : {}) })),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => chunks.get(where.id) ?? null),
       deleteMany: jest.fn(async ({ where }: { where: { id: string } }) => void chunks.delete(where.id)),
       aggregate: jest.fn(async ({ where }: { where: { destinationId?: { notIn: string[] } } }) => ({ _sum: { bytes: [...chunks.values()].filter((c) => !where.destinationId?.notIn.includes(c.destinationId)).reduce((n, c) => n + c.bytes, 0) }, _min: { fromAt: null } })),
       groupBy: jest.fn(async () => [...new Set([...chunks.values()].map((c) => c.appId))].map((appId) => ({ appId }))),
@@ -257,6 +258,126 @@ describe("ObserveService: keeping data", () => {
     await d.svc.tick(NOW + 6 * 60_000);
     await settle(d.svc);
     expect([...d.chunks.values()].map((c) => c.destinationId)).toEqual(["d2"]);
+  });
+
+  describe("a write that was cut off, or that the store does not take", () => {
+    const at = (minute: number) => NOW + minute * 60_000;
+    const timeout = () => Object.assign(new Error("no answer"), { name: "TimeoutError" });
+    /** One batch whose first write is `first`; then the app is set to another destination. */
+    async function moved(first: (d: ReturnType<typeof setup>) => void) {
+      const d = setup();
+      d.dests.add("d2");
+      await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+      first(d);
+      await d.svc.tick(at(5));
+      await settle(d.svc);
+      await d.svc.update("u1", "app1", { enabled: true, destinationId: "d2", retentionDays: 7, maxMb: 500 });
+      return d;
+    }
+    const next = async (d: ReturnType<typeof setup>, minute: number) => {
+      await d.svc.tick(at(minute));
+      await settle(d.svc);
+    };
+    const puts = (d: ReturnType<typeof setup>) => d.put.mock.calls.filter((c) => c[1].includes("/traces/")).length;
+    const shown = (d: ReturnType<typeof setup>) => [...d.chunks.values()].filter((c) => c.items > 0).map((c) => c.destinationId);
+    const putThenLost = (d: ReturnType<typeof setup>) =>
+      void d.put.mockImplementationOnce(async (_s3, key, body) => {
+        d.files.set(key, body);
+        throw timeout();
+      });
+
+    it("stored, but the database did not take the entry: the file in the first store is entered, not written again", async () => {
+      const d = await moved((x) => x.prisma.observeChunk.upsert.mockRejectedValueOnce(new Error("connection lost")));
+      await next(d, 6);
+      expect(shown(d)).toEqual(["d1"]);
+      expect(puts(d)).toBe(1);
+      expect([...d.files.keys()]).toEqual([...d.chunks.values()].map((c) => c.key));
+    });
+
+    it("stored and entered, only the answer was lost: nothing is done again", async () => {
+      const d = await moved((x) =>
+        x.prisma.observeChunk.upsert.mockImplementationOnce(async ({ create }) => {
+          x.chunks.set(create.id, create);
+          throw new Error("connection lost");
+        }),
+      );
+      await next(d, 6);
+      expect(shown(d)).toEqual(["d1"]);
+      expect(puts(d)).toBe(1);
+      expect((await d.svc.traces("u1", "app1", WINDOW, {})).count).toBe(1);
+    });
+
+    it("no answer from the store: the former one is asked, and the data goes to the new one only when it is not there", async () => {
+      const there = await moved(putThenLost);
+      await next(there, 6);
+      expect(shown(there)).toEqual(["d1"]);
+      const absent = await moved((x) => x.put.mockRejectedValueOnce(timeout()));
+      await next(absent, 6);
+      expect(shown(absent)).toEqual(["d2"]);
+      expect(absent.files.size).toBe(1);
+    });
+
+    it("the former store cannot say: the data waits, then goes to the new one, and the first file is deleted later", async () => {
+      jest.spyOn(Math, "random").mockReturnValue(0.5);
+      const d = await moved(putThenLost);
+      d.get.mockRejectedValue(new S3Error(503, "SlowDown"));
+      await next(d, 6);
+      expect(d.chunks.size).toBe(0);
+      expect((await d.svc.view("u1", "app1")).retry).toMatchObject({ why: "old_destination" });
+      for (let m = 7; m <= 37; m++) await next(d, m);
+      expect(shown(d)).toEqual(["d2"]);
+      await d.svc.sweep(at(60));
+      expect([...d.chunks.values()].map((c) => c.destinationId)).toEqual(["d2"]);
+      expect([...d.files.keys()]).toEqual([...d.chunks.values()].map((c) => c.key)); // nothing is left that nobody knows of
+    });
+
+    it("a store that has trouble is tried later and later, and then as usual again", async () => {
+      jest.spyOn(Math, "random").mockReturnValue(0.5);
+      const d = setup();
+      await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+      d.put.mockRejectedValue(new S3Error(503, "SlowDown"));
+      const tried: number[] = [];
+      for (let m = 5; m <= 30; m++) {
+        const before = puts(d);
+        await next(d, m);
+        if (puts(d) > before) tried.push(m);
+      }
+      expect(tried).toEqual([5, 6, 8, 11, 17, 29]);
+      expect((await d.svc.view("u1", "app1")).retry).toMatchObject({ why: "unavailable" });
+      d.put.mockImplementation(async (_s3, key, body) => void d.files.set(key, body));
+      await next(d, 60);
+      expect(shown(d)).toEqual(["d1"]);
+      expect((await d.svc.view("u1", "app1")).retry).toBeNull();
+    });
+
+    it("a store that says no is not asked every minute, but at once when its destination was changed", async () => {
+      const d = setup();
+      await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+      d.put.mockRejectedValueOnce(new S3Error(403, "AccessDenied"));
+      for (let m = 5; m <= 20; m++) await next(d, m);
+      expect(puts(d)).toBe(1);
+      expect((await d.svc.view("u1", "app1")).retry).toMatchObject({ why: "refused" });
+      const row = await d.prisma.backupDestination.findUnique({ where: { id: "d1" } });
+      d.prisma.backupDestination.findUnique.mockResolvedValue({ ...row!, s3SecretKey: "enc:new" });
+      await next(d, 21);
+      expect(shown(d)).toEqual(["d1"]);
+    });
+
+    it("what is given up is not forgotten in the store it may have reached", async () => {
+      const d = setup();
+      await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+      putThenLost(d);
+      await next(d, 5);
+      expect(d.files.size).toBe(1);
+      d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
+      await d.svc.update("u1", "app1", { enabled: false, retentionDays: 7, maxMb: 500 });
+      await settle(d.svc);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(shown(d)).toEqual([]);
+      await d.svc.sweep(at(20));
+      expect(d.files.size).toBe(0);
+      expect(d.chunks.size).toBe(0);
+    });
   });
 
   it("does not let apps whose store fails take the room of the others", async () => {

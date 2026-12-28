@@ -17,6 +17,8 @@ export interface ObserveSettings {
   error: string | null;
   /** What is stored is left alone until the settings are saved: they are missing, or their limits cannot be right. */
   onHold: "no_settings" | "bad_limits" | null;
+  /** Data waits for its store: why, and when it is tried again. Absent on an older hub. */
+  retry?: { why: "unavailable" | "refused" | "old_destination"; at: string } | null;
 }
 export interface ObserveInput {
   enabled: boolean;
