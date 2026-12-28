@@ -241,7 +241,8 @@ unless you pass `?discardBackups=true`. The "server disk" default (no destinatio
   after, even when the copy fails (API `quiesce: "stop"`; database dumps are not affected). With **Start it again before the
   upload** as well (API `quiesce: "snapshot"`) the volume is copied on the server's own disk first and the backup is uploaded from
   that copy, so the app is down for a local copy only. It needs free space for one more copy of the volume and 1 GB beside it (for two when the backup is kept on this server); without
-  it the backup fails before the app is stopped. An app in a cluster is always copied while it runs, because Swarm replaces a stopped
+  it the backup fails before the app is stopped. A backup that stops the app runs alone on its volume and on the containers that
+  use it: another one at the same time, or a server that cannot lock the volume, fails before anything is stopped. An app in a cluster is always copied while it runs, because Swarm replaces a stopped
   task at once. A compose app's named volumes are backed up the same way (never an `external: true`
   volume). For a database inside a compose stack, add a **database dump** on the app's volume backups card: a
   dump command run in the service's container (templates for PostgreSQL, MySQL, MariaDB and MongoDB read the

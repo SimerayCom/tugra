@@ -27,12 +27,14 @@ import {
   buildVolumeDeleteScript,
   dumpBackupFilename,
   VOLUME_BUSY_EXIT,
+  VOLUME_LOCK_UNAVAILABLE_EXIT,
   VOLUME_MISSING_EXIT,
   parseVolumeEmpty,
   VOL_BACKUP_DIR,
   VOLUME_NO_SPACE_EXIT,
   LOCAL_COPY_RESERVE_KB,
   volumeQuiesceOf,
+  type VolumeBackupQuiesce,
   volumeBackupFilename,
   volumeBackupPath,
 } from "./volume-backup-script";
@@ -44,6 +46,11 @@ export const BACKUP_TIMEOUT_MS = 300_000;
 /** What a backup or restore that met another one on the same volume says (the host's lock, see volumeLockLines). */
 export const VOLUME_BUSY_BACKUP = "a restore or import is running on this volume: it was not backed up; run the backup again when the restore has finished";
 
+/** The same for a backup that stops the app: it is alone on the volume and on the containers that use it. */
+export const VOLUME_BUSY_STOP_BACKUP = "another backup, a restore or an import is running on this volume or on a container that uses it: the app was not stopped and nothing was backed up; run the backup again when that has finished";
+/** What a backup that stops the app says on a server where the volume cannot be locked. */
+export const VOLUME_LOCK_UNAVAILABLE_BACKUP = "this server cannot lock the volume (flock is missing or did not work), so a backup that stops the app is not safe here: the app was not stopped and nothing was backed up. Update the agent, or turn off \"Stop the app while a volume is copied\"";
+
 /** What a backup says that found no room for the local copy of the volume (the script's own figures, see localCopyLines). */
 export function volumeNoSpaceText(output: string): string {
   const m = /TUGRA_VOLUME_NO_SPACE need_kb=(\d+) free_kb=(\d+)/.exec(output);
@@ -51,6 +58,9 @@ export function volumeNoSpaceText(output: string): string {
   const why = m ? `it needs ${gb(Number(m[1]) + LOCAL_COPY_RESERVE_KB)} GB and ${gb(Number(m[2]))} GB is free` : "the free space could not be read";
   return `not enough free disk space on the server for a local copy of this volume (${why}): the app was not stopped and nothing was backed up. Free some space, or turn off "Start it again before the upload"`;
 }
+
+/** How this app's volumes are copied. Swarm replaces a stopped task at once, and the old container started again afterwards would write next to the new one. */
+const quiesceOf = (app: Pick<Application, "clusterId" | "volumeBackupQuiesce">): VolumeBackupQuiesce => (app.clusterId ? "none" : volumeQuiesceOf(app.volumeBackupQuiesce));
 
 /** What a restore of this item overwrites: the docker volume, or the dump's database. */
 export function overwriteTarget(appId: string, v: { name: string; dockerName: string; dump?: unknown }): string {
@@ -76,6 +86,27 @@ export class VolumeBackupRunnerService {
       return await (this.inFlight ? this.inFlight.overwriting({ id: target, label: `${app.name}:${target}`, serverIds: [serverId], teamId: app.teamId }, fn) : fn());
     } finally {
       this.overwriting.delete(key);
+    }
+  }
+
+  // The apps this hub is stopping for a backup now, with the end of the last run that waits for it. The host's lock keeps such runs apart and
+  // refuses the second one; two schedules of one app that fall on the same minute are no failure, so here the second one waits.
+  private readonly stopping = new Map<string, Promise<void>>();
+
+  /** Run `fn` when no other backup that stops this app runs. A scheduled run waits; for a person the answer is that one is running. */
+  private async whileStopping<T>(key: string, actor: string, fn: (waited: boolean) => Promise<T>): Promise<T> {
+    const before = this.stopping.get(key);
+    if (before && actor !== "scheduler") throw new ConflictException({ statusCode: 409, message: "a backup of this app that stops it is running: back up again when it has finished", code: "volume_backup_running" });
+    let done!: () => void;
+    const mine = new Promise<void>((r) => (done = r));
+    const tail = (before ?? Promise.resolve()).then(() => mine);
+    this.stopping.set(key, tail);
+    try {
+      await before;
+      return await fn(!!before);
+    } finally {
+      done();
+      if (this.stopping.get(key) === tail) this.stopping.delete(key);
     }
   }
 
@@ -127,6 +158,16 @@ export class VolumeBackupRunnerService {
   ): Promise<VolumeBackup[]> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new Error("app not found");
+    if (quiesceOf(app) === "none") return this.backupVolumes(app, actor, opts);
+    return this.whileStopping(app.id, actor, async (waited) => {
+      // the settings, or the app itself, can have changed while this run waited
+      const now = waited ? await this.prisma.application.findUnique({ where: { id: appId } }) : app;
+      return now ? this.backupVolumes(now, actor, opts) : [];
+    });
+  }
+
+  private async backupVolumes(app: Application, actor: string, opts?: { only?: string[]; excludePolicied?: boolean }): Promise<VolumeBackup[]> {
+    const appId = app.id;
     // An app move is copying these volumes: a backup now would tar a half-moved volume. The schedule just skips
     // this tick (the next one runs normally); a manual run is told why.
     if (await findActiveMove(this.prisma, appId)) {
@@ -148,8 +189,7 @@ export class VolumeBackupRunnerService {
     // The volumes are on the disk of one server. A clustered app without a recorded one is not guessed at: a manual run is told, a scheduled one fails.
     if (vols.length && actor !== "scheduler") requireDataServer(app);
     const home = dataServerOf(app);
-    // Swarm replaces a stopped task at once, and the old container started again afterwards would write next to the new one.
-    const quiesce = app.clusterId ? "none" : volumeQuiesceOf(app.volumeBackupQuiesce);
+    const quiesce = quiesceOf(app);
     // A per-volume run keys its alert state on app+volume so two jobs of one app can never flap a shared key.
     const alertId = opts?.only && opts.only.length === 1 ? policyAlertId(app.id, opts.only[0]) : app.id;
     // A destination that cannot be resolved (encryption key missing/unreadable) fails closed. A manual run is told
@@ -238,7 +278,7 @@ export class VolumeBackupRunnerService {
             sizeNote: size.sizeNote,
             ...(ok && !v.dump ? { emptyVolume: parseVolumeEmpty(r.output) } : {}),
             exitCode: r.exitCode,
-            errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? VOLUME_BUSY_BACKUP : r.exitCode === VOLUME_NO_SPACE_EXIT ? volumeNoSpaceText(r.output) : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
+            errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? (quiesce === "none" || v.dump ? VOLUME_BUSY_BACKUP : VOLUME_BUSY_STOP_BACKUP) : r.exitCode === VOLUME_LOCK_UNAVAILABLE_EXIT && !v.dump ? VOLUME_LOCK_UNAVAILABLE_BACKUP : r.exitCode === VOLUME_NO_SPACE_EXIT ? volumeNoSpaceText(r.output) : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
             durationMs: completedAt.getTime() - startedAt,
             completedAt,
           },

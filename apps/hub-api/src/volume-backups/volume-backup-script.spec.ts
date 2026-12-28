@@ -16,7 +16,9 @@ import {
   buildComposeDumpRestoreScript,
   dumpBackupFilename,
   volumeLockLines,
+  containerLockLines,
   VOLUME_BUSY_EXIT,
+  VOLUME_LOCK_UNAVAILABLE_EXIT,
   VOLUME_EMPTY_EXIT,
   VOLUME_IN_USE_EXIT,
   VOLUME_MISSING_EXIT,
@@ -258,6 +260,8 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         `cat /etc/tugra/volume-backups/app1/data/20260101.tar.gz | gunzip > "$TMP"`,
         // the volume is held (no backup of it runs) before anything is stopped or touched
         ...volumeLockLines("tugra_appv_app1_data", "exclusive"),
+        // and the containers that mount it, against a backup of another volume of theirs
+        ...containerLockLines("tugra_appv_app1_data", false),
         // the containers that mount the volume stop for the overwrite and start again whatever happens (tested in real bash below)
         'TUGRA_KEEP=""',
         ...quiesceLines("tugra_appv_app1_data", "rid1").map((l) =>
@@ -265,7 +269,7 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
             ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`
             : l,
         ),
-        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null 9>&- & TUGRA_KEEP=$!; fi`,
+        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( for x in $TUGRA_HELD_FDS; do eval "exec $x>&-"; done; while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null 9>&- & TUGRA_KEEP=$!; fi`,
         ...wipeTail("rid1", "tugra_appv_app1_data", ""),
       ].join("\n"),
     );
@@ -641,6 +645,7 @@ describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () 
       ].join("\n"),
       { mode: 0o755 },
     );
+    installFlockStandIn(dir); // a run that stops containers needs the lock
     const script = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", o.dest ?? plain, RUN, "snapshot").replaceAll("/etc/tugra/volume-backups/a1", `${store}/a1`);
     const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
     const log = fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").filter(Boolean);
@@ -751,7 +756,7 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const refuse = (o.failStart ?? []).map((c) => `[ "$1 $2" = "start ${c}" ] && exit 1`).join("\n");
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n${refuse}\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf '%s' "${o.listing}" ;; esac\nexit 0\n`, { mode: 0o755 });
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
-    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
     const log = fs.existsSync(path.join(dir, "log")) ? fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").filter(Boolean) : [];
     return { code: r.status, log, markers: fs.existsSync(path.join(dir, "q")) ? fs.readdirSync(path.join(dir, "q")) : [] };
   };
@@ -777,7 +782,7 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     // the extract takes 1.5 s; the docker stand-in notes whether the marker was touched after the extract began
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) touch "${dir}/ref"; sleep 1.5; for f in "${dir}"/q/*.ids; do [ "$f" -nt "${dir}/ref" ] && echo FRESH >> "${dir}/log"; done ;; esac\nexit 0\n`, { mode: 0o755 });
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
-    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_QUIESCE_KEEP_S: "0.3" }, encoding: "utf8", timeout: 20_000 });
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l"), TUGRA_QUIESCE_KEEP_S: "0.3" }, encoding: "utf8", timeout: 20_000 });
     expect(r.status).toBe(0);
     expect(fs.readFileSync(path.join(dir, "log"), "utf8")).toContain("FRESH");
     expect(fs.readdirSync(path.join(dir, "q"))).toEqual([]); // done: the marker is gone and the loop with it
@@ -792,7 +797,7 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID)
       .replace("TMP=$(mktemp)", `TMP="${tmp}/stage"`)
       .replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
-    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
     expect(r.status).not.toBe(0);
     expect(r.stdout + r.stderr).not.toContain("tar -xf"); // it stopped before the overwrite
     expect(fs.readdirSync(tmp)).toEqual([]);
@@ -805,7 +810,7 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vb70-"));
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) exit 1 ;; *"cp -a /src/. /data/"*) exit 1 ;; esac\nexit 0\n`, { mode: 0o755 });
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
-    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
     expect(r.status).toBe(70);
     expect(r.stdout).toContain("TUGRA_QUIESCE left stopped");
     expect(fs.readFileSync(path.join(dir, "log"), "utf8")).not.toContain("start c1");
@@ -872,7 +877,13 @@ describe("a backup and a restore of one volume never run at the same time (the h
   const bash = (script: string) => spawnSync("bash", ["-c", script], { env, encoding: "utf8" });
   const log = () => (fs.existsSync(path.join(dir, "log")) ? fs.readFileSync(path.join(dir, "log"), "utf8") : "");
   const restore = () => buildVolumeRestoreScript("a1", "data", "shop_data", "t.tar.gz", LOCAL, "r1").replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
-  const backup = () => buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", LOCAL, "0123456789abcdef", "stop").replaceAll("/etc/tugra/volume-backups/a1", `${dir}/out`);
+  const backup = (quiesce: "none" | "stop" | "snapshot" = "stop") => buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", LOCAL, "0123456789abcdef", quiesce).replaceAll("/etc/tugra/volume-backups/a1", `${dir}/out`);
+  /** The same docker, whose copy of the volume notes its start and end and waits for the file `go` in between. */
+  const slowDocker = () => `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"-C /data -cf -"*) echo COPYING >> "${dir}/log"; n=0; while [ ! -f "${dir}/go" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; printf data; echo COPIED >> "${dir}/log" ;; esac\nexit 0\n`;
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+    expect(ok()).toBe(true);
+  };
 
   it("a restore while a backup copies the volume: refused before anything is stopped or overwritten", async () => {
     await hold("shop_data", "shared");
@@ -897,11 +908,82 @@ describe("a backup and a restore of one volume never run at the same time (the h
     expect(fs.existsSync(path.join(dir, "out"))).toBe(false);
   });
 
-  it("two backups of one volume still overlap, and another volume is not held", async () => {
+  it("two backups of the live volume still overlap, and another volume is not held", async () => {
     if (spawnSync("flock", ["--version"]).status !== 0) return; // the stand-in has no shared mode
     await hold("shop_data", "shared");
     await hold("shop_data.old", "exclusive");
-    expect(bash(backup()).status).toBe(0);
+    expect(bash(backup("none")).status).toBe(0);
+  });
+
+  it("a backup that stops the app is refused while any other backup of the volume runs: nothing is stopped, started or written", async () => {
+    await hold("shop_data", "shared");
+    for (const q of ["stop", "snapshot"] as const) {
+      const r = bash(backup(q));
+      expect(r.status).toBe(VOLUME_BUSY_EXIT);
+      expect(r.stderr).toContain("TUGRA_VOLUME_BUSY");
+    }
+    expect(log()).toBe("");
+    expect(fs.existsSync(path.join(dir, "out"))).toBe(false);
+  });
+
+  it("two stopping backups at once: the second ends without touching what the first one stopped, and the first starts it only after its copy", async () => {
+    // the first one's copy waits for the file `go`
+    fs.writeFileSync(path.join(dir, "docker"), slowDocker(), { mode: 0o755 });
+    const first = spawn("bash", ["-c", backup("stop")], { env, stdio: "ignore" });
+    held.push(first);
+    const ended = new Promise<number | null>((r) => first.once("exit", (c) => r(c)));
+    await until(() => log().includes("COPYING"));
+    const before = log();
+    expect(bash(backup("stop")).status).toBe(VOLUME_BUSY_EXIT);
+    expect(bash(backup("snapshot")).status).toBe(VOLUME_BUSY_EXIT);
+    expect(log()).toBe(before);
+    fs.writeFileSync(path.join(dir, "go"), "");
+    expect(await ended).toBe(0);
+    const lines = log().split("\n").filter(Boolean);
+    expect(lines.filter((l) => /^(stop|start) /.test(l))).toEqual(["stop -t 30 c1", "start c1"]);
+    expect(lines.indexOf("start c1")).toBeGreaterThan(lines.indexOf("COPIED"));
+    // and it holds nothing afterwards
+    expect(bash(backup("stop")).status).toBe(0);
+  });
+
+  it("a container on two volumes is held for both: a stopping backup or a restore of the other volume is refused, one of an unrelated volume runs", async () => {
+    const c = spawn("bash", ["-c", [...volumeLockLines("shop_cache", "exclusive", true), ...containerLockLines("shop_cache", true), "echo held", "exec sleep 30"].join("\n")], { env, stdio: ["ignore", "pipe", "ignore"] });
+    held.push(c);
+    await new Promise<void>((r) => c.stdout!.once("data", () => r()));
+    fs.rmSync(path.join(dir, "log"));
+    for (const s of [backup("stop"), backup("snapshot"), restore()]) {
+      const r = bash(s);
+      expect(r.status).toBe(VOLUME_BUSY_EXIT);
+      expect(r.stderr).toContain("TUGRA_VOLUME_BUSY");
+    }
+    expect(log()).not.toMatch(/^(stop|start|run) /m);
+    // a volume no held container mounts
+    fs.writeFileSync(path.join(dir, "docker"), fs.readFileSync(path.join(dir, "docker"), "utf8").replace("printf 'c1", "printf 'c7"), { mode: 0o755 });
+    expect(bash(backup("stop")).status).toBe(0);
+  });
+
+  it("on a server that cannot lock, a stopping backup ends before anything is stopped; a backup of the live volume runs as before", () => {
+    // the lock directory cannot be made
+    fs.writeFileSync(path.join(dir, "file"), "");
+    const noDir = spawnSync("bash", ["-c", backup("stop")], { env: { ...env, TUGRA_VOL_LOCK_DIR: path.join(dir, "file", "locks") }, encoding: "utf8" });
+    expect(noDir.status).toBe(VOLUME_LOCK_UNAVAILABLE_EXIT);
+    expect(log()).toBe("");
+    // flock itself fails (not "held": 1)
+    fs.writeFileSync(path.join(dir, "flock"), "#!/bin/sh\nexit 69\n", { mode: 0o755 });
+    for (const q of ["stop", "snapshot"] as const) {
+      const r = bash(backup(q));
+      expect(r.status).toBe(VOLUME_LOCK_UNAVAILABLE_EXIT);
+      expect(r.stderr).toContain("TUGRA_VOLUME_LOCK_UNAVAILABLE");
+    }
+    expect(log()).toBe("");
+    expect(bash(backup("none")).status).toBe(0);
+  });
+
+  it("a required lock without flock on the host ends the script", () => {
+    fs.rmSync(path.join(dir, "flock"), { force: true });
+    const r = spawnSync("/bin/bash", ["-c", ["set -e", ...volumeLockLines("shop_data", "exclusive", true), "echo ran"].join("\n")], { env: { ...env, PATH: dir }, encoding: "utf8" });
+    expect(r.status).toBe(VOLUME_LOCK_UNAVAILABLE_EXIT);
+    expect(r.stdout).not.toContain("ran");
   });
 
   it("the lock goes with the run that held it, killed or finished: the next one is not kept out", async () => {

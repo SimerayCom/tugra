@@ -1,4 +1,4 @@
-import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
+import { VOLUME_BUSY_STOP_BACKUP, VOLUME_LOCK_UNAVAILABLE_BACKUP, VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
@@ -215,6 +215,60 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
     const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 76, output: "TUGRA_VOLUME_BUSY: a restore or import is running on it" }));
     await svc.runBackup("app1", "u1");
     expect(update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", exitCode: 76, errorTail: expect.stringMatching(/a restore or import is running on this volume: it was not backed up/) });
+  });
+
+  it("a stopping backup that met another run, or a server that cannot lock, is FAILED and tells why", async () => {
+    Object.assign(app, { volumeBackupQuiesce: "stop" });
+    try {
+      const busy = makeCapture(jest.fn().mockResolvedValue({ exitCode: 76, output: "TUGRA_VOLUME_BUSY: x" }));
+      await busy.svc.runBackup("app1", "u1");
+      expect(busy.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", exitCode: 76, errorTail: VOLUME_BUSY_STOP_BACKUP });
+      const none = makeCapture(jest.fn().mockResolvedValue({ exitCode: 73, output: "TUGRA_VOLUME_LOCK_UNAVAILABLE: x" }));
+      await none.svc.runBackup("app1", "u1");
+      expect(none.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", exitCode: 73, errorTail: VOLUME_LOCK_UNAVAILABLE_BACKUP });
+    } finally {
+      delete (app as Record<string, unknown>).volumeBackupQuiesce;
+    }
+  });
+
+  it("two stopping backups of one app: a scheduled one waits for the first to end, a manual one is refused; live copies do not wait", async () => {
+    const tick = () => new Promise((r) => setImmediate(r));
+    const open: (() => void)[] = [];
+    const send = jest.fn(async (...a: Parameters<ReturnType<typeof sized>>) => {
+      await new Promise<void>((r) => open.push(r));
+      return sized(10)(...a);
+    });
+    Object.assign(app, { volumeBackupQuiesce: "stop" });
+    try {
+      const { svc } = makeCapture(send as never);
+      const first = svc.runBackup("app1", "scheduler", { only: ["data"] });
+      await tick();
+      const second = svc.runBackup("app1", "scheduler", { only: ["cache"] });
+      await tick();
+      expect(send).toHaveBeenCalledTimes(1);
+      await expect(svc.runBackup("app1", "u1")).rejects.toMatchObject({ response: { code: "volume_backup_running" } });
+      open.shift()!();
+      await first;
+      await tick();
+      expect(send).toHaveBeenCalledTimes(2);
+      open.shift()!();
+      await second;
+      // nothing is left behind: a manual run is welcome again
+      const third = svc.runBackup("app1", "u1", { only: ["data"] });
+      await tick();
+      expect(send).toHaveBeenCalledTimes(3);
+      open.shift()!();
+      await third;
+    } finally {
+      delete (app as Record<string, unknown>).volumeBackupQuiesce;
+    }
+    const live = makeCapture(send as never);
+    send.mockClear();
+    const both = [live.svc.runBackup("app1", "scheduler", { only: ["data"] }), live.svc.runBackup("app1", "scheduler", { only: ["cache"] })];
+    await tick();
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const go of open.splice(0)) go();
+    await Promise.all(both);
   });
 
   it("SUCCESS volume whose output was cut: measured again (in the volume backups' folder), and when that fails the row says why", async () => {
