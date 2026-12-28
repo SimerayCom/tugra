@@ -636,6 +636,7 @@ model Server {
   tunnel                   ServerTunnel?
   cost                     ServerCost?
   rescales                 ServerRescale[]
+  monitorPoints            MonitorPoint[]
   testWorker               TestWorker?
   // Cloud provider the host's own metadata service / DMI vendor says it runs on (agent-reported, allow-listed slug).
   // A hint for price estimates only; `provider` (above) is the provider an operator linked or Tugra provisioned.
@@ -1216,6 +1217,7 @@ model Monitor {
   jobPing        JobPing?
   escalations    MonitorEscalation[]
   outage         MonitorOutage?
+  points         MonitorPoint[]
   createdAt      DateTime            @default(now())
 
   @@index([appId])
@@ -1230,6 +1232,22 @@ model MonitorEscalation {
   afterMin  Int // minutes after the outage was first announced
 
   @@id([monitorId, channelId])
+}
+
+/// A server the monitor is also checked from, and what it saw last.
+model MonitorPoint {
+  monitor   Monitor   @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitorId String
+  server    Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  serverId  String
+  state     String    @default("unknown") // up | down | unknown
+  reason    String? // why it is unknown (monitors/points/target.ts)
+  ms        Int       @default(0)
+  msg       String?
+  checkedAt DateTime?
+
+  @@id([monitorId, serverId])
+  @@index([serverId])
 }
 
 /// The outage a monitor is in now: made when it goes down, gone when it recovers. History is in Heartbeat and in the audit log.

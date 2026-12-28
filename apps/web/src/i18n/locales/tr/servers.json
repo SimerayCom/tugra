@@ -93,5 +93,8 @@
     "err_criticalRange": "1 ile 100 arasında bir tam sayı girin.",
     "err_buildMin": "1 GB ya da daha fazlasını girin."
   },
-  "cleanupStateOffHint": "Siz “Şimdi temizle” düğmesine basmadıkça bu sunucuda hiçbir şey silinmez. Yeniden açmak için “Zamanlanmış” kutusunu işaretleyip kaydedin."
+  "cleanupStateOffHint": "Siz “Şimdi temizle” düğmesine basmadıkça bu sunucuda hiçbir şey silinmez. Yeniden açmak için “Zamanlanmış” kutusunu işaretleyip kaydedin.",
+  "cap_probe": "Bu sunucudan kontrol",
+  "cap_probe_desc": "Bu sunucuyu seçen ekip izlemeleri için herkese açık adreslere bakar: HTTP ya da bir TCP portu. Özel ağların ve sunucunun bilinen kendi adresleri reddedilir.",
+  "teamMoveDetachPoints": "Ekibin izlemeleri artık bu sunucudan kontrol edilmez."
 }

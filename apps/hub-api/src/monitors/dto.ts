@@ -3,6 +3,7 @@ import { guardedRecord } from "../common/zod-record";
 import { isValidCron } from "../common/cron";
 import { isPctMetric, validResolver } from "./checkers";
 import { MAX_JOB_SECONDS, MIN_EVERY_SEC, MIN_GRACE_SEC, isTimeZone } from "./job-ping";
+import { MAX_POINTS } from "./points/target";
 
 export const METRIC_KINDS = ["DISK", "CPU", "MEM", "LOAD1", "LOAD5", "LOAD15", "TEMP", "NET"] as const;
 
@@ -37,6 +38,8 @@ const optionsShape = {
   dnsRecordType: z.enum(DNS_RECORD_TYPES).optional(),
   dnsServer: z.string().max(128).refine(validResolver, "use an IP address, optionally with a port").optional(),
   dnsExpect: z.string().min(1).max(512).optional(),
+  /** HTTP and TCP: servers of the team the address is also checked from. It is down when more than half of the places that can look say so. */
+  probeServerIds: z.array(z.string().min(1)).max(MAX_POINTS).optional(),
 };
 
 /** Who else is told while nobody acknowledges an outage: each channel once, `afterMin` minutes after the first alert. */

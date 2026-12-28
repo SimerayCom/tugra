@@ -10,7 +10,7 @@ export interface TransferBlocker {
   items: { id: string; name: string }[];
 }
 
-export type TransferDetachKind = "cloud_credential" | "dns_credential" | "dns_secret" | "alert_channels";
+export type TransferDetachKind = "cloud_credential" | "dns_credential" | "dns_secret" | "alert_channels" | "monitor_points";
 
 export interface TransferDetach {
   kind: TransferDetachKind;

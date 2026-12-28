@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { MonitorType, Role } from "@prisma/client";
 import type { AlertingService } from "./alerting/alerting.service";
+import type { MonitorPointsService } from "./points/points.service";
 import { MonitorsService, appMonitorTarget } from "./monitors.service";
 import { appAnswered, parseStatusRanges } from "./checkers";
 import { PrismaService } from "../prisma/prisma.service";
@@ -21,6 +22,7 @@ const ALL_PERMS = new Set<string>([
 ]);
 
 const alerting = { views: jest.fn(async () => new Map()), silences: jest.fn(async () => new Map()), setSteps: jest.fn(), acknowledge: jest.fn(), release: jest.fn() };
+const points = { assertPossible: jest.fn(async (..._args: unknown[]) => undefined), chosen: jest.fn(async (): Promise<string[]> => []), set: jest.fn(), views: jest.fn(async () => new Map()) };
 
 /** A member who reaches everything in the team. */
 const FULL = { role: Role.OWNER, teamRoleId: null as string | null, teamRole: null as { portal: boolean } | null, restrictedAccess: false, accessedProjects: [] as string[], accessedResources: [] as string[] };
@@ -28,7 +30,7 @@ const FULL = { role: Role.OWNER, teamRoleId: null as string | null, teamRole: nu
 function make(prisma: Partial<PrismaService>, access: Partial<TeamAccessService>, scheduler: Partial<MonitorSchedulerService>) {
   return new MonitorsService(
     { monitorEscalation: { findMany: jest.fn().mockResolvedValue([]) }, monitorChannel: { findMany: jest.fn().mockResolvedValue([]) }, ...prisma } as unknown as PrismaService,
-    { teamRole: jest.fn().mockResolvedValue(Role.OWNER), requireResourceAccess: jest.fn().mockResolvedValue(undefined), ...access } as TeamAccessService,
+    { teamRole: jest.fn().mockResolvedValue(Role.OWNER), requireResourceAccess: jest.fn().mockResolvedValue(undefined), membershipAccess: jest.fn().mockResolvedValue(FULL), ...access } as TeamAccessService,
     audit,
     {} as MonitorRunnerService,
     scheduler as MonitorSchedulerService,
@@ -36,6 +38,7 @@ function make(prisma: Partial<PrismaService>, access: Partial<TeamAccessService>
     { mint: () => ({ token: "tok", tokenHash: "hash", tokenEnc: "enc:tok" }) } as unknown as JobPingService,
     { get: () => "https://hub.example.com/" } as unknown as ConfigService,
     alerting as unknown as AlertingService,
+    points as unknown as MonitorPointsService,
   );
 }
 
@@ -532,6 +535,54 @@ describe("MonitorsService.create — request options", () => {
     expect(blob).toEqual({ headers: { "X-Api-Key": "k" }, basicAuth: { user: "u", pass: "p" }, body: "new" });
   });
 
+  it("request options that were cleared again are none", async () => {
+    const stored = `enc:${JSON.stringify({ headers: { "X-Api-Key": "k" } })}`;
+    const update = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...monitor, ...data }));
+    const prisma = { monitor: { findUnique: jest.fn().mockResolvedValue({ ...monitor, httpOptionsEnc: stored }), update } } as unknown as PrismaService;
+    await make(prisma, { requirePermission: jest.fn() } as unknown as TeamAccessService, {}).update("u1", "m1", { headers: {} });
+    expect(update.mock.calls[0][0].data.httpOptionsEnc).toBeNull();
+  });
+
+  describe("servers it is also checked from", () => {
+    const world = () => {
+      const update = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...monitor, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) }));
+      const prisma = { monitor: { findUnique: jest.fn().mockResolvedValue(monitor), update } } as unknown as PrismaService;
+      return { update, svc: make(prisma, { requirePermission: jest.fn() } as unknown as TeamAccessService, {}) };
+    };
+    beforeEach(() => {
+      points.assertPossible.mockClear();
+      points.set.mockClear();
+    });
+
+    it("are asked about before anything is written", async () => {
+      const w = world();
+      points.assertPossible.mockRejectedValueOnce(new ForbiddenException("server does not belong to this team"));
+      await expect(w.svc.update("u1", "m1", { probeServerIds: ["foreign"] })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(points.assertPossible).toHaveBeenCalledWith("t1", expect.objectContaining({ type: "HTTP", target: "https://x.com" }), ["foreign"]);
+      expect([w.update.mock.calls, points.set.mock.calls]).toEqual([[], []]);
+    });
+
+    it("are not chosen, taken off or named by somebody who is limited to some projects", async () => {
+      const update = jest.fn();
+      const create = jest.fn();
+      const access = { requirePermission: jest.fn(), membershipAccess: jest.fn().mockResolvedValue({ ...FULL, role: Role.VIEWER, restrictedAccess: true }) } as unknown as TeamAccessService;
+      const svc = make({ monitor: { findUnique: jest.fn().mockResolvedValue(monitor), update, create } } as unknown as PrismaService, access, {});
+      for (const probeServerIds of [["s1"], []]) await expect(svc.update("u1", "m1", { probeServerIds })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(svc.create("u1", { teamId: "t1", name: "x", type: "HTTP", target: "https://x.com", probeServerIds: ["s1"] } as never)).rejects.toBeInstanceOf(ForbiddenException);
+      expect([update.mock.calls, create.mock.calls, points.assertPossible.mock.calls, points.set.mock.calls]).toEqual([[], [], [], []]);
+    });
+
+    it("are asked about again when the address changes, and stay when the update does not name them", async () => {
+      const w = world();
+      points.chosen.mockResolvedValueOnce(["s1"]);
+      await w.svc.update("u1", "m1", { target: "http://10.0.0.5/" });
+      expect(points.assertPossible).toHaveBeenCalledWith("t1", expect.objectContaining({ target: "http://10.0.0.5/" }), ["s1"]);
+      expect(points.set).not.toHaveBeenCalled();
+      await w.svc.update("u1", "m1", { probeServerIds: [] });
+      expect(points.set).toHaveBeenCalledWith("m1", []);
+    });
+  });
+
   it("does not schedule a monitor that is created paused", async () => {
     const create = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...monitor, ...data, id: "new", teamId: "t1" }));
     const prisma = {
@@ -855,6 +906,11 @@ describe("MonitorsService: who is told later, and who has taken an outage", () =
       return (await make({ ...world(), monitorChannel: { findMany: jest.fn().mockResolvedValue([]) } } as never, access, {}).get("u1", "m1")).silence?.title;
     };
     expect([await open(false), await open(true)]).toEqual(["Move the rack", ""]);
+    // nor are they told the names of the team's servers
+    points.views.mockResolvedValue(new Map([["m1", [{ serverId: "s1", name: "fra-1", state: "up", reason: null, ms: 1, msg: "HTTP 200", checkedAt: null }]]]) as never);
+    expect((await list(null))!.points).toHaveLength(1);
+    expect((await list({ portal: true }))!.points).toBeNull();
+    points.views.mockResolvedValue(new Map());
     alerting.views.mockResolvedValue(new Map());
     alerting.silences.mockResolvedValue(new Map());
   });

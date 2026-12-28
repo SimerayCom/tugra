@@ -29,6 +29,7 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/logs"
 	"github.com/SimerayCom/tugra/agent/internal/metrics"
 	"github.com/SimerayCom/tugra/agent/internal/opcatalog"
+	"github.com/SimerayCom/tugra/agent/internal/probe"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/SimerayCom/tugra/agent/internal/selfupdate"
 	"github.com/SimerayCom/tugra/agent/internal/terminal"
@@ -490,6 +491,23 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					fmt.Fprintln(os.Stderr, "rejected op: capability not allowed:", m.Capability)
 					continue
 				}
+				if m.Op == probe.Op {
+					// Not a script: a request to a public address, made here under the rules of the package and nothing else.
+					if m.Capability != probe.Capability {
+						fmt.Fprintln(os.Stderr, "rejected op:", m.Op, "runs only under the capability", probe.Capability)
+						continue
+					}
+					go func(reqID, args string) {
+						r := protocol.CommandResult{Type: "command_result", ReqID: reqID}
+						if out, err := probe.Run(ctx, args); err != nil {
+							r.ExitCode, r.Output = 126, "TUGRA_OP_REFUSED "+err.Error()
+						} else {
+							r.Output = out
+						}
+						_ = reg.Send(r)
+					}(m.ReqID, m.Args)
+					continue
+				}
 				if need := opcatalog.RequiredCapability(m.Op); need != "" && need != m.Capability {
 					fmt.Fprintln(os.Stderr, "rejected op:", m.Op, "runs only under the capability", need)
 					continue
@@ -932,6 +950,7 @@ func agentFeatures(catalogOnly []string) []string {
 	for _, op := range opcatalog.Ops {
 		out = append(out, "op:"+op)
 	}
+	out = append(out, "op:"+probe.Op)
 	// the versions of the hub-made scripts the catalog carries, in a stable order
 	vers := opcatalog.TemplateVersions()
 	names := make([]string, 0, len(vers))

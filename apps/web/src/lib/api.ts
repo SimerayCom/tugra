@@ -1880,6 +1880,8 @@ export const api = {
       enabled?: boolean;
       channelIds?: string[];
       escalation?: { channelId: string; afterMin: number }[];
+      /** Servers of the team the address is also checked from. */
+      probeServerIds?: string[];
     },
   ) {
     return apiFetch<Monitor>(`/monitors/${id}`, {

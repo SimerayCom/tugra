@@ -555,7 +555,7 @@ export interface Fs2ResultMsg {
  * Every capability the hub can grant a server (and the agent can locally allowlist). This is the SINGLE
  * SOURCE OF TRUTH: the hub's grantable set and the grant-API validation schema both derive from it, so a
  * new capability can never be added in one place and silently rejected by the other. "terminal", "swarm",
- * "files", "files_write", "migrate" and "tests" are opt-in (granted explicitly per server), never in a default grant.
+ * "files", "files_write", "migrate", "tests" and "probe" are opt-in (granted explicitly per server), never in a default grant.
  */
 export const AGENT_CAPABILITIES = [
   "deploy",
@@ -577,6 +577,7 @@ export const AGENT_CAPABILITIES = [
   "coolify_takeover", // adopt Coolify-run containers in place: Tugra proxy on a temp port, port handover, give back
   "coolify_cleanup", // remove Coolify's leftovers (proxy, sentinel, helpers, /data/coolify, networks, images) after the owner confirms
   "tests", // opt-in, default-off: run test containers (no network, no root, no host access) from an image already on THIS host; the agent takes its `test.*` operations under this capability only
+  "probe", // opt-in, default-off: look at a public address (HTTP or a TCP port) for a monitor that names THIS server; the agent refuses every address that is not public, and its own
 ] as const;
 
 /**

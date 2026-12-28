@@ -197,6 +197,8 @@ function sameBasis(a: Monitor, b: Monitor): boolean {
 import { StatusSubscribersService } from "../status-page/status-subscribers.service";
 import { AlertingService } from "./alerting/alerting.service";
 import { toldChannels } from "./alerting/steps";
+import { MonitorPointsService } from "./points/points.service";
+import { upsideDown, verdict } from "./points/vote";
 import type { Silence } from "../maintenance/maintenance.service";
 
 /** What one committed result changed, and the alert that follows from it. */
@@ -242,6 +244,8 @@ export class MonitorRunnerService {
     @Optional() private readonly statusSubscribers?: StatusSubscribersService,
     // Planned maintenance, acknowledged outages and escalation. Without it every alert goes out at once, as it always did.
     @Optional() private readonly alerting?: AlertingService,
+    // Servers a monitor is also checked from. Without it the hub's own check decides alone.
+    @Optional() private readonly points?: MonitorPointsService,
   ) {}
 
   /** Whether planned maintenance holds this monitor's alerts back. Asked only when the result can lead to one: most checks find what was before. */
@@ -336,10 +340,11 @@ export class MonitorRunnerService {
       });
     } else {
       const checker = checkers[m.type];
-      r = checker
-        ? await checker(m, readOptions(this.crypto, m.httpOptionsEnc))
-        : { up: false, ms: 0, msg: `unsupported monitor type ${m.type}` };
-      if (m.upsideDown) r = applyUpsideDown(r);
+      const own = checker
+        ? checker(m, readOptions(this.crypto, m.httpOptionsEnc))
+        : Promise.resolve({ up: false, ms: 0, msg: `unsupported monitor type ${m.type}` });
+      const seen = this.points && (m.type === "HTTP" || m.type === "TCP") ? await this.points.look(m, own) : { own: await own, points: [] };
+      r = m.upsideDown ? verdict(applyUpsideDown(seen.own), seen.points.map(upsideDown)) : verdict(seen.own, seen.points);
     }
     const silence = await this.quiet(m, r.up);
     const committed = await this.commit(m, r, { manual: opts.manual === true, sampleTs, silence });

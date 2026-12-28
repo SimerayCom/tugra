@@ -162,5 +162,35 @@
     "remove": "Kaldır",
     "endConfirm": "Bakım bitirilsin mi? Şu anda çalışmayanlar bir dakika içinde bildirilir.",
     "cancelConfirm": "Bu bakım kaldırılsın mı? Uyarılar artık onu beklemez."
+  },
+  "points": {
+    "title": "Sunucularınızdan da kontrol edin",
+    "hint": "Hub eskisi gibi kontrol eder, bu sunucular da aynı anda aynı herkese açık adrese bakar. Adres ancak bakabilen yerlerin yarısından fazlası öyle derse kapalı sayılır. Çevrimdışı sunucu hesaba katılmaz.",
+    "failed": "Sunucular okunamadı.",
+    "none": "Bu ekibin henüz sunucusu yok.",
+    "notGranted": "\"Bu sunucudan kontrol\" izni gerekiyor.",
+    "openServer": "Sunucuyu aç",
+    "seen": "Sunucularınızdan görünen",
+    "state": {
+      "up": "Açık",
+      "down": "Kapalı",
+      "unknown": "Bilinmiyor"
+    },
+    "reason": {
+      "waiting": "henüz cevap yok",
+      "offline": "sunucu çevrimdışı",
+      "outdated": "önce ajanı güncellenmeli",
+      "not_granted": "sunucunun \"Bu sunucudan kontrol\" izni yok",
+      "blocked": "adres herkese açık değil ya da sunuculardan kontrol edilemiyor",
+      "own_address": "adres bu sunucunun kendisine ait, dışarıdan bakamaz",
+      "busy": "sunucuda şu an çok fazla kontrol var",
+      "no_answer": "ajan cevap vermedi"
+    },
+    "error": {
+      "points_type": "Sunucularınızdan yalnız HTTP ve TCP izlemeleri kontrol edilebilir.",
+      "points_method": "Sunucular GET ya da HEAD ile kontrol eder. Yöntemi değiştirin ya da sunucuları çıkarın.",
+      "points_request_options": "İstek başlığı, giriş bilgisi ya da gövdesi olan bir izleme sunuculardan kontrol edilmez, çünkü bunlar her birine gönderilirdi.",
+      "points_target": "Sunucular yalnız içinde giriş bilgisi olmayan, herkese açık adresleri kontrol eder. Adresi değiştirin ya da sunucuları çıkarın."
+    }
   }
 }

@@ -74,6 +74,22 @@ func TestATestOpRunsOnlyUnderTheTestsCapability(t *testing.T) {
 	}
 }
 
+// Looking at an address for a monitor is a permission of its own: signed with another capability, or without the grant, it gets no answer.
+func TestAProbeRunsOnlyWhereItWasGranted(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(""))
+	defer stop()
+	hc := h.nextConn()
+	args := `{"insecure":"false","kind":"tcp","method":"","own":"","redirects":"0","target":"127.0.0.1:1","timeoutMs":"1000"}`
+	h.op(hc, "op-probe-borrowed", "net.probe", args, args)
+	hc.send(map[string]any{"type": "op", "reqId": "op-probe-ungranted", "op": "net.probe", "args": args, "timeoutMs": 5000, "capability": "probe",
+		"sig": h.sign(protocol.CanonicalOp("op-probe-ungranted", "net.probe", args, 5000, "probe"))})
+	time.Sleep(500 * time.Millisecond)
+	if hc.count("command_result", "op-probe-borrowed") != 0 || hc.count("command_result", "op-probe-ungranted") != 0 {
+		t.Fatal("a probe ran without its capability")
+	}
+}
+
 // The server's owner chose catalog operations only for this capability: a script the hub signed is refused with a result, before it runs, and an operation still does.
 func TestACatalogOnlyServerRefusesASignedScriptAndSaysSo(t *testing.T) {
 	h := newFakeHub(t)

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { checkers } from "./checkers";
 import { MonitorRunnerService, RECOVERY_WAIT_MS } from "./runner.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -984,3 +985,37 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
   });
 });
 
+
+describe("MonitorRunnerService: a monitor that servers check too", () => {
+  const http = { ...metricMonitor(), type: "HTTP", target: "https://shop.example.com/", metric: null, thresholdPct: null, serverId: null, status: "UP", intervalSec: 30, timeoutMs: 1000, upsideDown: false, enabled: true };
+  const point = (state: string) => ({ serverId: "s", state, reason: state === "unknown" ? "offline" : null, ms: 5, msg: state === "up" ? "HTTP 200" : "timeout" });
+  const real = checkers.HTTP;
+  afterEach(() => void (checkers.HTTP = real!));
+
+  const run = async (hubSees: boolean, seen: string[], over: object = {}) => {
+    checkers.HTTP = async () => ({ up: hubSees, ms: 1, msg: hubSees ? "HTTP 200" : "timeout" });
+    const row = { ...http, ...over };
+    const prisma = withTx({
+      monitor: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      heartbeat: { create: jest.fn().mockResolvedValue({}) },
+    }) as unknown as PrismaService;
+    const fire = jest.fn().mockResolvedValue([]);
+    const points = { look: jest.fn(async (_m: unknown, own: Promise<unknown>) => ({ own: await own, points: seen.map(point) })) };
+    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fire } as never, { decrypt: (v: string) => v } as never, undefined, undefined, points as never);
+    return (await svc.runCheck("m1"))!;
+  };
+
+  it("is down when more than half of the places say so", async () => {
+    expect((await run(false, ["up", "up"])).status).toBe("UP");
+    expect(await run(false, ["down", "up"])).toMatchObject({ status: "DOWN", msg: "timeout (down from 2 of 3 places)" });
+  });
+
+  it("does not go down because its servers went offline", async () => {
+    expect((await run(true, ["unknown", "unknown", "unknown"])).status).toBe("UP");
+  });
+
+  it("turns every vote of an upside-down monitor", async () => {
+    expect((await run(false, ["down", "down"], { upsideDown: true })).status).toBe("UP");
+    expect((await run(true, ["up", "unknown"], { upsideDown: true })).status).toBe("DOWN");
+  });
+});

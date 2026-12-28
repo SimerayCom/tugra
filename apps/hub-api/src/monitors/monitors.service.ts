@@ -26,6 +26,8 @@ import { filterByQuery } from "../common/query-filter";
 import { isPctMetric } from "./checkers";
 import type { CreateMonitorInput, UpdateMonitorInput } from "./dto";
 import { AlertingService } from "./alerting/alerting.service";
+import { MonitorPointsService } from "./points/points.service";
+import { UNKNOWN_REASONS } from "./points/target";
 
 /** Default alarm threshold for the auto disk monitor created on server enroll (usage ≥ this % → DOWN). */
 const DEFAULT_DISK_THRESHOLD_PCT = 90;
@@ -85,6 +87,18 @@ export const MonitorViewSchema = z.object({
   outage: z.object({ startedAt: z.date(), acknowledgedAt: z.date().nullable(), acknowledgedBy: z.string().nullable(), escalated: z.number() }).nullable(),
   /** Its alerts wait for the end of this maintenance. */
   silence: z.object({ until: z.date(), title: z.string() }).nullable(),
+  /** The servers it is also checked from, and what each saw last. `unknown`: it could not look, and has no vote. Null: not for this member. */
+  points: z.array(
+    z.object({
+      serverId: z.string(),
+      name: z.string(),
+      state: z.enum(["up", "down", "unknown"]),
+      reason: z.enum(UNKNOWN_REASONS).nullable(),
+      ms: z.number(),
+      msg: z.string().nullable(),
+      checkedAt: z.date().nullable(),
+    }),
+  ).nullable(),
   /** HEARTBEAT only: when the job is expected to ping, and what its pings say now. */
   job: z
     .object({
@@ -118,6 +132,7 @@ export class MonitorsService implements OnApplicationBootstrap {
     private readonly jobs: JobPingService,
     private readonly config: ConfigService,
     private readonly alerting: AlertingService,
+    private readonly points: MonitorPointsService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -177,8 +192,17 @@ export class MonitorsService implements OnApplicationBootstrap {
     }
   }
 
+  /** Servers belong to the team as a whole. Who is limited to some of its projects does not see them, and chooses none. */
+  private async assertSeesServers(userId: string, teamId: string): Promise<void> {
+    if (isScoped(await this.access.membershipAccess(userId, teamId))) throw new ForbiddenException("your access is limited to some projects, so you cannot choose the servers of the team");
+  }
+
   async create(userId: string, dto: CreateMonitorInput): Promise<MonitorView> {
     await this.access.requirePermission(userId, dto.teamId, 'monitors');
+    const options = this.optionColumns(dto);
+    const probeServerIds = dto.probeServerIds ?? [];
+    if (probeServerIds.length) await this.assertSeesServers(userId, dto.teamId);
+    await this.points.assertPossible(dto.teamId, { type: dto.type === "HEARTBEAT" ? MonitorType.METRIC : dto.type, target: dto.target ?? "", method: dto.method ?? null, httpOptionsEnc: options.httpOptionsEnc ?? null }, probeServerIds);
     if (dto.type === "HEARTBEAT") return this.createJob(userId, dto);
     await this.assertTeamOwnsTargets(dto.teamId, dto.serverId, channelsOf(dto));
     assertWarning(dto.metric, dto.warnPct, dto.thresholdPct);
@@ -199,7 +223,7 @@ export class MonitorsService implements OnApplicationBootstrap {
         timeoutMs: dto.timeoutMs ?? 10000,
         resendEvery: dto.resendEvery ?? 0,
         enabled: dto.enabled ?? true,
-        ...this.optionColumns(dto),
+        ...options,
       },
     });
     if (dto.channelIds?.length) {
@@ -209,6 +233,7 @@ export class MonitorsService implements OnApplicationBootstrap {
       });
     }
     if (dto.escalation?.length) await this.alerting.setSteps(m.id, dto.escalation);
+    if (probeServerIds.length) await this.points.set(m.id, probeServerIds);
     // A monitor created paused (e.g. a paused Uptime Kuma monitor) must not get a repeatable job. An enabled one exists only with its
     // job: when the job cannot be scheduled the row is removed again and the error surfaces (K07), so a retry (or the same import
     // applied again) creates and schedules it, instead of finding an "existing" monitor that never runs until the next restart.
@@ -221,7 +246,7 @@ export class MonitorsService implements OnApplicationBootstrap {
       }
     }
     await this.audit.log({ actor: userId, action: "monitor.create", target: m.id });
-    return { ...this.view(m, Role.OWNER, true), escalation: dto.escalation ?? [] };
+    return { ...this.view(m, Role.OWNER, true), escalation: dto.escalation ?? [], points: probeServerIds.length ? ((await this.points.views([m.id])).get(m.id) ?? []) : [] };
   }
 
   /**
@@ -315,12 +340,15 @@ export class MonitorsService implements OnApplicationBootstrap {
         body: dto.body ?? prev.body,
       });
     }
+    // everything cleared again: a monitor without options, not one with empty ones
+    const left = request === undefined ? null : (JSON.parse(request) as { headers?: object; basicAuth?: { user: string; pass: string }; body?: string });
+    const none = !!left && !Object.keys(left.headers ?? {}).length && !left.basicAuth?.user && !left.basicAuth?.pass && !left.body;
     return {
       method: dto.method,
       keyword: dto.keyword,
       keywordInvert: dto.keywordInvert,
       acceptedStatus: dto.acceptedStatus,
-      httpOptionsEnc: request === undefined ? undefined : this.crypto.encrypt(request),
+      httpOptionsEnc: request === undefined ? undefined : none ? null : this.crypto.encrypt(request),
       ignoreTls: dto.ignoreTls,
       maxRedirects: dto.maxRedirects,
       upsideDown: dto.upsideDown,
@@ -394,19 +422,19 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   /** What a monitor's view says about its alerts. A customer sees that it is down and since when, not who works on it. */
   private async alertViews(rows: (Monitor & { escalations: { channelId: string; afterMin: number }[] })[]) {
-    const [outages, silences] = await Promise.all([this.alerting.views(rows.filter((m) => m.status === "DOWN").map((m) => m.id)), this.alerting.silences(rows)]);
-    return (m: { id: string; escalations: { channelId: string; afterMin: number }[] }, portal: boolean, limited: boolean): Pick<MonitorView, "escalation" | "outage" | "silence"> => {
+    const [outages, silences, points] = await Promise.all([this.alerting.views(rows.filter((m) => m.status === "DOWN").map((m) => m.id)), this.alerting.silences(rows), this.points.views(rows.map((m) => m.id))]);
+    return (m: { id: string; escalations: { channelId: string; afterMin: number }[] }, portal: boolean, limited: boolean): Pick<MonitorView, "escalation" | "outage" | "silence" | "points"> => {
       const outage = outages.get(m.id) ?? null;
       const silence = silences.get(m.id) ?? null;
-      return { escalation: portal ? [] : m.escalations, outage: outage && portal ? { ...outage, acknowledgedBy: null, escalated: 0 } : outage, silence: silence && (portal || limited) ? { until: silence.until, title: "" } : silence }; // the title may speak of what they cannot see
+      return { escalation: portal ? [] : m.escalations, outage: outage && portal ? { ...outage, acknowledgedBy: null, escalated: 0 } : outage, silence: silence && (portal || limited) ? { until: silence.until, title: "" } : silence, points: portal || limited ? null : (points.get(m.id) ?? []) }; // the title and the servers' names may speak of what they cannot see
     };
   }
 
   private async alertsOf(userId: string, m: Monitor, portal = false) {
     const row = { ...m, escalations: await this.prisma.monitorEscalation.findMany({ where: { monitorId: m.id }, ...ESCALATION }) };
-    const view = (await this.alertViews([row]))(row, portal, false);
-    if (view.silence?.title && isScoped(await this.access.membershipAccess(userId, m.teamId))) view.silence = { ...view.silence, title: "" };
-    return view;
+    const views = await this.alertViews([row]);
+    const view = views(row, portal, false);
+    return (view.silence?.title || view.points) && isScoped(await this.access.membershipAccess(userId, m.teamId)) ? views(row, portal, true) : view;
   }
 
   /** Edit an existing monitor; re-schedules when the cadence/enabled changes. */
@@ -438,6 +466,13 @@ export class MonitorsService implements OnApplicationBootstrap {
       }
     }
 
+    const options = this.optionColumns(dto, m.httpOptionsEnc);
+    // what the servers may look at is asked again whenever it changes, not only when they are chosen
+    const asksAgain = (dto.target !== undefined && dto.target !== m.target) || (dto.method !== undefined && dto.method !== (m.method ?? "GET")) || !!options.httpOptionsEnc;
+    if (dto.probeServerIds !== undefined) await this.assertSeesServers(userId, m.teamId);
+    const probeServerIds = dto.probeServerIds ?? (asksAgain ? await this.points.chosen(id) : []);
+    await this.points.assertPossible(m.teamId, { type: m.type, target: dto.target ?? m.target, method: dto.method ?? m.method, httpOptionsEnc: options.httpOptionsEnc === undefined ? m.httpOptionsEnc : options.httpOptionsEnc }, probeServerIds);
+
     const updated = await this.prisma.monitor.update({
       where: { id },
       data: {
@@ -453,7 +488,7 @@ export class MonitorsService implements OnApplicationBootstrap {
         ...(warnAgain ? { warnedAt: null } : {}),
         thresholdValue: dto.thresholdValue ?? undefined,
         enabled: dto.enabled ?? undefined,
-        ...this.optionColumns(dto, m.httpOptionsEnc),
+        ...options,
       },
     });
     if (dto.channelIds !== undefined) {
@@ -466,6 +501,7 @@ export class MonitorsService implements OnApplicationBootstrap {
       }
     }
     if (dto.escalation !== undefined) await this.alerting.setSteps(id, dto.escalation);
+    if (dto.probeServerIds !== undefined) await this.points.set(id, dto.probeServerIds);
     // Cadence/enabled affect the BullMQ repeatable job → re-schedule.
     if (dto.intervalSec !== undefined || dto.enabled !== undefined) {
       await this.scheduler.unschedule(id);
@@ -478,6 +514,7 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   /** Edit a job monitor. A new schedule, like a pause that ended, starts a new window from now: the old one was never announced to the job. */
   private async updateJob(userId: string, m: Monitor, job: JobPing, dto: UpdateMonitorInput): Promise<MonitorView> {
+    await this.points.assertPossible(m.teamId, m, dto.probeServerIds ?? []);
     if (dto.everySec !== undefined && dto.cron !== undefined) throw new BadRequestException("use everySec or cron, not both");
     const byCron = dto.cron !== undefined || (dto.everySec === undefined && job.cron !== null);
     const next = {
@@ -818,6 +855,7 @@ export class MonitorsService implements OnApplicationBootstrap {
       escalation: [],
       outage: null,
       silence: null,
+      points: [],
       job: j && {
         everySec: j.everySec,
         cron: j.cron,

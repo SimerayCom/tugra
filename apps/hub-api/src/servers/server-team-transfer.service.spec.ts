@@ -56,6 +56,7 @@ function build(w: World = {}) {
     },
     monitorChannel: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(w.channelLinks ?? 0) },
     monitorEscalation: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    monitorPoint: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(0) },
     monitorOutage: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     statusPageMonitor: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     application: table(b.application),
@@ -278,6 +279,8 @@ describe("ServerTeamTransferService side effects", () => {
     expect(tx.monitorOutage.updateMany).toHaveBeenCalledWith({ where: { monitorId: { in: ["m-auto"] } }, data: { ackedAt: null, ackedBy: null, told: [], nextAt: null } });
     expect(tx.statusPageMonitor.deleteMany).toHaveBeenCalledWith({ where: { monitorId: { in: ["m-auto"] } } });
     expect(tx.monitor.updateMany).toHaveBeenCalledWith({ where: { serverId: "srv1", auto: true }, data: { teamId: "teamB" } });
+    // and the old team's monitors are not checked from it any more
+    expect(tx.monitorPoint.deleteMany).toHaveBeenCalledWith({ where: { serverId: "srv1" } });
   });
 
   it("leaves monitors alone when the server has no auto monitor", async () => {

@@ -1461,6 +1461,8 @@ export interface Monitor {
   outage?: { startedAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null; escalated: number } | null;
   /** Its alerts wait for the end of this maintenance. */
   silence?: { until: string; title: string } | null;
+  /** The servers it is also checked from. Absent from an older hub, empty for members whose access is limited. */
+  points?: MonitorPoint[] | null;
   /** HEARTBEAT only: when the scheduled job is expected to ping, and what its pings say now. */
   job?: {
     everySec: number | null;
@@ -1472,6 +1474,17 @@ export interface Monitor {
     state: "waiting" | "up" | "late" | "down";
     failed: boolean;
   } | null;
+}
+
+/** A server a monitor is also checked from, and what it saw last. `unknown`: it could not look, and has no vote. */
+export interface MonitorPoint {
+  serverId: string;
+  name: string;
+  state: "up" | "down" | "unknown";
+  reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+  ms: number;
+  msg: string | null;
+  checkedAt: string | null;
 }
 
 export interface Heartbeat {

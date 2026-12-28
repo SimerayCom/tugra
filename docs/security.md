@@ -165,6 +165,11 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
 - **SSRF protection.** Outbound targets (notifications, registries, git sources, monitors, update checks)
   block private/loopback/link-local addresses by default; LAN targets require an explicit opt-in
   (`NOTIFY_ALLOW_PRIVATE_TARGETS`).
+- **Checks from your servers.** A server looks at an address for a monitor only with the permission `probe`, which is off by
+  default. Public addresses alone are looked at, over HTTP (GET or HEAD) or at a TCP port: the hub refuses private addresses and
+  internal names, and the agent resolves the name itself, connects to the address it has checked, does the same on every
+  redirect, and refuses the addresses its own server is known by. It answers with a status and a time, never with content, and limits how many checks it does at once and per
+  minute. There is no opt-in for private networks. See [alerts](alerting.md#checks-from-several-places).
 - **Registration gating.** After the first owner is created, sign-ups are closed unless the owner enables
   them or issues an invite.
 
@@ -288,6 +293,7 @@ secrets, server names, IPs or personal data unless noted.
 | Remote template catalog | Off — opt-in, signature-verified | `CATALOG_SOURCE_URL` + `CATALOG_PUBLISHER_KEY` | `catalog/` |
 | AI deploy-log analysis → Anthropic | Off — opt-in | `ANTHROPIC_API_KEY` | `deploy/` |
 | Notifications / registries / git / monitors | Only what you configure; SSRF-guarded | per-resource; `NOTIFY_ALLOW_PRIVATE_TARGETS` for LAN | `notifications/`, `registries/`, `git-sources/`, `monitors/` |
+| Checks from several places → the monitor's own address, from the servers you chose | Off until a server has the permission `probe` and a monitor names it | per-server and per-monitor; public addresses only | `monitors/points/`, agent `internal/probe/` |
 
 ### What the usage stats send
 
