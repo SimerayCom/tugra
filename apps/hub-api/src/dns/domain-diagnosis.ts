@@ -1,6 +1,6 @@
 import { isCloudflareEdgeIp } from "@tugra/shared";
 import type { HttpProbe, SniProbe } from "../cutover/net-probe";
-import { sslState } from "../applications/ssl-probe";
+import { sslState, type PqAnswer } from "../applications/ssl-probe";
 
 /** The steps a visitor's request goes through, in order. */
 export const DIAGNOSIS_STEPS = ["record", "target", "proxy", "port80", "port443", "route", "app", "certificate"] as const;
@@ -56,6 +56,9 @@ export interface DomainDiagnosis {
   canRetryCertificate: boolean;
   /** Not before this time, when Let's Encrypt's limits leave no room now. */
   nextAttemptAt: string | null;
+  /** Whether the address a visitor connects to takes a post-quantum key exchange; null when not looked at (http only, or an earlier step
+   *  failed). `edge`: that address is Cloudflare's, so the answer says nothing about the app's server. */
+  pq: { answer: PqAnswer; edge: boolean } | null;
 }
 
 export interface DiagnosisContext {
@@ -89,6 +92,7 @@ export interface DiagnosisProbes {
   reachable(ip: string): boolean;
   httpAt(ip: string, host: string, o: { tls: boolean }): Promise<HttpProbe>;
   sslAt(ip: string, host: string): Promise<SniProbe>;
+  pqAt(ip: string, host: string): Promise<PqAnswer>;
 }
 
 const ORIGIN_DOWN = new Set([521, 522, 523]);
@@ -106,6 +110,7 @@ export async function diagnoseDomain(p: DiagnosisProbes, c: DiagnosisContext): P
   const steps: DiagnosisStep[] = [];
   let certificate: CertificateFacts | null = null;
   let proxied = false;
+  let pq: DomainDiagnosis["pq"] = null;
   /** Adds a step; true when the walk goes on. */
   const add = (key: DiagnosisStepKey, status: DiagnosisStatus, code: DiagnosisCode, expected: string[] = [], found: Array<string | null> = []): boolean => {
     steps.push({ key, status, code, expected, found: found.filter((x): x is string => !!x) });
@@ -141,7 +146,9 @@ export async function diagnoseDomain(p: DiagnosisProbes, c: DiagnosisContext): P
 
     const door = dns.v4[0] ?? dns.v6[0]; // where a visitor connects
     const origin = proxied ? [...c.expected.v4, ...c.expected.v6].find((ip) => p.reachable(ip)) : door; // where the app's server is
+    const doorIsEdge = isCloudflareEdgeIp(door);
     if (!p.reachable(door)) {
+      if (c.https) pq = { answer: "unknown", edge: doorIsEdge };
       add("port80", "unknown", "private_address", ["80"], [door]);
       add("port443", c.https ? "unknown" : "skipped", c.https ? "private_address" : "http_only", c.https ? ["443"] : [], c.https ? [door] : []);
       add("route", "unknown", "no_answer");
@@ -178,7 +185,9 @@ export async function diagnoseDomain(p: DiagnosisProbes, c: DiagnosisContext): P
     } else {
       tls = await p.sslAt(door, c.hostname);
       const noConnection = tls.reason === "connect" || tls.reason === "timeout";
-      if (!noConnection) front = await p.httpAt(door, c.hostname, { tls: true });
+      let answer: PqAnswer = "unknown";
+      if (!noConnection) [front, answer] = await Promise.all([p.httpAt(door, c.hostname, { tls: true }), p.pqAt(door, c.hostname)]);
+      pq = { answer, edge: doorIsEdge };
       if (!c.tunnel) {
         if (proxied && front?.status && ORIGIN_DOWN.has(front.status)) {
           if (!add("port443", "failed", "proxy_cannot_connect", ["443"], [String(front.status)])) return;
@@ -250,6 +259,7 @@ export async function diagnoseDomain(p: DiagnosisProbes, c: DiagnosisContext): P
     records: dnsFailed && !c.tunnel ? [...c.expected.v4.map((content) => ({ type: "A" as const, name: c.hostname, content })), ...c.expected.v6.map((content) => ({ type: "AAAA" as const, name: c.hostname, content }))] : [],
     canRetryCertificate: false,
     nextAttemptAt: null,
+    pq,
   };
 }
 

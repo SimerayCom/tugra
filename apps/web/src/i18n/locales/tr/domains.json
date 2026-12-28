@@ -36,6 +36,12 @@
     "copied": "Kopyalandı",
     "nextAttempt": "Bir sonraki deneme en erken: {time}",
     "sslMode": "SSL kipi: {mode}.",
+    "pq": {
+      "yes": "Kuantum sonrası anahtar değişimi: var. Ziyaretçilerin bağlandığı adres X25519MLKEM768 kabul ediyor.",
+      "no": "Kuantum sonrası anahtar değişimi: yok. Ziyaretçilerin bağlandığı adres X25519MLKEM768 kabul etmiyor.",
+      "unknown": "Kuantum sonrası anahtar değişimi: bilinmiyor. Hub bunu soramadı; bu, yok demek değildir.",
+      "edge": "Bu yanıt sunucunuzla değil, Cloudflare'in uç noktasıyla ilgili. Cloudflare'den sunucunuza giden bağlantı denetlenmedi."
+    },
     "status": {
       "ok": "Tamam",
       "info": "Bilgi",

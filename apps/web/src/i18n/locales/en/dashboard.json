@@ -173,6 +173,7 @@
     "server_ssh_kex_trial": "{actor} started a post-quantum SSH trial on a server.",
     "server_ssh_kex_keep": "{actor} turned on post-quantum SSH only on a server.",
     "server_ssh_kex_undo": "{actor} undid post-quantum SSH only on a server.",
+    "server_crypto_inventory_read": "{actor} looked at a server's algorithm inventory.",
     "server_proxy_restart": "{actor} restarted a server's proxy.",
     "server_cleanup": "{actor} cleaned up a server.",
     "project_create": "{actor} created project {subject}.",

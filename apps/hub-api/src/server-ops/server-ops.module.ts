@@ -23,6 +23,7 @@ import { CleanupSchedulerService } from "./cleanup.scheduler.service";
 import { PatchService } from "./patch.service";
 import { RebootService } from "./reboot.service";
 import { SshKexService } from "./ssh-kex.service";
+import { CryptoInventoryService } from "./crypto-inventory.service";
 import { RebootQueueService } from "./reboot-queue.service";
 import { LogDrainService } from "./log-drain.service";
 import { ProxyOpsService } from "./proxy-ops.service";
@@ -39,6 +40,6 @@ import { ComposeRestartHealSchedulerService } from "./compose-restart-heal.sched
   controllers: [ServerOpsController, FleetController],
   // RebootService is exported for the MCP tools (the same service the REST routes call); CleanupService for the settings import.
   exports: [RebootService, CleanupService, ServerScanService],
-  providers: [FleetJobsService, FleetRunsService, CleanupService, ServerEventsService, GpuInventoryService, ServerScanService, OriginExposureProbe, DnsLookupService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, SshKexService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, VolumeOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
+  providers: [FleetJobsService, FleetRunsService, CleanupService, ServerEventsService, GpuInventoryService, ServerScanService, OriginExposureProbe, DnsLookupService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, SshKexService, CryptoInventoryService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, VolumeOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
 })
 export class ServerOpsModule {}

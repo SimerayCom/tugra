@@ -96,5 +96,34 @@
   "cleanupStateOffHint": "Siz “Şimdi temizle” düğmesine basmadıkça bu sunucuda hiçbir şey silinmez. Yeniden açmak için “Zamanlanmış” kutusunu işaretleyip kaydedin.",
   "cap_probe": "Bu sunucudan kontrol",
   "cap_probe_desc": "Bu sunucuyu seçen ekip izlemeleri için herkese açık adreslere bakar: HTTP ya da bir TCP portu. Özel ağların ve sunucunun bilinen kendi adresleri reddedilir.",
-  "teamMoveDetachPoints": "Ekibin izlemeleri artık bu sunucudan kontrol edilmez."
+  "teamMoveDetachPoints": "Ekibin izlemeleri artık bu sunucudan kontrol edilmez.",
+  "crypto": {
+    "title": "Algoritma envanteri",
+    "desc": "Bu sunucunun hangi algoritmalara dayandığı ve bunların kuantum sonrası olup olmadığı. Yalnız okur, hiçbir şeyi değiştirmez.",
+    "show": "Envanteri göster",
+    "offline": "Sunucunun aracısı çevrimdışı: aracı geri döndüğünde okunabilir.",
+    "noSshd": "Bu sunucuda OpenSSH sunucusu yok.",
+    "item": {
+      "ssh_kex": "SSH anahtar değişimi",
+      "ssh_host_key_algorithms": "SSH sunucu anahtarı algoritmaları",
+      "ssh_ciphers": "SSH şifreleme algoritmaları",
+      "ssh_macs": "SSH ileti doğrulama",
+      "ssh_host_key": "SSH sunucu anahtarı",
+      "proxy_certificate": "Proxy sertifika anahtarı",
+      "agent_identity": "Tugra aracı kimliği"
+    },
+    "status": {
+      "pq_hybrid": "Kuantum sonrası melez",
+      "classical": "Klasik",
+      "unknown": "Bilinmiyor"
+    },
+    "bits": "{bits} bit",
+    "certificates": {
+      "one": "{count} sertifika",
+      "other": "{count} sertifika"
+    },
+    "noCertificates": "Bu sunucudaki proxy'nin ACME deposunda sertifika yok.",
+    "certificatesUnreadable": "Proxy'nin sertifika deposu okunamadı.",
+    "symmetric": "Şifreleme ve ileti doğrulama simetriktir: kuantum bilgisayar bunları klasik anahtar değişimine göre çok daha az zayıflatır. Önce anahtar değişimi satırına bakın."
+  }
 }

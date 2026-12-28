@@ -324,6 +324,25 @@ export const SshKexViewSchema = z.object({
 });
 export type SshKexView = z.infer<typeof SshKexViewSchema>;
 
+export const CRYPTO_INVENTORY_ITEMS = ["ssh_kex", "ssh_host_key_algorithms", "ssh_ciphers", "ssh_macs", "ssh_host_key", "proxy_certificate", "agent_identity"] as const;
+export const CryptoInventorySchema = z.object({
+  /** Whether the server has an OpenSSH server at all. */
+  sshd: z.boolean(),
+  /** The proxy's ACME store: `none` when there is no certificate in it (or no store). */
+  proxyCertificates: z.enum(["read", "none", "unreadable"]),
+  /** One line per thing and status; `names` empty: it could not be read. `bits` and `count` only for keys and certificates. */
+  lines: z.array(
+    z.object({
+      item: z.enum(CRYPTO_INVENTORY_ITEMS),
+      names: z.array(z.string()),
+      bits: z.number().nullable(),
+      count: z.number().nullable(),
+      status: z.enum(["pq_hybrid", "classical", "unknown"]),
+    }),
+  ),
+});
+export type CryptoInventory = z.infer<typeof CryptoInventorySchema>;
+
 export const RebootPreviewSchema = z.object({
   /** Containers running now that a reboot briefly takes down. */
   containers: z.number(),

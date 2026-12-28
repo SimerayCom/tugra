@@ -36,6 +36,12 @@
     "copied": "Copied",
     "nextAttempt": "Next attempt possible at {time}",
     "sslMode": "SSL mode: {mode}.",
+    "pq": {
+      "yes": "Post-quantum key exchange: yes. The address visitors connect to accepts X25519MLKEM768.",
+      "no": "Post-quantum key exchange: no. The address visitors connect to does not accept X25519MLKEM768.",
+      "unknown": "Post-quantum key exchange: not known. The hub could not ask, which does not mean no.",
+      "edge": "This answer is about Cloudflare's edge, not your server. The connection from Cloudflare to your server was not checked."
+    },
     "status": {
       "ok": "OK",
       "info": "Info",

@@ -27,6 +27,7 @@ import type {
   BulkCapabilityResult,
   RebootPreview,
   SshKexView,
+  CryptoInventory,
   RebootRequest,
   RebootStatus,
   RebootView,
@@ -1554,6 +1555,10 @@ export const api = {
   /** What a reboot would take down (counts) — for the confirmation dialog. */
   getServerRebootPreview(id: string) {
     return apiFetch<RebootPreview>(`/servers/${id}/reboot/preview`);
+  },
+  /** The algorithms this server relies on and whether they are post-quantum. Runs a short read on the server. */
+  getServerCryptoInventory(id: string) {
+    return apiFetch<CryptoInventory>(`/servers/${id}/crypto-inventory`);
   },
   /** Post-quantum SSH only: what this server accepts now, what would stay, and who logged in lately. Runs a short read on the server. */
   getServerSshKex(id: string) {

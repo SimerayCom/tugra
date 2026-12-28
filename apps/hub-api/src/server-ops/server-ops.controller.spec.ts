@@ -8,7 +8,7 @@ describe("ServerOpsController log drain lists", () => {
 });
 
 describe("ServerOpsController post-quantum SSH", () => {
-  it.each(["sshKexRead", "sshKexTrial", "sshKexKeep", "sshKexUndo"] as const)("%s needs the deploy scope of an API token", (handler) => {
+  it.each(["sshKexRead", "sshKexTrial", "sshKexKeep", "sshKexUndo", "cryptoInventoryRead"] as const)("%s needs the deploy scope of an API token", (handler) => {
     expect(Reflect.getMetadata(REQUIRE_SCOPES, ServerOpsController.prototype[handler])).toEqual(["deploy"]);
   });
 });

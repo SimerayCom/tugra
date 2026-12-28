@@ -993,5 +993,34 @@
     "err_warnBelow": "The warning must come before the critical level.",
     "err_criticalRange": "Enter a whole number from 1 to 100.",
     "err_buildMin": "Enter 1 GB or more."
+  },
+  "crypto": {
+    "title": "Algorithm inventory",
+    "desc": "Which algorithms this server relies on, and whether they are post-quantum. It only looks and changes nothing.",
+    "show": "Show the inventory",
+    "offline": "The server's agent is offline: this can be read once it is back.",
+    "noSshd": "This server has no OpenSSH server.",
+    "item": {
+      "ssh_kex": "SSH key exchange",
+      "ssh_host_key_algorithms": "SSH host key algorithms",
+      "ssh_ciphers": "SSH ciphers",
+      "ssh_macs": "SSH message authentication",
+      "ssh_host_key": "SSH host key",
+      "proxy_certificate": "Proxy certificate key",
+      "agent_identity": "Tugra agent identity"
+    },
+    "status": {
+      "pq_hybrid": "Post-quantum hybrid",
+      "classical": "Classical",
+      "unknown": "Unknown"
+    },
+    "bits": "{bits} bit",
+    "certificates": {
+      "one": "{count} certificate",
+      "other": "{count} certificates"
+    },
+    "noCertificates": "The proxy's ACME storage on this server holds no certificate.",
+    "certificatesUnreadable": "The proxy's certificate storage could not be read.",
+    "symmetric": "Ciphers and message authentication are symmetric: a quantum computer weakens them far less than it does a classical key exchange, so look at the key exchange line first."
   }
 }

@@ -46,6 +46,7 @@ function make(o: { app?: Record<string, unknown> | null; role?: string | null; d
   const creds = { cloudflareCredentialsForTeam: jest.fn(async () => []), credentialsForTeam: jest.fn(async () => []) };
   const probe = {
     httpAt: jest.fn(async () => ({ status: 200, traefik404: false, location: null })),
+    pqAt: jest.fn(async () => "yes"),
     sslAt: jest.fn(async () => ({ ok: false, reason: "default-cert", issuer: "x", subjectCN: "TRAEFIK DEFAULT CERT", sans: [], validTo: null, daysRemaining: null })),
   };
   const svc = new DomainDiagnosisService(prisma as never, access as never, audit as never, agent as never, dns as never, creds as never, lookup as never, probe as never, store);
@@ -58,6 +59,11 @@ describe("diagnose", () => {
   it("defaults to the primary domain, lists every name, and says the certificate can be asked for again", async () => {
     const d = await make().svc.diagnose("u1", "a1");
     expect(d).toMatchObject({ hostname: HOST, hostnames: [HOST, "www2.example.com"], failedStep: "certificate", canRetryCertificate: true, nextAttemptAt: null });
+  });
+  it("asks the address visitors connect to for the post-quantum key exchange", async () => {
+    const m = make();
+    expect((await m.svc.diagnose("u1", "a1")).pq).toEqual({ answer: "yes", edge: false });
+    expect(m.probe.pqAt).toHaveBeenCalledWith(IP, HOST);
   });
   it("only looks at a name the app has", async () => {
     const m = make();

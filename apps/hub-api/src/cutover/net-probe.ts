@@ -5,6 +5,7 @@ import * as https from "node:https";
 import { isIP } from "node:net";
 import { isPublicIp, isAlwaysBlockedIp } from "../common/observed-ip";
 import { isHostedHub, isPublicIp as isStrictlyPublicIp } from "../common/public-ip";
+import { probePqKex, type PqAnswer } from "../applications/ssl-probe";
 
 /** Result of an SNI handshake against a specific IP (no DNS involved). */
 export interface SniProbe {
@@ -152,6 +153,10 @@ export class NetProbe {
   sslAt(ip: string, servername: string): Promise<SniProbe> {
     assertProbeIp(ip);
     return probeSslAt(ip, servername);
+  }
+  pqAt(ip: string, servername: string): Promise<PqAnswer> {
+    assertProbeIp(ip);
+    return probePqKex(servername, { ip });
   }
   httpAt(ip: string, host: string, o: { tls: boolean; path?: string }): Promise<HttpProbe> {
     assertProbeIp(ip);

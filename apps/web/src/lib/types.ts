@@ -991,6 +991,19 @@ export interface RebootPreview {
   hostsHub: boolean;
   agentOnline: boolean;
 }
+/** The algorithms a server relies on (GET /servers/:id/crypto-inventory). A line without names could not be read. */
+export interface CryptoInventory {
+  sshd: boolean;
+  proxyCertificates: "read" | "none" | "unreadable";
+  lines: Array<{
+    item: "ssh_kex" | "ssh_host_key_algorithms" | "ssh_ciphers" | "ssh_macs" | "ssh_host_key" | "proxy_certificate" | "agent_identity";
+    names: string[];
+    bits: number | null;
+    count: number | null;
+    status: "pq_hybrid" | "classical" | "unknown";
+  }>;
+}
+
 /** Post-quantum SSH only on a server (GET /servers/:id/ssh-kex). `keeps`: the hybrid key exchanges that stay; `drops`: what would no longer be accepted. */
 export interface SshKexView {
   state: "off" | "native" | "trial" | "on";
@@ -2459,6 +2472,8 @@ export interface DomainDiagnosis {
   records: Array<{ type: "A" | "AAAA"; name: string; content: string }>;
   canRetryCertificate: boolean;
   nextAttemptAt: string | null;
+  /** Post-quantum key exchange at the address visitors connect to; absent from a hub of an earlier version. */
+  pq?: { answer: "yes" | "no" | "unknown"; edge: boolean } | null;
 }
 export interface RetryCertificateResult {
   state: "issued" | "asked" | "waiting";

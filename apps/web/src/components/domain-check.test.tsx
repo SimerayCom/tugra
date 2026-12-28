@@ -149,3 +149,18 @@ it("the link elsewhere in the panel opens this check for that name", () => {
   render(<I18nProvider><CheckDomainLink appId="a1" hostname={HOST} /></I18nProvider>);
   expect(screen.getByRole("link", { name: "Check domain" }).getAttribute("href")).toBe(`/domains/a1?host=${HOST}`);
 });
+
+describe("DomainCheck: post-quantum key exchange", () => {
+  it("shows the answer, and says when it is Cloudflare's edge", async () => {
+    show(diagnosis(null, "", { pq: { answer: "no", edge: true } }));
+    const line = await screen.findByTestId("domain-pq");
+    expect(line.textContent).toContain("Post-quantum key exchange: no.");
+    expect(line.textContent).toContain("Cloudflare's edge");
+  });
+
+  it("says nothing when it was not looked at", async () => {
+    show(diagnosis(null, ""));
+    await screen.findByText("Everything works");
+    expect(screen.queryByTestId("domain-pq")).toBeNull();
+  });
+});

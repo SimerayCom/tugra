@@ -19,6 +19,7 @@ export const DomainDiagnosisSchema = z.object({
   records: z.array(z.object({ type: z.enum(["A", "AAAA"]), name: z.string(), content: z.string() })),
   canRetryCertificate: z.boolean(),
   nextAttemptAt: z.string().nullable(),
+  pq: z.object({ answer: z.enum(["yes", "no", "unknown"]), edge: z.boolean() }).nullable(),
 });
 
 export type DomainDiagnosisView = z.infer<typeof DomainDiagnosisSchema>;

@@ -120,6 +120,7 @@ export class DomainDiagnosisService {
         reachable: canProbeIp,
         httpAt: async (ip, host, o) => this.probe.httpAt(ip, host, { ...o, path }),
         sslAt: async (ip, host) => this.probe.sslAt(ip, host),
+        pqAt: async (ip, host) => this.probe.pqAt(ip, host),
       },
       ctx,
     );

@@ -1,3 +1,4 @@
+import type { PqAnswer } from "../applications/ssl-probe";
 import type { HttpProbe, SniProbe } from "../cutover/net-probe";
 import { diagnoseDomain, DIAGNOSIS_STEPS, type DiagnosisContext, type DiagnosisProbes, type DomainDiagnosis } from "./domain-diagnosis";
 
@@ -10,12 +11,13 @@ const tls = (over: Partial<SniProbe> = {}): SniProbe => ({ ok: true, issuer: "R1
 const NONE: SniProbe = { ok: false, issuer: null, subjectCN: null, sans: [], validTo: null, daysRemaining: null };
 const DEFAULT_CERT = tls({ ok: false, reason: "default-cert", issuer: "TRAEFIK DEFAULT CERT", subjectCN: "TRAEFIK DEFAULT CERT", sans: [] });
 
-type Net = { dns?: { v4: string[]; v6: string[] } | null; http?: Record<string, HttpProbe>; tls?: Record<string, SniProbe> };
+type Net = { dns?: { v4: string[]; v6: string[] } | null; http?: Record<string, HttpProbe>; tls?: Record<string, SniProbe>; pq?: PqAnswer };
 const probes = (n: Net): DiagnosisProbes => ({
   resolve: async () => (n.dns === undefined ? { v4: [IP], v6: [] } : n.dns),
   reachable: (ip) => !ip.startsWith("192.168."),
   httpAt: async (ip, _host, o) => n.http?.[`${ip}:${o.tls ? 443 : 80}`] ?? (o.tls ? http() : http({ status: 301, location: `https://${HOST}/` })),
   sslAt: async (ip) => n.tls?.[ip] ?? tls(),
+  pqAt: async () => n.pq ?? "yes",
 });
 const ctx = (over: Partial<DiagnosisContext> = {}): DiagnosisContext => ({
   hostname: HOST, https: true, path: "/", expected: { v4: [IP], v6: [] }, running: true, tunnel: false, cloudflareOnly: false, lockable: true, ownServer: false, httpChallenge: true, hasDnsToken: true, provider: null, now: new Date("2026-12-26T20:00:00Z"), ...over,
@@ -167,14 +169,31 @@ describe("what could not be checked is unknown, never fine", () => {
     expect([step(d, "port80").code, step(d, "port443").code, step(d, "route").status, step(d, "certificate").status, d.result]).toEqual(["own_server", "own_server", "unknown", "unknown", "partial"]);
   });
   it("a private address is never connected to: everything behind it is unknown", async () => {
-    const never = { ...probes({ dns: { v4: ["192.168.1.20"], v6: [] } }), httpAt: jest.fn(), sslAt: jest.fn() };
+    const never = { ...probes({ dns: { v4: ["192.168.1.20"], v6: [] } }), httpAt: jest.fn(), sslAt: jest.fn(), pqAt: jest.fn() };
     const d = await diagnoseDomain(never, ctx({ expected: { v4: [], v6: [] } }));
     expect([step(d, "target").code, step(d, "port80").code, step(d, "port443").code, step(d, "certificate").status, d.result, d.failedStep]).toEqual(["server_address_unknown", "private_address", "private_address", "unknown", "partial", null]);
     expect(never.httpAt).not.toHaveBeenCalled();
     expect(never.sslAt).not.toHaveBeenCalled();
+    expect(never.pqAt).not.toHaveBeenCalled();
   });
   it("a tunnel has no ports to open", async () => {
     const d = await run({ dns: { v4: [EDGE], v6: [] } }, { tunnel: true });
     expect([step(d, "target").code, step(d, "port80").status, step(d, "port443").status, d.result]).toEqual(["tunnel", "skipped", "skipped", "ok"]);
+  });
+});
+
+describe("post-quantum key exchange", () => {
+  it("reports what the address a visitor connects to answered", async () => {
+    expect((await run({ pq: "yes" })).pq).toEqual({ answer: "yes", edge: false });
+    expect((await run({ pq: "no" })).pq).toEqual({ answer: "no", edge: false });
+  });
+  it("says so when the answer is Cloudflare's edge and not the server", async () => {
+    expect((await run({ dns: { v4: [EDGE], v6: [] } })).pq).toEqual({ answer: "yes", edge: true });
+  });
+  it("is unknown, never no, when port 443 cannot be reached", async () => {
+    expect((await run({ tls: { [IP]: { ...NONE, reason: "timeout" } }, pq: "no" })).pq).toEqual({ answer: "unknown", edge: false });
+  });
+  it("is not asked for a domain served over http only", async () => {
+    expect((await run({ http: { [`${IP}:80`]: http() } }, { https: false })).pq).toBeNull();
   });
 });

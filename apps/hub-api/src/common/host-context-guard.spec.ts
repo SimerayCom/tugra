@@ -32,6 +32,7 @@ const REVIEWED: Record<string, Reviewed> = {
   "deploy/private-images.ts": { how: "daemon", why: "docker commands and the engine API on the docker socket; `localhost` is only compared with the registry host in an image name" },
   "deploy/health-diagnosis.ts": { how: "inside", why: "/proc/net/tcp is the new version's own: a container on its network (`--network container:`) prints it; 127.0.0.1 is only in the text of the message" },
   "server-ops/ssh-kex-script.ts": { how: "host-namespaces", why: "sshd's configuration, systemctl and journalctl are the host's: all four commands go through wrapHostExec, so 127.0.0.1 is the server itself" },
+  "server-ops/crypto-inventory-script.ts": { how: "host-namespaces", why: "sshd's configuration, its host keys and the proxy's ACME store are read on the host through wrapHostExec" },
   "server-ops/patch-script.ts": { how: "host-namespaces", why: "wrapHostExec: the package manager runs on the host through nsenter" },
   "server-ops/reboot-script.ts": { how: "helper", why: "its own --network host helper container of the agent image, then systemd-run on the host" },
   "server-ops/reboot.service.ts": { how: "inside", why: "message text only" },

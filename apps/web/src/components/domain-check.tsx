@@ -97,6 +97,11 @@ export function DomainCheck({ app, hostname, onHostname }: { app: { id: string; 
         </div>
       </div>
       {d.special && <p data-testid="domain-special" style={{ fontSize: 13, lineHeight: 1.5, margin: "12px 0 0" }}>{t(`domains.check.special.${d.special}`)}{d.sslMode ? ` ${t("domains.check.sslMode", { mode: d.sslMode })}` : ""}</p>}
+      {d.pq && (
+        <p data-testid="domain-pq" style={{ fontSize: 13, lineHeight: 1.5, margin: "12px 0 0" }}>
+          {t(`domains.check.pq.${d.pq.answer}`)}{d.pq.edge ? ` ${t("domains.check.pq.edge")}` : ""}
+        </p>
+      )}
       {at < 0 && actions}
       <ol style={{ margin: "16px 0 0", padding: 0, listStyle: "none" }}>
         {d.steps.map((s, i) => {

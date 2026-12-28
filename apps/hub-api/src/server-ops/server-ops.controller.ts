@@ -37,6 +37,7 @@ import { ScanViewSchema } from "./server-scan";
 import { PatchService } from "./patch.service";
 import { RebootService } from "./reboot.service";
 import { SshKexService } from "./ssh-kex.service";
+import { CryptoInventoryService } from "./crypto-inventory.service";
 import { canReadSecrets } from "../api-tokens/scopes";
 import { LogDrainService } from "./log-drain.service";
 import { ProxyOpsService } from "./proxy-ops.service";
@@ -59,6 +60,7 @@ import {
   type PatchWindowInput,
   RebootPreviewSchema,
   SshKexViewSchema,
+  CryptoInventorySchema,
   RebootRequestInput,
   RebootRequestSchema,
   RebootStatusSchema,
@@ -96,6 +98,7 @@ export class ServerOpsController {
     private readonly coalescer: ReadCoalescer,
     private readonly serverEvents: ServerEventsService,
     private readonly sshKex: SshKexService,
+    private readonly cryptoInventory: CryptoInventoryService,
   ) {}
 
   /**
@@ -400,6 +403,15 @@ export class ServerOpsController {
   @ApiZodResponse(SshKexViewSchema)
   sshKexUndo(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.sshKex.undo(user.userId, id);
+  }
+
+  // Which algorithms the server relies on, and whether they are post-quantum. Looks only. deploy-tier like the read above: it starts a
+  // privileged helper on the host.
+  @Get("crypto-inventory")
+  @RequireScopes("deploy")
+  @ApiZodResponse(CryptoInventorySchema)
+  cryptoInventoryRead(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.cryptoInventory.read(user.userId, id);
   }
 
   // ── Reboot server. Needs the server's name typed as confirmation (also to let the nightly window do it). Same gate as patching: team

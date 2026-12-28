@@ -278,6 +278,18 @@ What to know before the trial:
 The SSH connections Tugra itself opens (Git over SSH, for example) keep OpenSSH's defaults: they use a hybrid key exchange when the other side
 has one, and still reach an older Git server.
 
+## Seeing where you stand
+
+*Domains → Check domain* says whether the address visitors connect to takes the hybrid key exchange `X25519MLKEM768`: yes, no, or not
+known. "Not known" is shown when the hub cannot ask (its own OpenSSL is older than 3.5, the address does not answer in time or cannot be
+reached) and never stands for "no". Behind Cloudflare the answer is about Cloudflare's edge; the connection from Cloudflare to your server
+is not checked, and the zone's settings are not read.
+
+*Server → Maintenance → Algorithm inventory* lists what sshd offers (key exchange, host key algorithms, ciphers, MACs), the types and
+sizes of its host keys and of the certificates in the proxy's ACME storage, and the type of the agent's identity key. Each line reads
+post-quantum hybrid, classical or unknown. It only looks: private keys are not read, and nothing on the server is changed (an sshd that
+is started on demand may get its empty `/run/sshd` directory).
+
 ## Outbound connections
 
 Every connection a Tugra hub can make, with its default state and off-switch. Nothing here carries app

@@ -79128,6 +79128,160 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/crypto-inventory": {
+      "get": {
+        "operationId": "ServerOpsController_cryptoInventoryRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sshd": {
+                      "type": "boolean"
+                    },
+                    "proxyCertificates": {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "none",
+                        "unreadable"
+                      ]
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "item": {
+                            "type": "string",
+                            "enum": [
+                              "ssh_kex",
+                              "ssh_host_key_algorithms",
+                              "ssh_ciphers",
+                              "ssh_macs",
+                              "ssh_host_key",
+                              "proxy_certificate",
+                              "agent_identity"
+                            ]
+                          },
+                          "names": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "bits": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "count": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pq_hybrid",
+                              "classical",
+                              "unknown"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "item",
+                          "names",
+                          "bits",
+                          "count",
+                          "status"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "sshd",
+                    "proxyCertificates",
+                    "lines"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/reboot": {
       "get": {
         "operationId": "ServerOpsController_rebootStatus",
@@ -121214,6 +121368,28 @@
                     "nextAttemptAt": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "pq": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "answer": {
+                          "type": "string",
+                          "enum": [
+                            "yes",
+                            "no",
+                            "unknown"
+                          ]
+                        },
+                        "edge": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "answer",
+                        "edge"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -121228,7 +121404,8 @@
                     "certificate",
                     "records",
                     "canRetryCertificate",
-                    "nextAttemptAt"
+                    "nextAttemptAt",
+                    "pq"
                   ],
                   "additionalProperties": false
                 }
