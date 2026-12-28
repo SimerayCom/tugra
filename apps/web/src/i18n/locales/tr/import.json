@@ -69,7 +69,11 @@
       "unknownStore": "burada kullanamayacağınız bir depo",
       "variableHint": "Değer Tugra'ya kopyalanmaz. Her dağıtımda depodan okunur ve yalnızca çalışma anında kullanılır.",
       "passwordHint": "Veritabanı oluşturulurken bir kez okunur. Depodaki sonraki bir değişiklik veritabanını değiştirmez.",
-      "confirm": "Kopyalanmak yerine gizli değer deposundan okunacak değer sayısı: {count}."
+      "confirm": "Kopyalanmak yerine gizli değer deposundan okunacak değer sayısı: {count}.",
+      "otherTeam": {
+        "one": "{names} bir değişkeni seçilen sunucunun ekibine ait olmayan bir depodan okuyor. Geri dönüp o ekibin deposunu ya da başka bir sunucu seçin.",
+        "other": "{names} değişkenlerini seçilen sunucunun ekibine ait olmayan depolardan okuyor. Geri dönüp o ekibin depolarını ya da başka bir sunucu seçin."
+      }
     }
   },
   "conflict": {

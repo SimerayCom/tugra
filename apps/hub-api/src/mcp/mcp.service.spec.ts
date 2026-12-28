@@ -6,7 +6,7 @@ import { setCountedSink, type CountedEntry } from "../audit/counted-entries";
 function make() {
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   const empty = {} as never;
-  const svc = new McpService(empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, audit);
+  const svc = new McpService(empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, audit);
   return { svc, audit };
 }
 
@@ -205,6 +205,18 @@ describe("McpService.handle", () => {
     const auditCall = (audit.log as jest.Mock).mock.calls.find((c) => c[0].action === "mcp.tools_call");
     expect(auditCall![0].meta.args).toEqual({ id: "app1", key: "API_KEY", value: null });
     expect(JSON.stringify(auditCall![0])).not.toContain("sk_live_TOPSECRET");
+  });
+
+  it("tools/call: the place of a secret is left out of the audit log, also deep inside an import's choices", async () => {
+    const { svc, audit } = make();
+    const execute = jest.fn().mockResolvedValue({ ok: true });
+    svc.tools = [{ name: "import_apply", description: "x", scope: "write", inputSchema: { type: "object", properties: {} }, execute }];
+    const args = { planHash: "h", serviceChoices: { "service:a:b": { name: "n", secrets: { API_KEY: { providerId: "sp1", remoteKey: "secret/payments#key" } } } } };
+    await svc.handle(ctx(["write"]), rpc("tools/call", { name: "import_apply", arguments: args }));
+    expect(execute).toHaveBeenCalledWith(expect.anything(), "u1", args, { scopes: ["write"] });
+    const logged = (audit.log as jest.Mock).mock.calls.find((c) => c[0].action === "mcp.tools_call")![0];
+    expect(JSON.stringify(logged)).not.toContain("payments");
+    expect(logged.meta.args.serviceChoices["service:a:b"].name).toBe("n");
   });
 
   it("tools/call: result and error text go through the same sanitizer; a read:secrets token keeps the raw log text", async () => {

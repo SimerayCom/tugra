@@ -66,6 +66,8 @@ export function ImportReviewStep({
   teams,
   applyExtras,
   importScope,
+  initialServerId,
+  onServerChange,
   onApplied,
   onBack,
   onConsentRequired,
@@ -82,6 +84,9 @@ export function ImportReviewStep({
   applyExtras?: ImportApplyExtras;
   /** The first step's choice: what is in, where each source server goes. Out-of-scope apps and databases start excluded (the review can bring them back); out-of-scope services are skipped and come back only through Change on the preview. */
   importScope?: ImportScope | null;
+  /** The target server picked here before; and its change, so the plan step offers the secret stores of the right team. */
+  initialServerId?: string;
+  onServerChange?: (serverId: string) => void;
   onApplied: (opId: string) => void;
   onBack: () => void;
   /** The hub refused the apply for want of the consent for secret values: the plan step can ask for it again. */
@@ -116,6 +121,7 @@ export function ImportReviewStep({
       const teamsOf = importScope ? mappedTeamsOf(plan, importScope.inScope) : [];
       return teamsOf.length > 0 && !importScope?.serverMap ? servers.filter((s) => teamsOf.includes(s.teamId)) : servers;
     })();
+    if (initialServerId && allowedIds.some((s) => s.id === initialServerId)) return initialServerId;
     return importScope?.defaultServerId && allowedIds.some((s) => s.id === importScope.defaultServerId) ? importScope.defaultServerId : allowedIds[0]?.id ?? "";
   });
   const serverMap = importScope?.serverMap;
@@ -142,6 +148,13 @@ export function ImportReviewStep({
   const { isPro } = useIsPro();
   const { data: secretProviders = [] } = useQuery({ queryKey: ["secretProviders"], queryFn: () => api.listSecretProviders(), enabled: isPro });
   const stores = isPro && Array.isArray(secretProviders) ? secretProviders.filter((p) => p.canWrite && p.teamId === target?.teamId) : [];
+  // A stack's variables were bound on the plan step: a store of another team than its target server's is refused by the hub, so it is said here.
+  const strayStacks = !serverMap && Array.isArray(secretProviders)
+    ? Object.entries(applyExtras?.serviceChoices ?? {}).filter(([, c]) => {
+        const team = servers.find((s) => s.id === (c.targetServerId || serverId))?.teamId;
+        return !c.skip && Object.values(c.secrets ?? {}).some((b) => { const p = secretProviders.find((x) => x.id === b.providerId); return !!p && p.teamId !== team; });
+      })
+    : [];
   const existingProjects = useProjectChoices(target?.teamId);
   const projectChoices = useMemo(() => projectChoicesFor(existingProjects, rs.resolved?.projects, (plan.preflight?.projects ?? []).map((p) => p.name)), [existingProjects, rs.resolved, plan.preflight?.projects]);
 
@@ -176,7 +189,7 @@ export function ImportReviewStep({
   const boundCount = ignoreSaved ? 0 : boundValueCount(resolved);
   const counts = reviewCounts(resolved);
   const fresh = rs.key === docKey && !rs.pending;
-  const gateOk = ignoreSaved ? !!serverId : canApply({ fresh, inFlight: rs.pending, hasTarget: !!serverId, resolved });
+  const gateOk = strayStacks.length > 0 ? false : ignoreSaved ? !!serverId : canApply({ fresh, inFlight: rs.pending, hasTarget: !!serverId, resolved });
   const driftCount = resolved?.effective.filter((e) => e.status === "already_imported" && e.drift?.length).length ?? 0;
 
   const edit = (next: ImportMappingDoc) => dispatch({ type: "edit", doc: next });
@@ -303,7 +316,7 @@ export function ImportReviewStep({
         {serverMap ? null : choosable.length === 0 ? (
           <p style={{ fontSize: 12, color: "var(--c-am)", margin: "0 0 8px" }}>{t("import.review.noTarget")}</p>
         ) : (
-          <NativeSelect id="imp-review-target" style={{ ...field, maxWidth: 360 }} value={serverId} onChange={(e) => setServerId(e.target.value)}>
+          <NativeSelect id="imp-review-target" style={{ ...field, maxWidth: 360 }} value={serverId} onChange={(e) => { setServerId(e.target.value); onServerChange?.(e.target.value); }}>
             {byTeam.map(([tid, list]) => (
               <optgroup key={tid} label={teams.find((x) => x.id === tid)?.name ?? tid}>
                 {list.map((sv) => (
@@ -423,6 +436,12 @@ export function ImportReviewStep({
 
         {boundCount > 0 && <p data-testid="review-bound-count" style={{ fontSize: 12, margin: "12px 0 0" }}>{t("import.review.secrets.confirm", { count: boundCount })}</p>}
 
+        {strayStacks.length > 0 && (
+          <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", margin: "12px 0 0", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <span>{t("import.review.secrets.otherTeam", { count: strayStacks.length, names: strayStacks.map(([ref, c]) => c.name || plan.items.find((i) => i.itemRef === ref)?.name || ref).join(", ") })}</span>
+            <Btn variant="ghost" onClick={onBack}>{t("import.review.back")}</Btn>
+          </div>
+        )}
         <div style={{ marginTop: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <Btn onClick={onApply} disabled={!gateOk} loading={apply.isPending} style={{ minHeight: 44 }}>
             {apply.isPending ? t("import.review.applying") : applyLabel}

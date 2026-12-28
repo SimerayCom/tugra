@@ -42,6 +42,8 @@ const BOUND_KEY = z
   .regex(/^[\x21-\x7e]{1,128}$/)
   .refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype", "reserved key");
 export const MAX_ITEM_BINDINGS = 100;
+/** Variable name -> the store it is read from at deploy (its value is not copied). */
+export const SecretBindingsSchema = guardedRecord(BOUND_KEY, SecretBindingSchema).refine((r) => Object.keys(r).length <= MAX_ITEM_BINDINGS, "too many bound variables");
 
 export const ImportMappingItemSchema = z
   .object({
@@ -52,7 +54,7 @@ export const ImportMappingItemSchema = z
     containerAlias: z.string().max(64).nullable().optional(), // apps only; null = none/clear
     dbIdentifier: z.string().max(63).optional(), // DBs only (fresh-credentials path)
     // apps only: variable name -> the store it is read from at deploy (its value is not copied)
-    secrets: guardedRecord(BOUND_KEY, SecretBindingSchema).refine((r) => Object.keys(r).length <= MAX_ITEM_BINDINGS, "too many bound variables").optional(),
+    secrets: SecretBindingsSchema.optional(),
     passwordFrom: SecretBindingSchema.optional(), // DBs only: the password, read once when the database is created
   })
   .strict();
@@ -77,6 +79,11 @@ export const EMPTY_MAPPING: ImportMappingDoc = { version: 1, items: {}, projects
 /** Does the document read any value from a secret store? */
 export function hasSecretBindings(doc: ImportMappingDoc): boolean {
   return Object.values(doc.items).some((v) => !!v.passwordFrom || Object.keys(v.secrets ?? {}).length > 0);
+}
+
+/** An apply that reads any value from a secret store: through the mapping (apps, databases) or a choice of a compose stack. */
+export function bindsSecretStore(a: { mapping?: ImportMappingDoc; serviceChoices?: Readonly<Record<string, { secrets?: Record<string, SecretBinding> }>> }): boolean {
+  return (!!a.mapping && hasSecretBindings(a.mapping)) || Object.values(a.serviceChoices ?? {}).some((c) => Object.keys(c.secrets ?? {}).length > 0);
 }
 
 /** The variable names the source says an app has, those it cannot give a value for included. Names only. */

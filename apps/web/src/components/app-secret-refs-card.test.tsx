@@ -172,4 +172,20 @@ describe("AppSecretRefsCard", () => {
     expect(await screen.findByText(/No secret store is connected/i)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Manage secret stores/i }).getAttribute("href")).toBe("/secret-providers");
   });
+
+  it("asks for the same value when chosen, and says when the store holds another one", async () => {
+    edition("pro");
+    vi.spyOn(api, "getAppSecretRefs").mockResolvedValue([]);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([provider()]);
+    const bind = vi.spyOn(api, "bindAppSecret").mockRejectedValue(Object.assign(new Error("x"), { code: "secret_ref.value_differs" }));
+    wrap(<AppSecretRefsCard id="a1" teamId="t1" canWrite />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /prod-vault/ })).toBeTruthy());
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p1" } });
+    fireEvent.change(screen.getByLabelText("Environment variable"), { target: { value: "API_KEY" } });
+    fireEvent.change(screen.getByLabelText("Location in the store"), { target: { value: "secret/app#API_KEY" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /holds the value the app uses now/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add secret" }));
+    await waitFor(() => expect(bind).toHaveBeenCalledWith("a1", { providerId: "p1", envVar: "API_KEY", remoteKey: "secret/app#API_KEY", onlyIfSame: true }));
+    expect(await screen.findByText(/holds another value than the app uses now/)).toBeTruthy();
+  });
 });

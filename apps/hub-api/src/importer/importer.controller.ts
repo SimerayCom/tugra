@@ -10,7 +10,7 @@ import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { scopeSatisfies } from "../api-tokens/scopes";
-import { hasSecretBindings } from "./import-mapping";
+import { bindsSecretStore } from "./import-mapping";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ImporterService } from "./importer.service";
 import { ImportExecutorService } from "./import-executor.service";
@@ -194,8 +194,8 @@ export class ImporterController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(ImportApplySchema)) body: ImportApplyInput,
   ) {
-    // a mapping that binds secret stores writes what binding by hand writes, so a token needs the same scope as that route
-    if (body.sourceKind !== "local-docker" && body.mapping && hasSecretBindings(body.mapping) && !scopeSatisfies(user.scopes, "write")) {
+    // an apply that binds secret stores writes what binding by hand writes, so a token needs the same scope as that route
+    if (body.sourceKind !== "local-docker" && bindsSecretStore(body) && !scopeSatisfies(user.scopes, "write")) {
       throw new ForbiddenException("reading values from a secret store needs a token with the write scope");
     }
     return this.executor.apply(user.userId, body);

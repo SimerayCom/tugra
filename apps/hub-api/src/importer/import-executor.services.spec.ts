@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { ImportExecutorService } from "./import-executor.service";
 import { planImport } from "./import-planner";
+import { setLicensedEdition } from "../common/edition";
 import type { ForeignFleet, ServiceBundle } from "./foreign-fleet";
 import type { ServiceChoice } from "./dto";
 import { fixtureByName, loadServiceFixtures, SIGNOZ_FILES } from "./testing/service-fixtures";
@@ -24,7 +25,7 @@ function bundleOf(name: string, extra: Partial<ServiceBundle> = {}): ServiceBund
   return { values, unresolved: [], files: name === "signoz-hub" ? SIGNOZ_FILES : undefined, ...extra };
 }
 
-function harness(over: { fleet: ForeignFleet; bundle?: (ref: string) => ServiceBundle | undefined | Error; nameClash?: boolean; setServiceDomains?: jest.Mock; setConfigMounts?: jest.Mock; setNetworks?: jest.Mock; priorImported?: Array<{ itemRef: string; resourceId: string; resourceType: string }>; liveAppIds?: string[]; findOrCreateProject?: jest.Mock; servers?: Record<string, { id: string; teamId: string }> }) {
+function harness(over: { fleet: ForeignFleet; bundle?: (ref: string) => ServiceBundle | undefined | Error; nameClash?: boolean; stored?: jest.Mock; bind?: jest.Mock; setServiceDomains?: jest.Mock; setConfigMounts?: jest.Mock; setNetworks?: jest.Mock; priorImported?: Array<{ itemRef: string; resourceId: string; resourceType: string }>; liveAppIds?: string[]; findOrCreateProject?: jest.Mock; servers?: Record<string, { id: string; teamId: string }> }) {
   let seq = 0;
   const created: Array<{ id: string; data: Record<string, unknown> }> = [];
   const servers = over.servers ?? { "srv-tugra": { id: "srv-tugra", teamId: "team-1" } };
@@ -71,13 +72,16 @@ function harness(over: { fleet: ForeignFleet; bundle?: (ref: string) => ServiceB
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
   const apps = {
     create: jest.fn().mockImplementation(async (_u: string, input: { name: string }) => ({ id: `app-${input.name}`, name: input.name })),
+    remove: jest.fn().mockResolvedValue(undefined),
     setDomainOptions: jest.fn().mockResolvedValue(undefined),
     setServiceDomains: over.setServiceDomains ?? jest.fn().mockResolvedValue(undefined),
     setConfigMountsForImport: over.setConfigMounts ?? jest.fn().mockResolvedValue(undefined),
     setComposeNetworks: over.setNetworks ?? jest.fn().mockResolvedValue(undefined),
   };
-  const svc = new ImportExecutorService(prisma as never, {} as never, access as never, audit as never, { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess-1", teamId: "team-1" } }) } as never, apps as never, {} as never, { issue: jest.fn(), reissue: jest.fn(), revoke: jest.fn(), validate: jest.fn() } as never, {} as never, { upsertForImport: jest.fn() } as never, { findOrCreateForImport: over.findOrCreateProject ?? jest.fn() } as never, { resolve: jest.fn().mockResolvedValue(new Map()) } as never);
-  return { svc, prisma, audit, apps, source, created, access };
+  const readOnce = over.stored ?? jest.fn().mockResolvedValue({ value: "stored", provider: { id: "prov-1", kind: "vault" } });
+  const bind = over.bind ?? jest.fn().mockResolvedValue({ refId: "ref-1" });
+  const svc = new ImportExecutorService(prisma as never, {} as never, access as never, audit as never, { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess-1", teamId: "team-1" } }) } as never, apps as never, {} as never, { issue: jest.fn(), reissue: jest.fn(), revoke: jest.fn(), validate: jest.fn() } as never, {} as never, { upsertForImport: jest.fn() } as never, { findOrCreateForImport: over.findOrCreateProject ?? jest.fn() } as never, { resolve: jest.fn().mockResolvedValue(new Map()) } as never, undefined, undefined, undefined, { readOnce } as never, { create: bind } as never);
+  return { svc, prisma, audit, apps, source, created, access, readOnce, bind };
 }
 
 const input = (f: ForeignFleet, serviceChoices?: Record<string, ServiceChoice>) => ({ sourceKind: "coolify" as const, sessionId: "s1", targetServerId: "srv-tugra", planHash: planImport(f, { sourceKind: "coolify" }).planHash, ...(serviceChoices ? { serviceChoices } : {}) });
@@ -420,5 +424,68 @@ describe("ImportExecutorService — Coolify services as stopped compose apps (ru
     await flush();
     expect(h.prisma.bulkTask.findMany).toHaveBeenCalledTimes(1);
     expect(h.prisma.bulkOperation.create).toHaveBeenCalledWith({ data: expect.objectContaining({ meta: expect.not.objectContaining({ serviceChoices: expect.anything() }) }) });
+  });
+
+  describe("variables read from a secret store", () => {
+    const KEY = "SERVICE_PASSWORD_MEILISEARCH";
+    const from = { providerId: "prov-1", remoteKey: "secret/search#KEY" };
+    const choice = { [itemRefOf("alpha-meilisearch")]: { secrets: { [KEY]: from } } };
+    beforeEach(() => setLicensedEdition({ edition: "pro", expiresAt: Date.now() + 3_600_000 }));
+    afterEach(() => setLicensedEdition(null));
+
+    it("are bound on the new app and not copied", async () => {
+      const f = fleetOf(["alpha-meilisearch"]);
+      const h = harness({ fleet: f });
+      await h.svc.apply("u1", input(f, choice));
+      await flush();
+      expect(h.apps.create.mock.calls[0][1].env ?? {}).not.toHaveProperty(KEY);
+      expect(h.bind).toHaveBeenCalledWith("u1", "app-alpha-meilisearch", { ...from, envVar: KEY });
+      const done = finalUpdate(h, taskOf(h, "alpha-meilisearch").id).data;
+      expect(done).toMatchObject({ status: "DONE", result: { boundEnvKeys: [KEY] } });
+      expect(JSON.stringify([done, h.audit.log.mock.calls])).not.toContain(SECRET);
+    });
+
+    it("are not missing when the source cannot give their value", async () => {
+      const f = fleetOf(["alpha-meilisearch"]);
+      const b = bundleOf("alpha-meilisearch");
+      delete (b.values as Record<string, string>)[KEY];
+      const h = harness({ fleet: f, bundle: () => ({ ...b, unresolved: [KEY] }) });
+      await h.svc.apply("u1", input(f, choice));
+      await flush();
+      expect(finalUpdate(h, taskOf(h, "alpha-meilisearch").id).data).toMatchObject({ status: "DONE", result: { unresolvedEnv: 0 } });
+    });
+
+    it("create no app when the store cannot be read, or the stack does not use the name", async () => {
+      const f = fleetOf(["alpha-meilisearch"]);
+      const unread = harness({ fleet: f, stored: jest.fn().mockRejectedValue(new Error("not found")) });
+      await unread.svc.apply("u1", input(f, choice));
+      await flush();
+      expect(unread.apps.create).not.toHaveBeenCalled();
+      expect(finalUpdate(unread, taskOf(unread, "alpha-meilisearch").id).data).toMatchObject({ status: "FAILED", output: expect.stringContaining(KEY) });
+      const unknown = harness({ fleet: f });
+      await unknown.svc.apply("u1", input(f, { [itemRefOf("alpha-meilisearch")]: { secrets: { NOT_USED: from } } }));
+      await flush();
+      expect(unknown.apps.create).not.toHaveBeenCalled();
+      expect(unknown.readOnce).not.toHaveBeenCalled();
+    });
+
+    it("remove the new app when the binding fails", async () => {
+      const f = fleetOf(["alpha-meilisearch"]);
+      const h = harness({ fleet: f, bind: jest.fn().mockRejectedValue(new Error("refused")) });
+      await h.svc.apply("u1", input(f, choice));
+      await flush();
+      expect(h.apps.remove).toHaveBeenCalledWith("u1", "app-alpha-meilisearch");
+      expect(finalUpdate(h, taskOf(h, "alpha-meilisearch").id).data.status).toBe("FAILED");
+    });
+
+    it("are refused without Pro and in a guided move, before anything is created", async () => {
+      const f = fleetOf(["alpha-meilisearch"]);
+      const guided = harness({ fleet: f });
+      await expect(guided.svc.apply("u1", input(f, choice), { keepConsent: true } as never)).rejects.toMatchObject({ response: { code: "import.secret_bindings_guided" } });
+      setLicensedEdition(null);
+      const community = harness({ fleet: f });
+      await expect(community.svc.apply("u1", input(f, choice))).rejects.toBeInstanceOf(ForbiddenException);
+      for (const h of [guided, community]) expect(h.prisma.bulkOperation.create).not.toHaveBeenCalled();
+    });
   });
 });

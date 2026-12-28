@@ -3,11 +3,13 @@ import type { z } from "zod";
 import { normalizeTags } from "../common/tags";
 import { ENV_KEY_RE, ENV_KEY_DENY } from "../common/env-key";
 import type { ProjectTokenAccess } from "../api-tokens/project-token";
-import { canReadSecrets, type Scope } from "../api-tokens/scopes";
+import { canReadSecrets, scopeSatisfies, type Scope } from "../api-tokens/scopes";
 import type { ApplicationsService } from "../applications/applications.service";
 import { SetCustomLabelsSchema, SetExtraDomainsSchema, SetServiceDomainsSchema } from "../applications/dto";
 import { toPublicDeployment } from "../applications/deployment-view";
 import type { AppDatabaseLinksService } from "../applications/app-database-links.service";
+import type { AppSecretRefsService } from "../applications/app-secret-refs.service";
+import { assertEdition } from "../common/edition";
 import type { DeploymentLogsService } from "../applications/deployment-logs.service";
 import type { ServersService } from "../servers/servers.service";
 import type { ClustersService } from "../clusters/clusters.service";
@@ -18,7 +20,7 @@ import type { MonitorsService } from "../monitors/monitors.service";
 import type { ImporterService } from "../importer/importer.service";
 import type { ImportExecutorService } from "../importer/import-executor.service";
 import { REMOTE_SOURCE_KINDS, ServiceChoicesSchema, ImportAckSchema, ImportDbDataModesSchema, isRemoteSourceKind, ImportMappingResolveSchema, ImportMappingPutSchema } from "../importer/dto";
-import { ImportMappingDocSchema, hasSecretBindings } from "../importer/import-mapping";
+import { ImportMappingDocSchema, bindsSecretStore } from "../importer/import-mapping";
 import type { RebootService } from "../server-ops/reboot.service";
 import { RebootRequestSchema } from "../server-ops/dto";
 import type { OobService } from "../cloud/oob.service";
@@ -28,6 +30,7 @@ import type { MetricsService } from "../metrics/metrics.service";
 import { rangeToMs, type AppContainerMetrics } from "../metrics/container-metrics.service";
 import { summarizeContainer, summarizeHost } from "../metrics/metrics-summary";
 import type { SecretProvidersService } from "../secret-providers/secret-providers.service";
+import { CreateSecretRefSchema } from "../secret-providers/dto";
 import type { DnsCredentialsService } from "../dns/dns-credentials.service";
 import type { TunnelService } from "../tunnel/tunnel.service";
 import type { TestRunsService } from "../test-runs/test-runs.service";
@@ -67,6 +70,7 @@ export interface McpDeps {
   license: LicenseService;
   metrics: MetricsService;
   secretProviders: SecretProvidersService;
+  secretRefs: AppSecretRefsService;
   dnsCredentials: DnsCredentialsService;
   tunnel: TunnelService;
   migrationRuns: MigrationRunsFacade;
@@ -902,6 +906,39 @@ export const MCP_TOOLS: McpTool[] = [
       return { ok: true, action: "delete_env_var", key, removed: true };
     },
   },
+  // The same gates as the REST routes: binding is Pro and needs apps:config on the app and integrations on the team (checked in the
+  // service); no tool returns a value.
+  {
+    name: "list_env_secret_refs",
+    description: "List the variables of an application that are read from an external secret store at each deploy (variable, store, location). Never a value. Read-only. Args: id (application).",
+    scope: "read",
+    inputSchema: idSchema,
+    execute: async (d, userId, a) => ({ secretRefs: await d.secretRefs.list(userId, reqStr(a, "id")) }),
+  },
+  {
+    name: "bind_env_secret",
+    description:
+      "Read ONE variable of an application from a connected secret store at each deploy instead of keeping its value in Tugra (Pro). Needs a store of the app's team (list_secret_providers). Args: id (application), key (variable name), providerId, remoteKey (Vault: path#field; Infisical: the secret's location), onlyIfSame (true: bind only when the store holds the value the app uses today, so the next deploy changes nothing). The value is never returned. Takes effect on the next deploy.",
+    scope: "write",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, providerId: { type: "string" }, remoteKey: { type: "string" }, onlyIfSame: { type: "boolean" } }, required: ["id", "key", "providerId", "remoteKey"] },
+    sensitiveArgs: ["remoteKey"], // where a secret lives is not written to the audit log, as on the REST route
+    execute: async (d, userId, a) => {
+      assertEdition("pro");
+      const input = CreateSecretRefSchema.parse({ providerId: reqStr(a, "providerId"), remoteKey: reqStr(a, "remoteKey"), envVar: reqEnvKey(a), ...(a.onlyIfSame === true ? { onlyIfSame: true } : {}) });
+      return { ok: true, action: "bind_env_secret", secretRef: await d.secretRefs.create(userId, reqStr(a, "id"), input) };
+    },
+  },
+  {
+    name: "unbind_env_secret",
+    description: "Stop reading a variable from a secret store. The app keeps running with what it has; the next deploy uses the app's own value if there is one. Args: id (application), refId (from list_env_secret_refs).",
+    scope: "write",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, refId: { type: "string" } }, required: ["id", "refId"] },
+    execute: async (d, userId, a) => {
+      const refId = reqStr(a, "refId");
+      await d.secretRefs.remove(userId, reqStr(a, "id"), refId);
+      return { ok: true, action: "unbind_env_secret", refId };
+    },
+  },
 
   // ── mutate: swarm node removal ─────────────────────────────────────────────────────────
   // Reversible (a demoted manager / removed worker can be re-added), so admin scope (DELETE default) is the
@@ -1080,9 +1117,9 @@ export const MCP_TOOLS: McpTool[] = [
         serviceChoices: {
           type: "object",
           description:
-            "Coolify services only: per-service choices keyed by the plan item's itemRef (skip, name, environmentId, targetServerId, serviceDomains, hostnameMap, volumes {policy copy|empty|skip}, dropMembers, pinImages, pins, privateNetwork, hold). A choice can only narrow or rename what the importer does.",
+            "Coolify services only: per-service choices keyed by the plan item's itemRef (skip, name, environmentId, targetServerId, serviceDomains, hostnameMap, volumes {policy copy|empty|skip}, dropMembers, pinImages, pins, privateNetwork, hold, and secrets {VARIABLE: {providerId, remoteKey}} to read a variable from a connected secret store instead of copying it: Pro, needs the write scope). The other choices only narrow or rename what the importer does.",
         },
-        mapping: { type: "object", description: "the mapping document (version 1) — names and placement only" },
+        mapping: { type: "object", description: "the mapping document (version 1): names and placement, and secrets / passwordFrom to read a value from a connected secret store instead of copying it (Pro, needs the write scope)" },
         mappingHash: { type: "string", description: "the hash import_mapping_resolve returned for exactly this mapping" },
         reconcile: { type: "boolean" },
         ignoreStoredMapping: { type: "boolean" },
@@ -1091,7 +1128,7 @@ export const MCP_TOOLS: McpTool[] = [
       },
       required: ["sourceKind", "planHash"],
     },
-    execute: async (d, userId, a) => {
+    execute: async (d, userId, a, ctx) => {
       const k = optStr(a, "sourceKind");
       const planHash = reqStr(a, "planHash");
       if (k === "local-docker") {
@@ -1102,15 +1139,16 @@ export const MCP_TOOLS: McpTool[] = [
         const mapping = a.mapping === undefined ? undefined : ImportMappingDocSchema.parse(a.mapping);
         const mappingHash = optStr(a, "mappingHash");
         if ((mapping !== undefined) !== (mappingHash !== undefined)) throw new Error("mapping and mappingHash must be sent together");
-        // no tool binds a secret by hand either: left to the web app and the REST API
-        if (mapping && hasSecretBindings(mapping)) throw new Error("this mapping reads values from a secret store: apply it from the web app or the REST API");
+        const serviceChoices = a.serviceChoices === undefined ? undefined : ServiceChoicesSchema.parse(a.serviceChoices);
+        // the same as the REST route: binding a store by hand needs write, so an import that binds one does too
+        if (bindsSecretStore({ mapping, serviceChoices }) && !scopeSatisfies(ctx?.scopes ?? [], "write")) throw new Error("reading values from a secret store needs a token with the write scope");
         return d.executor.apply(userId, {
           sourceKind: k,
           sessionId: reqStr(a, "sessionId"),
           targetServerId: reqStr(a, "targetServerId"),
           environmentId: optStr(a, "environmentId"),
           planHash,
-          ...(a.serviceChoices !== undefined ? { serviceChoices: ServiceChoicesSchema.parse(a.serviceChoices) } : {}),
+          ...(serviceChoices !== undefined ? { serviceChoices } : {}),
           ...(a.acks !== undefined ? { acks: ImportAckSchema.array().max(2000).parse(a.acks) } : {}),
           ...(mapping !== undefined ? { mapping, mappingHash } : {}),
           ...(a.reconcile === true ? { reconcile: true } : {}),

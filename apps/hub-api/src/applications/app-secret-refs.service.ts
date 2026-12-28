@@ -6,6 +6,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { loadProjectCtx } from "../common/resource-project";
+import { EnvMetaCorruptError, parseEnvMeta } from "../common/env-flags";
 import { ENV_KEY_RE, isLinkEnvKeyAllowed, isSafeEnvValue } from "../common/env-key";
 import { SecretStoresService, isSecretStoreKind, type SecretStoreReader } from "../secret-providers/secret-stores.service";
 import type { CreateSecretRefInput, SecretPathFieldsInput } from "../secret-providers/dto";
@@ -225,7 +226,8 @@ export class AppSecretRefsService {
    * (using a secret store is gated like managing it). The provider must be in the app's team — a miss is 404,
    * not 403, so a caller can't probe other teams' ids. The env var name follows the link-injection policy, and
    * a locator is format-checked up front so a malformed binding fails here, not at deploy. The store is
-   * not read here.
+   * not read here, except with `onlyIfSame`: then the binding is made only when the store holds the value the app uses today, so the
+   * next deploy changes nothing (an app that was taken over while running).
    */
   async create(userId: string, appId: string, input: CreateSecretRefInput): Promise<SecretRefView> {
     const app = await this.requireBindableApp(userId, appId);
@@ -257,6 +259,16 @@ export class AppSecretRefsService {
     // A path's names are unknown here: the deploy refuses them.
     if (!whole && (await this.prisma.appDatabaseLink.findUnique({ where: { appId_envVar: { appId, envVar } } }))) {
       throw new ConflictException(`env var ${envVar} is already used by a database link — unlink it first`);
+    }
+
+    if (input.onlyIfSame) {
+      if (whole) throw new BadRequestException("onlyIfSame applies to one variable, not to a whole path");
+      this.assertRunTimeOnly(app, envVar);
+      const now = await this.valueInUse(app, envVar);
+      if (now === undefined) throw new ConflictException(`the app has no value of its own for ${envVar} to compare with`);
+      const stored = await this.fetchValue(provider, (p) => this.reader(p), remoteKey, envVar);
+      await this.audit.log({ actor: userId, action: "app.secret_ref.compare", target: appId, meta: { providerId: provider.id, envVar, kind: provider.kind, same: stored === now } });
+      if (stored !== now) throw new ConflictException({ statusCode: 409, message: `the store holds another value for ${envVar} than the app uses now: nothing was bound`, code: "secret_ref.value_differs" });
     }
 
     const created = await this.prisma.secretRef.create({
@@ -336,6 +348,33 @@ export class AppSecretRefsService {
     } catch (e) {
       throw new BadRequestException(e instanceof Error ? e.message : "invalid secret locator");
     }
+  }
+
+  /** A deploy refuses a stored value for a variable the image is built with: binding one would stop the next deploy instead of changing nothing. */
+  private assertRunTimeOnly(app: Application, envVar: string): void {
+    if (!app.envMetaEnc) return;
+    let flags;
+    try {
+      flags = parseEnvMeta(this.crypto.decrypt(app.envMetaEnc))[envVar];
+    } catch (e) {
+      if (e instanceof EnvMetaCorruptError) throw new ConflictException("the variable flags of this app cannot be read: save its variables again first");
+      throw e;
+    }
+    if (flags?.buildTime || flags?.runtime === false) {
+      throw new ConflictException({ statusCode: 409, message: `${envVar} is used while the image is built, and a build cannot read a secret store: nothing was bound`, code: "secret_ref.build_time" });
+    }
+  }
+
+  /** The value the app runs with today: a field of a bound whole path comes before the app's own env, as at deploy. Undefined when it has none. */
+  private async valueInUse(app: Application, envVar: string): Promise<string | undefined> {
+    const paths = (await this.prisma.secretRef.findMany({ where: { appId: app.id, pathPrefix: { not: null } }, orderBy: { createdAt: "asc" }, include: { provider: true } })).filter((r) => r.pathPrefix != null && envVar.startsWith(r.pathPrefix));
+    if (paths.length > 0) {
+      const out: Record<string, string> = Object.create(null) as Record<string, string>;
+      await this.resolvePaths(app, paths, out, (p) => this.reader(p));
+      if (out[envVar] !== undefined) return out[envVar];
+    }
+    const own = this.appEnv(app);
+    return Object.hasOwn(own, envVar) ? own[envVar] : undefined;
   }
 
   private appEnv(app: Application): Record<string, string> {

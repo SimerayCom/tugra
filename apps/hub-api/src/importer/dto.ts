@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
 import { VOLUME_NAME_RE } from "./migration-volume";
-import { ImportMappingDocSchema } from "./import-mapping";
+import { ImportMappingDocSchema, SecretBindingsSchema } from "./import-mapping";
 import { ImportServerMapSchema } from "./server-map";
 
 /**
@@ -136,6 +136,7 @@ export const ServiceChoiceSchema = z
     pins: guardedRecord(SVC_NAME, z.string().regex(IMAGE_REF_RE)).optional(), // service key -> image ref
     privateNetwork: z.boolean().optional(), // default true for an internal-only single-service stack
     hold: z.boolean().optional(), // default true for cloudflared only
+    secrets: SecretBindingsSchema.optional(), // variables the stack's compose uses, read from a connected secret store at each deploy
   })
   .strict();
 export type ServiceChoice = z.infer<typeof ServiceChoiceSchema>;

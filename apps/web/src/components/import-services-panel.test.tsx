@@ -243,6 +243,33 @@ describe("ImportServicesPanel", () => {
   });
 });
 
+describe("ImportServicesPanel — variables read from a secret store", () => {
+  const store = { id: "p1", name: "prod-vault", teamId: "t1", kind: "vault", address: "https://vault.example.test", lastVerifiedAt: null, refCount: 0, createdAt: "", canWrite: true };
+  const show = (storesTeamId?: string) => {
+    const onChoice = vi.fn();
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "pro" } as never);
+    const list = vi.spyOn(api, "listSecretProviders").mockResolvedValue([store, { ...store, id: "p2", name: "other-team", teamId: "t2" }] as never);
+    wrap(<ImportServicesPanel sessionId="s1" kind="coolify" plan={{ ...plan, items: plan.items.filter((i) => i.itemRef === REF_OK) }} servers={[]} choices={{ [REF_OK]: { name: "find" } }} onChoice={onChoice} storesTeamId={storesTeamId} />);
+    return { onChoice, list };
+  };
+
+  it("binds a variable of the stack to a store of the target team, next to its other choices", async () => {
+    const { onChoice } = show("t1");
+    fireEvent.click(await screen.findByRole("button", { name: "Read a variable from a secret store" }));
+    expect(screen.queryByRole("option", { name: "other-team" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Location in the store"), { target: { value: "secret/search#KEY" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use secret store" }));
+    expect(onChoice).toHaveBeenCalledWith(REF_OK, { name: "find", secrets: { SERVICE_PASSWORD_MEILISEARCH: { providerId: "p1", remoteKey: "secret/search#KEY" } } });
+  });
+
+  it("offers no store when the import cannot read one", async () => {
+    const { list } = show(undefined);
+    expect(await screen.findByText("search")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Read a variable from a secret store" })).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+  });
+});
+
 describe("ImportServicesPanel — a stack that stays on its own machine", () => {
   const STAY = "service:box1:minio";
   const MOVE = "service:box2:minio";

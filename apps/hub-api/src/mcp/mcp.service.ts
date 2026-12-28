@@ -5,6 +5,7 @@ import { projectTokenView } from "../api-tokens/project-token";
 import { canReadSecrets, scopeSatisfies } from "../api-tokens/scopes";
 import { ApplicationsService } from "../applications/applications.service";
 import { AppDatabaseLinksService } from "../applications/app-database-links.service";
+import { AppSecretRefsService } from "../applications/app-secret-refs.service";
 import { ServersService } from "../servers/servers.service";
 import { RebootService } from "../server-ops/reboot.service";
 import { OobService } from "../cloud/oob.service";
@@ -59,6 +60,13 @@ interface JsonRpcRequest {
  * mutate tools; the caller's userId is always the one resolved from the API token — the client can never
  * widen its own team scope. Every tool result is sanitized before it leaves for the (third-party) AI client.
  */
+/** A copy without the `remoteKey` of any nested object; the value itself when it names none. */
+function withoutLocations(v: unknown, depth = 0): unknown {
+  if (v === null || typeof v !== "object" || depth > 12) return depth > 12 ? null : v;
+  if (Array.isArray(v)) return v.map((x) => withoutLocations(x, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "remoteKey" ? null : withoutLocations(x, depth + 1)]));
+}
+
 @Injectable()
 export class McpService {
   private readonly logger = new Logger(McpService.name);
@@ -89,9 +97,10 @@ export class McpService {
     coolifyMove: CoolifyMoveService,
     deploymentLogs: DeploymentLogsService,
     testRuns: TestRunsService,
+    secretRefs: AppSecretRefsService,
     private readonly audit: AuditService,
   ) {
-    this.deps = { apps, dbLinks, deploymentLogs, servers, serverReboot, oob, clusters, swarm, databases, backups, monitors, importer, executor, license, metrics, secretProviders, dnsCredentials, tunnel, migrationRuns, coolifyMove, testRuns };
+    this.deps = { apps, dbLinks, deploymentLogs, servers, serverReboot, oob, clusters, swarm, databases, backups, monitors, importer, executor, license, metrics, secretProviders, secretRefs, dnsCredentials, tunnel, migrationRuns, coolifyMove, testRuns };
   }
 
   /** Handle one JSON-RPC message. Returns the response object, or null for notifications (no body). */
@@ -189,12 +198,12 @@ export class McpService {
 
   /** Fire-and-forget audit of every tool call — who (from the token, never the client), which tool, args
    *  (ids/filters only — read tools take no secrets), outcome. Never blocks or breaks the MCP response. */
-  /** Null out a tool's declared secret-valued args so they never reach the persisted audit `meta`. Returns the
-   *  original object when nothing is sensitive (no allocation on the common path). Own-property check only. */
+  /** Null out a tool's declared secret-valued args so they never reach the persisted audit `meta`. Returns a
+   *  copy; the tool itself gets the original. Own-property check only. */
   private redactArgs(args: Record<string, unknown>, sensitive?: string[]): Record<string, unknown> {
-    if (!sensitive?.length) return args;
-    const out = { ...args };
-    for (const k of sensitive) if (Object.prototype.hasOwnProperty.call(out, k)) out[k] = null;
+    // where a secret lives is not written to the log, however deep in a document (an import's choices) it is named
+    const out = withoutLocations(args) as Record<string, unknown>;
+    for (const k of sensitive ?? []) if (Object.prototype.hasOwnProperty.call(out, k)) out[k] = null;
     return out;
   }
 

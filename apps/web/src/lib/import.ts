@@ -76,6 +76,7 @@ export function serviceChoicesPayload(plan: ImportPlan, choices: Record<string, 
     if (c.pins && Object.keys(c.pins).length) clean.pins = c.pins;
     if (c.privateNetwork === false) clean.privateNetwork = false;
     if (c.hold === false) clean.hold = false;
+    if (!c.skip && c.secrets && Object.keys(c.secrets).length) clean.secrets = c.secrets;
     if (Object.keys(clean).length) out[ref] = clean;
   }
   return Object.keys(out).length ? out : undefined;

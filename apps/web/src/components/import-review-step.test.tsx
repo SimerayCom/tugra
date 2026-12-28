@@ -168,6 +168,19 @@ describe("ImportReviewStep", () => {
     expect(applySpy.mock.calls[0][0]).toMatchObject({ ...applyExtras, mapping: expect.anything(), mappingHash: expect.any(String) });
   });
 
+  it("a stack bound to a store of another team than the chosen server's holds the apply back, and the plan step hears of a changed server", async () => {
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "pro" } as never);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([{ id: "sp1", name: "vault", teamId: "t1", kind: "vault", canWrite: true }] as never);
+    const onServerChange = vi.fn();
+    const applyExtras: ImportApplyExtras = { serviceChoices: { "service:srv:x": { name: "search", secrets: { KEY: { providerId: "sp1", remoteKey: "secret/a#k" } } } } };
+    wrap(<ImportReviewStep plan={plan()} kind="coolify" sessionId="s1" servers={servers} teams={teams} applyExtras={applyExtras} initialServerId="srv2" onServerChange={onServerChange} onApplied={() => undefined} onBack={() => undefined} />);
+    expect(await screen.findByText(/^search reads a variable from a secret store of another team/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /^Apply 2 apps/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Target server"), { target: { value: "srv1" } });
+    expect(onServerChange).toHaveBeenCalledWith("srv1");
+    await waitFor(() => expect(screen.queryByText(/^search reads a variable from a secret store/)).toBeNull());
+  }, 15000);
+
   it("the extras also ride along on the 'ignore the saved mapping' apply", async () => {
     const stored: ImportMappingDoc = { version: 1, items: { [APP]: { name: "Storefront" } }, projects: {}, gitSources: {}, acks: [] };
     vi.spyOn(api, "importMappingGet").mockResolvedValue({ doc: stored, version: 3, label: null, lastAppliedAt: "2026-11-01T10:00:00.000Z" });

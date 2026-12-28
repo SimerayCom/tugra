@@ -163,6 +163,13 @@ describe("MigrationCampaignsService.create", () => {
     await expect(t.svc.create(actor, input())).rejects.toMatchObject({ response: { code: "placement_in_place_locked", reason: "control_plane", ref: "a" } });
     expect(t.prisma.migrationCampaign.create).not.toHaveBeenCalled();
   });
+  it("a stack that would read a secret store is refused before anything is written: a guided run cannot read one", async () => {
+    const t = build();
+    const serviceChoices = { "service:a:stack": { secrets: { API_KEY: { providerId: "sp1", remoteKey: "secret/app#KEY" } } } };
+    await expect(t.svc.create(actor, input({ serviceChoices }))).rejects.toMatchObject({ response: { code: "mapping-secret-bindings" } });
+    expect(t.prisma.migrationCampaign.create).not.toHaveBeenCalled();
+    expect(t.audit.log).not.toHaveBeenCalled();
+  });
   it("a taken label is a 409", async () => {
     const t = build({ labelTaken: true });
     await expect(t.svc.create(actor, input({ label: "x" }))).rejects.toBeInstanceOf(ConflictException);

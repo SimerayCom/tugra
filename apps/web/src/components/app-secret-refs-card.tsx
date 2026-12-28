@@ -10,7 +10,7 @@ import { useIsPro } from "../hooks/useIsPro";
 import { Badge, Btn, EmptyState, SectionCard } from "./ui";
 import { Select, fieldStyle } from "./form";
 import { IconBtn } from "./icon-btn";
-import { RadioInput } from "@/components/native-controls";
+import { CheckInput, RadioInput } from "@/components/native-controls";
 
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Light client check for a locator, Vault "<mount>/<path>#<field>" or Infisical "<project id>/<environment>/<folder>#<name>" — the hub is
@@ -37,6 +37,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
   const [remoteKey, setRemoteKey] = useState("");
   const [wholePath, setWholePath] = useState(false);
   const [prefix, setPrefix] = useState("");
+  const [onlyIfSame, setOnlyIfSame] = useState(false);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["appSecretRefs", id] });
@@ -49,7 +50,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
         id,
         wholePath
           ? { providerId, remoteKey: remoteKey.trim(), wholePath: true, prefix: prefix.trim() }
-          : { providerId, envVar: envVar.trim(), remoteKey: remoteKey.trim() },
+          : { providerId, envVar: envVar.trim(), remoteKey: remoteKey.trim(), ...(onlyIfSame ? { onlyIfSame: true } : {}) },
       ),
     onSuccess: () => { setProviderId(""); setEnvVar(""); setRemoteKey(""); setPrefix(""); fields.reset(); invalidate(); },
     meta: { successMessage: t("apps.secretRefsBound") },
@@ -150,6 +151,12 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                   disabled={gate}
                 />
               )}
+              {!wholePath && (
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, lineHeight: 1.5, minHeight: 32, cursor: "pointer" }}>
+                  <CheckInput checked={onlyIfSame} onChange={(e) => setOnlyIfSame(e.target.checked)} disabled={gate} />
+                  {t("apps.secretRefsOnlyIfSame")}
+                </label>
+              )}
               {!wholePath && envInvalid && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
               <input
                 style={{ ...inputStyle, fontFamily: "var(--font-mono, monospace)" }}
@@ -208,7 +215,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                 </ul>
               )}
               {wholePath && current && fields.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(fields.error as Error).message}</div>}
-              {bind.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(bind.error as Error).message}</div>}
+              {bind.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(bind.error as { code?: string }).code === "secret_ref.value_differs" ? t("apps.secretRefsDiffers") : (bind.error as { code?: string }).code === "secret_ref.build_time" ? t("apps.secretRefsBuildTime") : (bind.error as Error).message}</div>}
             </div>
           </fieldset>
         )

@@ -33,6 +33,11 @@ overrides are ignored.
 Redeploy to apply a change, in Tugra or in the store. Preview deployments get no external secrets. An app with a
 binding is never skipped as unchanged.
 
+## Over the MCP server
+
+`list_env_secret_refs`, `bind_env_secret` and `unbind_env_secret` do what the card does, with the same permissions and the `write` scope (`read` for the
+list). They take and return a location, never a value.
+
 ## A new database's password
 
 When you create a database (*New resource*, or `passwordFrom` on `POST /databases`), its password can come from a store instead of being
@@ -56,7 +61,11 @@ the permission to create databases. A token that applies such a mapping over the
   only cannot be bound.
 - A database password is read once, as for a new database. The source's password is then not carried, so the apps' connection strings are
   rewritten with the new one, and that rewritten variable is stored in the app like any other. Bind it too if it must come from the store.
-- Not available for compose stacks, for a volume copy of a database, in a guided move, or through the MCP server.
+- For a compose stack, pick a variable its compose file uses. It is handed to the stack at each deploy like a copied one.
+- Over the MCP server, `import_apply` takes the same choices with a token that has the `write` scope.
+- Not available for a volume copy of a database or in a guided move. A guided move and an in-place takeover compare and realign values with the
+  source while the app runs, so bind after it: with **Only if the value is the same** (`onlyIfSame` in the API) the store is read once and the binding
+  is made only when it holds the value the app uses, so the next deploy changes nothing. A variable the image is built with is refused: a build cannot read a store. Then remove the variable's own value if you want.
 
 ## Which value wins
 

@@ -21,7 +21,7 @@ import type { CreateDatabaseInput } from "../databases/dto";
 import { ImporterService } from "./importer.service";
 import { LocalDockerSource } from "./sources/local-docker.source";
 import { planImport, ns, ENV_RISK_UNRESOLVED, ENV_RISK_INVALID } from "./import-planner";
-import { isValidUserEnvKey } from "../common/env-key";
+import { isLinkEnvKeyAllowed, isValidUserEnvKey } from "../common/env-key";
 import { mapSourceEnvFlags } from "./env-auto-flags";
 import { labelGate, type LabelGate } from "./label-gate";
 import { mapBuildPack } from "./buildpack-map";
@@ -310,9 +310,10 @@ export class ImportExecutorService {
       // Values read from a secret store. A guided move and a takeover compare and realign values with the source, so they do not bind:
       // refused before anything is created, never a quiet copy.
       const bindings = (res?.effective ?? []).filter((e) => e.status === "pending" && (e.secrets || e.passwordFrom));
-      const boundValues = bindings.reduce((n, e) => n + Object.keys(e.secrets ?? {}).length + (e.passwordFrom ? 1 : 0), 0);
-      if (bindings.length) {
-        if (opts.keepConsent || opts.inPlace) throw new UnprocessableEntityException({ statusCode: 422, message: "a guided move cannot read values from a secret store: remove the secret store choices from the mapping, or import from the wizard", code: "import.secret_bindings_guided" });
+      const stackBindings = Object.values(serviceChoices).filter((c) => !c.skip).reduce((n, c) => n + Object.keys(c.secrets ?? {}).length, 0);
+      const boundValues = stackBindings + bindings.reduce((n, e) => n + Object.keys(e.secrets ?? {}).length + (e.passwordFrom ? 1 : 0), 0);
+      if (boundValues) {
+        if (opts.keepConsent || opts.inPlace) throw new UnprocessableEntityException({ statusCode: 422, message: "a guided move cannot read values from a secret store: remove the secret store choices, and bind the variables on the app once it runs here (the binding can require that the stored value is the one in use)", code: "import.secret_bindings_guided" });
         assertEdition("pro");
       }
       const gitNameByRef = res ? new Map(res.gitSources.map((g) => [g.ref, g.name])) : undefined;
@@ -561,8 +562,12 @@ export class ImportExecutorService {
         await fail("this service has nothing Tugra can import");
         return;
       }
-      if (res.missingEnv.length) {
-        await fail(`service variables unavailable${sourceKind === "coolify" ? " — the Coolify token needs read:sensitive" : ""} (missing: ${res.missingEnv.slice(0, 10).join(", ")}${res.missingEnv.length > 10 ? ", …" : ""})`);
+      // Variables read from a secret store: not copied, and not missing when the source cannot give them.
+      const bindings = Object.entries(choice?.secrets ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+      const bound = new Set(bindings.map(([k]) => k));
+      const missingEnv = res.missingEnv.filter((k) => !bound.has(k));
+      if (missingEnv.length) {
+        await fail(`service variables unavailable${sourceKind === "coolify" ? " — the Coolify token needs read:sensitive" : ""} (missing: ${missingEnv.slice(0, 10).join(", ")}${missingEnv.length > 10 ? ", …" : ""})`);
         return;
       }
       if (res.neededFiles.length) {
@@ -581,6 +586,16 @@ export class ImportExecutorService {
         await fail("an app with this name already exists — rename it in the import screen");
         return;
       }
+      if (bindings.length) {
+        // read now, before the app exists: a reference that cannot be read creates nothing
+        try {
+          await this.checkBoundVariables(userId, targetServerId, false, bindings, new Set([...Object.keys(res.env), ...res.missingEnv]), undefined);
+        } catch (e) {
+          await fail(msg(e));
+          return;
+        }
+        for (const k of bound) delete res.env[k];
+      }
       // 3. Create: a synthetic compose ForeignApp through the SAME mapper every import uses. serviceImport leaves the domain
       //    unset and exposeMode none. deploy:false, tags imported + coolify-service. The template link is logo/search only.
       const domainRows = res.domains.map((d) => ({ host: d.hostname, https: true, port: d.port, serviceRef: d.service, primary: false }));
@@ -588,7 +603,16 @@ export class ImportExecutorService {
       const mappedFlags = mapSourceEnvFlags(res.env, bundle?.flags, "COMPOSE");
       const tpl = svc.templateSlug && generatedOnlyTemplate(svc.templateSlug) && !generatedOnlyTemplate(svc.templateSlug)!.web ? svc.templateSlug : undefined;
       const createInput = foreignAppToCreateInput(synthetic, res.env, { serverId: targetServerId, environmentId, sourceTag: sourceKind === "coolify" ? "coolify-service" : sourceKind, serviceImport: true, templateSlug: tpl }, bundle?.flags, mappedFlags);
+      for (const k of bound) delete createInput.env?.[k];
       const created = await this.apps.create(userId, createInput); // re-checks apps:config on the TARGET team and the safety gate
+      if (bindings.length) {
+        try {
+          await this.bindVariables(userId, created, bindings);
+        } catch (e) {
+          await fail(msg(e));
+          return;
+        }
+      }
 
       // 4. Best-effort steps, each in its own try/catch (FIXED notes, never the error text).
       const unmapped: Array<{ field: string; reason: string }> = [];
@@ -659,7 +683,8 @@ export class ImportExecutorService {
         // sourceMembers: the services that had a container at the source, so the data step asks for one that can lead it to the volume
         ...(svc.composeSource ? { composeSource: svc.composeSource, sourceMembers: (svc.members ?? []).map((m) => m.name) } : {}),
         configMounts,
-        unresolvedEnv: bundle?.unresolved.length ?? 0,
+        unresolvedEnv: bundle?.unresolved.filter((k) => !bound.has(k)).length ?? 0,
+        ...(bound.size ? { boundEnvKeys: [...bound] } : {}),
         serviceDomains: domains,
         ...(network ? { privateNetwork: network } : {}),
         volumes: res.volumes.map((v) => ({ key: v.key, dockerName: `${composeProject({ id: created.id })}_${v.key}`, policy: v.policy, dataPlane: v.dataPlane, state: "pending-data", mounts: v.mounts.map((m) => ({ service: m.service, path: m.path })) })),
@@ -679,7 +704,7 @@ export class ImportExecutorService {
           finishedAt: new Date(),
         },
       });
-      await this.audit.log({ actor: userId, action: "import.service.copy", target: created.id, meta: { name: created.name, members: res.membersKept.length, volumes: res.volumes.length, configMounts, unresolvedEnv: bundle?.unresolved.length ?? 0 } });
+      await this.audit.log({ actor: userId, action: "import.service.copy", target: created.id, meta: { name: created.name, members: res.membersKept.length, volumes: res.volumes.length, configMounts, unresolvedEnv: bundle?.unresolved.length ?? 0, ...(bound.size ? { secretBindings: bound.size } : {}) } });
     } catch (e) {
       // A create failure surfaces our own (validation/gate) message; anything else is a FIXED text (a Prisma/transport error can echo data).
       await fail(e instanceof HttpException ? msg(e).slice(0, 300) : "the service could not be created");
@@ -919,13 +944,13 @@ export class ImportExecutorService {
    * A value from a store is only set at run time: a build-only variable is refused, a build and run time one is named in the note.
    * Messages carry names, never a value.
    */
-  private async checkBoundVariables(userId: string, targetServerId: string, app: ForeignApp, bindings: Array<[string, SecretBinding]>, known: ReadonlySet<string>, flags: Record<string, { buildTime?: boolean; runtime?: boolean }> | undefined): Promise<string | undefined> {
+  private async checkBoundVariables(userId: string, targetServerId: string, builds: boolean, bindings: Array<[string, SecretBinding]>, known: ReadonlySet<string>, flags: Record<string, { buildTime?: boolean; runtime?: boolean }> | undefined): Promise<string | undefined> {
     if (!this.secretStores || !this.secretRefs) throw new Error("no app was created: secret stores are not available");
     const teamId = await this.teamOfServer(targetServerId);
-    const builds = mapBuildPack(app).source === "GIT";
     const runTimeOnly: string[] = [];
     for (const [key, from] of bindings) {
-      if (!known.has(key)) throw new Error(`no app was created: the source app has no variable ${key} to read from a secret store`);
+      if (!isLinkEnvKeyAllowed(key)) throw new Error(`no app was created: ${key} is a reserved name and cannot be read from a secret store`);
+      if (!known.has(key)) throw new Error(`no app was created: the source has no variable ${key} to read from a secret store`);
       if (builds && flags?.[key]?.buildTime) {
         if (flags[key].runtime === false) throw new Error(`no app was created: ${key} is used at build time only, and a value from a secret store is only set at run time`);
         runTimeOnly.push(key);
@@ -1000,7 +1025,7 @@ export class ImportExecutorService {
       // authenticates ssh). A COPY: the shared fleet object is never mutated.
       const createApp: ForeignApp = link?.status === "linked" && link.rewriteUrl && app.git ? { ...app, git: { ...app.git, url: link.rewriteUrl } } : app;
       // Every bound reference is read now, before the app exists: one that cannot be read creates nothing.
-      const buildOnlyNote = bindings.length ? await this.checkBoundVariables(userId, targetServerId, app, bindings, known, flags) : undefined;
+      const buildOnlyNote = bindings.length ? await this.checkBoundVariables(userId, targetServerId, mapBuildPack(app).source === "GIT", bindings, known, flags) : undefined;
       const copied: Record<string, string> = bound.size ? Object.fromEntries(Object.entries(values).filter(([k]) => !bound.has(k))) : values;
       const copiedFlags: typeof flags = bound.size && flags ? Object.fromEntries(Object.entries(flags).filter(([k]) => !bound.has(k))) : flags;
       // Flags that could not be carried are reported by key name (never silently dropped); mapped once, used for both.

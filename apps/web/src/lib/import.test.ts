@@ -170,6 +170,14 @@ describe("service import helpers", () => {
     });
   });
 
+  it("serviceChoicesPayload carries the variables read from a secret store, not those of a stack left out", () => {
+    const plan = planOf([svcItem("service:a:1", "importable")]);
+    const secrets = { KEY: { providerId: "p1", remoteKey: "secret/a#KEY" } };
+    expect(serviceChoicesPayload(plan, { "service:a:1": { secrets } })).toEqual({ "service:a:1": { secrets } });
+    expect(serviceChoicesPayload(plan, { "service:a:1": { secrets: {} } })).toBeUndefined();
+    expect(serviceChoicesPayload(plan, { "service:a:1": { skip: true, secrets } })).toEqual({ "service:a:1": { skip: true } });
+  });
+
   it("needsExplicitTarget: only a service on the source's own host that will import and has no target yet", () => {
     expect(needsExplicitTarget({ sourceServer: "localhost", verdict: "partial" }, undefined)).toBe(true);
     expect(needsExplicitTarget({ sourceServer: "localhost", verdict: "partial" }, { targetServerId: "s" })).toBe(false);

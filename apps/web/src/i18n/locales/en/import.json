@@ -559,7 +559,8 @@
       "unknownStore": "a store you cannot use here",
       "variableHint": "The value is not copied into Tugra. It is read from the store at each deploy, at run time only.",
       "passwordHint": "Read once when the database is created. A later change in the store does not change the database.",
-      "confirm": "Values read from a secret store instead of copied: {count}."
+      "confirm": "Values read from a secret store instead of copied: {count}.",
+      "otherTeam": { "one": "{names} reads a variable from a secret store of another team than the chosen server's. Go back and pick a store of that team, or pick another server.", "other": "{names} read variables from secret stores of another team than the chosen server's. Go back and pick stores of that team, or pick another server." }
     },
     "title": "Review & rename",
     "subtitle": "Rename and re-place what will be created. This changes names and placement, and lets you read a value from a secret store instead of copying it. Nothing else about what is copied changes.",

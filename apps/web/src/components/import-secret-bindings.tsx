@@ -27,7 +27,8 @@ export function ImportSecretBindings({
   stores: SecretProvider[];
   disabled?: boolean;
   onSecret: (key: string, from: ImportSecretBinding | null) => void;
-  onPassword: (from: ImportSecretBinding | null) => void;
+  /** Databases only. */
+  onPassword?: (from: ImportSecretBinding | null) => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -49,7 +50,7 @@ export function ImportSecretBindings({
     if (!store || !remoteKey.trim()) return;
     const from = { providerId: store.id, remoteKey: remoteKey.trim() };
     if (kind === "app") onSecret(variable, from);
-    else onPassword(from);
+    else onPassword?.(from);
     setRemoteKey("");
     setOpen(false);
   };
@@ -65,7 +66,7 @@ export function ImportSecretBindings({
                   ? t("import.review.secrets.variableFrom", { key: name, store: storeName(from.providerId), locator: from.remoteKey })
                   : t("import.review.secrets.passwordFrom", { store: storeName(from.providerId), locator: from.remoteKey })}
               </span>
-              <TextBtn onClick={() => (kind === "app" ? onSecret(name, null) : onPassword(null))} className="min-h-6 text-xs text-foreground underline">
+              <TextBtn onClick={() => (kind === "app" ? onSecret(name, null) : onPassword?.(null))} className="min-h-6 text-xs text-foreground underline">
                 {kind === "app" ? t("import.review.secrets.copyVariable", { key: name }) : t("import.review.secrets.copyPassword")}
               </TextBtn>
             </li>

@@ -2685,7 +2685,7 @@ export const api = {
   getAppSecretRefs(id: string) {
     return apiFetch<SecretRefView[]>(`/apps/${id}/secret-refs`);
   },
-  bindAppSecret(id: string, input: { providerId: string; remoteKey: string; envVar?: string; wholePath?: boolean; prefix?: string }) {
+  bindAppSecret(id: string, input: { providerId: string; remoteKey: string; envVar?: string; wholePath?: boolean; prefix?: string; onlyIfSame?: boolean }) {
     return apiFetch<SecretRefView>(`/apps/${id}/secret-refs`, { method: "POST", body: JSON.stringify(input) });
   },
   getAppSecretPathFields(id: string, input: { providerId: string; remoteKey: string; prefix?: string }) {

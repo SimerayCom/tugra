@@ -27397,6 +27397,7 @@ export interface operations {
                     remoteKey: string;
                     wholePath?: boolean;
                     prefix?: string;
+                    onlyIfSame?: boolean;
                 };
             };
         };
@@ -41302,6 +41303,12 @@ export interface operations {
                             };
                             privateNetwork?: boolean;
                             hold?: boolean;
+                            secrets?: {
+                                [key: string]: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
+                            };
                         };
                     };
                     itemRefs?: string[];
@@ -41577,6 +41584,12 @@ export interface operations {
                             };
                             privateNetwork?: boolean;
                             hold?: boolean;
+                            secrets?: {
+                                [key: string]: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
+                            };
                         };
                     };
                     imagePins?: {
@@ -41682,6 +41695,12 @@ export interface operations {
                             };
                             privateNetwork?: boolean;
                             hold?: boolean;
+                            secrets?: {
+                                [key: string]: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
+                            };
                         };
                     };
                     imagePins?: {
@@ -41787,6 +41806,12 @@ export interface operations {
                             };
                             privateNetwork?: boolean;
                             hold?: boolean;
+                            secrets?: {
+                                [key: string]: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
+                            };
                         };
                     };
                     imagePins?: {
@@ -41892,6 +41917,12 @@ export interface operations {
                             };
                             privateNetwork?: boolean;
                             hold?: boolean;
+                            secrets?: {
+                                [key: string]: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
+                            };
                         };
                     };
                     imagePins?: {
@@ -59534,6 +59565,12 @@ export interface operations {
                             };
                             privateNetwork?: boolean;
                             hold?: boolean;
+                            secrets?: {
+                                [key: string]: {
+                                    providerId: string;
+                                    remoteKey: string;
+                                };
+                            };
                         };
                     };
                     mapping?: {

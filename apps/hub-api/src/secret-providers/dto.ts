@@ -45,6 +45,7 @@ export const CreateSecretRefSchema = z.object({
   remoteKey: z.string().min(1).max(512),
   wholePath: z.boolean().optional(), // remoteKey names a whole secret (Vault) or folder (Infisical) and every field of it is injected
   prefix: z.string().max(64).optional(), // whole path only: put in front of each field name
+  onlyIfSame: z.boolean().optional(), // one variable only: read the store now and bind only when it holds the value the app uses today
 });
 export type CreateSecretRefInput = z.infer<typeof CreateSecretRefSchema>;
 

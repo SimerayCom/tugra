@@ -202,10 +202,22 @@ describe("who may send a mapping that binds a store", () => {
     expect(executor.apply).toHaveBeenCalledTimes(1);
   });
 
-  it("the MCP import tool does not take one", async () => {
+  it("a choice of a compose stack counts the same", () => {
     const executor = { apply: jest.fn() };
-    const tool = MCP_TOOLS.find((t) => t.name === "import_apply")!;
-    await expect(Promise.resolve().then(() => tool.execute({ executor } as unknown as McpDeps, "u1", body))).rejects.toThrow(/secret store/);
+    const ctl = new ImporterController({} as never, executor as never, {} as never, {} as never, {} as never, {} as never);
+    const { mapping: _m, mappingHash: _h, ...plain } = body;
+    expect(() => ctl.apply({ userId: "u1", scopes: ["deploy"] } as never, { ...plain, serviceChoices: { "service:srv:x": { secrets: { API_KEY: FROM } } } } as never)).toThrow(ForbiddenException);
     expect(executor.apply).not.toHaveBeenCalled();
+  });
+
+  it("the MCP import tool takes one with the write scope only", async () => {
+    const executor = { apply: jest.fn().mockResolvedValue({ opId: "op-1" }) };
+    const tool = MCP_TOOLS.find((t) => t.name === "import_apply")!;
+    const call = (scopes: string[]) => Promise.resolve().then(() => tool.execute({ executor } as unknown as McpDeps, "u1", body, { scopes } as never));
+    await expect(call(["deploy"])).rejects.toThrow(/write scope/);
+    await expect(Promise.resolve().then(() => tool.execute({ executor } as unknown as McpDeps, "u1", body))).rejects.toThrow(/write scope/);
+    expect(executor.apply).not.toHaveBeenCalled();
+    await call(["deploy", "write"]);
+    expect(executor.apply).toHaveBeenCalledWith("u1", expect.objectContaining({ mapping: expect.objectContaining({ version: 1 }) }));
   });
 });

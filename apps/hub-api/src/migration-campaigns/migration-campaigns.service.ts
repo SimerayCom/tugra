@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
 import type { CampaignCreateResult, CampaignHoldCode, CampaignRunPlan, CampaignStatus, CampaignTeamPlan, CampaignView, SourcePlacement, SourceServerPlacementView } from "@tugra/shared";
+import { bindsSecretStore } from "../importer/import-mapping";
 import { sessionHardEnd } from "../importer/session-renewal";
 import { activePlan, decideAdvance, runOfPlan, standingRuns, type AdvanceRun } from "./campaign-advance";
 import { refusalCode, refusalOf } from "./campaign-refusal";
@@ -83,6 +84,8 @@ export class MigrationCampaignsService {
   async create(actor: RunActor, input: CampaignCreateInput): Promise<CampaignCreateResult> {
     const placements = normalise(input.placements);
     if (input.confirm !== placements.length) throw new BadRequestException("bad-confirmation");
+    // a guided run cannot read a secret store (every run would refuse it later): said before anything is written
+    if (bindsSecretStore(input)) throw new UnprocessableEntityException({ statusCode: 422, message: "mapping-secret-bindings", code: "mapping-secret-bindings" });
     const facts = await this.readFacts(actor.userId, input, placements);
     const check = checkPlacements(placements, facts.hosts, facts.targets);
     if (!check.ok) throw refusal(failureOf(check));

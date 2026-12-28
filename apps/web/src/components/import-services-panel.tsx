@@ -5,13 +5,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
+import { useIsPro } from "../hooks/useIsPro";
 import { Badge, Card, Spinner } from "./ui";
 import { needsExplicitTarget } from "../lib/import";
 import { isInPlaceItem, type ImportScope } from "../lib/import-scope";
 import { importServiceIcon } from "../lib/import-icon";
 import { ResourceIcon } from "./resource-icon";
-import type { ImportPlan, ImportRemoteKind, ImportRiskLevel, ImportServiceChoice, ImportServicePreview, ImportServiceVerdict } from "../lib/types";
+import type { ImportPlan, ImportRemoteKind, ImportRiskLevel, ImportSecretBinding, ImportServiceChoice, ImportServicePreview, ImportServiceVerdict, SecretProvider } from "../lib/types";
 import { TextBtn } from "./choice";
+import { ImportSecretBindings } from "./import-secret-bindings";
 import { CheckInput, NativeSelect } from "@/components/native-controls";
 
 type Choices = Record<string, ImportServiceChoice>;
@@ -103,6 +105,7 @@ export function ImportServicesPanel({
   choices,
   onChoice,
   onMissingTargets,
+  storesTeamId,
 }: {
   sessionId: string;
   kind: ImportRemoteKind;
@@ -114,6 +117,8 @@ export function ImportServicesPanel({
   onChoice: (itemRef: string, patch: ImportServiceChoice | null) => void;
   /** Called with how many services still need an explicit target server (the apply stays disabled while > 0). */
   onMissingTargets?: (n: number) => void;
+  /** The team the import goes to: its secret stores can be chosen for a variable. Left out when the import cannot read one (a guided move). */
+  storesTeamId?: string;
 }) {
   const t = useT();
   const debounced = useDebounced(choices, 400);
@@ -128,6 +133,9 @@ export function ImportServicesPanel({
     staleTime: 0,
     retry: false, // a failure is shown at once, with its own "Try again", instead of after a silent second wait
   });
+  const { isPro } = useIsPro();
+  const { data: secretProviders } = useQuery({ queryKey: ["secretProviders"], queryFn: () => api.listSecretProviders(), enabled: isPro && !!storesTeamId && items.length > 0 });
+  const stores = isPro && storesTeamId && Array.isArray(secretProviders) ? secretProviders.filter((p) => p.canWrite && p.teamId === storesTeamId) : [];
   const loading = isFetching && !data;
   const failed = isError && !isFetching;
   const staysIn = (ref: string): boolean => !!placementKind && isInPlaceItem({ placementKind }, ref);
@@ -167,7 +175,7 @@ export function ImportServicesPanel({
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {cards.map((card) => (
-          <ServiceCard key={card.itemRef} card={card} item={items.find((i) => i.itemRef === card.itemRef)} inPlace={staysIn(card.itemRef)} servers={servers} choice={choices[card.itemRef]} onChoice={(patch) => onChoice(card.itemRef, patch)} />
+          <ServiceCard key={card.itemRef} card={card} item={items.find((i) => i.itemRef === card.itemRef)} inPlace={staysIn(card.itemRef)} servers={servers} stores={stores} choice={choices[card.itemRef]} onChoice={(patch) => onChoice(card.itemRef, patch)} />
         ))}
       </div>
     </Card>
@@ -179,6 +187,7 @@ function ServiceCard({
   item,
   inPlace,
   servers,
+  stores,
   choice,
   onChoice,
 }: {
@@ -187,6 +196,7 @@ function ServiceCard({
   /** The stack stays on its own machine: no copy path, no target server to pick. */
   inPlace: boolean;
   servers: { id: string; name: string }[];
+  stores: SecretProvider[];
   choice: ImportServiceChoice | undefined;
   onChoice: (patch: ImportServiceChoice | null) => void;
 }) {
@@ -202,6 +212,8 @@ function ServiceCard({
   const rows = choice?.serviceDomains ?? card.domains;
   // what is said about copying data is for a stack that moves; one that stays says where its data stays instead
   const risks = (item?.risks ?? []).filter((r) => !inPlace || !COPY_PATH_RISKS.has(r.code));
+  // a variable read from a secret store is not missing, whatever the source could give
+  const missingEnv = card.env.missing.filter((k) => !choice?.secrets?.[k]);
   const notCarried = inPlace ? card.notCarried.filter((n) => !isCopyPathField(n.field)) : card.notCarried;
 
   const setDomains = (next: Array<{ service: string; hostname: string; port: number }>) => set({ serviceDomains: next });
@@ -210,6 +222,10 @@ function ServiceCard({
     if (next.has(name)) next.delete(name);
     else next.add(name);
     set({ dropMembers: [...next].sort() });
+  };
+  const setSecret = (key: string, from: ImportSecretBinding | null) => {
+    const { [key]: _old, ...rest } = choice?.secrets ?? {};
+    set({ secrets: from ? { ...rest, [key]: from } : rest });
   };
   const setVolume = (key: string, v: { policy: "copy" | "empty" | "skip"; owner?: { uid: number; gid: number } }) => set({ volumes: { ...(choice?.volumes ?? {}), [key]: v } });
 
@@ -388,14 +404,24 @@ function ServiceCard({
             {card.env.secretsAvailable ? (
               <span>
                 {t("import.services.env.carried", { n: card.env.resolved.length })}
-                {card.env.missing.length > 0 ? ` · ${t("import.services.env.missing", { n: card.env.missing.length, names: card.env.missing.join(", ") })}` : ""}
+                {missingEnv.length > 0 ? ` · ${t("import.services.env.missing", { n: missingEnv.length, names: missingEnv.join(", ") })}` : ""}
               </span>
             ) : (
-              <span style={{ color: "var(--c-am)" }}>{t("import.services.env.unavailable", { names: card.env.missing.join(", ") || "-" })}</span>
+              <span style={{ color: "var(--c-am)" }}>{t("import.services.env.unavailable", { names: missingEnv.join(", ") || "-" })}</span>
             )}
             {card.files.needed.length > 0 && <span style={{ color: "var(--c-am)" }}>{t("import.services.files.needed", { list: card.files.needed.join(", ") })}</span>}
             {card.files.available.length > 0 && <span>{t("import.services.files.available", { n: card.files.available.length })}</span>}
           </div>
+          {!inPlace && included && (
+            <ImportSecretBindings
+              idBase={`svc-${card.itemRef}`}
+              kind="app"
+              envKeys={[...card.env.resolved, ...card.env.missing]}
+              entry={{ secrets: choice?.secrets }}
+              stores={stores}
+              onSecret={setSecret}
+            />
+          )}
 
           {notCarried.length > 0 && (
             <details style={{ marginTop: 8 }}>

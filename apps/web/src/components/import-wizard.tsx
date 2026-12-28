@@ -879,6 +879,8 @@ function PlanView({
         servers={writableServers}
         teams={teams}
         applyExtras={applyExtras}
+        initialServerId={targetServerId}
+        onServerChange={setTargetServerId}
         onApplied={onApplied}
         onBack={() => setReviewing(false)}
         onRecheck={() => onRecheck(true)}
@@ -1056,7 +1058,7 @@ function PlanView({
         <ImportSettingsPanel sessionId={sessionId} kind={kind} teamId={settingsTeam ?? writableServers.find((w) => w.id === target)?.teamId} teamName={settingsTeam ? teams.find((x) => x.id === settingsTeam)?.name : undefined} servers={servers} agentConsent={agentConsentOf(fullPlan)} />
       )}
       <div id={START_ANCHOR.services}>
-        <ImportServicesPanel sessionId={sessionId} kind={kind} plan={plan} placementKind={scope?.placementKind} servers={servers} choices={choices} onChoice={onChoice} onMissingTargets={setMissingTargets} />
+        <ImportServicesPanel sessionId={sessionId} kind={kind} plan={plan} placementKind={scope?.placementKind} servers={servers} choices={choices} onChoice={onChoice} onMissingTargets={setMissingTargets} storesTeamId={guidedOnly ? undefined : writableServers.find((w) => w.id === target)?.teamId} />
       </div>
       <Section title={t("import.appsSection")} items={groups.app} />
       <Section title={t("import.databasesSection")} items={groups.database} />

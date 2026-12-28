@@ -7,6 +7,7 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { VaultApiClient } from "../secret-providers/vault-api.client";
 import { InfisicalApiClient } from "../secret-providers/infisical-api.client";
+import { ENV_META_V } from "../common/env-flags";
 import { SecretStoresService } from "../secret-providers/secret-stores.service";
 
 const provider = { id: "sp1", teamId: "t1", name: "prod-vault", kind: "vault", address: "https://vault.example.com", tokenEnc: "enc(VTOK)" };
@@ -44,7 +45,7 @@ function make(
       ),
       delete: jest.fn(),
     },
-    appDatabaseLink: { findUnique: over.findDbLink ?? jest.fn().mockResolvedValue(null) },
+    appDatabaseLink: { findUnique: over.findDbLink ?? jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
   } as unknown as PrismaService;
   const svc = new AppSecretRefsService(prisma, access, audit, crypto, new SecretStoresService(vault, new InfisicalApiClient()));
   return { svc, prisma, access, crypto, vault, fetchSecret, audit };
@@ -156,6 +157,56 @@ describe("AppSecretRefsService.create", () => {
     const { svc, prisma } = make({ findDbLink: jest.fn().mockResolvedValue({ id: "dl1", envVar: "DATABASE_URL" }) });
     await expect(svc.create("u1", "a1", { providerId: "sp1", envVar: "DATABASE_URL", remoteKey: "secret/app#DATABASE_URL" })).rejects.toBeInstanceOf(ConflictException);
     expect(prisma.secretRef!.create as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  describe("onlyIfSame", () => {
+    const input = { providerId: "sp1", envVar: "API_KEY", remoteKey: "secret/app#API_KEY", onlyIfSame: true };
+    const withEnv = (env: Record<string, string>, stored: string) => {
+      const m = make({ fetchImpl: jest.fn().mockResolvedValue(stored) });
+      (m.prisma.application!.findUnique as jest.Mock).mockResolvedValue({ ...app, envEnc: `enc(${JSON.stringify(env)})` });
+      return m;
+    };
+
+    it("binds when the store holds the value the app uses", async () => {
+      const m = withEnv({ API_KEY: "abc" }, "abc");
+      expect(await m.svc.create("u1", "a1", input)).toMatchObject({ envVar: "API_KEY", overridesAppEnv: true });
+      expect(m.prisma.secretRef!.create as jest.Mock).toHaveBeenCalledTimes(1);
+    });
+
+    it("binds nothing when the values differ or the app has none, and shows neither value", async () => {
+      const m = withEnv({ API_KEY: "running-value" }, "stored-value");
+      const e = await m.svc.create("u1", "a1", input).catch((x) => x);
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(JSON.stringify((e as ConflictException).getResponse())).not.toMatch(/running-value|stored-value/);
+      const none = withEnv({ OTHER: "x" }, "stored-value");
+      await expect(none.svc.create("u1", "a1", input)).rejects.toBeInstanceOf(ConflictException);
+      expect(none.fetchSecret).not.toHaveBeenCalled();
+      for (const x of [m, none]) expect(x.prisma.secretRef!.create as jest.Mock).not.toHaveBeenCalled();
+    });
+
+    it("is refused for a variable the image is built with: the next deploy would stop", async () => {
+      for (const flags of [{ buildTime: true }, { runtime: false, buildTime: true }]) {
+        const m = withEnv({ API_KEY: "abc" }, "abc");
+        (m.prisma.application!.findUnique as jest.Mock).mockResolvedValue({ ...app, envEnc: `enc(${JSON.stringify({ API_KEY: "abc" })})`, envMetaEnc: `enc(${JSON.stringify({ v: ENV_META_V, flags: { API_KEY: flags } })})` });
+        await expect(m.svc.create("u1", "a1", input)).rejects.toMatchObject({ response: { code: "secret_ref.build_time" } });
+        expect(m.fetchSecret).not.toHaveBeenCalled();
+        expect(m.prisma.secretRef!.create as jest.Mock).not.toHaveBeenCalled();
+      }
+    });
+
+    it("compares with the value of a bound whole path when that is the one in use", async () => {
+      const path = { id: "r9", envVar: "* 0123456789abcdef", providerId: "sp1", remoteKey: "secret/all", pathPrefix: "", provider };
+      const m = make({ refs: [path], fetchImpl: jest.fn().mockResolvedValue("old") });
+      (m.prisma.application!.findUnique as jest.Mock).mockResolvedValue({ ...app, envEnc: `enc(${JSON.stringify({ API_KEY: "old" })})` });
+      (m.vault as unknown as { fetchSecretFields: jest.Mock }).fetchSecretFields = jest.fn().mockResolvedValue({ API_KEY: "new" });
+      await expect(m.svc.create("u1", "a1", input)).rejects.toMatchObject({ response: { code: "secret_ref.value_differs" } });
+      expect(m.prisma.secretRef!.create as jest.Mock).not.toHaveBeenCalled();
+    });
+
+    it("is refused for a whole path", async () => {
+      const m = withEnv({}, "x");
+      await expect(m.svc.create("u1", "a1", { providerId: "sp1", remoteKey: "secret/app", wholePath: true, onlyIfSame: true })).rejects.toBeInstanceOf(BadRequestException);
+    });
   });
 });
 

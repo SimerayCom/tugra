@@ -1,6 +1,7 @@
 import { Logger } from "@nestjs/common";
 import { MCP_TOOLS, type McpDeps } from "./mcp-tools";
 import { sanitizeToolResult } from "./tool-result-sanitizer";
+import { setLicensedEdition } from "../common/edition";
 import { RunWorld, defaultPlan } from "../migration-runs/core/testing/run-world";
 import type { ApprovalBinding } from "../migration-runs/core/dto";
 
@@ -15,7 +16,7 @@ const MIGRATION_READ_TOOLS = ["migration_run_list", "migration_run_status", "mig
 const MIGRATION_DEPLOY_TOOLS = ["migration_run_create", "migration_run_start", "migration_run_set_inputs", "migration_run_approve", "migration_run_retry", "migration_run_pause", "migration_run_resume", "migration_run_abort"];
 const MIGRATION_ADMIN_TOOLS = ["migration_run_cleanup", "migration_run_reverse"];
 const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "drain_swarm_node", "activate_swarm_node", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", "restore_backup", ...MIGRATION_DEPLOY_TOOLS];
-const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect", "create_backup", "set_app_extra_domains", "set_app_service_domains", "set_app_labels"];
+const WRITE_TOOLS = ["set_env_var", "delete_env_var", "bind_env_secret", "unbind_env_secret", "import_connect", "create_backup", "set_app_extra_domains", "set_app_service_domains", "set_app_labels"];
 const TEST_TOOLS = ["submit_test_run", "cancel_test_run"];
 const ADMIN_TOOLS = ["dissolve_swarm", "remove_application", "remove_swarm_manager", "leave_swarm_node", "import_rollback", ...MIGRATION_ADMIN_TOOLS];
 
@@ -32,7 +33,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md (docs-counts.spec.ts compares the
     // latter). When you add or remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(103);
+    expect(MCP_TOOLS).toHaveLength(106);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -41,6 +42,33 @@ describe("MCP_TOOLS catalog", () => {
     const t = MCP_TOOLS.find((x) => x.name === "list_database_links");
     expect(t).toBeTruthy();
     expect(t!.scope).toBe("read");
+  });
+
+  describe("variables read from a secret store", () => {
+    it("bind_env_secret goes through the same service as a hand binding and needs Pro", async () => {
+      const secretRefs = { create: jest.fn().mockResolvedValue({ refId: "r1", envVar: "API_KEY" }) };
+      const deps = { secretRefs } as unknown as McpDeps;
+      const args = { id: "a1", key: "API_KEY", providerId: "sp1", remoteKey: "secret/app#API_KEY", onlyIfSame: true };
+      const call = (a: Record<string, unknown> = args) => Promise.resolve().then(() => tool("bind_env_secret").execute(deps, "u1", a));
+      await expect(call()).rejects.toThrow(/pro/);
+      setLicensedEdition({ edition: "pro", expiresAt: Date.now() + 3_600_000 });
+      try {
+        expect(await call()).toEqual({ ok: true, action: "bind_env_secret", secretRef: { refId: "r1", envVar: "API_KEY" } });
+        expect(secretRefs.create).toHaveBeenCalledWith("u1", "a1", { providerId: "sp1", remoteKey: "secret/app#API_KEY", envVar: "API_KEY", onlyIfSame: true });
+        await expect(call({ ...args, key: "LD_PRELOAD" })).rejects.toThrow();
+      } finally {
+        setLicensedEdition(null);
+      }
+      expect(tool("bind_env_secret").sensitiveArgs).toContain("remoteKey");
+    });
+
+    it("list and unbind work without a license, as over REST", async () => {
+      const secretRefs = { list: jest.fn().mockResolvedValue([{ refId: "r1" }]), remove: jest.fn().mockResolvedValue(undefined) };
+      const deps = { secretRefs } as unknown as McpDeps;
+      expect(await tool("list_env_secret_refs").execute(deps, "u1", { id: "a1" })).toEqual({ secretRefs: [{ refId: "r1" }] });
+      expect(await tool("unbind_env_secret").execute(deps, "u1", { id: "a1", refId: "r1" })).toEqual({ ok: true, action: "unbind_env_secret", refId: "r1" });
+      expect(secretRefs.remove).toHaveBeenCalledWith("u1", "a1", "r1");
+    });
   });
 
   describe("integrations read tools (DNS / secret managers / tunnels)", () => {

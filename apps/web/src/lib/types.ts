@@ -1842,6 +1842,8 @@ export interface ImportServiceChoice {
   pins?: Record<string, string>;
   privateNetwork?: boolean;
   hold?: boolean;
+  /** Variables of the stack read from a secret store at each deploy instead of copied (Pro). */
+  secrets?: Record<string, ImportSecretBinding>;
 }
 /** One service's review card (variable NAMES, compose keys, volume keys, hostnames and fixed reasons only: never a value). */
 export interface ImportServicePreview {
