@@ -41,6 +41,8 @@ export interface PlatformFileInput {
   repository?: string;
   branch?: string;
   gitSourceId?: string;
+  /** The repository of one app, by its ref. */
+  repositories?: Record<string, { url: string; branch?: string }>;
 }
 interface Item {
   ref: string;
@@ -76,3 +78,24 @@ export function byReason(missing: PlatformMissing[]): [string, string[]][] {
   for (const m of missing) out.set(m.reason, [...(out.get(m.reason) ?? []), m.key]);
   return [...out];
 }
+
+/**
+ * Run on a Dokku server: asks Dokku about every app and writes the answers to dokku.txt, in the form the hub reads. It changes nothing. A login
+ * inside a repository address and the values of Docker options stay on the server; of variables only the names are asked for.
+ */
+export const DOKKU_COMMAND = `{
+  ask() {
+    echo "\\$ dokku $*"; out=$(dokku "$@" 2>&1 </dev/null); code=$?
+    printf '%s\\n' "$out" | sed -e 's#://[^/@ ]*@#://#g' -e 's/^\\( *Docker options [^:]*: *\\)[^ ].*$/\\1set/'
+    echo "[exit $code]"
+  }
+  ask version; ask plugin:list; ask apps:list
+  for app in $(dokku --quiet apps:list); do
+    for q in apps:report builder:report config:keys docker-options:report domains:report git:report ports:report ps:report ps:scale resource:report storage:list; do
+      ask "$q" "$app"
+    done
+  done
+} > dokku.txt`;
+
+/** The values of one app, in a file the import gives to that app alone. */
+export const DOKKU_VALUES_COMMAND = "dokku config:export --format envfile shop > shop.env";

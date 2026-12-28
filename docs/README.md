@@ -36,7 +36,7 @@ Short, in-order guides with the steps, what each one changes, how to undo it and
 - [Before a deployment starts](deploy-gate.md) — approval, passed tests and freeze hours, and how to get past them.
 - [Export the settings of a project](export-settings.md) — one YAML file per project: what is in it, what is not, and its format.
 - [Alerts](alerting.md) — planned maintenance, taking an outage, escalation and several status pages.
-- [Import from a file](import-from-a-file.md) — make apps and databases from render.yaml, fly.toml, app.json and Procfile, railway.json or a Zeabur template; preview first.
+- [Import from a file](import-from-a-file.md) — make apps and databases from render.yaml, fly.toml, app.json and Procfile, railway.json, a Zeabur template or the apps of a Dokku server; preview first.
 - [Importing from Uptime Kuma](uptime-kuma-import.md) — bring monitors and alert links over from a Kuma backup file or straight from its database; preview first.
 - [Migrating from Coolify](coolify-migration.md) — the reference (start with [Move off Coolify](move-off-coolify.md)): the API token, one-command database-data migration (Postgres/MySQL/MariaDB/MongoDB/ClickHouse/Redis/KeyDB/Dragonfly) plus the manual runbook for apps, volumes and the other engines.
 

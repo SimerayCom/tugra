@@ -42,7 +42,8 @@ export class PlatformFileService {
     return {
       format: read.format,
       apps: read.apps.map((a) => {
-        const repository = a.create.source === "IMAGE" ? null : (a.repository ?? (input.repository ? stripHttpsUserinfo(input.repository).url : null));
+        const given = repositoryFor(input, a);
+        const repository = a.create.source === "IMAGE" ? null : (a.repository ?? (given.url ? stripHttpsUserinfo(given.url).url : null));
         const names = [...a.variables];
         return {
           ref: a.ref,
@@ -50,7 +51,7 @@ export class PlatformFileService {
           role: a.role,
           image: a.create.source === "IMAGE" && a.usable ? (a.create.image ?? null) : null,
           repository,
-          branch: a.create.source === "IMAGE" ? null : (a.create.gitBranch ?? input.branch ?? null),
+          branch: a.create.source === "IMAGE" ? null : (a.create.gitBranch ?? given.branch ?? null),
           buildType: a.create.buildType ?? null,
           port: a.create.containerPort ?? null,
           variables: names.filter(([, v]) => !v.secrets).map(([k]) => k),
@@ -61,7 +62,7 @@ export class PlatformFileService {
           tasks: a.tasks.map((t) => ({ name: t.name, schedule: t.schedule })),
           domains: a.domains,
           exists: existing.apps.has(a.name),
-          needsRepository: a.needsRepository && !input.repository,
+          needsRepository: a.needsRepository && !given.url,
           usable: a.usable,
         };
       }),
@@ -77,7 +78,7 @@ export class PlatformFileService {
     const wanted = read.databases.filter((d) => input.databases.includes(d.ref));
     if (!chosen.length && !wanted.length) throw new BadRequestException({ statusCode: 400, code: "nothing_chosen", message: "choose at least one app or database" });
     // refused before the first one is made, not half-way through
-    if (chosen.some((a) => a.needsRepository) && !input.repository) throw new BadRequestException({ statusCode: 400, code: "repository_needed", message: "the file does not say which repository the apps are built from" });
+    if (chosen.some((a) => a.needsRepository && !repositoryFor(input, a).url)) throw new BadRequestException({ statusCode: 400, code: "repository_needed", message: "the file does not say which repository the apps are built from" });
     if (wanted.length || chosen.some((a) => a.databases.length)) await this.access.requirePermission(userId, teamId, "databases");
     const existing = await this.existing(teamId, input.environmentId, read);
 
@@ -121,6 +122,7 @@ export class PlatformFileService {
       else env[key] = v.value;
     }
     const isImage = a.create.source === "IMAGE";
+    const given = repositoryFor(input, a);
     const row = { ref: a.ref, name: a.name };
     // a line break in a value is allowed only on a variable that is marked for it
     const envFlags = Object.fromEntries(Object.entries(env).filter(([, v]) => /[\r\n]/.test(v)).map(([k]) => [k, { multiline: true }]));
@@ -132,7 +134,7 @@ export class PlatformFileService {
         environmentId: input.environmentId,
         env,
         ...(Object.keys(envFlags).length ? { envFlags } : {}),
-        ...(isImage ? {} : { gitUrl: a.create.gitUrl ?? input.repository, gitBranch: a.create.gitBranch ?? input.branch, gitSourceId: input.gitSourceId }),
+        ...(isImage ? {} : { gitUrl: a.create.gitUrl ?? given.url, gitBranch: a.create.gitBranch ?? given.branch, gitSourceId: input.gitSourceId }),
         tags: ["imported"],
         deploy: false,
       });
@@ -215,3 +217,9 @@ export class PlatformFileService {
 }
 
 const listOf = <R>(missing: Map<string, R>): Array<{ key: string; reason: R }> => [...missing].map(([key, reason]) => ({ key, reason }));
+
+/** What the caller says about the repository of an app: its own entry, else the one for all of them. */
+function repositoryFor(input: PlatformFilePreviewInput, app: SettledApp): { url?: string; branch?: string } {
+  const own = input.repositories && Object.hasOwn(input.repositories, app.ref) ? input.repositories[app.ref] : undefined;
+  return own ? { url: own.url, branch: own.branch ?? input.branch } : { url: input.repository, branch: input.branch };
+}

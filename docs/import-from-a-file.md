@@ -13,10 +13,52 @@ deployed by the import, and nothing on the other platform is changed or even con
 | Heroku | `app.json`, `Procfile`, or both | process type; the `release` process becomes the command before a deploy |
 | Railway | `railway.json` or `railway.toml` | file (it describes one service); a service with `cronSchedule` is listed and not created |
 | Zeabur | a template (`apiVersion: zeabur.com/v1`) | service |
+| Dokku | `dokku.txt`, written by [this command](#from-a-dokku-server) | app |
 | any | `.env` | adds values to the files above; alone, it makes one app with these variables |
 
 Choose the files of one platform at a time, up to 512 KB each and 1 MB together. `railway.ts` is a program: it is never
 run. Export its settings as `railway.json`.
+
+## From a Dokku server
+
+Dokku keeps the settings on the server and has no project file. Run this on the Dokku server and choose the `dokku.txt`
+it writes:
+
+```bash
+{
+  ask() {
+    echo "\$ dokku $*"; out=$(dokku "$@" 2>&1 </dev/null); code=$?
+    printf '%s\n' "$out" | sed -e 's#://[^/@ ]*@#://#g' -e 's/^\( *Docker options [^:]*: *\)[^ ].*$/\1set/'
+    echo "[exit $code]"
+  }
+  ask version; ask plugin:list; ask apps:list
+  for app in $(dokku --quiet apps:list); do
+    for q in apps:report builder:report config:keys docker-options:report domains:report git:report ports:report ps:report ps:scale resource:report storage:list; do
+      ask "$q" "$app"
+    done
+  done
+} > dokku.txt
+```
+
+It only reads. Of variables it asks for the names; a login inside a repository address and the values of Docker options
+are left out. For the values of an app, export them into a file named after the app and choose it together with
+`dokku.txt`:
+
+```bash
+dokku config:export --format envfile shop > shop.env
+```
+
+`shop.env` goes to the app `shop` and to no other. A value from any other `.env` goes to an app only when no second app
+names that variable, because the apps of one server have nothing to do with each other.
+
+- Each app needs its repository, which Dokku only knows when it was deployed with `git:sync`. Enter it in the preview,
+  one for each app. An app that was deployed from an image runs that image.
+- Only the `web` process comes over. Add an app for each of the others.
+- Databases of Dokku plugins are not read. Create them here, move their data and link them to the app.
+- Scheduled tasks and health checks that are written in the repository (`app.json`) are not in Dokku's answers.
+
+This was made with the output of Dokku 0.38 for apps that were not built yet. Compare the preview with your apps before
+you create them.
 
 ## What comes over
 
@@ -32,7 +74,7 @@ run. Export its settings as `railway.json`.
 - **No value yet**: variables whose value is not in the file, by name and with the reason. Most platforms keep secret
   values outside the project file: export them as a `.env` file and paste it into *Variables*. The processes of one
   Fly or Heroku app all get them, as they do there. Of other files with several apps, each app gets the variables it
-  names, and names that no app uses are listed.
+  names, and names that no app uses are listed. Dokku has [its own rule](#from-a-dokku-server).
 - **Not carried over**: every setting that has no counterpart here, whose value cannot be used, or that the import does
   not know. Nothing is dropped without a line.
 

@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import { parseDotenv, type DotenvRow } from "./dotenv";
+import { addDokkuValues, isDokkuReport, readDokku } from "./dokku";
 import { Fields, Notes, PlatformFileError } from "./fields";
 import { readFly } from "./fly";
 import { parseProcfile, readHeroku } from "./heroku";
@@ -64,7 +65,7 @@ function parseText(file: PlatformFile, syntax: Syntax): Record<string, unknown> 
 
 interface Recognised {
   format: PlatformFormat;
-  /** The parsed file; absent for a file that is only text (Procfile, .env) or a program. */
+  /** The parsed file; absent for a file that is only text (Procfile, .env, the output of Dokku) or a program. */
   data?: Record<string, unknown>;
   code?: true;
 }
@@ -89,6 +90,7 @@ export function recognise(file: PlatformFile): Recognised {
     if (name === "railway.json" || String(data.$schema ?? "").includes("railway")) return { format: "railway", data };
     if (name === "app.json" || "formation" in data || "buildpacks" in data) return { format: "heroku", data };
   }
+  if (isDokkuReport(file.text)) return { format: "dokku" };
   throw new PlatformFileError("file_unknown", baseName(file.name));
 }
 
@@ -107,10 +109,16 @@ export function readPlatformFiles(files: PlatformFile[], secret: (id: string) =>
   const format = formats[0] ?? "dotenv";
   for (const f of found) if (f.code) notes.add(baseName(f.file.name), "code_file");
 
-  const fleet = format === "dotenv" ? onlyVariables() : fleetOf(format, found, notes, { secret, companion: found.find((f) => baseName(f.file.name).toLowerCase() === "procfile")?.file.text });
+  const fleet =
+    format === "dotenv" ? onlyVariables()
+    : format === "dokku" ? readDokku(found.filter((f) => f.format === "dokku").map((f) => f.file.text), notes)
+    : fleetOf(format, found, notes, { secret, companion: found.find((f) => baseName(f.file.name).toLowerCase() === "procfile")?.file.text });
   if (fleet.apps.length > MAX_APPS || fleet.databases.length > MAX_DATABASES) throw new PlatformFileError("file_too_large");
-  const rows = found.filter((f) => f.format === "dotenv").flatMap((f) => parseDotenv(f.file.text, (line) => notes.add(`${baseName(f.file.name)}:${line}`, "invalid_value")));
-  addValues(fleet, rows, format, notes, found.filter((f) => f.format === format && f.data).length <= 1);
+  const values = found
+    .filter((f) => f.format === "dotenv")
+    .map((f) => ({ name: baseName(f.file.name), rows: parseDotenv(f.file.text, (line) => notes.add(`${baseName(f.file.name)}:${line}`, "invalid_value")) }));
+  if (format === "dokku") addDokkuValues(fleet, values, notes);
+  else addValues(fleet, values.flatMap((v) => v.rows), format, notes, found.filter((f) => f.format === format && f.data).length <= 1);
   const apps = unique(fleet.apps).map((a) => settle(a, notes));
   if (!apps.length && !fleet.databases.length && !notes.list().length) throw new PlatformFileError("nothing_found");
   return { format, apps, databases: unique(fleet.databases), notes: notes.list() };

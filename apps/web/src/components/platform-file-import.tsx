@@ -5,9 +5,10 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useT } from "../i18n/provider";
 import { api, ApiError } from "../lib/api";
-import { byReason, chosenRefs, firstChoice, MAX_ALL_CHARS, MAX_FILE_CHARS, type PlatformFileApp, type PlatformFileInput, type PlatformFilePreview, type PlatformFileResult } from "../lib/platform-file";
+import { byReason, chosenRefs, firstChoice, DOKKU_COMMAND, DOKKU_VALUES_COMMAND, MAX_ALL_CHARS, MAX_FILE_CHARS, type PlatformFileApp, type PlatformFileInput, type PlatformFilePreview, type PlatformFileResult } from "../lib/platform-file";
 import { defaultEnvId } from "../lib/resource-new";
 import { scopeByTeam } from "../lib/team-scope";
+import { CopyBtn } from "./copy-row";
 import { Checkbox, Field, Select, Textarea, TextInput } from "./form";
 import { ProjectPicker } from "./project-picker";
 import { Badge, Btn, Card, EmptyState, SectionCard, Spinner } from "./ui";
@@ -15,6 +16,7 @@ import { Badge, Btn, Card, EmptyState, SectionCard, Spinner } from "./ui";
 const text: React.CSSProperties = { margin: 0, fontSize: 13, lineHeight: 1.5, color: "var(--c-tx2)" };
 const small: React.CSSProperties = { ...text, fontSize: 12, overflowWrap: "anywhere" };
 const list: React.CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 14 };
+const code: React.CSSProperties = { margin: 0, padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", fontSize: 12, lineHeight: 1.5, overflowX: "auto" };
 const grid: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, alignItems: "start" };
 
 /** The hub names a code for everything it can say about a file; anything else is its own sentence. */
@@ -120,6 +122,7 @@ function Choose({ onChecked }: { onChecked: (input: PlatformFileInput, preview: 
         <Field label={t("platformFile.files")} htmlFor="pf-files" hint={t("platformFile.filesHint")}>
           <input id="pf-files" type="file" multiple onChange={(e) => void pick(e.target.files)} style={{ minHeight: 44, fontSize: 13, maxWidth: "100%" }} />
         </Field>
+        <FromDokku />
         {tooLarge && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{t("platformFile.tooLarge")}</span>}
         <Field label={t("platformFile.variables")} htmlFor="pf-env" hint={t("platformFile.variablesHint")}>
           <Textarea id="pf-env" rows={4} value={variables} onChange={(e) => setVariables(e.target.value)} autoComplete="off" spellCheck={false} />
@@ -169,13 +172,32 @@ function Choose({ onChecked }: { onChecked: (input: PlatformFileInput, preview: 
   );
 }
 
+/** Dokku keeps its settings on the server: the command that writes them to a file. */
+function FromDokku() {
+  const t = useT();
+  return (
+    <details>
+      <summary style={{ cursor: "pointer", fontSize: 13, minHeight: 44, display: "flex", alignItems: "center" }}>{t("platformFile.dokku.title")}</summary>
+      <div style={{ display: "grid", gap: 10, minWidth: 0 }}>
+        <p style={text}>{t("platformFile.dokku.hint")}</p>
+        <pre className="mono" tabIndex={0} style={code}>{DOKKU_COMMAND}</pre>
+        <div><CopyBtn text={DOKKU_COMMAND} label={t("platformFile.dokku.copy")} className="phone-wide" /></div>
+        <p style={text}>{t("platformFile.dokku.values")}</p>
+        <pre className="mono" tabIndex={0} style={code}>{DOKKU_VALUES_COMMAND}</pre>
+        <p style={{ ...text, color: "var(--c-am)" }}>{t("platformFile.dokku.built")}</p>
+      </div>
+    </details>
+  );
+}
+
 function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; preview: PlatformFilePreview; onBack: () => void; onDone: (r: PlatformFileResult) => void }) {
   const t = useT();
   const qc = useQueryClient();
   const errorText = useErrorText();
   const [picked, setPicked] = useState(() => firstChoice(preview));
+  const [repositories, setRepositories] = useState<Record<string, RepositoryText>>({});
   const apply = useMutation({
-    mutationFn: () => api.applyPlatformFile({ ...input, ...chosenRefs(preview, picked) }),
+    mutationFn: () => api.applyPlatformFile({ ...input, ...chosenRefs(preview, picked), ...repositoriesOf(repositories, picked) }),
     onSuccess: (r) => {
       for (const queryKey of [["apps"], ["databases"], ["projects"]]) void qc.invalidateQueries({ queryKey });
       onDone(r);
@@ -187,7 +209,7 @@ function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; 
       if (!next.delete(ref)) next.add(ref);
       return next;
     });
-  const homeless = preview.apps.filter((a) => picked.has(a.ref) && a.needsRepository).map((a) => a.name);
+  const homeless = preview.apps.filter((a) => picked.has(a.ref) && a.needsRepository && !repositories[a.ref]?.url.trim()).map((a) => a.name);
   const empty = !preview.apps.length && !preview.databases.length;
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -199,7 +221,7 @@ function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; 
             <ul style={{ ...list, marginBottom: 20 }}>
               {preview.databases.map((d) => (
                 <li key={d.ref}>
-                  <Pick name={d.name} note={[d.engine, d.version].filter(Boolean).join(" ")} checked={picked.has(d.ref)} blocked={d.exists ? t("platformFile.exists") : null} onChange={() => flip(d.ref)} />
+                  <Choice name={d.name} note={[d.engine, d.version].filter(Boolean).join(" ")} checked={picked.has(d.ref)} blocked={d.exists ? t("platformFile.exists") : null} onChange={() => flip(d.ref)} />
                 </li>
               ))}
             </ul>
@@ -209,15 +231,18 @@ function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; 
           <>
             <h3 style={{ fontSize: 13, margin: "0 0 8px" }}>{t("platformFile.apps")}</h3>
             <ul style={list}>
-              {preview.apps.map((a) => (
+              {preview.apps.map((a, i) => (
                 <li key={a.ref} style={{ display: "grid", gap: 6 }}>
-                  <Pick
+                  <Choice
                     name={a.name}
                     note={[t(`platformFile.roles.${a.role}`), a.role === "web" && a.port ? t("platformFile.port", { port: a.port }) : null].filter(Boolean).join(" · ")}
                     checked={picked.has(a.ref)}
                     blocked={a.exists ? t("platformFile.exists") : a.usable ? null : t("platformFile.unusable")}
                     onChange={() => flip(a.ref)}
                   />
+                  {a.needsRepository && picked.has(a.ref) && (
+                    <RepositoryFields name={a.name} id={`pf-repo-${i}`} value={repositories[a.ref] ?? NO_REPOSITORY} onChange={(v) => setRepositories((had) => ({ ...had, [a.ref]: v }))} />
+                  )}
                   <AppDetails app={a} />
                 </li>
               ))}
@@ -240,7 +265,30 @@ function Review({ input, preview, onBack, onDone }: { input: PlatformFileInput; 
   );
 }
 
-function Pick({ name, note, checked, blocked, onChange }: { name: string; note: string; checked: boolean; blocked: string | null; onChange: () => void }) {
+type RepositoryText = { url: string; branch: string };
+const NO_REPOSITORY: RepositoryText = { url: "", branch: "" };
+
+/** What was typed for the chosen apps, as the hub takes it. */
+function repositoriesOf(typed: Record<string, RepositoryText>, picked: ReadonlySet<string>): Pick<PlatformFileInput, "repositories"> {
+  const rows = Object.entries(typed).filter(([ref, v]) => picked.has(ref) && v.url.trim());
+  return rows.length ? { repositories: Object.fromEntries(rows.map(([ref, v]) => [ref, { url: v.url.trim(), ...(v.branch.trim() ? { branch: v.branch.trim() } : {}) }])) } : {};
+}
+
+function RepositoryFields({ name, id, value, onChange }: { name: string; id: string; value: RepositoryText; onChange: (v: RepositoryText) => void }) {
+  const t = useT();
+  return (
+    <div style={{ ...grid, paddingLeft: 26 }}>
+      <Field label={t("platformFile.repositoryOf", { name })} htmlFor={id}>
+        <TextInput id={id} value={value.url} onChange={(e) => onChange({ ...value, url: e.target.value })} placeholder="https://github.com/owner/repository" inputMode="url" autoCapitalize="none" />
+      </Field>
+      <Field label={t("platformFile.branchOf", { name })} htmlFor={`${id}-branch`}>
+        <TextInput id={`${id}-branch`} value={value.branch} onChange={(e) => onChange({ ...value, branch: e.target.value })} placeholder="main" autoCapitalize="none" />
+      </Field>
+    </div>
+  );
+}
+
+function Choice({ name, note, checked, blocked, onChange }: { name: string; note: string; checked: boolean; blocked: string | null; onChange: () => void }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", alignItems: "center" }}>
       {blocked ? <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{name}</strong> : <Checkbox checked={checked} onChange={onChange} label={<strong style={{ overflowWrap: "anywhere" }}>{name}</strong>} />}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BRANCH, GIT_URL } from "../../../applications/dto";
+import { guardedRecord } from "../../../common/zod-record";
 import { MISSING_REASONS, NOTE_LEVELS, PLATFORM_FORMATS, type NoteCode } from "./model";
 import { MAX_FILES, MAX_FILE_CHARS } from "./read";
 
@@ -8,11 +9,15 @@ export const PlatformFilePreviewSchema = z
     /** Where the apps go. */
     serverId: z.string().min(1).max(64),
     environmentId: z.string().min(1).max(64),
-    /** The platform's own file (`render.yaml`, `fly.toml`, `app.json` and Procfile, `railway.json`, a Zeabur template) and, if wanted, a `.env`. */
+    /** The platform's own file (`render.yaml`, `fly.toml`, `app.json` and Procfile, `railway.json`, a Zeabur template, the output of the Dokku command) and, if wanted, a `.env`. */
     files: z.array(z.object({ name: z.string().min(1).max(200), text: z.string().max(MAX_FILE_CHARS) }).strict()).min(1).max(MAX_FILES),
     /** The repository of the apps for which the file names none. */
     repository: GIT_URL.optional(),
     branch: BRANCH.optional(),
+    /** The repository of one app, by the ref of the preview: apps that have nothing to do with each other are built from different ones. */
+    repositories: guardedRecord(z.string().min(1).max(200), z.object({ url: GIT_URL, branch: BRANCH.optional() }).strict())
+      .refine((r) => Object.keys(r).length <= 50, "too many entries")
+      .optional(),
     /** The connected Git source that can read a private repository. */
     gitSourceId: z.string().min(1).max(64).optional(),
   })

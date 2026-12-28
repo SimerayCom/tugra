@@ -1,5 +1,5 @@
 /** The platforms whose own project file can be read. A `.env` file only adds values. */
-export const PLATFORM_FORMATS = ["render", "fly", "heroku", "railway", "zeabur", "dotenv"] as const;
+export const PLATFORM_FORMATS = ["render", "fly", "heroku", "railway", "zeabur", "dokku", "dotenv"] as const;
 export type PlatformFormat = (typeof PLATFORM_FORMATS)[number];
 
 /** Why something in the file did not become a setting. The web translates `platformFile.note.<code>`. */
@@ -21,6 +21,13 @@ export const NOTE_LEVELS = {
   environment_overrides: "warn",
   code_file: "warn", // the settings are a program; it is never run
   dotenv_unused: "warn", // a variable of the .env file that no app names
+  dotenv_shared: "warn", // several apps that have nothing to do with each other name it
+  processes: "warn", // process types other than web
+  scaled_to_zero: "warn", // it does not run there
+  docker_options: "warn",
+  builder_unknown: "warn", // the platform never built it, or in a way there is no counterpart for
+  service_plugin: "warn", // a database that a plugin of the platform runs
+  report_failed: "warn", // a question the platform did not answer
   too_many: "warn",
 } as const;
 export type NoteCode = keyof typeof NOTE_LEVELS;

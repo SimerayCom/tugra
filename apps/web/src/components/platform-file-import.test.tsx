@@ -8,7 +8,7 @@ import { I18nProvider } from "../i18n/provider";
 import { PlatformFileImport } from "./platform-file-import";
 import { api, ApiError } from "../lib/api";
 import messages from "../i18n/locales/en/platformFile.json";
-import { byReason, chosenRefs, firstChoice, type PlatformFileApp, type PlatformFilePreview } from "../lib/platform-file";
+import { byReason, chosenRefs, DOKKU_COMMAND, DOKKU_VALUES_COMMAND, firstChoice, type PlatformFileApp, type PlatformFilePreview } from "../lib/platform-file";
 
 const app = (over: Partial<PlatformFileApp> = {}): PlatformFileApp => ({
   ref: "service:shop", name: "shop", role: "web", image: null, repository: "https://github.com/acme/shop", branch: "main", buildType: "NIXPACKS", port: 3000,
@@ -73,6 +73,24 @@ describe("the file import", () => {
     expect((screen.getByLabelText(/^Variables/) as HTMLTextAreaElement).value).toBe("A=1");
   });
 
+  it("takes a repository for each app and sends the ones of the chosen apps", async () => {
+    vi.spyOn(api, "previewPlatformFile").mockResolvedValue(preview({ databases: [], apps: ["shop", "blog"].map((name) => app({ ref: `dokku:${name}`, name, needsRepository: true, repository: null, databases: [] })) }));
+    const made = vi.spyOn(api, "applyPlatformFile").mockResolvedValue({ databases: [], apps: [] });
+    show();
+    await check();
+    fireEvent.change(await screen.findByLabelText("Repository of shop"), { target: { value: " https://github.com/acme/shop " } });
+    fireEvent.change(screen.getByLabelText("Branch of shop"), { target: { value: "main" } });
+    expect(screen.getByRole("alert").textContent).toContain("blog");
+    expect(screen.getByRole("alert").textContent).not.toContain("shop");
+    fireEvent.change(screen.getByLabelText("Repository of blog"), { target: { value: "https://github.com/acme/blog" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "blog" })); // typed, then left out
+    expect(screen.queryByLabelText("Repository of blog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create 1 item" }));
+    await waitFor(() => expect(made).toHaveBeenCalled());
+    expect(made.mock.calls[0][0]).toMatchObject({ apps: ["dokku:shop"], repositories: { "dokku:shop": { url: "https://github.com/acme/shop", branch: "main" } } });
+    expect(made.mock.calls[0][0].repositories).not.toHaveProperty("dokku:blog");
+  });
+
   it("names the file and the line that cannot be read", async () => {
     vi.spyOn(api, "previewPlatformFile").mockRejectedValue(new ApiError(400, "file_broken", "file_broken", { file: "fly.toml", line: 7 }));
     show();
@@ -87,6 +105,22 @@ describe("the choice", () => {
     expect([...firstChoice(p)]).toEqual(["service:shop"]);
     expect(chosenRefs(p, firstChoice(p))).toEqual({ apps: ["service:shop"], databases: ["db:main"] });
     expect(byReason([{ key: "A", reason: "x" }, { key: "B", reason: "y" }, { key: "C", reason: "x" }])).toEqual([["x", ["A", "C"]], ["y", ["B"]]]);
+  });
+});
+
+describe("the command for a Dokku server", () => {
+  it("is the one in the docs and asks every question the hub reads", () => {
+    const docs = readFileSync(path.resolve(__dirname, "../../../../docs/import-from-a-file.md"), "utf8");
+    expect(docs).toContain(`\n${DOKKU_COMMAND}\n`);
+    expect(docs).toContain(`\n${DOKKU_VALUES_COMMAND}\n`);
+    const hub = readFileSync(path.resolve(__dirname, "../../../hub-api/src/importer/sources/platform-file/dokku.ts"), "utf8");
+    const read = [.../DOKKU_QUESTIONS = \[([^\]]*)\]/.exec(hub)![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const asked = /for q in ([^;]+);/.exec(DOKKU_COMMAND)![1].split(" ");
+    expect(asked).toEqual(read);
+  });
+
+  it("never asks for the value of a variable", () => {
+    expect(DOKKU_COMMAND).not.toMatch(/config:(?:export|show|get|bundle)|config /);
   });
 });
 

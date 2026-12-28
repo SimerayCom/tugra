@@ -7,12 +7,15 @@ import type { ForeignApp, ForeignBuildPack, ForeignDomain, ForeignEnv, ForeignVo
  * SECRET-FREE: only variable NAMES (`config:keys`), never `config:export`.
  */
 
-/** `=====> <app> <plugin> information` followed by `       Key name:   value` lines → { "key name": "value" } (keys lower-cased). */
+/** `=====> <app> <plugin> information` followed by `       Key name:   value` lines → { "key name": "value" } (keys lower-cased). No pattern
+ *  here: the text can come from a person's file, and one that looks for spaces twice takes very long on a line of nothing but spaces. */
 export function parseReport(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\s{2,}([^:]+?):\s*(.*?)\s*$/.exec(line);
-    if (m && !line.startsWith("=")) out[m[1].trim().toLowerCase()] = m[2];
+    const colon = line.indexOf(":");
+    if (colon < 0 || !/^\s\s/.test(line)) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    if (key) out[key] = line.slice(colon + 1).trim();
   }
   return out;
 }

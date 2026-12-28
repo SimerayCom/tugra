@@ -117,6 +117,23 @@ describe("applying", () => {
     expect(w.databases.create).not.toHaveBeenCalled();
   });
 
+  it("takes the repository of each app, and the common one for the rest", async () => {
+    const w = make();
+    const repositories = { "service:shop": { url: "https://user:hunter2@github.com/acme/web", branch: "live" } };
+    const p = await w.svc.preview("u1", { ...target, repositories });
+    expect(p.apps.map((a) => [a.repository, a.branch, a.needsRepository])).toEqual([["https://github.com/acme/web", "live", false], [null, null, true]]);
+    expect(JSON.stringify(p)).not.toContain("hunter2");
+    await expect(w.svc.apply("u1", { ...all, repository: undefined, repositories })).rejects.toMatchObject({ response: { code: "repository_needed" } });
+    expect(w.databases.create).not.toHaveBeenCalled();
+    await w.svc.apply("u1", { ...all, branch: "main", repositories });
+    expect(w.apps.create.mock.calls.map((c) => c[1])).toEqual([
+      expect.objectContaining({ gitUrl: repositories["service:shop"].url, gitBranch: "live" }),
+      expect.objectContaining({ gitUrl: "https://github.com/acme/shop", gitBranch: "main" }),
+    ]);
+    const unnamed = await w.svc.preview("u1", { ...target, branch: "develop", repositories: { "service:shop": { url: "https://github.com/acme/web" } } });
+    expect(unnamed.apps[0].branch).toBe("develop"); // a repository of its own without a branch: the common one still counts
+  });
+
   it("a refused setting is reported and the others still go in; an unexpected error is not quoted", async () => {
     const w = make();
     w.apps.setBuild.mockRejectedValue(new BadRequestException("no such build"));
