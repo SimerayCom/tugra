@@ -57,7 +57,9 @@ export function opensslVerifiesEd25519(): boolean {
     const { priv, publicKeyB64 } = newPublisher();
     writeFileSync(join(dir, "m"), "probe\n");
     writeFileSync(join(dir, "m.sig"), signDetached(priv, "probe\n"));
-    const lib = join(__dirname, "..", "..", "..", "..", "scripts", "lib", "hostfiles.sh");
+    const lib = join(__dirname, "..", "..", "..", "..", "..", "scripts", "lib", "hostfiles.sh");
+    // a wrong path would look like an openssl that cannot verify, and every rig would quietly run without the check
+    if (!existsSync(lib)) throw new Error(`${lib} is not there`);
     canVerify = spawnSync("bash", ["-c", `. "${lib}"; hf_verify_sig "$1" "$1.sig" "$2"`, "x", join(dir, "m"), publicKeyB64]).status === 0;
   } finally {
     rmSync(dir, { recursive: true, force: true });
