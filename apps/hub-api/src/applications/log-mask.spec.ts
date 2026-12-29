@@ -107,9 +107,13 @@ describe("masking text that a terminal would draw", () => {
   });
 
   it.each([`${E}]`.repeat(131072), `${E}[`.repeat(131072), `${E}]${"a".repeat(262144)}`, `${E}[${"1".repeat(262144)}`, "\\u001b[".repeat(43691), "\u009d".repeat(262144), "\u009da".repeat(131072), `\u009d${"a".repeat(262144)}`].map((t, i) => [i, t] as const))("256 KiB of codes (#%i) are read in well under a second", (_i, text) => {
-    const t0 = performance.now();
-    maskLogText(text, values);
-    expect(performance.now() - t0).toBeLessThan(500);
+    // The best of three: a pause of a busy machine is not the masking's time, and a slow pattern is slow each time.
+    const took = [1, 2, 3].map(() => {
+      const t0 = performance.now();
+      maskLogText(text, values);
+      return performance.now() - t0;
+    });
+    expect(Math.min(...took)).toBeLessThan(500);
   });
 });
 
@@ -126,9 +130,13 @@ describe("masking a hostile log line", () => {
 
   it.each(adversarial.map((t, i) => [i, t] as const))("a 256 KiB line (#%i) masks in well under a second", (_i, text) => {
     expect(text.length).toBeGreaterThanOrEqual(262144);
-    const t0 = performance.now();
-    maskLogText(text, []);
-    expect(performance.now() - t0).toBeLessThan(500);
+    // The best of three: a pause of a busy machine is not the masking's time, and a slow pattern is slow each time.
+    const took = [1, 2, 3].map(() => {
+      const t0 = performance.now();
+      maskLogText(text, []);
+      return performance.now() - t0;
+    });
+    expect(Math.min(...took)).toBeLessThan(500);
   });
 
   it("still masks the credential of a URL that follows a long run, and of a scheme with punctuation", () => {
