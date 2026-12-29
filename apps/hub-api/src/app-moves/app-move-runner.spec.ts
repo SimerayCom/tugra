@@ -1209,6 +1209,58 @@ describe("AppMoveRunnerService — a Git app is built at the commit it runs, on 
     expect(w.move.warnings).toEqual([]);
   });
 
+  it("waits for a cleanup that runs on one of the two servers before it makes the image, and can be cancelled meanwhile", async () => {
+    const w = git();
+    let held = 3;
+    w.prisma.$queryRaw = async () => {
+      expect(w.move.phase === "PRECHECK" ? w.onHost("prebuild") : []).toEqual([]);
+      return [{ held: held-- > 0 }];
+    };
+    await go(w);
+    expect(held).toBeLessThan(0);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("prebuild")).toHaveLength(1);
+
+    const c = git();
+    c.prisma.$queryRaw = async () => {
+      c.move.cancelRequested = true;
+      return [{ held: true }];
+    };
+    await go(c);
+    expect(c.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "cancelled", failurePhase: "PRECHECK" });
+    expect(c.onHost("prebuild")).toEqual([]);
+    expect(c.running).toEqual({ s1: true, s2: false });
+  });
+
+  it("the images of a project move wait for a cleanup too, until the project move is cancelled", async () => {
+    const w = git();
+    w.projectMoves.push({ id: "pm1", cancelRequested: false });
+    let looks = 0;
+    w.prisma.$queryRaw = async () => {
+      if (++looks === 3) w.projectMoves[0].cancelRequested = true;
+      return [{ held: true }];
+    };
+    const runner = w.build();
+    await expect(runner.stagePrebuild(APP_ID, "s1", "s2", "pm1", 0)).rejects.toMatchObject({ reason: "cancelled" });
+    expect(looks).toBe(3);
+    expect(w.onHost("prebuild")).toEqual([]);
+
+    w.projectMoves[0].cancelRequested = false;
+    w.prisma.$queryRaw = async () => [{ held: false }];
+    expect(await runner.stagePrebuild(APP_ID, "s1", "s2", "pm1", 0)).toBe("built");
+    expect(w.onHost("prebuild")).toHaveLength(1);
+  });
+
+  it("volumes that travel while the app still serves come after the image, and the move says that the image is there", async () => {
+    for (const precopy of [true, false]) {
+      const w = git();
+      w.move.plan = { ...(w.move.plan as object), precopy };
+      await go(w);
+      expect(w.move.phase).toBe("COMPLETED");
+      expect(typeof (w.move.plan as { imageReadyAt?: string }).imageReadyAt).toBe(precopy ? "string" : "undefined");
+    }
+  });
+
   it("a failed pre-build rolls back without the source ever being stopped, and the target's image is removed", async () => {
     const w = git();
     const g = guard(w);

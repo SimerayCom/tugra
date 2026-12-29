@@ -97,7 +97,7 @@ export interface RunnerTiming {
   agentReconnectWaitMs: number;
   /** Poll interval of that wait. */
   agentPollMs: number;
-  /** How long PRECHECK waits for a user deploy that is RUNNING to finish before it gives up (rolls back, source untouched). */
+  /** How long PRECHECK waits for a user deploy that is RUNNING to finish before it gives up (rolls back, source untouched). It also waits that long for a cleanup, then goes on. */
   userDeployWaitMs: number;
   /** How long the build after a move waits for a server on which nothing builds or moves, and how often it looks (also while it runs, to give way). */
   warmBuildWaitMs: number;
@@ -294,7 +294,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   }
 
   /** Stamp a moment into the move's stored plan, once (a resumed run keeps the first). */
-  private async stampPlan(id: string, key: "sourceStoppedAt" | "targetServedAt"): Promise<void> {
+  private async stampPlan(id: string, key: "sourceStoppedAt" | "targetServedAt" | "imageReadyAt"): Promise<void> {
     const m = await this.load(id);
     const plan = this.plan(m) as Record<string, unknown>;
     if (typeof plan[key] === "string") return;
@@ -397,7 +397,10 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         // never having stopped, and the downtime window holds only the data sync + start + switch.
         await this.prebuild(run, id);
         // matrix row 97 (opt-in): the volumes travel once while the app still serves; only the delta waits for the stop
-        if (this.plan(move).precopy === true) await this.precopyVolumes(run, id);
+        if (this.plan(move).precopy === true) {
+          await this.stampPlan(id, "imageReadyAt"); // a cleanup need not wait for the volumes
+          await this.precopyVolumes(run, id);
+        }
         await this.stopSource(run, id);
         await this.transfer(run, id);
       }
@@ -493,6 +496,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
     if (!app || app.serverId !== move.sourceServerId) throw new MoveAbort("changed_under_us", "PRECHECK");
+    if (app.source !== "IMAGE") await this.waitForCleanup(run, id, [move.sourceServerId, move.targetServerId]);
     if (app.source === "COMPOSE") await this.carryComposeRunning(run, app, id, move.sourceServerId, move.targetServerId, 0, true);
     const bp = await this.apps.moveBuildPlan(app, id);
     if (bp.git && !bp.pin) await this.warn(id, "move_build_unpinned");
@@ -519,17 +523,40 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number, onStaged?: (tags: string[]) => Promise<void> | void, onCarry?: CarryProgress): Promise<"built" | "skipped"> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) return "skipped";
+    const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
+    if (app.source !== "IMAGE") await this.waitForCleanup(run, stagingId, [srcServerId, dstServerId], true);
     if (app.source === "COMPOSE") {
-      const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
       return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx, false, onStaged, onCarry)) > 0 ? "built" : "skipped";
     }
     const bp = await this.apps.moveBuildPlan(app, stagingId);
     if (!bp.prebuild || !bp.pin) return "skipped";
     const version = stagedPrebuildVersion(bp.pin.sha);
     if (!version) return "skipped";
-    const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
     await this.buildFor(run, app, stagingId, srcServerId, dstServerId, bp.pin, version, { stagingId, idx, ...(onCarry ? { onProgress: onCarry } : {}) });
     return "built";
+  }
+
+  /**
+   * A cleanup that runs on one of the servers would remove what the image is made with. The move is on record by now, so no new one starts
+   * (see takeCleanupHold); one that had started is waited for. One that takes very long is not: a build that fails then ends the move with
+   * the app still serving on the source. `project`: `id` is a project move's.
+   */
+  private async waitForCleanup(run: MoveRun, id: string, serverIds: readonly string[], project = false): Promise<void> {
+    const until = Date.now() + this.timing.userDeployWaitMs;
+    let noted = false;
+    for (const serverId of new Set(serverIds)) {
+      while (await this.prisma.$transaction((tx) => lockServer(tx, serverId))) {
+        if (!noted) {
+          noted = true;
+          this.note(run, "waiting for a disk cleanup on the server to finish");
+          await this.flushLog(run);
+        }
+        await this.checkpoint(run, id, "PRECHECK");
+        if (project && (await this.prisma.projectMove.findUnique({ where: { id }, select: { cancelRequested: true } }))?.cancelRequested) throw new MoveAbort("cancelled", "PRECHECK");
+        if (Date.now() > until) return;
+        await this.sleep(this.timing.deployPollMs);
+      }
+    }
   }
 
   /** Build `tugra_<app>:<version>` at `pin` where the memory is (see moveBuildHost) and make sure the target ends up holding it. */

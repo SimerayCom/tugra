@@ -531,6 +531,7 @@ export class ProjectMoveRunnerService {
             delete st.progress;
             await save().catch(() => undefined);
             if (!(e instanceof MoveAbort)) throw this.wrap(e, "prebuild_failed");
+            if (e.reason === "cancelled") throw new StepError("cancelled"); // while it waited for a cleanup: no image failed
             plan.prebuildFailure = { app: it.name, detail: (e.detail ?? e.reason).replace(/\s+/g, " ").trim().slice(-400) };
             await save();
             await this.audit.log({ actor: "system", action: "project.move.prebuild-failed", target: row.id, meta: { app: it.name, reason: e.reason, detail: plan.prebuildFailure.detail } }).catch(() => undefined);

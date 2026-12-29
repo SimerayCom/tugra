@@ -48,7 +48,10 @@ export async function lockClusterBuild(tx: Pick<Prisma.TransactionClient, "$quer
   return (rows ?? []).some((r) => r.held === true);
 }
 
-/** A deployment that runs on the server or builds on it (a swarm app builds on a manager of its cluster), or the build after a move. */
+/**
+ * A deployment that runs on the server or builds on it (a swarm app builds on a manager of its cluster), a move that still makes its image
+ * (on the new server, or on the old one when the new one is small), or the build after a move.
+ */
 async function somethingRuns(tx: Prisma.TransactionClient, serverId: string, now: number): Promise<boolean> {
   const deploys = await tx.deployment.count({
     where: { status: "RUNNING", application: { OR: [{ serverId }, { buildServerId: serverId }, { cluster: { servers: { some: { id: serverId, swarmRole: "MANAGER" } } } }] } },
@@ -56,7 +59,18 @@ async function somethingRuns(tx: Prisma.TransactionClient, serverId: string, now
   if (deploys > 0) return true;
   const warm = await tx.appMove.findMany({ where: { targetServerId: serverId, warmBuild: { path: ["state"], equals: "running" } }, select: { warmBuild: true } });
   // one that says "running" long after any build ends was left behind by a hub that went away
-  return warm.some((m) => now - Date.parse(parseWarmBuild(m.warmBuild)?.at ?? "") < WARM_BUILD_STALE_MS);
+  const recent = (at: number): boolean => now - at < WARM_BUILD_STALE_MS;
+  if (warm.some((m) => recent(Date.parse(parseWarmBuild(m.warmBuild)?.at ?? "")))) return true;
+  const at = { OR: [{ sourceServerId: serverId }, { targetServerId: serverId }] };
+  /** Under way, and its plan has none of `done`. */
+  const making = (m: { plan: unknown; heartbeatAt: Date | null }, ...done: string[]): boolean =>
+    !!m.heartbeatAt && recent(m.heartbeatAt.getTime()) && !done.some((k) => (m.plan as Record<string, unknown> | null)?.[k]);
+  // before its app stops a move makes the image (a cheap one has none); volumes that travel after that (`imageReadyAt`) need nothing a cleanup removes
+  const moves = await tx.appMove.findMany({ where: { phase: "PRECHECK", ...at }, select: { plan: true, heartbeatAt: true } });
+  if (moves.some((m) => making(m, "imageReadyAt", "cheap"))) return true;
+  // a project move makes the images of all its apps first
+  const projects = await tx.projectMove.findMany({ where: { phase: "MOVING", ...at }, select: { plan: true, heartbeatAt: true } });
+  return projects.some((m) => making(m, "prebuilt"));
 }
 
 /** Take the server for a cleanup. Throws {@link CleanupBlocked}. */

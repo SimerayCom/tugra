@@ -4,6 +4,7 @@ export function onIdleServer<T extends object>(prisma: T): T {
   p.server = Object.assign({ updateMany: async () => ({ count: 1 }) }, p.server);
   p.deployment ??= { count: async () => 0 };
   p.appMove ??= { findMany: async () => [] };
+  p.projectMove ??= { findMany: async () => [] };
   p.$queryRaw ??= async () => [{ held: null }];
   p.$executeRaw ??= async () => 1;
   p.$transaction ??= (fn: (tx: unknown) => unknown) => fn(p);

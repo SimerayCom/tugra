@@ -65,7 +65,7 @@ interface Opts {
   /** What the image carry does: ok (default), or a failure with this reason. */
   imageFail?: "id_mismatch" | "source_missing" | "agent_offline";
   /** Give the runner the app-move runner's pre-build step; this app id's build fails (out of memory). */
-  prebuild?: { failApp?: string; /** The pre-build carries its image to the target in two parts (a source-built image). */ carry?: boolean };
+  prebuild?: { failApp?: string; cancelApp?: string; /** The pre-build carries its image to the target in two parts (a source-built image). */ carry?: boolean };
   /** Give the runner the app-move runner too (the deferred domain work of a writer's move), and what each child move recorded of its own stop and serve. */
   appRunner?: boolean;
   /** The redeploy of a frozen writer answers a QUEUED deployment; it then ends as `ends` after `polls` looks (or never), and the app runs afterwards unless `running` is false. */
@@ -397,6 +397,10 @@ function make(o: Opts = {}) {
             await new Promise((r) => setTimeout(r, 0));
             w.calls.push(`prebuild.carrying:${appId}:${shown()}`);
             onCarry?.(2, 2, 1000);
+          }
+          if (o.prebuild?.cancelApp === appId) {
+            w.move.cancelRequested = true;
+            throw new MoveAbort("cancelled", "PRECHECK");
           }
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
           await onStaged?.([`localhost/tugra-exact/app-${appId}:aaaaaaaaaaaa`]); // the tag staging put on the target
@@ -1830,6 +1834,15 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     // what the plan does hold is shown
     plan.apps.a1 = { ...plan.apps.a1, progress: stale } as never;
     expect((svc as unknown as { refreshItems: (i: unknown, p: unknown) => Array<Record<string, unknown>> }).refreshItems(items, plan)[0].progress).toEqual(stale);
+  });
+
+  it("a cancel while an app's image waits for a cleanup ends the move as cancelled, not as a failed build", async () => {
+    const { svc, w } = make({ prebuild: { cancelApp: "a1" } });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("cancelled");
+    expect(planOf(w).prebuildFailure).toBeUndefined();
+    expect(w.audits.some((a) => a.action === "project.move.prebuild-failed")).toBe(false);
+    expect([...w.apps.values()].every((a) => a.status === "RUNNING" && a.serverId === "s1")).toBe(true);
   });
 
   it("a build that fails ends the move before any copy or stop, with the app and the reason on the move", async () => {

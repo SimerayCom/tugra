@@ -227,7 +227,7 @@ describe("CleanupRunnerService: the journal trim through the catalog", () => {
 });
 
 describe("CleanupRunnerService: a server where something runs, or that cannot be read", () => {
-  const setup = (o: { count?: jest.Mock; warm?: object[]; held?: boolean; stored?: Record<string, unknown> } = {}) => {
+  const setup = (o: { count?: jest.Mock; warm?: object[]; moves?: object[]; projects?: object[]; held?: boolean; stored?: Record<string, unknown> } = {}) => {
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 1GB" });
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const update = jest.fn().mockResolvedValue({});
@@ -236,17 +236,21 @@ describe("CleanupRunnerService: a server where something runs, or that cannot be
     const prisma = onIdleServer({
       server: { findUnique: jest.fn().mockResolvedValue({ ...server, ...o.stored }), update, updateMany },
       deployment: { count: o.count ?? jest.fn().mockResolvedValue(0) },
-      appMove: { findMany: jest.fn().mockResolvedValue(o.warm ?? []) },
+      appMove: { findMany: jest.fn(async (q: { where: { phase?: string } }) => (q.where.phase === "PRECHECK" ? o.moves : o.warm) ?? []) },
+      projectMove: { findMany: jest.fn(async () => o.projects ?? []) },
       $queryRaw: async () => [{ held: o.held ?? null }],
       $executeRaw: async (q: TemplateStringsArray) => (sql.push(q.join("?")), 1),
     });
     const svc = new CleanupRunnerService(prisma as never, { log } as unknown as AuditService, { sendCommand, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
-    return { svc, sendCommand, updateMany, update, log, sql };
+    return { svc, sendCommand, updateMany, update, log, sql, prisma };
   };
+  const move = (plan: object = {}, hoursAgo = 0) => ({ plan, heartbeatAt: new Date(Date.now() - hoursAgo * 3_600_000) });
   const running = { warmBuild: { state: "running", at: new Date().toISOString() } };
   const cases: [string, Parameters<typeof setup>[0], "busy" | "unknown", number][] = [
     ["a deploy runs or builds there", { count: jest.fn().mockResolvedValue(1) }, "busy", 409],
     ["the build after a move runs there", { warm: [running] }, "busy", 409],
+    ["a move makes the app's image there before the app stops", { moves: [move({ cheap: false })] }, "busy", 409],
+    ["a project move makes the images of its apps there", { projects: [move()] }, "busy", 409],
     ["another cleanup holds it", { held: true }, "busy", 409],
     ["the running deploys cannot be counted", { count: jest.fn().mockRejectedValue(new Error("db")) }, "unknown", 503],
   ];
@@ -266,6 +270,20 @@ describe("CleanupRunnerService: a server where something runs, or that cannot be
   it("a build after a move that says it runs since yesterday was left behind and holds up nothing", async () => {
     const t = setup({ warm: [{ warmBuild: { state: "running", at: new Date(Date.now() - 24 * 3_600_000).toISOString() } }] });
     expect(await t.svc.runCleanup("s1")).toMatchObject({ ok: true, reclaimed: "1.0GB" });
+  });
+
+  it("a move holds up nothing once its image is there, when it has none to make, or when its hub went away", async () => {
+    const done = [{ moves: [move({ imageReadyAt: new Date().toISOString() })] }, { moves: [move({ cheap: true })] }, { moves: [move({}, 24)] }, { moves: [{ plan: {}, heartbeatAt: null }] }, { projects: [move({ prebuilt: true })] }, { projects: [move({}, 24)] }];
+    for (const o of done) expect(await setup(o).svc.runCleanup("s1")).toMatchObject({ ok: true, reclaimed: "1.0GB" });
+  });
+
+  it("the moves that count: to the server, and from it, since a small new server has the old one build", async () => {
+    const t = setup();
+    await t.svc.runCleanup("s1");
+    const OR = [{ sourceServerId: "s1" }, { targetServerId: "s1" }];
+    const p = t.prisma as unknown as { appMove: { findMany: jest.Mock }; projectMove: { findMany: jest.Mock } };
+    expect(p.appMove.findMany.mock.calls.map((c) => c[0].where)).toContainEqual({ phase: "PRECHECK", OR });
+    expect(p.projectMove.findMany.mock.calls[0][0].where).toEqual({ phase: "MOVING", OR });
   });
 
   it("the deploys that count: run there, build there, or are built by a swarm manager there", async () => {
