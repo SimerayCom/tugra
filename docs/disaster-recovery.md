@@ -176,13 +176,17 @@ An older version does not know what a newer one added. While the newer version s
 
 - **Members whose role is limited to projects:** remove them from the team, or give them the *Viewer* role with the projects you choose.
 - **Volume backups that start the app again before the upload:** set them to stop the app for the whole backup.
+- **Deployments that wait for an approval, a passed test or the end of a freeze:** cancel them. The older version does not know these
+  checks: it starts what waits, and every new deployment too.
+- **Write-only variables:** the older version shows their values again to everyone who may read variables. Take out the ones that these
+  people must not see.
 - **Monitors for scheduled jobs:** pause them.
 - **Status pages:** delete all but one of each team that has several. The older version shows one of them, and its *Delete page* deletes all.
 - **A DNS switch with DigitalOcean** that is still open: finish it or undo it.
 - **Servers that refuse signed scripts for cleanup:** take `cleanup` out of `/etc/tugra/agent-catalog-only`.
 - Turn automatic updates off, and wait until no backup, restore or deployment runs.
 
-The first two matter most when you put the older version back and keep the database. These settings came after 0.1.0-beta.105, so they
+The first four matter most when you put the older version back and keep the database. These settings came after 0.1.0-beta.105, so they
 concern a return to that version or an earlier one.
 
 ### Restoring an in-app (gpg-encrypted) backup
