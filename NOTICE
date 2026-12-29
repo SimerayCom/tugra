@@ -77,6 +77,10 @@ apps/web/src/components/reui is adapted from the free components of ReUI, and
 apps/web/src/components/shadcn from shadcn/ui. The colours, sizes and texts were
 changed for Tugra.
   Source:  https://reui.io (ReUI), https://ui.shadcn.com (shadcn/ui)
+  Version: ReUI 2.8.1, https://github.com/keenthemes/reui at commit
+           57d554fb4fabd68b35d5b85066b915cb78db9621;
+           shadcn/ui, https://github.com/shadcn-ui/ui, the files as of commit
+           c257f688cf4de7ec10cc1be84cad29cd4631182c
   License: MIT
 
   Copyright (c) 2025 Keenthemes Inc (ReUI)
