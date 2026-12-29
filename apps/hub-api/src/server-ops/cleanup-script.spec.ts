@@ -47,8 +47,8 @@ describe("buildCleanupScript", () => {
     expect(script).not.toContain("image prune -a"); // no `-a`: tagged rollback images are left to the hub's keep-5
   });
 
-  it("adds `docker volume prune` when requested (destructive, opt-in)", () => {
-    expect(buildCleanupScript({ volumes: true })).toContain("docker volume prune -f || rc=1");
+  it("removes unnamed volumes only, and only when requested: an engine before 23 would take named ones too", () => {
+    expect(buildCleanupScript({ volumes: true })).toContain("docker volume prune -f --filter label=com.docker.volume.anonymous || rc=1");
   });
 
   it("clamps the retention window (floored, min 1h, max 1y, non-finite → default)", () => {

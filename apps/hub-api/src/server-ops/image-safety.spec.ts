@@ -68,7 +68,7 @@ describe("the server cleanup never removes an image a pin or a container uses", 
     for (const bad of ["docker rmi -f abc", "docker rmi --force abc", "docker image rm -f abc", "docker image prune -a -f", "docker image prune -af", "docker image prune --all", "docker system prune -f", "docker rmi -f $(docker images -q)"]) {
       expect(FORCED_IMAGE_REMOVAL.test(bad)).toBe(true);
     }
-    for (const ok of ["docker rmi tugra_abc:v1", "docker image prune -f", "docker builder prune -af --filter until=1h", "docker rm -f tugra_abc", "docker volume prune -f"]) {
+    for (const ok of ["docker rmi tugra_abc:v1", "docker image prune -f", "docker builder prune -af --filter until=1h", "docker rm -f tugra_abc", "docker volume prune -f --filter label=com.docker.volume.anonymous"]) {
       expect(FORCED_IMAGE_REMOVAL.test(ok)).toBe(false);
     }
   });

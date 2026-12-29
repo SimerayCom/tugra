@@ -222,7 +222,7 @@ func cleanupPrune(args map[string]string) (string, error) {
 		"docker builder prune -af --keep-storage " + strconv.Itoa(keepGb) + "GB",
 	}
 	if args["volumes"] == "true" {
-		steps = append(steps, "docker volume prune -f")
+		steps = append(steps, "docker volume prune -f --filter label=com.docker.volume.anonymous")
 	}
 	out := "rc=0; "
 	for _, s := range steps {

@@ -14,8 +14,8 @@
  *   1. `docker image prune -f`        — dangling (untagged) layers from rebuilds; never a tagged rollback image.
  *   2. `docker builder prune -af`     — BuildKit cache older than the retention window; the big reclaim on a
  *      `--filter until`                 build host (only cost is a slower next build).
- * `volumes` (opt-in, default off) also prunes unused anonymous volumes (`docker volume prune -f` leaves
- * named/managed volumes alone on modern engines) — destructive, so it stays an explicit choice. Only the automatic
+ * `volumes` (opt-in, default off) also prunes unused anonymous volumes (only what carries
+ * docker's own label for them, so a named/managed volume stays on every engine) — destructive, so it stays an explicit choice. Only the automatic
  * runs use it: a cleanup a person approves removes the volumes on its list one by one (cleanup-volumes.ts).
  *
  * Steps run best-effort (each `|| rc=1`), so one hiccup (a concurrent prune, an unsupported builder) never
@@ -95,7 +95,9 @@ export function buildCleanupScript({
     // filter alone let it grow to 40-70 GB (4 Dec 2026). The newest cache up to the cap stays (fast rebuilds), the rest goes.
     `docker builder prune -af --keep-storage ${keepGb}GB`,
   ];
-  if (volumes) steps.push("docker volume prune -f");
+  // By the label docker gives a volume without a name: engines before 23 would remove unused named volumes as well. Those engines do not
+  // set the label, so nothing is removed there.
+  if (volumes) steps.push("docker volume prune -f --filter label=com.docker.volume.anonymous");
   return `rc=0; ${steps.map((s) => `${s} || rc=1`).join("; ")}; exit $rc`;
 }
 
