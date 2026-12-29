@@ -35,6 +35,11 @@
   "analyzing": "İnceleniyor…",
   "aiAnalysis": "Yapay zekâ önerisi, uygulamadan önce kontrol edin",
   "aiFailed": "İnceleme başarısız oldu",
+  "aiPreviewTitle": "{provider} hizmetine gidecek metin",
+  "aiPreviewNote": "Bu metin uygulamanın adı, durumu ve çıkış koduyla birlikte {provider} hizmetine ({model}) gönderilir. Tugra'nın bildiği gizli değerler kapatıldı. Dışarı çıkmaması gereken başka bir şey var mı diye bakın.",
+  "aiPreviewCut": "Günlük daha uzun, yalnız sonu gönderilir.",
+  "aiPreviewChanged": "Siz bu metni açtıktan sonra gönderilecek içerik değişti, bu yüzden hiçbir şey gönderilmedi. Yeniden okuyun.",
+  "aiSend": "{provider} hizmetine gönder",
   "clusterStatefulHint": "Bu uygulamanın kalıcı verisi var (adlandırılmış birimler). Kümede, verisinin bulunduğu sunucuda tek kopya olarak çalışır; henüz verisi yoksa yönetici sunucuda başlar.",
   "volumesDataTitle": "Bu uygulama boş birimlerle başlayabilir",
   "volumesDataOn": "Bu adlardaki birimler zaten {server} sunucusunda ve o sunucu uygulamanın kümesinde değil. Hiçbir şey değiştirilmedi.",
@@ -183,6 +188,7 @@
     "retention": "Günlükler sunucuda {days} gün, uygulama başına en çok {mb} MB saklanır.",
     "noPermission": "Rolünüz bu uygulamanın günlüklerini okuyamaz. Bir ekip sahibine sorun."
   },
+  "buildWait_cleanup": "Sırada bekliyor: bu sunucuda temizlik yapılıyor, derleme hemen ardından başlar",
   "depFailLoading": "Neden aranıyor…",
   "depFailLoadError": "Neden yüklenemedi.",
   "depFailRetry": "Tekrar dene",
@@ -281,6 +287,5 @@
   "depDo_disk_full_1": "Sunucuda biraz yer açın.",
   "depDo_disk_full_2": "Yeniden dağıtın.",
   "depWhy_interrupted": "Dağıtım sürerken hub ya da sunucunun ajanı yeniden başladı ve sonuç kurtarılamadı.",
-  "depDo_interrupted_1": "Yeniden dağıtın.",
-  "buildWait_cleanup": "Sırada bekliyor: bu sunucuda temizlik yapılıyor, derleme hemen ardından başlar"
+  "depDo_interrupted_1": "Yeniden dağıtın."
 }

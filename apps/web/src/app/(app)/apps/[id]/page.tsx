@@ -449,6 +449,7 @@ export default function AppDetailPage() {
   const failedDep = tab === "logs" && appData.canWrite && !streamActive && deployments[0]?.status === "FAILED" ? deployments[0] : null;
   const failureBox = failedDep ? (
     <DeployFailureBox
+      key={failedDep.id}
       app={appData}
       depId={failedDep.id}
       locked={moveLocked}

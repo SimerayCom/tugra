@@ -19,6 +19,7 @@ import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.intercept
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { SetTagsSchema, type SetTagsInput } from "../common/tags";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
+import { AnalysisPreviewSchema, AnalyzeDeploymentSchema, type AnalyzeDeploymentInput } from "./deployment-analysis";
 import { DeploymentFailureSchema } from "./deployment-failure";
 import { ArchivedDeploymentLogSchema, ArchivedDeploymentRowSchema, DeploymentDetailSchema, DeploymentRowSchema, toPublicDeployment } from "./deployment-view";
 import { ApplicationsService, AppViewSchema, CloneAppResultSchema, GitSshKeyResultSchema, DomainViewSchema } from "./applications.service";
@@ -262,15 +263,26 @@ export class ApplicationsController {
     return this.deploymentLogs.failure(user.userId, id, depId);
   }
 
+  /** What an AI analysis of this deployment would send, and to whom. Nothing is sent or stored; `analyze` asks for the digest of this answer. */
+  @Get(":id/deployments/:depId/analysis-preview")
+  @Header("Cache-Control", "no-store")
+  @RequireScopes("read:logs") // the text is always masked, so read:secrets changes nothing here
+  @ApiZodResponse(AnalysisPreviewSchema)
+  analysisPreview(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
+    return this.deploymentLogs.analysisPreview(user.userId, id, depId);
+  }
+
   @Post(":id/deployments/:depId/analyze")
   @HttpCode(200)
+  @ApiZodBody(AnalyzeDeploymentSchema, { required: false })
   @RequireScopes("write", "read:secrets") // the log is masked before it is sent, but the summary can still name what a mask does not know
   analyzeDeployment(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
     @Param("depId") depId: string,
+    @Body(new ZodValidationPipe(AnalyzeDeploymentSchema.optional())) dto?: AnalyzeDeploymentInput,
   ) {
-    return this.deploymentLogs.analyze(user.userId, id, depId);
+    return this.deploymentLogs.analyze(user.userId, id, depId, dto?.digest);
   }
 
   @Get(":id/containers")

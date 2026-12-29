@@ -206,7 +206,8 @@ import { EnvWriteError, mergeEnvWrite, visibleEnv, type EnvWrite } from "../secr
 import { readableEnv, writeOnlyLogValues, writeOnlyNames } from "../secret-safety/app-write-only";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
-import { AiService } from "./ai.service";
+import { AiService, type AnalysisRequest } from "./ai.service";
+import { ANALYSIS_PREVIEW_CHANGED, type AnalysisPreview } from "./deployment-analysis";
 import { TeamDefaultsService } from "../teams/team-defaults.service";
 import { normalizeTags } from "../common/tags";
 import { appLinks, appUrl, primaryHostPort } from "../common/app-url";
@@ -4833,22 +4834,37 @@ export class ApplicationsService {
     return { row: d, serving, ...rollbackChoice(earlier.map((e) => trustedRow(app.source, e)), serving, { isCompose: app.source === "COMPOSE", serverId: app.serverId, hasRegistry: !!app.registryId }) };
   }
 
+  /** What an analysis of this deployment would send, for whoever may ask for one. Nothing is sent and nothing is stored. */
+  async analysisPreview(userId: string, appId: string, depId: string, mask: (log: string) => Promise<string>): Promise<AnalysisPreview> {
+    const { provider, model, text, cut, digest } = await this.analysisRequest(userId, appId, depId, mask);
+    return { provider, model, text, cut, digest };
+  }
+
   /**
-   * AI-powered diagnosis of a deployment's logs (opt-in; writer-only). The log leaves the hub, so what is sent is `mask`'s answer, never the
-   * stored text (DeploymentLogsService.analyze); when it throws, nothing is sent.
+   * AI-powered diagnosis of a deployment's logs (opt-in; writer-only). Only what the caller looked at is sent: the request is worked out
+   * again, and when its digest is not the one of the preview (another model, a value that is hidden now, a longer log) nothing leaves the hub.
    */
-  async analyzeDeployment(userId: string, appId: string, depId: string, mask: (log: string) => Promise<string>): Promise<{ analysis: string }> {
+  async analyzeDeployment(userId: string, appId: string, depId: string, digest: string | undefined, mask: (log: string) => Promise<string>): Promise<{ analysis: string }> {
+    const request = await this.analysisRequest(userId, appId, depId, mask);
+    if (request.digest !== digest) {
+      throw new ConflictException({ statusCode: 409, message: digest ? "what would be sent is not what the preview showed; nothing was sent, look at it again" : "nothing was sent: read the analysis preview of this deployment first and send its digest", code: ANALYSIS_PREVIEW_CHANGED });
+    }
+    const analysis = await this.ai.analyze(request);
+    await this.audit.log({ actor: userId, action: "app.deploy.analyze", target: appId });
+    return { analysis };
+  }
+
+  /** The log leaves the hub, so what is prepared is `mask`'s answer, never the stored text (DeploymentLogsService); when it throws, there is no request. */
+  private async analysisRequest(userId: string, appId: string, depId: string, mask: (log: string) => Promise<string>): Promise<AnalysisRequest> {
     const app = await this.requireWrite(userId, appId, "apps:deploy");
     const dep = await this.prisma.deployment.findUnique({ where: { id: depId } });
     if (!dep || dep.appId !== appId) throw new NotFoundException("deployment not found");
     if (!dep.logs) throw new BadRequestException("deployment has no logs to analyze");
-    const analysis = await this.ai.analyze(await mask(dep.logs), {
+    return this.ai.prepare(await mask(dep.logs), {
       appName: app.name,
       status: dep.status,
       exitCode: dep.exitCode,
     });
-    await this.audit.log({ actor: userId, action: "app.deploy.analyze", target: appId });
-    return { analysis };
   }
 
   /** List the app's docker containers (compose: all services) — for the terminal picker. */

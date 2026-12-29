@@ -98,7 +98,7 @@ function make(
   agentWs: Partial<AgentWsServer>,
   deployLogs: DeployLogHub = makeDeployLogs(),
   monitors: MonitorsMock = makeMonitors(),
-  ai: { analyze: jest.Mock } = { analyze: jest.fn().mockResolvedValue("analysis") },
+  ai: { prepare?: jest.Mock; analyze: jest.Mock } = { analyze: jest.fn().mockResolvedValue("analysis") },
   teamDefaults: { resolveDefaultEnvironmentId: jest.Mock } = {
     resolveDefaultEnvironmentId: jest.fn().mockResolvedValue("env-default"),
   },
@@ -2917,42 +2917,64 @@ describe("ApplicationsService", () => {
     await expect(make(prisma, access, {} as AgentWsServer).appLogs("u1", "app1")).rejects.toThrow(/nope/);
   });
 
-  it("analyzeDeployment fetches the deployment and runs AI on its logs", async () => {
-    const dep = { id: "d1", appId: "app1", status: "FAILED", exitCode: 1, logs: "boom" };
-    const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(app) },
-      deployment: { findUnique: jest.fn().mockResolvedValue(dep) },
-    } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const ai = { analyze: jest.fn().mockResolvedValue("fix it") };
-    const out = await make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1", async (log) => `masked ${log}`);
-    expect(ai.analyze).toHaveBeenCalledWith("masked boom", expect.objectContaining({ status: "FAILED", exitCode: 1 }));
-    expect(out.analysis).toBe("fix it");
-  });
+  describe("the AI analysis of a deployment", () => {
+    const DIGEST = "a".repeat(64);
+    const setup = (dep: Record<string, unknown> = {}) => {
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(app) },
+        deployment: { findUnique: jest.fn().mockResolvedValue({ id: "d1", appId: "app1", status: "FAILED", exitCode: 1, logs: "boom", ...dep }) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const ai = {
+        prepare: jest.fn((text: string) => ({ provider: "Anthropic", model: "m", text, cut: false, digest: DIGEST, prompt: `about ${text}` })),
+        analyze: jest.fn().mockResolvedValue("fix it"),
+      };
+      const mask = jest.fn(async (log: string) => `masked ${log}`);
+      return { svc: make(prisma, access, {} as AgentWsServer, undefined, undefined, ai), access, ai, mask };
+    };
 
-  it("analyzeDeployment sends nothing when the log cannot be masked", async () => {
-    const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(app) },
-      deployment: { findUnique: jest.fn().mockResolvedValue({ id: "d1", appId: "app1", status: "FAILED", exitCode: 1, logs: "boom" }) },
-    } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const ai = { analyze: jest.fn() };
-    const mask = () => Promise.reject(new Error("no values"));
-    await expect(make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1", mask)).rejects.toThrow("no values");
-    expect(ai.analyze).not.toHaveBeenCalled();
-  });
+    it("the preview shows the masked part, the provider and the digest, and sends nothing", async () => {
+      const { svc, access, ai, mask } = setup();
+      expect(await svc.analysisPreview("u1", "app1", "d1", mask)).toEqual({ provider: "Anthropic", model: "m", text: "masked boom", cut: false, digest: DIGEST });
+      expect(ai.prepare).toHaveBeenCalledWith("masked boom", expect.objectContaining({ status: "FAILED", exitCode: 1 }));
+      expect(access.requirePermission).toHaveBeenCalledWith("u1", expect.anything(), "apps:deploy");
+      expect(ai.analyze).not.toHaveBeenCalled();
+    });
 
-  it("analyzeDeployment 404s for a deployment of another app", async () => {
-    const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(app) },
-      deployment: { findUnique: jest.fn().mockResolvedValue({ id: "d1", appId: "other", logs: "x" }) },
-    } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const ai = { analyze: jest.fn() };
-    const mask = jest.fn();
-    await expect(make(prisma, access, {} as AgentWsServer, undefined, undefined, ai).analyzeDeployment("u1", "app1", "d1", mask)).rejects.toThrow(/not found/);
-    expect(mask).not.toHaveBeenCalled();
-    expect(ai.analyze).not.toHaveBeenCalled();
+    it("sends the request the digest stands for", async () => {
+      const { svc, ai, mask } = setup();
+      expect(await svc.analyzeDeployment("u1", "app1", "d1", DIGEST, mask)).toEqual({ analysis: "fix it" });
+      expect(ai.analyze).toHaveBeenCalledWith(expect.objectContaining({ model: "m", prompt: "about masked boom" }));
+    });
+
+    it("409 and nothing sent without a digest, or with one that is not of what would be sent now", async () => {
+      const { svc, ai, mask } = setup();
+      for (const digest of [undefined, "", "b".repeat(64)]) {
+        const err = await svc.analyzeDeployment("u1", "app1", "d1", digest, mask).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ConflictException);
+        expect((err as ConflictException).getResponse()).toMatchObject({ statusCode: 409, code: "analysis_preview_changed" });
+      }
+      expect(ai.analyze).not.toHaveBeenCalled();
+    });
+
+    it("shows and sends nothing when the log cannot be masked", async () => {
+      const { svc, ai } = setup();
+      const mask = () => Promise.reject(new Error("no values"));
+      await expect(svc.analysisPreview("u1", "app1", "d1", mask)).rejects.toThrow("no values");
+      await expect(svc.analyzeDeployment("u1", "app1", "d1", DIGEST, mask)).rejects.toThrow("no values");
+      expect(ai.prepare).not.toHaveBeenCalled();
+      expect(ai.analyze).not.toHaveBeenCalled();
+    });
+
+    it("404s for a deployment of another app and 400s for one without a log", async () => {
+      for (const [dep, said] of [[{ appId: "other" }, /not found/], [{ logs: null }, /no logs/]] as const) {
+        const { svc, ai, mask } = setup(dep);
+        await expect(svc.analysisPreview("u1", "app1", "d1", mask)).rejects.toThrow(said);
+        await expect(svc.analyzeDeployment("u1", "app1", "d1", DIGEST, mask)).rejects.toThrow(said);
+        expect(mask).not.toHaveBeenCalled();
+        expect(ai.analyze).not.toHaveBeenCalled();
+      }
+    });
   });
 
   it("renames an app for a writer", async () => {

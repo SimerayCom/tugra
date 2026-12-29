@@ -1,6 +1,8 @@
-import { ServiceUnavailableException } from "@nestjs/common";
+import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import { AiService } from "./ai.service";
 import { ApplicationsController } from "./applications.controller";
+import { ApplicationsService } from "./applications.service";
+import { AnalyzeDeploymentSchema } from "./deployment-analysis";
 import { DeploymentLogsService } from "./deployment-logs.service";
 import { MASK } from "./log-mask";
 
@@ -84,43 +86,83 @@ describe("deployment logs for a token without read:secrets", () => {
   describe("the log sent for an AI analysis", () => {
     const realFetch = global.fetch;
     afterEach(() => (global.fetch = realFetch));
-    /** The real mask and the real AI service against a provider that only notes what it is sent. */
-    const analysed = async (logs: string, over: Record<string, unknown> = {}) => {
-      const { service, apps } = make(over);
+    /** The real mask, digest check and AI service against a provider that only notes what it is sent; `row.logs` and `env` can change in between. */
+    const world = (logs: string, over: Record<string, unknown> = {}) => {
+      const { service, apps, row } = make(over);
+      row.logs = logs;
       const provider = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ content: [{ text: "out of memory" }] }) });
       global.fetch = provider as never;
-      const ai = new AiService({ get: (k: string) => (k === "ANTHROPIC_API_KEY" ? "sk" : undefined) } as never);
-      Object.assign(apps, {
-        analyzeDeployment: async (_u: string, _a: string, _d: string, mask: (log: string) => Promise<string>) => ({ analysis: await ai.analyze(await mask(logs), { appName: "web", status: "FAILED", exitCode: 1 }) }),
-      });
-      const answer = await service.analyze("u1", "app1", "d1").catch((e: unknown) => e);
-      return { answer, provider, sent: provider.mock.calls.map((c) => (JSON.parse(c[1].body) as { messages: { content: string }[] }).messages[0]!.content) };
+      const env: Record<string, string> = { ANTHROPIC_API_KEY: "sk" };
+      const real = Object.assign(Object.create(ApplicationsService.prototype) as object, {
+        ai: new AiService({ get: (k: string) => env[k] } as never),
+        audit: { log: jest.fn() },
+        prisma: { deployment: { findUnique: jest.fn(async () => row) } },
+        requireWrite: jest.fn().mockResolvedValue({ id: "app1", name: "web" }),
+      }) as unknown as ApplicationsService;
+      Object.assign(apps, { analysisPreview: real.analysisPreview.bind(real), analyzeDeployment: real.analyzeDeployment.bind(real) });
+      const sent = () => provider.mock.calls.map((c) => (JSON.parse(c[1].body) as { messages: { content: string }[] }).messages[0]!.content);
+      return { service, row, env, provider, sent };
+    };
+    const analysed = async (logs: string) => {
+      const w = world(logs);
+      const preview = await w.service.analysisPreview("u1", "app1", "d1");
+      expect(w.provider).not.toHaveBeenCalled(); // looking sends nothing
+      const answer = await w.service.analyze("u1", "app1", "d1", preview.digest);
+      return { answer, preview, sent: w.sent() };
     };
 
-    it("hides the app's values and what is only named like a secret; the rest is sent as it is", async () => {
-      const { answer, sent } = await analysed(`${LOG}\n\u001b[1mPAYMENT_TOKEN\u001b[0m=made-up-value-77\nnpm ERR! code ENOENT`);
+    it("hides the app's values and what is only named like a secret; the rest is sent as it is, and as the preview showed it", async () => {
+      const { answer, preview, sent } = await analysed(`${LOG}\n\u001b[1mPAYMENT_TOKEN\u001b[0m=made-up-value-77\nnpm ERR! code ENOENT`);
       expect(answer).toEqual({ analysis: "out of memory" });
       expect(sent).toHaveLength(1);
-      for (const s of [...HIDDEN, "made-up-value-77"]) expect(sent[0]).not.toContain(s);
-      expect(sent[0]).toContain(`PAYMENT_TOKEN=${MASK}`);
-      expect(sent[0]).toContain("npm ERR! code ENOENT");
+      expect(preview).toMatchObject({ provider: "Anthropic", cut: false });
+      expect(Object.keys(preview).sort()).toEqual(["cut", "digest", "model", "provider", "text"]);
+      expect(sent[0]).toContain(preview.text);
+      for (const s of [...HIDDEN, "made-up-value-77"]) {
+        expect(sent[0]).not.toContain(s);
+        expect(preview.text).not.toContain(s);
+      }
+      expect(preview.text).toContain(`PAYMENT_TOKEN=${MASK}`);
+      expect(preview.text).toContain("npm ERR! code ENOENT");
     });
 
     it("masks before the end of the log is taken: a cut between a name and its value shows no part of the value", async () => {
       const value = "made-up-value-0123456789";
       // the end that is sent starts at every place of the assignment in turn
       for (let at = 0; at <= `PAYMENT_TOKEN=${value}`.length; at += 3) {
-        const { sent } = await analysed(`start\nPAYMENT_TOKEN=${value}\n${"x".repeat(12_000 - 1 - at)}`);
+        const { preview, sent } = await analysed(`start\nPAYMENT_TOKEN=${value}\n${"x".repeat(12_000 - 1 - at)}`);
+        expect(preview.cut).toBe(at < 24); // masked, this log is 12 024 - at characters long
         for (let i = 0; i + 4 <= value.length; i++) expect(sent[0]).not.toContain(value.slice(i, i + 4));
       }
     });
 
-    it("sends nothing when a value to hide cannot be loaded, and does not say which", async () => {
-      const { answer, provider } = await analysed(LOG, { envEnc: "garbled" });
-      expect(answer).toBeInstanceOf(ServiceUnavailableException);
-      expect((answer as Error).message).toContain("not sent for analysis");
+    it("sends nothing when what would be sent changed after it was looked at", async () => {
+      for (const change of [(w: ReturnType<typeof world>) => { w.row.logs += "\none more line"; }, (w: ReturnType<typeof world>) => { w.env.ANTHROPIC_MODEL = "another-model"; }]) {
+        const w = world(LOG);
+        const { digest } = await w.service.analysisPreview("u1", "app1", "d1");
+        change(w);
+        await expect(w.service.analyze("u1", "app1", "d1", digest)).rejects.toBeInstanceOf(ConflictException);
+        expect(w.provider).not.toHaveBeenCalled();
+        // the new preview can be sent
+        const again = await w.service.analysisPreview("u1", "app1", "d1");
+        expect(await w.service.analyze("u1", "app1", "d1", again.digest)).toEqual({ analysis: "out of memory" });
+      }
+    });
+
+    it("shows and sends nothing when a value to hide cannot be loaded, and does not say which", async () => {
+      const { service, provider } = world(LOG, { envEnc: "garbled" });
+      for (const call of [() => service.analysisPreview("u1", "app1", "d1"), () => service.analyze("u1", "app1", "d1", "a".repeat(64))]) {
+        const answer = await (call() as Promise<unknown>).catch((e: unknown) => e);
+        expect(answer).toBeInstanceOf(ServiceUnavailableException);
+        expect((answer as Error).message).toContain("not sent for analysis");
+      }
       expect(provider).not.toHaveBeenCalled();
     });
+  });
+
+  it("the digest of an analysis has the form of a preview's", () => {
+    for (const body of [{ digest: "" }, { digest: "A".repeat(64) }, { digest: null }]) expect(AnalyzeDeploymentSchema.safeParse(body).success).toBe(false);
+    expect(AnalyzeDeploymentSchema.parse({ digest: "a".repeat(64) })).toEqual({ digest: "a".repeat(64) });
   });
 
   it("checks the permission before anything is read", async () => {

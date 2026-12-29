@@ -3014,6 +3014,19 @@ export interface DeploymentFailure {
   noRollback: "serving" | "no_earlier" | "other_server" | "image_gone" | null;
 }
 
+/** GET /apps/:id/deployments/:depId/analysis-preview: what an AI analysis would send, before it is sent. */
+export interface AnalysisPreview {
+  /** The service outside that gets the text. */
+  provider: string;
+  model: string;
+  /** The part of the log that is sent, secret values hidden. */
+  text: string;
+  /** The log is longer: `text` is its end. */
+  cut: boolean;
+  /** Stands for exactly this request; the analysis is refused when it no longer matches. */
+  digest: string;
+}
+
 export type DeploymentNote = "interrupted" | "recovering" | "auto_rollback" | "cancelled";
 export type DeploymentActorKind = "user" | "webhook" | "preview" | "rollout" | "system" | "unknown";
 

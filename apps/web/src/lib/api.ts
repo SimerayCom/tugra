@@ -251,6 +251,7 @@ import type {
   RolloutPlan,
   SecretsKeyStatus,
   DeploymentDetail,
+  AnalysisPreview,
   DeploymentFailure,
   LogSearch,
   MigrationRunView,
@@ -2568,8 +2569,13 @@ export const api = {
   getDeploymentFailure(id: string, deploymentId: string) {
     return apiFetch<DeploymentFailure>(`/apps/${id}/deployments/${deploymentId}/failure`);
   },
-  analyzeDeployment(id: string, deploymentId: string) {
-    return apiFetch<{ analysis: string }>(`/apps/${id}/deployments/${deploymentId}/analyze`, { method: "POST" });
+  /** What an AI analysis would send, and to whom. Sends nothing. */
+  getAnalysisPreview(id: string, deploymentId: string) {
+    return apiFetch<AnalysisPreview>(`/apps/${id}/deployments/${deploymentId}/analysis-preview`);
+  },
+  /** Sends the preview `digest` stands for; 409 `analysis_preview_changed` when it is no longer what would be sent. */
+  analyzeDeployment(id: string, deploymentId: string, digest: string) {
+    return apiFetch<{ analysis: string }>(`/apps/${id}/deployments/${deploymentId}/analyze`, { method: "POST", body: JSON.stringify({ digest }) });
   },
   searchAppLogs(id: string, q: { since?: string; until?: string; q?: string; limit?: number; source?: string; deployment?: string; container?: string; mask?: number }) {
     const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));

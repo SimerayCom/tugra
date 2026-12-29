@@ -5,7 +5,7 @@ import React from "react";
 import { I18nProvider } from "../../../../../../i18n/provider";
 import { ConfirmProvider } from "../../../../../../components/confirm";
 import { ApiError, api } from "../../../../../../lib/api";
-import type { Application, DeploymentDetail, DeploymentFailure } from "../../../../../../lib/types";
+import type { AnalysisPreview, Application, DeploymentDetail, DeploymentFailure } from "../../../../../../lib/types";
 import DeploymentDetailPage from "./page";
 
 vi.mock("next/link", () => ({
@@ -61,6 +61,8 @@ const dep = (over: Partial<DeploymentDetail> = {}): DeploymentDetail => ({
 
 const failure = (over: Partial<DeploymentFailure> = {}): DeploymentFailure => ({ code: null, certain: false, detail: null, variable: null, excerpt: [], serving: "previous", rollback: null, noRollback: "serving", ...over });
 
+const aiPreview = (over: Partial<AnalysisPreview> = {}): AnalysisPreview => ({ provider: "Anthropic", model: "some-model", text: "npm ERR! TOKEN=••••", cut: false, digest: "a".repeat(64), ...over });
+
 describe("DeploymentDetailPage", () => {
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -70,6 +72,7 @@ describe("DeploymentDetailPage", () => {
     vi.spyOn(api, "rollbackApp").mockResolvedValue({ id: "d9", status: "RUNNING" } as never);
     nav.push.mockClear();
     vi.spyOn(api, "analyzeDeployment").mockResolvedValue({ analysis: "the build ran out of memory" });
+    vi.spyOn(api, "getAnalysisPreview").mockResolvedValue(aiPreview());
     vi.spyOn(api, "getDeploymentFailure").mockResolvedValue(failure());
     vi.spyOn(api, "deployApp").mockResolvedValue({ id: "d10" } as never);
   });
@@ -163,11 +166,20 @@ describe("DeploymentDetailPage", () => {
     expect(screen.getByText("buildEnv.API_URL")).toBeTruthy();
   });
 
-  it("an older rollbackable deploy offers Roll back (confirm → api.rollbackApp); a FAILED one offers AI analysis and shows the result", async () => {
+  it("an older rollbackable deploy offers Roll back (confirm → api.rollbackApp); a FAILED one offers AI analysis, sends it after its preview was read, and shows the result", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ isCurrent: false, status: "FAILED", exitCode: 1, rollbackable: false }));
     wrap();
     fireEvent.click(await screen.findByRole("button", { name: "Analyze with AI" }));
+    // the first press only shows what would leave, and to whom
+    expect((await screen.findByRole("region", { name: "What Anthropic would get" })).textContent).toContain("npm ERR! TOKEN=••••");
+    expect(screen.getByText(/goes to Anthropic \(some-model\)/)).toBeTruthy();
+    expect(screen.queryByText(/only its end is sent/)).toBeNull();
+    expect(screen.getAllByRole("button").filter((b) => b.dataset.variant === "primary")).toHaveLength(1);
+    expect(api.analyzeDeployment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send to Anthropic" }));
     expect(await screen.findByText("the build ran out of memory")).toBeTruthy();
+    expect(api.analyzeDeployment).toHaveBeenCalledWith("app1", "d2", "a".repeat(64));
+    expect(screen.queryByRole("button", { name: "Send to Anthropic" })).toBeNull();
     cleanup();
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ isCurrent: false }));
     wrap();
@@ -176,6 +188,40 @@ describe("DeploymentDetailPage", () => {
     await waitFor(() => expect(api.rollbackApp).toHaveBeenCalledWith("app1", "d2"));
     // the rollback is a NEW deployment → navigate to it
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/apps/app1/deployments/d9"));
+  });
+
+  it("an AI analysis can be left without sending, and a preview that is out of date is shown again instead of sent", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ isCurrent: false, status: "FAILED", exitCode: 1, rollbackable: false }));
+    wrap();
+    const open = await screen.findByRole("button", { name: "Analyze with AI" });
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Send to Anthropic" })).toBeNull());
+    expect(api.analyzeDeployment).not.toHaveBeenCalled();
+
+    fireEvent.click(open);
+    const send = await screen.findByRole("button", { name: "Send to Anthropic" });
+    vi.spyOn(api, "analyzeDeployment").mockRejectedValueOnce(new ApiError(409, "changed", "analysis_preview_changed"));
+    vi.spyOn(api, "getAnalysisPreview").mockResolvedValue(aiPreview({ text: "a newer end", cut: true, digest: "b".repeat(64) }));
+    fireEvent.click(send);
+    expect(await screen.findByText("a newer end")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("nothing was sent");
+    expect(screen.getByText(/only its end is sent/)).toBeTruthy();
+    expect(screen.queryByText("Analysis failed")).toBeNull();
+
+    vi.spyOn(api, "analyzeDeployment").mockResolvedValue({ analysis: "out of disk" });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Anthropic" }));
+    expect(await screen.findByText("out of disk")).toBeTruthy();
+    expect(api.analyzeDeployment).toHaveBeenLastCalledWith("app1", "d2", "b".repeat(64));
+  });
+
+  it("an analysis that cannot be prepared says why and offers nothing to send", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ isCurrent: false, status: "FAILED", exitCode: 1, rollbackable: false }));
+    vi.spyOn(api, "getAnalysisPreview").mockRejectedValue(new ApiError(503, "AI analysis is not configured"));
+    wrap();
+    fireEvent.click(await screen.findByRole("button", { name: "Analyze with AI" }));
+    expect(await screen.findByText("AI analysis is not configured")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send to/ })).toBeNull();
   });
 
   it("a FAILED deploy is explained above its log: the cause, its line, one primary button that fixes it, and a jump to the line", async () => {

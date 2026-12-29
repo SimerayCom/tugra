@@ -7,6 +7,7 @@ import { allVariableRows, loadVariableLayers } from "../shared-variables/variabl
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import { ApplicationsService } from "./applications.service";
+import type { AnalysisPreview } from "./deployment-analysis";
 import { explainFailure, lineNumbers, visible, type DeploymentFailure } from "./deployment-failure";
 import { maskDeploymentRow, maskDeploymentText } from "./deployment-log-mask";
 import { isLogTime, normaliseLogHistory, type LogHistoryAnswer, type LogHistoryQuery } from "./log-history";
@@ -64,16 +65,24 @@ export class DeploymentLogsService {
     return { ...explainFailure(row, log, lineNumbers(raw, log)), serving, rollback, noRollback };
   }
 
+  /** What an AI analysis of this deployment would send, to be read before it is sent. */
+  async analysisPreview(userId: string, id: string, depId: string): Promise<AnalysisPreview> {
+    return this.apps.analysisPreview(userId, id, depId, (log) => this.maskedForAnalysis(id, log));
+  }
+
+  /** The AI diagnosis of a deployment, for the preview `digest` stands for. */
+  async analyze(userId: string, id: string, depId: string, digest: string | undefined): Promise<{ analysis: string }> {
+    return this.apps.analyzeDeployment(userId, id, depId, digest, (log) => this.maskedForAnalysis(id, log));
+  }
+
   /**
-   * The AI diagnosis of a deployment. Whatever the caller may read, the service outside gets the masked log: all of it is masked here, before
-   * the analysis takes its end, so a cut never separates a value from the name it is recognised by. Values that cannot be loaded: nothing is sent.
+   * Whatever the caller may read, the service outside gets the masked log: all of it is masked here, before the analysis takes its end, so a
+   * cut never separates a value from the name it is recognised by. Values that cannot be loaded: nothing is shown and nothing is sent.
    */
-  async analyze(userId: string, id: string, depId: string): Promise<{ analysis: string }> {
-    return this.apps.analyzeDeployment(userId, id, depId, async (log) => {
-      const values = await this.secretValues(id).catch(() => null);
-      if (!values) throw new ServiceUnavailableException("could not load the values to hide in this log, so it was not sent for analysis; try again");
-      return maskDeploymentText(readable(log), values);
-    });
+  private async maskedForAnalysis(id: string, log: string): Promise<string> {
+    const values = await this.secretValues(id).catch(() => null);
+    if (!values) throw new ServiceUnavailableException("could not load the values to hide in this log, so it was not sent for analysis; try again");
+    return maskDeploymentText(readable(log), values);
   }
 
   /**

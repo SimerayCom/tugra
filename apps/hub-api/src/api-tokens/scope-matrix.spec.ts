@@ -68,6 +68,7 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["one deployment's log (masked unless the token reads secrets)", ApplicationsController, "deploymentDetail", ["read:logs"]],
   ["a kept source build log (masked unless the token reads secrets)", ApplicationsController, "archivedDeploymentLog", ["read:logs"]],
   ["live build logs stay raw-only", ApplicationsController, "streamLogs", ["read:secrets"]],
+  ["what an AI analysis would send (always masked)", ApplicationsController, "analysisPreview", ["read:logs"]],
   ["AI analysis of a build log stays raw-only", ApplicationsController, "analyzeDeployment", ["write", "read:secrets"]],
   ["live container logs stay raw-only", ApplicationsController, "streamContainerLogs", ["read:secrets"]],
   ["follow a domain step by step (changes nothing)", DomainDiagnosisController, "diagnose", ["read"]],

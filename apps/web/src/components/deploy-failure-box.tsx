@@ -1,13 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CircleHelp } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useT } from "../i18n/provider";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { failureFix, failureTextKey, type FailureAppFacts } from "../lib/deploy-failure";
-import type { DeploymentFailure } from "../lib/types";
+import type { AnalysisPreview, DeploymentFailure } from "../lib/types";
 import { Skeleton } from "./skeleton";
 import { Btn } from "./ui";
 import { TextBtn } from "./choice";
@@ -53,7 +54,21 @@ export function DeployFailureBox({
     refetchInterval: (x) => (x.state.data?.serving === "offline" ? 60_000 : x.state.data?.serving === "unknown" && x.state.dataUpdateCount < 12 ? 20_000 : false),
     retry: 1,
   });
-  const analyze = useMutation({ mutationFn: () => api.analyzeDeployment(app.id, depId) });
+  // Two steps: read what would leave the hub, then send exactly that. The preview is asked for again every time it is opened.
+  const [ai, setAi] = useState<AnalysisPreview | null>(null);
+  const preview = useMutation({ mutationFn: () => api.getAnalysisPreview(app.id, depId), onSuccess: setAi });
+  const analyze = useMutation({
+    mutationFn: (digest: string) => api.analyzeDeployment(app.id, depId, digest),
+    onSuccess: () => setAi(null),
+    onError: (e) => {
+      if (isPreviewChanged(e)) preview.mutate();
+    },
+  });
+  const togglePreview = () => {
+    if (ai) return setAi(null);
+    if (analyze.isError) analyze.reset();
+    preview.mutate();
+  };
 
   if (q.isPending) {
     return (
@@ -85,7 +100,10 @@ export function DeployFailureBox({
   const color = f.code ? "var(--c-r)" : "var(--c-am)";
   const Icon = f.code ? AlertTriangle : CircleHelp;
   const steps = [t(`apps.depDo_${key}_1`), ...(f.code && key !== "interrupted" ? [t(`apps.depDo_${key}_2`)] : [])];
-  const aiText = analyze.data?.analysis ?? (analyze.isError ? (analyze.error as Error).message || t("apps.aiFailed") : null);
+  const changed = isPreviewChanged(analyze.error);
+  const sending = analyze.isPending || (!!ai && preview.isPending); // or the text that changed is being read again
+  const aiError = preview.error ?? (changed ? null : analyze.error);
+  const aiText = aiError ? aiError.message || t("apps.aiFailed") : analyze.data?.analysis;
   const servingDown = f.serving === "down";
   const wide: React.CSSProperties = { minHeight: 36 };
 
@@ -135,8 +153,21 @@ export function DeployFailureBox({
             {f.rollback.commitSha ? t("apps.depFailRollback", { sha: f.rollback.commitSha.slice(0, 7) }) : t("apps.depFailRollbackPrevious")}
           </Btn>
         )}
-        <Btn style={wide} variant="ghost" loading={analyze.isPending} onClick={() => analyze.mutate()}>{analyze.isPending ? t("apps.analyzing") : t("apps.analyzeAi")}</Btn>
+        <Btn style={wide} variant="ghost" aria-expanded={!!ai} loading={preview.isPending && !ai} disabled={sending} onClick={togglePreview}>{t("apps.analyzeAi")}</Btn>
       </div>
+
+      {ai && (
+        <div style={{ display: "grid", gap: 8, padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
+          <h3 style={{ ...sub, margin: 0 }}>{t("apps.aiPreviewTitle", { provider: ai.provider })}</h3>
+          {changed && <p role="alert" style={{ ...body, color: "var(--c-am)" }}>{t("apps.aiPreviewChanged")}</p>}
+          <p style={body}>{t("apps.aiPreviewNote", { provider: ai.provider, model: ai.model })}{ai.cut ? ` ${t("apps.aiPreviewCut")}` : ""}</p>
+          <pre className="mono" tabIndex={0} role="region" aria-label={t("apps.aiPreviewTitle", { provider: ai.provider })} style={{ margin: 0, padding: "8px 10px", maxHeight: 260, overflow: "auto", fontSize: 12, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "var(--c-tx2)", background: "var(--c-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>{ai.text}</pre>
+          <div className="dep-fail-actions">
+            <Btn style={wide} variant="ghost" loading={sending} onClick={() => analyze.mutate(ai.digest)}>{analyze.isPending ? t("apps.analyzing") : t("apps.aiSend", { provider: ai.provider })}</Btn>
+            <Btn style={wide} variant="ghost" disabled={sending} onClick={() => setAi(null)}>{t("common.cancel")}</Btn>
+          </div>
+        </div>
+      )}
 
       <div style={{ borderTop: "1px solid var(--c-bd)", paddingTop: 10 }}>
         <h3 style={sub}>{t("apps.depFailServing")}</h3>
@@ -146,13 +177,16 @@ export function DeployFailureBox({
 
       {aiText && (
         <div role="status" style={{ padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
-          <div style={sub}>{t(analyze.isError ? "apps.aiFailed" : "apps.aiAnalysis")}</div>
+          <div style={sub}>{t(aiError ? "apps.aiFailed" : "apps.aiAnalysis")}</div>
           <p style={{ ...body, fontSize: 12.5, color: "var(--c-tx2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{aiText}</p>
         </div>
       )}
     </section>
   );
 }
+
+/** The hub refused to send: the log, the hidden values or the model are not what the preview showed. */
+const isPreviewChanged = (e: unknown): boolean => e instanceof ApiError && e.code === "analysis_preview_changed";
 
 function frame(edge: string): React.CSSProperties {
   return { display: "grid", gap: 14, marginBottom: 14, padding: "14px 16px", border: "1px solid var(--c-bd)", borderLeft: `3px solid ${edge}`, borderRadius: "var(--r1)", background: "var(--c-sb)" };

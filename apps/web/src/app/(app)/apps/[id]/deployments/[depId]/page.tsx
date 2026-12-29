@@ -124,6 +124,7 @@ export default function DeploymentDetailPage() {
           appQ.data.canWrite
             ? (jumpTo) => (
                 <DeployFailureBox
+                  key={depId}
                   app={appQ.data}
                   depId={depId}
                   locked={!!appQ.data.move}

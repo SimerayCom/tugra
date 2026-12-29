@@ -161,8 +161,13 @@ describe("Applications / deploy (e2e)", () => {
     // AI analysis is opt-in: with no ANTHROPIC_API_KEY in the test env it 503s
     // (proves the wiring without any external call).
     await request(app.getHttpServer())
+      .get(`/apps/${appId}/deployments/${deployments.body[0].id}/analysis-preview`)
+      .set("Authorization", `Bearer ${token}`)
+      .expect(503);
+    await request(app.getHttpServer())
       .post(`/apps/${appId}/deployments/${deployments.body[0].id}/analyze`)
       .set("Authorization", `Bearer ${token}`)
+      .send({ digest: "a".repeat(64) })
       .expect(503);
 
     // Runtime container logs run docker logs on the agent.
