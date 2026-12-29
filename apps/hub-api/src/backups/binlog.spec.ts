@@ -21,7 +21,7 @@ import { type DestinationSpec } from "./destination";
 
 const PW = "s3cr3tPassw0rd";
 const spec: DbSpec = { id: "db1", engine: "MYSQL", image: "mysql:8", port: 3306, credentials: { username: "app", password: PW, database: "shop" } };
-const local: DestinationSpec = { type: "LOCAL", encryption: { enabled: false } };
+const local: DestinationSpec = { type: "LOCAL", encryption: { enabled: false, key: "" } };
 const at = (m: number) => new Date(Date.UTC(2026, 11, 1, 10, m, 0));
 const file = (n: number, m = 0) => `binlog.${String(n).padStart(6, "0")}.${at(m).getTime() / 1000}`;
 const obj = (n: number, m: number) => ({ name: file(n, m), size: 100, mtime: at(m) });
@@ -74,7 +74,7 @@ describe("binary log scripts", () => {
     const s = buildBinlogShipScript(spec, [file(1)], local);
     expect(s.indexOf("test -f /var/lib/mysql/binlog.000001")).toBeLessThan(s.indexOf("cat /var/lib/mysql/binlog.000001"));
     expect(s).not.toContain('if [ "$rc" -ne 0 ]');
-    const s3: DestinationSpec = { type: "S3", encryption: { enabled: false }, s3: { endpoint: "https://s3.example.com", region: "eu", bucket: "b", accessKey: "k", secretKey: "s", prefix: "" } };
+    const s3: DestinationSpec = { type: "S3", encryption: { enabled: false, key: "" }, s3: { endpoint: "https://s3.example.com", region: "eu", bucket: "b", accessKey: "k", secretKey: "s", prefix: "" } };
     expect(buildBinlogShipScript(spec, [file(1)], s3)).toContain('if [ "$rc" -ne 0 ]');
   });
 

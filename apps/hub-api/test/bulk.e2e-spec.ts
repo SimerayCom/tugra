@@ -147,7 +147,7 @@ describe("Bulk ops (e2e)", () => {
     const mine = await request(app.getHttpServer()).post("/servers").set("Authorization", `Bearer ${token}`).send({ name: "window-1", teamId }).expect(201);
     const mineId = mine.body.server.id;
     const otherTeam = await prisma.team.create({ data: { name: "window-other" } });
-    const foreign = await prisma.server.create({ data: { name: "window-foreign", teamId: otherTeam.id } });
+    const foreign = await prisma.server.create({ data: { name: "window-foreign", teamId: otherTeam.id, enrollToken: `wtok-${Date.now()}` } });
     const send = (body: object) => request(app.getHttpServer()).post("/fleet/updates/window").set("Authorization", `Bearer ${token}`).send(body);
 
     await send({ serverIds: [mineId], enabled: true }).expect(400);

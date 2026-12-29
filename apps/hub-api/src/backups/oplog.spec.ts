@@ -25,7 +25,7 @@ import {
 import type { DestinationSpec } from "./destination";
 import type { BaseCandidate, WalObject } from "./pitr-restore-script";
 
-const LOCAL: DestinationSpec = { type: "LOCAL", encryption: { enabled: false } };
+const LOCAL: DestinationSpec = { type: "LOCAL", encryption: { enabled: false, key: "" } };
 const PASSWORD = "s3cr3t-pa55";
 const spec: DbSpec = {
   id: "cm0000000000000000000001",

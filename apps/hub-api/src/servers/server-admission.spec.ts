@@ -17,7 +17,7 @@ describe("asking before a server is added", () => {
   const beforeAdd = jest.fn<Promise<void>, [Parameters<ServerAdmission["beforeAdd"]>[0]]>();
   const update = jest.fn().mockResolvedValue({ count: 1 });
 
-  const none = { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) };
+  const none = { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null), deleteMany: jest.fn().mockResolvedValue({ count: 0 }) };
   const db: Record<string, unknown> = {
     server: { create, updateMany: update, findUnique: jest.fn().mockResolvedValue({ id: "s1", name: "web", teamId: "teamA", clusterId: null }) },
     team: { findUnique: jest.fn(({ where }: { where: { id: string } }) => Promise.resolve({ id: where.id, name: where.id })) },

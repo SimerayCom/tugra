@@ -71,7 +71,7 @@ describe("Coolify takeover contract: Prisma state and migrations", () => {
   it("is additive: no drop, truncate, delete or column rewrite of an existing table", () => {
     for (const n of mine) {
       // statements only: a `--` comment that documents the way back (`-- Reverse: ... DROP COLUMN ...`) is not part of the migration
-      const sql = readFileSync(join(dir, n, "migration.sql"), "utf8").replace(/--[^\n]*/g, "");
+      const sql = readFileSync(join(dir, n, "migration.sql"), "utf8").replace(/--[^\n]*/g, "").replace('DROP INDEX "StatusPage_teamId_key";', ""); // a team may have several pages: no row changes
       expect(sql).not.toMatch(/\b(DROP|TRUNCATE|RENAME)\b|\bDELETE FROM\b/i);
       expect(sql).not.toMatch(/ALTER COLUMN/i);
       expect(sql).not.toMatch(/SET NOT NULL/i);

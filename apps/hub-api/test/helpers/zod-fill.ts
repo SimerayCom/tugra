@@ -7,6 +7,7 @@ const PLAIN = [
   "supersecret123", "00000000-0000-4000-8000-000000000000", "1g", "10m", "123456", "git@example.com:a/b.git", "data", "v1.0.0",
   // Formats with a name of their own; each is only reached by a field that refuses all of the above.
   "app.example.com", "a".repeat(32), "a".repeat(16), `sha256:${"a".repeat(64)}`, "EUR", "#aabbcc", "0644", "644", "app:s1/a1", "database:s1/d1", "service:s1/v1", "volume:s1/v1", "database:s1:d1", "volume:s1:v1:data", "app:s1/a1:data", "s1/v1",
+  "02:00", "Europe/Istanbul",
   1, 5, 60, 1024, 8080, 100_000, 0.5, 0, true, false, null, {}, [],
 ];
 const NAMES = new Set(["id", "ids", "resourceId", "resourceIds", "itemId", "itemIds"]);
@@ -41,8 +42,8 @@ function namesResource(s: ZodTypeAny, name: string, depth = 0): boolean {
   return inner.some((i) => i !== undefined && namesResource(i, "", depth + 1));
 }
 
-/** `ask` is given the kind of resource and where in the value it stands, and answers with an id. `variant` walks unions and enums. */
-export function fill(schema: ZodTypeAny, variant: number, ask: (kind: string, at: string) => string): { ok: boolean; value: unknown; issue?: string } {
+/** `ask` is given the kind of resource and where in the value it stands, and answers with an id. `variant` walks unions and enums. `leaveOut`: fields that are not sent. */
+export function fill(schema: ZodTypeAny, variant: number, ask: (kind: string, at: string) => string, leaveOut?: ReadonlySet<string>): { ok: boolean; value: unknown; issue?: string } {
   const walk = (s: ZodTypeAny, name: string, at: string, beside: Record<string, unknown>, all: boolean): unknown => {
     const d = def(s);
     const next = (i: ZodTypeAny) => walk(i, name, at, beside, all);
@@ -50,6 +51,7 @@ export function fill(schema: ZodTypeAny, variant: number, ask: (kind: string, at
       case "object": {
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(d.shape ?? {})) {
+          if (leaveOut?.has(k)) continue;
           if (!all && accepts(v, undefined) && !namesResource(v, k)) continue;
           const value = walk(v, k, at ? `${at}.${k}` : k, out, all);
           if (value !== undefined) out[k] = value;
@@ -71,7 +73,7 @@ export function fill(schema: ZodTypeAny, variant: number, ask: (kind: string, at
       case "tuple":
         return (d.items ?? []).map((i) => walk(i, name, `${at}[]`, beside, all));
       case "record":
-        return namesResource(d.valueType!, "") || !accepts(s, {}) ? { [def(d.keyType!).type === "enum" ? Object.values(def(d.keyType!).entries!)[0] : "x"]: walk(d.valueType!, "", `${at}{}`, beside, all) } : {};
+        return namesResource(d.valueType!, "") || !accepts(s, {}) ? { [def(d.keyType!).type === "enum" ? Object.values(def(d.keyType!).entries!)[0] : String(PLAIN.find((v) => typeof v === "string" && accepts(d.keyType!, v)) ?? "x")]: walk(d.valueType!, "", `${at}{}`, beside, all) } : {};
       case "union":
         return next(d.options![variant % d.options!.length]);
       case "enum": {

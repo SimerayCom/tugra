@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "../../../i18n/provider";
 import { ConfirmProvider } from "../../../components/confirm";
@@ -7,7 +7,10 @@ import { ToastProvider } from "../../../components/toast";
 import { api } from "../../../lib/api";
 import SharedVariablesPage from "./page";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function show() {
   render(
@@ -68,6 +71,7 @@ describe("SharedVariablesPage", () => {
     vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Team", role: "OWNER" }] as never);
     vi.spyOn(api, "listProjects").mockResolvedValue([{ id: "shop", teamId: "t1", name: "shop", environments: [{ id: "prod", name: "prod" }] }] as never);
     const list = vi.spyOn(api, "listSharedVars").mockResolvedValue([]);
+    vi.spyOn(api, "getVariableRotation").mockResolvedValue({ items: [], unread: [] });
     render(
       <QueryClientProvider client={new QueryClient()}>
         <I18nProvider>

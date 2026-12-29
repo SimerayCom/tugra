@@ -599,7 +599,7 @@ describe("server detail feedback", () => {
     await waitFor(() => expect(toasts.some((x) => x.type === "error" && /could not be re-checked/.test(x.message))).toBe(true));
     expect(screen.queryByText("openssl")).toBeNull();
     expect(screen.queryByText("A reboot is required to finish applying updates.")).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("press “Check for updates”");
+    expect(await screen.findByRole("alert")).toHaveTextContent("press “Check for updates”");
     expect(toastTexts()).not.toContain("Updates applied");
   });
 

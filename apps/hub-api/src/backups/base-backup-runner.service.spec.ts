@@ -131,7 +131,9 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
       dbOverride: { engine: "MARIADB", pitrEnabled: true, pitrEnabledAt: new Date("2026-11-13T00:00:00Z") },
       sendImpl: (...args: unknown[]) => {
         const script = String(args[1]);
-        order.push(script.includes("FLUSH BINARY LOGS") ? "close" : "dump");
+        const close = script.includes("FLUSH BINARY LOGS");
+        order.push(close ? "close" : "dump");
+        if (close) return Promise.resolve({ exitCode: 0, output: "" });
         return Promise.resolve({ exitCode: 0, output: `-- CHANGE MASTER TO MASTER_LOG_FILE='binlog.000003', MASTER_LOG_POS=157;${sizeRecordFor(script, 1048576)}` });
       },
     });

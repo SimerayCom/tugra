@@ -39,11 +39,13 @@ describe("post-quantum key exchange probe", () => {
   // a hub whose OpenSSL is older than 3.5 can only answer "unknown"
   const withGroup = hubKnowsPqGroup() ? it : it.skip;
   const servers: net.Server[] = [];
+  const sockets = new Set<net.Socket>();
   let dir: string;
   let pair: { key: string; cert: string };
 
   const listen = async (server: net.Server): Promise<number> => {
     servers.push(server);
+    server.on("connection", (s: net.Socket) => void sockets.add(s));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     return (server.address() as net.AddressInfo).port;
   };
@@ -56,9 +58,11 @@ describe("post-quantum key exchange probe", () => {
     pair = { key: fs.readFileSync(path.join(dir, "k.pem"), "utf8"), cert: fs.readFileSync(path.join(dir, "c.pem"), "utf8") };
   });
   afterAll(async () => {
+    // A server is closed only when its last connection is gone.
+    sockets.forEach((s) => s.destroy());
     await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
     fs.rmSync(dir, { recursive: true, force: true });
-  });
+  }, 30_000);
 
   withGroup("says yes when the server takes the hybrid group", async () => {
     expect(await ask(await tlsAt({ ecdhCurve: `${PQ_GROUP}:X25519` }))).toBe("yes");

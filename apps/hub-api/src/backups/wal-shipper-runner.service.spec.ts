@@ -67,7 +67,7 @@ describe("WalShipperRunnerService", () => {
       const { svc, findMany } = make({ dbRows: [] });
       await svc.shipAll();
       expect(findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { engine: { in: ["POSTGRES", "MYSQL", "MARIADB"] }, pitrEnabled: true, pitrEnabledAt: { not: null } } }),
+        expect.objectContaining({ where: { engine: { in: ["POSTGRES", "MYSQL", "MARIADB", "MONGO"] }, pitrEnabled: true, pitrEnabledAt: { not: null } } }),
       );
     });
 

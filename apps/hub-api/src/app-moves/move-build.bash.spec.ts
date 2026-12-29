@@ -131,7 +131,8 @@ d("the move's build, run for real (rows 49, 50)", () => {
     svc.crypto = { encrypt: (s: string) => s, decrypt: (s: string) => s, hmac: (s: string) => `hmac of ${s}` };
     svc.gitSources = { cloneToken: async () => null };
     // no app of another project has a registry login of its own (loadForeignRepos)
-    svc.prisma = { application: { findMany: async () => [] }, privateImage: { findMany: async () => [] }, sharedVariable: { findMany: async () => [] } };
+    svc.prisma = { application: { findMany: async () => [] }, privateImage: { findMany: async () => [] }, sharedVariable: { findMany: async () => [] }, appRunSecrets: { findUnique: async () => null, upsert: async () => undefined } };
+    svc.logger = { warn: () => undefined };
     svc.attachResolvedEnv = async (_a: unknown, spec: { env?: Record<string, string> }) => {
       spec.env = {};
       return { autoMultiline: [] };

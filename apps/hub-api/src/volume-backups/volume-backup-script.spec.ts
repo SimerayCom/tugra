@@ -613,7 +613,7 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     const enc = { type: "LOCAL" as const, encryption: { enabled: true, key: "k" } };
     const full = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc, undefined, "stop");
     const lines = full.split("\n");
-    const at = lines.findIndex((l) => /^trap 'rm -f .*\.part 2>\/dev\/null \|\| true; tugra_quiesce_back' EXIT$/.test(l));
+    const at = lines.findIndex((l) => /^trap 'TUGRA_RC=\$\?; rm -f .*\.part 2>\/dev\/null \|\| true; tugra_quiesce_back' EXIT$/.test(l));
     expect(at).toBeGreaterThan(-1);
     // the quiesce lines, then that very trap line (its path made unremovable, so the cleanup itself fails), then a failing copy
     // the `.part` path is a directory, so `rm -f` fails on every system (GNU rm ignores a missing path, not a directory)

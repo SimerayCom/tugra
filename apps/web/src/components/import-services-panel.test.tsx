@@ -244,10 +244,16 @@ describe("ImportServicesPanel", () => {
 });
 
 describe("ImportServicesPanel — variables read from a secret store", () => {
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
   const store = { id: "p1", name: "prod-vault", teamId: "t1", kind: "vault", address: "https://vault.example.test", lastVerifiedAt: null, refCount: 0, createdAt: "", canWrite: true };
   const show = (storesTeamId?: string) => {
     const onChoice = vi.fn();
     vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "pro" } as never);
+    vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: [base({})] });
     const list = vi.spyOn(api, "listSecretProviders").mockResolvedValue([store, { ...store, id: "p2", name: "other-team", teamId: "t2" }] as never);
     wrap(<ImportServicesPanel sessionId="s1" kind="coolify" plan={{ ...plan, items: plan.items.filter((i) => i.itemRef === REF_OK) }} servers={[]} choices={{ [REF_OK]: { name: "find" } }} onChoice={onChoice} storesTeamId={storesTeamId} />);
     return { onChoice, list };

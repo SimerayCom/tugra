@@ -24,8 +24,8 @@ describe("CreateCloudCredentialSchema", () => {
     expect(ok({ provider: "contabo", contabo: { ...contabo, apiPassword: "" } })).toBe(false);
   });
   it("a name is trimmed, so that the server ordered with it is found again under it", () => {
-    expect(ProvisionServerSchema.parse({ ...base, name: " web " }).name).toBe("web");
-    expect(ProvisionServerSchema.safeParse({ ...base, name: "   " }).success).toBe(false);
+    expect(ProvisionServerSchema.parse({ ...base, provider: "hetzner", name: " web " }).name).toBe("web");
+    expect(ProvisionServerSchema.safeParse({ ...base, provider: "hetzner", name: "   " }).success).toBe(false);
   });
 
   it("an order repeats a whole price", () => {

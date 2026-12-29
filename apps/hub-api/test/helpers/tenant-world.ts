@@ -135,6 +135,7 @@ const BY_BOTH: Record<string, string> = {
 const BY_ROUTE: [RegExp, Record<string, string>][] = [
   [/^\/dns\/|\/domain\/auto-setup$|^setup_app_domain$/, { credentialId: "dns" }],
   [/^(cancel_deployment|get_deployment_log|get_container_metrics|(list|set|delete)_(deployments|containers|files|database_links|env_vars?))$/, { id: "app" }],
+  [/^((un)?bind_env_secret|list_env_secret_refs)$/, { id: "app" }],
   [/^(get|cancel)_test_run(_results)?$/, { id: "testRun" }],
   [/^migration_campaign_status$/, { id: "campaign" }],
   [/^project_move_status$/, { moveId: "projectMove" }],

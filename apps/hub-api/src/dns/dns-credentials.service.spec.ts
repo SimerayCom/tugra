@@ -138,7 +138,7 @@ describe("DnsCredentialsService", () => {
     const findMany = jest.fn().mockResolvedValue(rows);
     const { svc } = make({ prisma: { dnsCredential: { findMany } } as unknown as PrismaService });
     await expect(svc.credentialsForTeam("t1")).resolves.toEqual(rows);
-    expect(findMany.mock.calls[0][0]).toMatchObject({ where: { teamId: "t1", provider: { in: ["cloudflare", "digitalocean"] } }, select: { id: true, cfAccountId: true, provider: true } });
+    expect(findMany.mock.calls[0][0]).toMatchObject({ where: { teamId: "t1", provider: { in: ["cloudflare", "digitalocean", "contabo"] } }, select: { id: true, cfAccountId: true, provider: true } });
   });
 
   it("remove / update / test 404 when the credential is missing", async () => {

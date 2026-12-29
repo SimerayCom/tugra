@@ -102,10 +102,10 @@ describe("comparing a file with its project", () => {
   });
 
   it("reads another spelling of the same setting as no change", () => {
-    const now = here([plain({ tags: ["my-app"], hostMounts: [{ hostPath: "/srv", containerPath: "/x", readOnly: true }], domain: "a.example.com", domainKind: "custom", exposeMode: "custom", extraDomains: ["b.example.com"] })], [db({ volumes: [{ name: "extra", path: "/extra" }] })]);
+    const now = here([plain({ tags: ["my-app"], hostMounts: [{ hostPath: "/mnt/media", containerPath: "/x", readOnly: true }], domain: "a.example.com", domainKind: "custom", exposeMode: "custom", extraDomains: ["b.example.com"] })], [db({ volumes: [{ name: "extra", path: "/extra" }] })]);
     const plan = planFile(now, (f) => {
       Object.assign(firstApp(f), { tags: ["My App"] });
-      firstApp(f).run.serverFolders = [{ hostPath: "/srv", containerPath: "/x" }];
+      firstApp(f).run.serverFolders = [{ hostPath: "/mnt/media", containerPath: "/x" }];
       firstApp(f).domains.more = ["B.example.com."];
       Object.assign(f.environments[0].databases[0], { version: 16, volumes: [{ name: "extra", path: "/extra/" }] });
     });

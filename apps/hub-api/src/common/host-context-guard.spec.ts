@@ -28,6 +28,8 @@ interface Reviewed {
 }
 
 const REVIEWED: Record<string, Reviewed> = {
+  "backups/binlog.ts": { how: "inside", why: "127.0.0.1 is the database server's own container (docker exec); /etc/tugra is the agent's own mount" },
+  "backups/oplog.ts": { how: "inside", why: "/proc/1/comm is the first process of the database's own container (docker exec)" },
   "deploy/compose-subnets.ts": { how: "helper", why: "its own --network host container of the agent image, which prints the server's /proc/net/route" },
   "deploy/private-images.ts": { how: "daemon", why: "docker commands and the engine API on the docker socket; `localhost` is only compared with the registry host in an image name" },
   "deploy/health-diagnosis.ts": { how: "inside", why: "/proc/net/tcp is the new version's own: a container on its network (`--network container:`) prints it; 127.0.0.1 is only in the text of the message" },

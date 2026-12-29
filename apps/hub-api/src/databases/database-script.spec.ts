@@ -496,10 +496,12 @@ exit 0
       expect(PG_GOLDEN).not.toContain("/etc/tugra/wal");
     });
 
-    it("never arms PITR for a non-Postgres engine even when the flag is set", () => {
-      const mysql = buildDatabaseRunScript(spec("MYSQL"));
-      expect(buildDatabaseRunScript(spec("MYSQL", { pitr: true }))).toBe(mysql);
-      expect(mysql).not.toContain("archive_mode");
+    it("never arms the WAL archive for another engine: MySQL gets its binary log, one without PITR nothing", () => {
+      const mysql = buildDatabaseRunScript(spec("MYSQL", { pitr: true }));
+      expect(mysql).toContain("log-bin");
+      for (const s of [mysql, buildDatabaseRunScript(spec("MYSQL"))]) expect(s).not.toMatch(/archive_mode|tugra-wal/);
+      expect(buildDatabaseRunScript(spec("MYSQL"))).not.toContain("log-bin");
+      expect(buildDatabaseRunScript(spec("REDIS", { pitr: true }))).toBe(REDIS_GOLDEN);
     });
 
     it("on Postgres: mounts the host WAL spool, arms archive_mode, and fixes the mount's owner", () => {

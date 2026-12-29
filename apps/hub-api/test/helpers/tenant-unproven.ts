@@ -6,6 +6,7 @@ const MEMBERS = "SwarmService looks the server up among the members of the clust
 const HOST = "CoolifySshInstallService reads a run together with its host and the host's team, and asks for a role in that team first: the id of a run of another host answers like one that does not exist, and so does another customer's import session.";
 const SESSION = "The session must be the caller's own (actorId), then the permission in its team.";
 const PLACEMENT = "The source of the test cannot be reached, so the request ends before the target is looked at. ImportExecutorService asks for apps:config in the target's team, servers of a map or a choice must be in that same team, and creating an app or a database refuses an environment of another team (assertEnvInTeam).";
+const STORE = "The source of the test cannot be reached, so the request ends before a value is read. AppSecretRefsService.create and SecretStoresService.readOnce take only a store of the team the app or database is made in, and ask for integrations there.";
 const DNS_KEY = "DnsCredentialsService.resolveToken asks for integrations in the credential's own team each time it is used.";
 const BULK = "planTargets keeps only what the caller has the permission for in its team; the rest is skipped, and an unknown id the same.";
 const TYPED = "The name to type is asked for first, and only after the caller's role in the team of what is changed.";
@@ -111,6 +112,14 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "PUT /import/sessions/:sessionId/host-link all": "ImporterService.setHostLink refuses a session that is not the caller's own before it reads the body; the server must be one the caller manages.",
   "PUT /import/sessions/:sessionId/team-map body.teams[].teamId": "ImporterService refuses a session that is not the caller's own, and asks for the owner's role in every team of the map.",
   "PUT /import/sessions/:sessionId/team-map all": "ImporterService refuses a session that is not the caller's own, and asks for the owner's role in every team of the map.",
+  "POST /import/apply body.serviceChoices{}.secrets{}.providerId": STORE,
+  "POST /import/apply body.mapping.items{}.secrets{}.providerId": STORE,
+  "POST /import/apply body.mapping.items{}.passwordFrom.providerId": STORE,
+  "POST /import/mapping/resolve body.mapping.items{}.secrets{}.providerId": STORE,
+  "POST /import/mapping/resolve body.mapping.items{}.passwordFrom.providerId": STORE,
+  "PUT /import/sessions/:sessionId/mapping body.mapping.items{}.secrets{}.providerId": STORE,
+  "PUT /import/sessions/:sessionId/mapping body.mapping.items{}.passwordFrom.providerId": STORE,
+  "POST /import/services/preview body.choices{}.secrets{}.providerId": STORE,
   "POST /import/apply body.targetServerId": PLACEMENT,
   "POST /import/apply body.environmentId": PLACEMENT,
   "POST /import/apply body.serviceChoices{}.environmentId": PLACEMENT,
@@ -143,6 +152,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /apps/:id/moves/:moveId/purge-source :moveId": "AppMovesService reads a move by its id and the app together, after the access to the app.",
   "POST /apps/:id/deployments/:deploymentId/approve :deploymentId": "DeployGatesService.approve changes a deployment by its id and the app together, after the access to the app.",
   "POST /apps/:id/deployments/:deploymentId/deploy-anyway :deploymentId": "DeployGatesService.force reads a deployment by its id and the app together, after the access to the app.",
+  "PUT /apps/:id/deploy-gate body.scan.ignore[].id": "The id of a published advisory (such as a CVE), not of a resource.",
   "PUT /apps/:id/deploy-gate body.testProfileId": "DeployGatesService.set takes only a profile of the app's own team, of no project or of the app's; it is read after the access to the app.",
   "POST /apps/:id/rollback/:deploymentId :deploymentId": "ApplicationsService.rollback reads a deployment by its id and the app together.",
   "PUT /apps/:id/source body.gitSourceId": "ApplicationsService.setSource: canLinkGitSource must allow the source for the app's team. The app of the test is an image, which takes none.",

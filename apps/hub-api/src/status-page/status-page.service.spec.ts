@@ -108,7 +108,7 @@ describe("StatusPageService management", () => {
   it("requires the monitors permission and only team monitors", async () => {
     const denied = make({}, { requirePermission: jest.fn().mockRejectedValue(new ForbiddenException("insufficient permission for this team")) });
     await expect(denied.update("u1", "t1", input)).rejects.toThrow(/insufficient permission/);
-    const prisma = { monitor: { count: jest.fn().mockResolvedValue(1) } };
+    const prisma = { statusPage: { findFirst: jest.fn().mockResolvedValue(null) }, monitor: { count: jest.fn().mockResolvedValue(1) } };
     await expect(make(prisma).update("u1", "t1", input)).rejects.toThrow(BadRequestException);
     expect(prisma.monitor.count).toHaveBeenCalledWith({ where: { id: { in: ["m1", "m2"] }, teamId: "t1" } });
   });
