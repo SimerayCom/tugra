@@ -199,11 +199,11 @@ describe("tugra servers reboot (wired to the REST routes)", () => {
 
   it("without --yes and without a terminal nothing is POSTed", async () => {
     const tty = process.stdin.isTTY;
-    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true, writable: true });
     try {
       await expect(program().parseAsync(["node", "tugra", "servers", "reboot", "s1"])).rejects.toThrow(/refusing to reboot without confirmation/);
     } finally {
-      Object.defineProperty(process.stdin, "isTTY", { value: tty, configurable: true });
+      Object.defineProperty(process.stdin, "isTTY", { value: tty, configurable: true, writable: true });
     }
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
