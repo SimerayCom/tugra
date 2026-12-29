@@ -143,7 +143,7 @@ describe("the restore test queue", () => {
     process.env.NODE_ENV = "production";
     const hub = new FakeHub();
     const prisma = { database: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue({ serverId: "s1" }) } };
-    const svc = new BackupSchedulerService(hub.asService(), new FakeTicks().asService(), prisma as never, {} as never, {} as never, {} as never, { isReturning: () => false } as never, { verifyScheduled, closeInterrupted: jest.fn().mockResolvedValue(undefined) } as never, {} as never);
+    const svc = new BackupSchedulerService(hub.asService(), new FakeTicks().asService(), prisma as never, {} as never, {} as never, {} as never, { isReturning: () => false } as never, { verifyScheduled, closeInterrupted: jest.fn().mockResolvedValue(undefined) } as never, { reapThrowaways: async () => 0 } as never);
     const old = hub.queue("backups");
     old.repeatables = [{ name: "verify:db1", key: "old-verify" }, { name: "backup:db1", key: "old-backup" }];
     hub.queue = ((name: string) => (name === "backups" ? old : FakeHub.prototype.queue.call(hub, name))) as never;
