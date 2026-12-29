@@ -39,6 +39,7 @@ function setup(opts: { member?: boolean; write?: boolean; limited?: boolean } = 
     carryConfig: jest.fn().mockResolvedValue({ applied: 1, failed: 0 }),
     cancel: jest.fn().mockResolvedValue(undefined),
     cleanup: jest.fn().mockResolvedValue(undefined),
+    iamBusy: jest.fn().mockReturnValue(false),
     refreshStatus: jest.fn().mockResolvedValue(null),
   };
   const svc = new ObjectMigrationsService(prisma as never, access as never, audit as never, crypto as never, runner as never);

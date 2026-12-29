@@ -155,7 +155,7 @@ export const HISTORY_INNER = [
   'report() { if [ "$MODE" = copy ]; then echo "{\\"totalCount\\":$n,\\"totalSize\\":$bytes}"; else echo "TUGRA_OBJ_HASH $n $bad $unread $skip"; fi; }',
   'left_out() { local g; while IFS= read -r g; do [ -n "$g" ] || continue; [[ $1 == $g || /$1 == $g ]] && return 0; done <<< "$X"; return 1; }',
   // one line per version, newest first within a key, and END only after a listing that did not fail
-  'list() { mc ls --versions --recursive --json "$1" </dev/null | jq -r --unbuffered \'if .status != "success" then error("listing") elif .type == "folder" then empty else [(.key|@base64), ((.versionId // .versionID // "") | if . == "" then "null" else . end), (if .isDeleteMarker then "1" else "0" end), ((.size // 0)|tostring), (if (.etag // "") == "" then "-" else .etag end), ((.lastModified // "-")[0:19])] | join(" ")\' && echo END; }',
+  'list() { mc ls --versions --recursive --json "$1" </dev/null | jq -r --unbuffered \'if .status != "success" then error("listing") elif .type == "folder" then empty else [(.key|@base64), ((.versionId // .versionID // "") | if . == "" then "null" else . end), (if .isDeleteMarker then "1" else "0" end), ((.size // 0)|tostring), (if (.etag // "") == "" then "-" else .etag end), ((.lastModified // "-")[0:19])] | join(" ") end\' && echo END; }',
   // every version of the next key of a listing: $1 the descriptor, $2 the name of its look-ahead line. Sets G and K (empty at the end).
   'group() { local k; local -n look=$2; G=(); K=; [ "$look" = END ] && return 0; k=${look%% *}',
   '  while [ "${look%% *}" = "$k" ]; do G+=("$look"); IFS= read -r -u "$1" look || die history-failed; done',

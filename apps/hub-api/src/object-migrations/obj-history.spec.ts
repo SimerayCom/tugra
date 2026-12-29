@@ -10,7 +10,7 @@ const sides: ObjSides = {
   src: { endpoint: "https://src.example.com:9000", accessKey: "SRCAK", secretKey: "SRC-SECRET" },
   dst: { endpoint: "http://host.docker.internal:9100", accessKey: "DSTAK", secretKey: "DST-SECRET" },
 };
-const bucket = { idx: 0, src: "bk", dst: "bk2", exclude: [] as string[] };
+const bucket = { idx: 0, src: "bkt", dst: "bkt2", exclude: [] as string[] };
 const history = { locked: false };
 const parses = (script: string) => spawnSync("bash", ["-n"], { input: script, encoding: "utf8" }).status;
 
@@ -19,7 +19,7 @@ describe("version by version scripts", () => {
     const s = buildObjStartScript(sides, { id: ID, phase: "final", remove: true, preserve: true, buckets: [{ ...bucket, history }] });
     expect(parses(s)).toBe(0);
     expect(parses(HISTORY_INNER)).toBe(0);
-    expect(s).toContain("history copy 'bk' 'bk2' '' 0 1 1");
+    expect(s).toContain("history copy 'bkt' 'bkt2' '' 0 1 1");
     expect(s).not.toContain("mirror");
     expect(s).not.toMatch(/--remove|--overwrite|--bypass/);
     const run = s.split("\n").filter((l) => l.includes("docker run -d"));
@@ -28,20 +28,20 @@ describe("version by version scripts", () => {
 
   it("a bucket without history keeps the mirror it had", () => {
     const s = buildObjStartScript(sides, { id: ID, phase: "seed", remove: false, preserve: true, buckets: [bucket] });
-    expect(s).toContain("mirror --json --preserve 'src/bk' 'dst/bk2'");
+    expect(s).toContain("mirror --json --preserve 'src/bkt' 'dst/bkt2'");
     expect(s).not.toContain("--versions");
   });
 
   it("the full check of a history bucket runs the walker in verify mode", () => {
     const s = buildObjContentStartScript(sides, { id: ID, buckets: [{ ...bucket, history: { locked: true } }] });
     expect(parses(s)).toBe(0);
-    expect(s).toContain("history verify 'bk' 'bk2' '' 1 1 0");
+    expect(s).toContain("history verify 'bkt' 'bkt2' '' 1 1 0");
   });
 
   it("the destination lock is asked only for an existing bucket while the history is kept", () => {
-    const ask = (dstExists: boolean, dstLock: boolean) => buildObjDuScript(sides, [{ src: "bk", dst: "bk2", dstExists, dstLock }]).includes("lockd_bk");
+    const ask = (dstExists: boolean, dstLock: boolean) => buildObjDuScript(sides, [{ src: "bkt", dst: "bkt2", dstExists, dstLock }]).includes("lockd_bkt");
     expect([ask(true, true), ask(false, true), ask(true, false)]).toEqual([true, false, false]);
-    expect(buildObjDuScript(sides, [{ src: "bk", dst: "bk2", dstExists: true, dstLock: true }])).toContain("dstv_bk");
+    expect(buildObjDuScript(sides, [{ src: "bkt", dst: "bkt2", dstExists: true, dstLock: true }])).toContain("dstv_bkt");
   });
 
   it("the walker's own codes are kept, anything else it says is a plain failure", () => {
