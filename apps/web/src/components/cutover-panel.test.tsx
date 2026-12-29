@@ -177,6 +177,25 @@ describe("CutoverPanel", () => {
     });
   });
 
+  it("asks on its own before the A records of a server without an IPv4 address go", async () => {
+    vi.spyOn(api, "getCutover").mockResolvedValue(view([entry({ hostname: "a.example.com", state: "READY", certState: "ready" })]));
+    vi.spyOn(api, "getCutoverFlipPlan").mockResolvedValue(plan(["a.example.com"], ["stale-a-deleted", "ipv6-only"]));
+    const flip = vi.spyOn(api, "cutoverFlip").mockResolvedValue({ runId: "r1", planHash: HASH, queued: true });
+    wrap(<CutoverPanel opId="op1" />);
+    await screen.findByText("a.example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Plan flip" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = await within(dialog).findByLabelText(/no public IPv4 address on record, so the A records/);
+    fireEvent.change(within(dialog).getByLabelText("Type op1 to confirm"), { target: { value: "op1" } });
+    const flipBtn = within(dialog).getByRole("button", { name: "Flip DNS" });
+    expect(flipBtn).toBeDisabled();
+    fireEvent.click(box);
+    expect(flipBtn).toBeEnabled();
+    fireEvent.click(flipBtn);
+    await waitFor(() => expect(flip).toHaveBeenCalled());
+    expect(flip.mock.calls[0][1]).toMatchObject({ acceptIpv6Only: true });
+  });
+
   it("does not ask for the data-risk or http01 acknowledgements when nothing needs them", async () => {
     vi.spyOn(api, "getCutover").mockResolvedValue(view([entry({ hostname: "a.example.com", state: "READY", certState: "ready" })]));
     vi.spyOn(api, "getCutoverFlipPlan").mockResolvedValue(plan(["a.example.com"]));

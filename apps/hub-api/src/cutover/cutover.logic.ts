@@ -264,6 +264,9 @@ export function planRecords(
   return { steps, warnings: [...new Set(warnings)], blocked: null };
 }
 
+/** The switch leaves the host without an IPv4 address of its own: the server has none on record, which can also mean that nobody entered it. */
+export const leavesIpv4 = (warnings: readonly string[]): boolean => warnings.includes("ipv6-only") || warnings.includes("stale-a-deleted");
+
 /** True when applying the steps changes nothing (every step is a noop). */
 export function allNoop(steps: LedgerRecord[]): boolean {
   return steps.every((s) => stepAction(s) === "noop");

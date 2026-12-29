@@ -697,6 +697,7 @@ export interface CutoverFlipInput {
   keepProxied?: boolean;
   acceptDataRisk?: boolean;
   acceptHttp01Gap?: boolean;
+  acceptIpv6Only?: boolean;
   skipTtlWait?: boolean;
 }
 export interface CutoverFlipPlanQuery { hostnames?: string[]; targetTtl?: number; keepProxied?: boolean }

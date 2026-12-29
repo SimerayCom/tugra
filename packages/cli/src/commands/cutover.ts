@@ -20,6 +20,7 @@ interface Opts {
   keepProxied?: boolean;
   acceptDataRisk?: boolean;
   acceptHttp01Gap?: boolean;
+  acceptIpv6Only?: boolean;
   skipTtlWait?: boolean;
   force?: boolean;
   acknowledgeDataLoss?: boolean;
@@ -73,7 +74,7 @@ export function buildRequest(action: Action, opId: string, o: Opts): { method: "
           confirmToken: o.confirm, ...sel,
           ...(o.batchSize ? { batchSize: o.batchSize } : {}), ...(o.interval ? { intervalSec: o.interval } : {}), ...(o.ttl ? { targetTtl: o.ttl } : {}),
           ...(o.stopOnFail === false ? { stopOnFail: false } : {}), ...(o.autoRevert ? { autoRevert: true } : {}), ...(o.keepProxied === false ? { keepProxied: false } : {}),
-          ...(o.acceptDataRisk ? { acceptDataRisk: true } : {}), ...(o.acceptHttp01Gap ? { acceptHttp01Gap: true } : {}), ...(o.skipTtlWait ? { skipTtlWait: true } : {}),
+          ...(o.acceptDataRisk ? { acceptDataRisk: true } : {}), ...(o.acceptHttp01Gap ? { acceptHttp01Gap: true } : {}), ...(o.acceptIpv6Only ? { acceptIpv6Only: true } : {}), ...(o.skipTtlWait ? { skipTtlWait: true } : {}),
         },
       };
     case "revert":
@@ -117,6 +118,7 @@ export function register(program: Command): void {
     .option("--no-keep-proxied", "flip: drop the Cloudflare proxy on switched records")
     .option("--accept-data-risk", "flip: allow stateful apps (their data move must be verified first)")
     .option("--accept-http01-gap", "flip: accept a TLS gap for hosts without a pre-issued certificate")
+    .option("--accept-ipv6-only", "flip: delete the A records of hosts whose new server has no public IPv4 address on record")
     .option("--skip-ttl-wait", "flip: do not wait for the old TTL to expire")
     .option("--force", "revert: restore even when a record changed since the flip")
     .option("--acknowledge-data-loss", "revert: acknowledge that data written on Tugra after the flip is not restored")

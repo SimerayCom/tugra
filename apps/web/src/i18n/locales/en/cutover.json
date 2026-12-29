@@ -192,6 +192,7 @@
     "skipTtlWait": "Do not wait for the old TTL to expire before flipping",
     "acceptDataRisk": "I understand that some of these apps hold state: until the source app is stopped, clients with the old DNS keep writing to the source, so the two copies can diverge.",
     "acceptHttp01Gap": "I understand that some hosts have no certificate yet, so HTTPS may fail for a short window after the flip until it is issued.",
+    "acceptIpv6Only": "I understand that the server has no public IPv4 address on record, so the A records of these hosts are deleted and visitors without IPv6 reach them only through a proxy that has both.",
     "confirmType": "Type {id} to confirm",
     "queued": "Flip queued",
     "notesTitle": "Before you flip",

@@ -33,6 +33,7 @@ import {
   ENV_UNREADABLE_VIA,
   computeHolds,
   flipGroups,
+  hasAttestationFor,
   isGapHost,
   manualAwaitingDns,
   manualConfirmationStale,
@@ -675,6 +676,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
           acceptDataRisk: ctx.stepState("VERIFY").approval?.acceptDataRisk === true,
           // Every host of the group either has its certificate or had the gap accepted (the others are held), so the gap is accepted for the group.
           acceptHttp01Gap: run.options.acceptHttp01Gap || planned.some(isGapHost),
+          // Decided per host in this step: a server whose IPv4 address went away after that is refused, and asked about.
+          acceptIpv6Only: planned.every((e) => hasAttestationFor(ctx.step.evidence, IPV6_ONLY_ATTEST, e.hostname, true)),
           skipTtlWait: run.options.ttlPolicy === "skip-ack",
         });
         await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.flip-started", params: { hosts: r.queued, stateful, server: names.get(group.serverId) ?? group.serverId } });

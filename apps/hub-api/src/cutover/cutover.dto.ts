@@ -37,6 +37,8 @@ export const CutoverFlipSchema = z.object({
   keepProxied: z.boolean().optional(),
   acceptDataRisk: z.boolean().optional(),
   acceptHttp01Gap: z.boolean().optional(),
+  /** The target server has no public IPv4 address on record: the A records of the host are deleted. */
+  acceptIpv6Only: z.boolean().optional(),
   skipTtlWait: z.boolean().optional(),
 });
 export type CutoverFlipInput = z.infer<typeof CutoverFlipSchema>;

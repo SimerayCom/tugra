@@ -197,7 +197,7 @@ describe("CutoverService for a server with IPv6 only", () => {
   it("switches to an AAAA record, verifies that one and puts the A record back on revert", async () => {
     const m = make6({ zone: [rec("r1", H(1))] });
     await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
-    const { plan } = await planAndFlip(m);
+    const { plan } = await planAndFlip(m, { acceptIpv6Only: true });
     expect(plan.entries[0].warnings).toEqual(expect.arrayContaining(["stale-a-deleted", "ipv6-only"]));
     expect(m.row(H(1)).state).toBe("VERIFIED");
     expect(m.lookup.resolvePublic).toHaveBeenCalledWith(H(1), "AAAA");
@@ -206,11 +206,35 @@ describe("CutoverService for a server with IPv6 only", () => {
     expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["A", OLD]]);
   });
 
+  it("409 before any write until it is accepted that the A record goes, behind a proxy too", async () => {
+    for (const proxied of [false, true]) {
+      const m = make6({ zone: [rec("r1", H(1), OLD, { proxied })] });
+      await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+      const plan = await m.svc.flipPlan(U, OP, {});
+      expect(plan.entries[0].warnings).toContain("stale-a-deleted");
+      await expect(m.svc.flip(U, OP, { confirmToken: plan.planHash, acceptDataRisk: true, acceptHttp01Gap: true } as never)).rejects.toThrow(/acceptIpv6Only/);
+      expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["A", OLD]]);
+      expect(m.prisma.cutoverRun.rows).toHaveLength(0);
+      // the same plan goes through with it
+      await m.svc.flip(U, OP, { confirmToken: plan.planHash, acceptIpv6Only: true } as never);
+      await m.svc.idle();
+      expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
+    }
+  });
+
+  it("does not ask for a host whose AAAA record is already the right one", async () => {
+    const m = make6({ zone: [rec("r1", H(1), IP6, { type: "AAAA", ttl: 60 })] });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    const { plan } = await planAndFlip(m);
+    expect(plan.entries[0].records.map((r) => r.action)).toEqual(["noop"]);
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
+  });
+
   it("an address the owner typed in its long form is the same address", async () => {
     const m = make6({ zone: [rec("r1", H(1))] });
     m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIpv6: "2A01:4F8:0:0:0:0:0:7" });
     await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
-    await planAndFlip(m);
+    await planAndFlip(m, { acceptIpv6Only: true });
     expect(m.row(H(1)).state).toBe("VERIFIED");
     expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
   });
@@ -219,7 +243,7 @@ describe("CutoverService for a server with IPv6 only", () => {
     const m = make6({ zone: [rec("r1", H(1))] });
     (m.lookup as unknown as Record<string, jest.Mock>).resolvePublic.mockResolvedValue({ "1.1.1.1": [], "8.8.8.8": [], "9.9.9.9": [] });
     await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
-    await planAndFlip(m);
+    await planAndFlip(m, { acceptIpv6Only: true });
     expect(m.row(H(1))).toMatchObject({ state: "VERIFY_FAILED", lastError: "dns-not-propagated" });
   });
 

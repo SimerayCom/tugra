@@ -22,6 +22,7 @@ describe("tugra import cutover", () => {
     expect(buildRequest("flip", "op1", { confirm: hash, batchSize: 3, autoRevert: true, acceptDataRisk: true, stopOnFail: false }).body).toEqual({
       confirmToken: hash, batchSize: 3, autoRevert: true, acceptDataRisk: true, stopOnFail: false,
     });
+    expect(buildRequest("flip", "op1", { confirm: hash, acceptIpv6Only: true }).body).toEqual({ confirmToken: hash, acceptIpv6Only: true });
   });
 
   it("refuses a revert / seed without the acknowledgement", () => {

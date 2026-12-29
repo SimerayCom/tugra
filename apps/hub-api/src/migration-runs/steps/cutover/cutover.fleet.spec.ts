@@ -436,6 +436,7 @@ describe("a target server with IPv6 only", () => {
     expect(rig.zone.records.map((x) => x.type)).toEqual(["A"]);
     rig.driver.attest("CUTOVER", IPV6_ONLY_ATTEST, H(1));
     await drive(rig);
+    expect(flip.mock.calls[0][2]).toMatchObject({ acceptIpv6Only: true });
     expect(rig.zone.records.map((x) => [x.type, x.content])).toEqual([["AAAA", "2a01:4f8::7"]]);
   });
 });

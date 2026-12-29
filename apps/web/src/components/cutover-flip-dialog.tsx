@@ -45,6 +45,7 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
   const [skipTtlWait, setSkipTtlWait] = useState(false);
   const [ackData, setAckData] = useState(false);
   const [ackGap, setAckGap] = useState(false);
+  const [ackIpv6, setAckIpv6] = useState(false);
   const [typed, setTyped] = useState("");
 
   const batchN = intIn(batchSize, 1, 25);
@@ -67,6 +68,8 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
   const planned = plan?.entries ?? [];
   const stateful = planned.some((p) => p.warnings.includes("stateful") || byHost.get(p.hostname)?.stateful);
   const http01Gap = planned.some((p) => p.warnings.includes("http01-gap") || (p.challenge === "http01" && !!byHost.get(p.hostname) && hasHttp01Gap(byHost.get(p.hostname)!)));
+  // not for a host whose records stay as they are, or that is switched by hand (it has none here)
+  const ipv6Only = planned.some((p) => p.records.some((r) => r.action !== "noop") && (p.warnings.includes("ipv6-only") || p.warnings.includes("stale-a-deleted")));
   const typedOk = typed.trim() === opId;
 
   const flip = useMutation({
@@ -83,6 +86,7 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
         ...(skipTtlWait ? { skipTtlWait: true } : {}),
         ...(stateful ? { acceptDataRisk: ackData } : {}),
         ...(http01Gap ? { acceptHttp01Gap: ackGap } : {}),
+        ...(ipv6Only ? { acceptIpv6Only: ackIpv6 } : {}),
       }),
     onSuccess: () => {
       toast(t("cutover.flip.queued"), "success");
@@ -91,7 +95,7 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
     },
   });
 
-  const ready = !!plan && !planStale && !planQ.isFetching && planned.length > 0 && inputsValid && typedOk && (!stateful || ackData) && (!http01Gap || ackGap) && !flip.isPending;
+  const ready = !!plan && !planStale && !planQ.isFetching && planned.length > 0 && inputsValid && typedOk && (!stateful || ackData) && (!http01Gap || ackGap) && (!ipv6Only || ackIpv6) && !flip.isPending;
   const fmt = (r: CutoverFlipPlanRecord["new"]) => (r ? t(r.proxied ? "cutover.flip.valueProxied" : "cutover.flip.value", { content: r.content, ttl: r.ttl }) : t("cutover.flip.none"));
 
   return (
@@ -168,6 +172,7 @@ export function CutoverFlipDialog({ opId, hostnames, entries, onClose }: { opId:
 
       {stateful && <Check checked={ackData} onChange={setAckData} label={t("cutover.flip.acceptDataRisk")} tone="warn" />}
       {http01Gap && <Check checked={ackGap} onChange={setAckGap} label={t("cutover.flip.acceptHttp01Gap")} tone="warn" />}
+      {ipv6Only && <Check checked={ackIpv6} onChange={setAckIpv6} label={t("cutover.flip.acceptIpv6Only")} tone="warn" />}
 
       <TypedConfirmField expected={opId} value={typed} onChange={setTyped} label={t("cutover.flip.confirmType", { id: opId })} />
 

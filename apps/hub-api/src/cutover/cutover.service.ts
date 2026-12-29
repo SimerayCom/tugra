@@ -19,7 +19,7 @@ import { onHostNetwork } from "../common/host-exec";
 import { NetProbe } from "./net-probe";
 import { buildAcmeDiagScript, buildCutoverLoopbackProbeScript, buildLiveGateScript, parseAcmeDiagMarkers, parseCutoverProbeMarkers, parseLiveGate } from "./cutover-scripts";
 import {
-  type HealthClass, canTransition, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isProviderDns, isStateful, planHash as computePlanHash, planRecords,
+  type HealthClass, allNoop, canTransition, leavesIpv4, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isProviderDns, isStateful, planHash as computePlanHash, planRecords,
   REVERTIBLE, sanitizeText, sslModeVerdict, stepAction, ttlGuidance, classifyPort80, HEALTH_PRE_EXISTING_TAG, SOURCE_DEGRADED_TAG, isExcusableHealth,
   type CutoverState, type DnsObserved, type LedgerRecord, type ProviderRec, type TargetIps,
   PROBE_PATH_RE,
@@ -87,6 +87,7 @@ interface FlipParams {
   keepProxied: boolean;
   acceptDataRisk: boolean;
   acceptHttp01Gap: boolean;
+  acceptIpv6Only: boolean;
   skipTtlWait: boolean;
 }
 
@@ -792,7 +793,7 @@ export class CutoverService {
     return {
       batchSize: i.batchSize ?? DEFAULT_BATCH, intervalSec: i.intervalSec ?? DEFAULT_INTERVAL_SEC, targetTtl: i.targetTtl ?? DEFAULT_TARGET_TTL,
       stopOnFail: i.stopOnFail ?? true, autoRevert: i.autoRevert ?? false, keepProxied: i.keepProxied ?? true,
-      acceptDataRisk: i.acceptDataRisk ?? false, acceptHttp01Gap: i.acceptHttp01Gap ?? false, skipTtlWait: i.skipTtlWait ?? false,
+      acceptDataRisk: i.acceptDataRisk ?? false, acceptHttp01Gap: i.acceptHttp01Gap ?? false, acceptIpv6Only: i.acceptIpv6Only ?? false, skipTtlWait: i.skipTtlWait ?? false,
     };
   }
 
@@ -891,6 +892,9 @@ export class CutoverService {
     }
     if (!params.acceptHttp01Gap && flippable.some((p) => p.entry.challenge === "http01" && p.entry.certState !== "ready")) {
       throw new ConflictException("an HTTP-01 host has no certificate yet: set acceptHttp01Gap to accept a TLS gap after the flip");
+    }
+    if (!params.acceptIpv6Only && flippable.some((p) => leavesIpv4(p.warnings) && !allNoop(p.steps))) {
+      throw new ConflictException("the target server has no public IPv4 address on record, so a host in this flip would be left without an A record: set the server's IPv4 address if it has one, or set acceptIpv6Only");
     }
     if (!params.skipTtlWait && flippable.some((p) => p.entry.earliestFlipAt && p.entry.earliestFlipAt.getTime() > Date.now())) {
       throw new ConflictException("the TTL wait has not elapsed for every host - wait, or set skipTtlWait");

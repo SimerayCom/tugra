@@ -23,6 +23,9 @@ the reference for what each cutover action does.
   needs an explicit `acceptHttp01Gap`.
 - **Stateful apps:** downtime is the data-move window (the migrator), not this tool. A host whose database or volume
   data task is not DONE is *stateful* and the flip needs `acceptDataRisk`.
+- **Server without an IPv4 address on record:** the switch deletes the A records of its hosts, and visitors without IPv6
+  then need a proxy that has both. If the server does have a public IPv4 address, set it on the server's page. If not,
+  the flip needs `acceptIpv6Only` (`--accept-ipv6-only`).
 - **Split brain:** the Coolify API token is read-only, so Tugra **cannot stop the source app**. After a stateful
   flip, stale-DNS clients keep writing to Coolify until you stop it. The panel and `flip-plan` print the steps.
 - **Rollback:** *Revert* restores DNS exactly. It cannot restore data written on Tugra after the flip (nothing syncs
