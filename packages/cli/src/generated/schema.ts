@@ -1380,6 +1380,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/maintenance-windows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MaintenanceController_list"];
+        put?: never;
+        post: operations["MaintenanceController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maintenance-windows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["MaintenanceController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/terminal/ticket": {
         parameters: {
             query?: never;
@@ -1652,6 +1684,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/monitors/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MonitorsController_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitors/{id}/unacknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MonitorsController_unacknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/heartbeat/{token}": {
         parameters: {
             query?: never;
@@ -1727,6 +1791,70 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["StatusPageController_removeMaintenance"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/status-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["StatusPagesController_list"];
+        put?: never;
+        post: operations["StatusPagesController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/status-pages/{pageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["StatusPagesController_get"];
+        put: operations["StatusPagesController_update"];
+        post?: never;
+        delete: operations["StatusPagesController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/status-pages/{pageId}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["StatusPagesController_addMaintenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/status-pages/{pageId}/maintenance/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["StatusPagesController_removeMaintenance"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9724,6 +9852,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/errors/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ErrorsController_sources"];
+        put?: never;
+        post: operations["ErrorsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/errors/sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["ErrorsController_remove"];
+        options?: never;
+        head?: never;
+        patch: operations["ErrorsController_update"];
+        trace?: never;
+    };
+    "/api/v1/errors/sources/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ErrorsController_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/errors/sources/{id}/forget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ErrorsController_forget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/errors/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ErrorsController_groups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/errors/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ErrorsController_group"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["ErrorsController_setStatus"];
+        trace?: never;
+    };
+    "/api/v1/errors/groups/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ErrorsController_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/errors/groups/{id}/unacknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ErrorsController_unacknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/test-runs": {
         parameters: {
             query?: never;
@@ -10007,6 +10263,198 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["BeszelImportController_disconnect"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ProjectExportController_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-file/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ProjectFileController_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-file/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ProjectFileController_apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/git-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CommitStatusController_get"];
+        put: operations["CommitStatusController_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/deploy-gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DeployGatesController_get"];
+        put: operations["DeployGatesController_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/deployments/{deploymentId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DeployGatesController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/deployments/{deploymentId}/deploy-anyway": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DeployGatesController_force"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/deploy/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["WebhooksController_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/github/{sourceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["WebhooksController_github"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/deploy-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DeployChecksController_get"];
+        put: operations["DeployChecksController_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/import/platform-file/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformFileController_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/import/platform-file/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformFileController_apply"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10700,14 +11148,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/run-progress/{key}": {
+    "/api/v1/variable-rotation": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["RunProgressController_get"];
+        get: operations["RotationController_list"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10758,54 +11206,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["RegistriesController_test"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/webhooks/deploy/{token}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["WebhooksController_deploy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/webhooks/github/{sourceId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["WebhooksController_github"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/apps/{id}/deploy-checks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["DeployChecksController_get"];
-        put: operations["DeployChecksController_set"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10884,6 +11284,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["AppPolicyController_preflight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/run-progress/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["RunProgressController_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -17032,7 +17448,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    capabilities: ("deploy" | "database" | "backup" | "cleanup" | "bulk" | "terminal" | "schedule" | "patch" | "logs" | "swarm" | "files" | "files_write" | "migrate" | "coolify_secrets" | "coolify_ssh" | "coolify_takeover" | "coolify_cleanup" | "tests")[];
+                    capabilities: ("deploy" | "database" | "backup" | "cleanup" | "bulk" | "terminal" | "schedule" | "patch" | "logs" | "swarm" | "files" | "files_write" | "migrate" | "coolify_secrets" | "coolify_ssh" | "coolify_takeover" | "coolify_cleanup" | "tests" | "probe")[];
                 };
             };
         };
@@ -17721,8 +18137,8 @@ export interface operations {
                     config: {
                         [key: string]: unknown;
                     };
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "agent_rollout_halted" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
-                    categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "deploy_waiting" | "deploy_stopped" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "agent_rollout_halted" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held" | "error_new" | "error_returned" | "error_rising")[];
+                    categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates" | "errors")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
                     topics?: {
@@ -17732,6 +18148,7 @@ export interface operations {
                         server?: number;
                         security?: number;
                         updates?: number;
+                        errors?: number;
                     };
                     policy?: {
                         quietHours?: {
@@ -17869,8 +18286,8 @@ export interface operations {
                     teamId: string;
                     url: string;
                     name?: string;
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "agent_rollout_halted" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
-                    categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "deploy_waiting" | "deploy_stopped" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "agent_rollout_halted" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held" | "error_new" | "error_returned" | "error_rising")[];
+                    categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates" | "errors")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
                     /** @default en */
@@ -18015,8 +18432,8 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     enabled?: boolean;
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "agent_rollout_halted" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
-                    categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "deploy_waiting" | "deploy_stopped" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "agent_rollout_halted" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held" | "error_new" | "error_returned" | "error_rising")[];
+                    categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates" | "errors")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
                     topics?: {
@@ -18026,6 +18443,7 @@ export interface operations {
                         server?: number;
                         security?: number;
                         updates?: number;
+                        errors?: number;
                     } | null;
                     config?: {
                         [key: string]: unknown;
@@ -18185,7 +18603,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    category?: "uptime" | "deploy" | "backup" | "server" | "security" | "updates";
+                    category?: "uptime" | "deploy" | "backup" | "server" | "security" | "updates" | "errors";
                 };
             };
         };
@@ -18466,6 +18884,261 @@ export interface operations {
             header?: never;
             path: {
                 teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MaintenanceController_list: {
+        parameters: {
+            query: {
+                teamId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        title: string;
+                        everything: boolean;
+                        monitorIds: string[];
+                        serverIds: string[];
+                        /** @enum {string} */
+                        repeat: "once" | "weekly";
+                        weekdays: number[];
+                        startTime: string | null;
+                        durationMin: number | null;
+                        timezone: string | null;
+                        /** @enum {string} */
+                        state: "scheduled" | "active" | "completed";
+                        /** Format: date-time */
+                        startsAt: string | null;
+                        /** Format: date-time */
+                        endsAt: string | null;
+                    }[];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MaintenanceController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    repeat: "once";
+                    teamId: string;
+                    title: string;
+                    /** @default false */
+                    everything?: boolean;
+                    /** @default [] */
+                    monitorIds?: string[];
+                    /** @default [] */
+                    serverIds?: string[];
+                    /** Format: date-time */
+                    startsAt: string;
+                    /** Format: date-time */
+                    endsAt: string;
+                } | {
+                    /** @enum {string} */
+                    repeat: "weekly";
+                    teamId: string;
+                    title: string;
+                    /** @default false */
+                    everything?: boolean;
+                    /** @default [] */
+                    monitorIds?: string[];
+                    /** @default [] */
+                    serverIds?: string[];
+                    weekdays: number[];
+                    startTime: string;
+                    durationMin: number;
+                    timezone: string;
+                };
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        title: string;
+                        everything: boolean;
+                        monitorIds: string[];
+                        serverIds: string[];
+                        /** @enum {string} */
+                        repeat: "once" | "weekly";
+                        weekdays: number[];
+                        startTime: string | null;
+                        durationMin: number | null;
+                        timezone: string | null;
+                        /** @enum {string} */
+                        state: "scheduled" | "active" | "completed";
+                        /** Format: date-time */
+                        startsAt: string | null;
+                        /** Format: date-time */
+                        endsAt: string | null;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MaintenanceController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
             };
             cookie?: never;
         };
@@ -19282,6 +19955,35 @@ export interface operations {
                         canWrite: boolean;
                         /** Format: date-time */
                         createdAt: string;
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        outage: {
+                            /** Format: date-time */
+                            startedAt: string;
+                            /** Format: date-time */
+                            acknowledgedAt: string | null;
+                            acknowledgedBy: string | null;
+                            escalated: number;
+                        } | null;
+                        silence: {
+                            /** Format: date-time */
+                            until: string;
+                            title: string;
+                        } | null;
+                        points: {
+                            serverId: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "up" | "down" | "unknown";
+                            /** @enum {string|null} */
+                            reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+                            ms: number;
+                            msg: string | null;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        }[] | null;
                         job: {
                             everySec: number | null;
                             cron: string | null;
@@ -19363,6 +20065,10 @@ export interface operations {
                     timeoutMs?: number;
                     resendEvery?: number;
                     channelIds?: string[];
+                    escalation?: {
+                        channelId: string;
+                        afterMin: number;
+                    }[];
                     enabled?: boolean;
                     /** @enum {string} */
                     method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
@@ -19384,6 +20090,7 @@ export interface operations {
                     dnsRecordType?: "A" | "AAAA" | "CNAME" | "MX" | "NS" | "TXT" | "SRV" | "CAA" | "PTR";
                     dnsServer?: string;
                     dnsExpect?: string;
+                    probeServerIds?: string[];
                     everySec?: number;
                     cron?: string;
                     timezone?: string;
@@ -19436,6 +20143,35 @@ export interface operations {
                         canWrite: boolean;
                         /** Format: date-time */
                         createdAt: string;
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        outage: {
+                            /** Format: date-time */
+                            startedAt: string;
+                            /** Format: date-time */
+                            acknowledgedAt: string | null;
+                            acknowledgedBy: string | null;
+                            escalated: number;
+                        } | null;
+                        silence: {
+                            /** Format: date-time */
+                            until: string;
+                            title: string;
+                        } | null;
+                        points: {
+                            serverId: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "up" | "down" | "unknown";
+                            /** @enum {string|null} */
+                            reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+                            ms: number;
+                            msg: string | null;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        }[] | null;
                         job: {
                             everySec: number | null;
                             cron: string | null;
@@ -19623,6 +20359,35 @@ export interface operations {
                         canWrite: boolean;
                         /** Format: date-time */
                         createdAt: string;
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        outage: {
+                            /** Format: date-time */
+                            startedAt: string;
+                            /** Format: date-time */
+                            acknowledgedAt: string | null;
+                            acknowledgedBy: string | null;
+                            escalated: number;
+                        } | null;
+                        silence: {
+                            /** Format: date-time */
+                            until: string;
+                            title: string;
+                        } | null;
+                        points: {
+                            serverId: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "up" | "down" | "unknown";
+                            /** @enum {string|null} */
+                            reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+                            ms: number;
+                            msg: string | null;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        }[] | null;
                         job: {
                             everySec: number | null;
                             cron: string | null;
@@ -19710,6 +20475,10 @@ export interface operations {
                     thresholdValue?: number;
                     enabled?: boolean;
                     channelIds?: string[];
+                    escalation?: {
+                        channelId: string;
+                        afterMin: number;
+                    }[];
                     /** @enum {string} */
                     method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
                     keyword?: string;
@@ -19730,6 +20499,7 @@ export interface operations {
                     dnsRecordType?: "A" | "AAAA" | "CNAME" | "MX" | "NS" | "TXT" | "SRV" | "CAA" | "PTR";
                     dnsServer?: string;
                     dnsExpect?: string;
+                    probeServerIds?: string[];
                     everySec?: number;
                     cron?: string;
                     timezone?: string;
@@ -19782,6 +20552,35 @@ export interface operations {
                         canWrite: boolean;
                         /** Format: date-time */
                         createdAt: string;
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        outage: {
+                            /** Format: date-time */
+                            startedAt: string;
+                            /** Format: date-time */
+                            acknowledgedAt: string | null;
+                            acknowledgedBy: string | null;
+                            escalated: number;
+                        } | null;
+                        silence: {
+                            /** Format: date-time */
+                            until: string;
+                            title: string;
+                        } | null;
+                        points: {
+                            serverId: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "up" | "down" | "unknown";
+                            /** @enum {string|null} */
+                            reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+                            ms: number;
+                            msg: string | null;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        }[] | null;
                         job: {
                             everySec: number | null;
                             cron: string | null;
@@ -20200,6 +20999,300 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MonitorsController_acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        name: string;
+                        /** @enum {string} */
+                        type: "HTTP" | "TCP" | "METRIC" | "KEYWORD" | "PING" | "DNS" | "HEARTBEAT";
+                        target: string;
+                        serverId: string | null;
+                        metric: string | null;
+                        thresholdPct: number | null;
+                        warnPct: number | null;
+                        thresholdValue: number | null;
+                        /** @enum {string} */
+                        status: "UP" | "DOWN" | "PENDING";
+                        intervalSec: number;
+                        retries: number;
+                        recoveryChecks: number;
+                        timeoutMs: number;
+                        resendEvery: number;
+                        enabled: boolean;
+                        method: string | null;
+                        keyword: string | null;
+                        keywordInvert: boolean;
+                        acceptedStatus: string[];
+                        hasRequestOptions: boolean;
+                        ignoreTls: boolean;
+                        maxRedirects: number;
+                        upsideDown: boolean;
+                        dnsRecordType: string | null;
+                        dnsServer: string | null;
+                        dnsExpect: string | null;
+                        auto: boolean;
+                        appId: string | null;
+                        channelIds: string[];
+                        teamId: string;
+                        /** @enum {string} */
+                        role: "OWNER" | "ADMIN" | "VIEWER";
+                        canWrite: boolean;
+                        /** Format: date-time */
+                        createdAt: string;
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        outage: {
+                            /** Format: date-time */
+                            startedAt: string;
+                            /** Format: date-time */
+                            acknowledgedAt: string | null;
+                            acknowledgedBy: string | null;
+                            escalated: number;
+                        } | null;
+                        silence: {
+                            /** Format: date-time */
+                            until: string;
+                            title: string;
+                        } | null;
+                        points: {
+                            serverId: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "up" | "down" | "unknown";
+                            /** @enum {string|null} */
+                            reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+                            ms: number;
+                            msg: string | null;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        }[] | null;
+                        job: {
+                            everySec: number | null;
+                            cron: string | null;
+                            timezone: string | null;
+                            graceSec: number;
+                            /** Format: date-time */
+                            lastPingAt: string | null;
+                            /** Format: date-time */
+                            nextExpectedAt: string | null;
+                            /** @enum {string} */
+                            state: "waiting" | "up" | "late" | "down";
+                            failed: boolean;
+                        } | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MonitorsController_unacknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        name: string;
+                        /** @enum {string} */
+                        type: "HTTP" | "TCP" | "METRIC" | "KEYWORD" | "PING" | "DNS" | "HEARTBEAT";
+                        target: string;
+                        serverId: string | null;
+                        metric: string | null;
+                        thresholdPct: number | null;
+                        warnPct: number | null;
+                        thresholdValue: number | null;
+                        /** @enum {string} */
+                        status: "UP" | "DOWN" | "PENDING";
+                        intervalSec: number;
+                        retries: number;
+                        recoveryChecks: number;
+                        timeoutMs: number;
+                        resendEvery: number;
+                        enabled: boolean;
+                        method: string | null;
+                        keyword: string | null;
+                        keywordInvert: boolean;
+                        acceptedStatus: string[];
+                        hasRequestOptions: boolean;
+                        ignoreTls: boolean;
+                        maxRedirects: number;
+                        upsideDown: boolean;
+                        dnsRecordType: string | null;
+                        dnsServer: string | null;
+                        dnsExpect: string | null;
+                        auto: boolean;
+                        appId: string | null;
+                        channelIds: string[];
+                        teamId: string;
+                        /** @enum {string} */
+                        role: "OWNER" | "ADMIN" | "VIEWER";
+                        canWrite: boolean;
+                        /** Format: date-time */
+                        createdAt: string;
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        outage: {
+                            /** Format: date-time */
+                            startedAt: string;
+                            /** Format: date-time */
+                            acknowledgedAt: string | null;
+                            acknowledgedBy: string | null;
+                            escalated: number;
+                        } | null;
+                        silence: {
+                            /** Format: date-time */
+                            until: string;
+                            title: string;
+                        } | null;
+                        points: {
+                            serverId: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "up" | "down" | "unknown";
+                            /** @enum {string|null} */
+                            reason: "waiting" | "offline" | "outdated" | "not_granted" | "blocked" | "own_address" | "busy" | "no_answer" | null;
+                            ms: number;
+                            msg: string | null;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        }[] | null;
+                        job: {
+                            everySec: number | null;
+                            cron: string | null;
+                            timezone: string | null;
+                            graceSec: number;
+                            /** Format: date-time */
+                            lastPingAt: string | null;
+                            /** Format: date-time */
+                            nextExpectedAt: string | null;
+                            /** @enum {string} */
+                            state: "waiting" | "up" | "late" | "down";
+                            failed: boolean;
+                        } | null;
+                    };
+                };
             };
             /** @description Missing or invalid authentication. */
             401: {
@@ -20674,6 +21767,7 @@ export interface operations {
                     startsAt: string;
                     /** Format: date-time */
                     endsAt: string;
+                    silence?: boolean;
                 };
             };
         };
@@ -20746,6 +21840,525 @@ export interface operations {
             header?: never;
             path: {
                 teamId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    slug: string;
+                    title: string;
+                    description?: string | null;
+                    enabled: boolean;
+                    monitors: {
+                        monitorId: string;
+                        label?: string | null;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    slug: string;
+                    title: string;
+                    description?: string | null;
+                    enabled: boolean;
+                    monitors: {
+                        monitorId: string;
+                        label?: string | null;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_addMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title: string;
+                    body?: string | null;
+                    /** Format: date-time */
+                    startsAt: string;
+                    /** Format: date-time */
+                    endsAt: string;
+                    silence?: boolean;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    StatusPagesController_removeMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                pageId: string;
                 id: string;
             };
             cookie?: never;
@@ -24969,6 +26582,11 @@ export interface operations {
                             running: number;
                             limit: number | null;
                         } | null;
+                        gate: {
+                            /** @enum {string} */
+                            code: "commit" | "tests" | "approval" | "freeze";
+                            until: string | null;
+                        }[] | null;
                     }[];
                 };
             };
@@ -26238,6 +27856,11 @@ export interface operations {
                             running: number;
                             limit: number | null;
                         } | null;
+                        gate: {
+                            /** @enum {string} */
+                            code: "commit" | "tests" | "approval" | "freeze";
+                            until: string | null;
+                        }[] | null;
                         diffBase: {
                             id: string;
                             /** Format: date-time */
@@ -26680,6 +28303,8 @@ export interface operations {
                             multiline?: boolean;
                         };
                     };
+                    writeOnly?: string[];
+                    remove?: string[];
                 };
             };
         };
@@ -26769,6 +28394,15 @@ export interface operations {
                                 runtime: boolean;
                                 literal: boolean;
                                 multiline: boolean;
+                            };
+                        };
+                        writeOnly: string[];
+                        history: {
+                            [key: string]: {
+                                /** Format: date-time */
+                                valueChangedAt: string | null;
+                                /** Format: date-time */
+                                lastReadAt: string | null;
                             };
                         };
                         applicable: {
@@ -47798,6 +49432,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canExport: boolean;
                         canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
@@ -47907,6 +49542,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canExport: boolean;
                         canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
@@ -48296,6 +49932,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canExport: boolean;
                         canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
@@ -48415,6 +50052,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canExport: boolean;
                         canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
@@ -48607,6 +50245,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canExport: boolean;
                         canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
@@ -49021,6 +50660,7 @@ export interface operations {
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
+                        canExport: boolean;
                         canReadLogs: boolean;
                         /** Format: date-time */
                         iconUpdatedAt: string | null;
@@ -50522,6 +52162,11 @@ export interface operations {
                         environmentId: string | null;
                         key: string;
                         value: string | null;
+                        writeOnly: boolean;
+                        /** Format: date-time */
+                        valueChangedAt: string | null;
+                        /** Format: date-time */
+                        lastReadAt: string | null;
                         canWrite: boolean;
                         /** Format: date-time */
                         createdAt: string;
@@ -50581,6 +52226,7 @@ export interface operations {
                     environmentId?: string;
                     key: string;
                     value: string;
+                    writeOnly?: boolean;
                 };
             };
         };
@@ -50597,6 +52243,11 @@ export interface operations {
                         environmentId: string | null;
                         key: string;
                         value: string | null;
+                        writeOnly: boolean;
+                        /** Format: date-time */
+                        valueChangedAt: string | null;
+                        /** Format: date-time */
+                        lastReadAt: string | null;
                         canWrite: boolean;
                         /** Format: date-time */
                         createdAt: string;
@@ -71447,6 +73098,1252 @@ export interface operations {
             };
         };
     };
+    ErrorsController_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        kind: string;
+                        name: string;
+                        teamId: string | null;
+                        appId: string | null;
+                        app: string | null;
+                        enabled: boolean;
+                        allowedKeys: string[];
+                        retentionDays: number;
+                        /** @enum {string} */
+                        state: "off" | "waiting" | "ok" | "empty" | "stale" | "failing";
+                        /** @enum {string|null} */
+                        failure: "config" | "auth" | "permission" | "disabled" | "notFound" | "quota" | "network" | "format" | null;
+                        lastEventAt: string | null;
+                        syncedAt: string | null;
+                        nextAt: string | null;
+                        dropped: number;
+                        open: number;
+                        alertOn: ("new" | "returned" | "rising")[];
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        createdAt: string;
+                    }[];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    teamId: string;
+                    /** @description the service: crashlytics */
+                    kind: string;
+                    name: string;
+                    /** @description the app at the service; for crashlytics its Firebase app id, 1:1234567890:android:0a1b2c3d4e5f */
+                    app: string;
+                    /** @description what signs in there, read-only if possible; for crashlytics the JSON key file of a service account. Stored encrypted and never shown again */
+                    key: string;
+                    /**
+                     * @description names of the values the app attaches to an error that may be kept; none by default, because they often say who had the error
+                     * @default []
+                     */
+                    allowedKeys?: string[];
+                    /**
+                     * @description how long examples of an error are kept; groups and their numbers stay 13 months
+                     * @default 30
+                     */
+                    retentionDays?: number;
+                };
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        kind: string;
+                        name: string;
+                        teamId: string | null;
+                        appId: string | null;
+                        app: string | null;
+                        enabled: boolean;
+                        allowedKeys: string[];
+                        retentionDays: number;
+                        /** @enum {string} */
+                        state: "off" | "waiting" | "ok" | "empty" | "stale" | "failing";
+                        /** @enum {string|null} */
+                        failure: "config" | "auth" | "permission" | "disabled" | "notFound" | "quota" | "network" | "format" | null;
+                        lastEventAt: string | null;
+                        syncedAt: string | null;
+                        nextAt: string | null;
+                        dropped: number;
+                        open: number;
+                        alertOn: ("new" | "returned" | "rising")[];
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        createdAt: string;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    /** @description replaces the one in use */
+                    key?: string;
+                    enabled?: boolean;
+                    /** @description names of the values the app attaches to an error that may be kept; none by default, because they often say who had the error */
+                    allowedKeys?: string[];
+                    /** @description how long examples of an error are kept; groups and their numbers stay 13 months */
+                    retentionDays?: number;
+                    /** @description what is announced: a new error, one that came back after it was resolved, one that happens much more often than usual */
+                    alertOn?: ("new" | "returned" | "rising")[];
+                    /** @description who else is told while nobody takes an error: each channel once, `afterMin` minutes after the first alert */
+                    escalation?: {
+                        channelId: string;
+                        afterMin: number;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        kind: string;
+                        name: string;
+                        teamId: string | null;
+                        appId: string | null;
+                        app: string | null;
+                        enabled: boolean;
+                        allowedKeys: string[];
+                        retentionDays: number;
+                        /** @enum {string} */
+                        state: "off" | "waiting" | "ok" | "empty" | "stale" | "failing";
+                        /** @enum {string|null} */
+                        failure: "config" | "auth" | "permission" | "disabled" | "notFound" | "quota" | "network" | "format" | null;
+                        lastEventAt: string | null;
+                        syncedAt: string | null;
+                        nextAt: string | null;
+                        dropped: number;
+                        open: number;
+                        alertOn: ("new" | "returned" | "rising")[];
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        createdAt: string;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        kind: string;
+                        name: string;
+                        teamId: string | null;
+                        appId: string | null;
+                        app: string | null;
+                        enabled: boolean;
+                        allowedKeys: string[];
+                        retentionDays: number;
+                        /** @enum {string} */
+                        state: "off" | "waiting" | "ok" | "empty" | "stale" | "failing";
+                        /** @enum {string|null} */
+                        failure: "config" | "auth" | "permission" | "disabled" | "notFound" | "quota" | "network" | "format" | null;
+                        lastEventAt: string | null;
+                        syncedAt: string | null;
+                        nextAt: string | null;
+                        dropped: number;
+                        open: number;
+                        alertOn: ("new" | "returned" | "rising")[];
+                        escalation: {
+                            channelId: string;
+                            afterMin: number;
+                        }[];
+                        createdAt: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_forget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description the id of the person as the app gave it to the source */
+                    person: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        removed: number;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_groups: {
+        parameters: {
+            query?: {
+                sourceId?: string;
+                status?: "open" | "resolved" | "ignored";
+                kind?: "error" | "crash" | "freeze";
+                q?: string;
+                sort?: "last" | "first" | "count";
+                /** @description `next` of the page before */
+                after?: string;
+                teamId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        groups: {
+                            id: string;
+                            sourceId: string;
+                            sourceName: string;
+                            appId: string | null;
+                            /** @enum {string} */
+                            kind: "error" | "crash" | "freeze";
+                            service: string;
+                            title: string;
+                            detail: string;
+                            culprit: string;
+                            /** @enum {string} */
+                            status: "open" | "resolved" | "ignored";
+                            count: number;
+                            firstAt: string;
+                            lastAt: string;
+                            firstRelease: string | null;
+                            lastRelease: string | null;
+                            returnedAt: string | null;
+                            acknowledgedAt: string | null;
+                            trend: number[];
+                        }[];
+                        /** @description pass it as `after` for the next page */
+                        next: string | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        sourceId: string;
+                        sourceName: string;
+                        appId: string | null;
+                        /** @enum {string} */
+                        kind: "error" | "crash" | "freeze";
+                        service: string;
+                        title: string;
+                        detail: string;
+                        culprit: string;
+                        /** @enum {string} */
+                        status: "open" | "resolved" | "ignored";
+                        count: number;
+                        firstAt: string;
+                        lastAt: string;
+                        firstRelease: string | null;
+                        lastRelease: string | null;
+                        returnedAt: string | null;
+                        acknowledgedAt: string | null;
+                        trend: number[];
+                        resolvedAt: string | null;
+                        resolvedIn: string | null;
+                        link: string | null;
+                        alert: {
+                            /** @enum {string} */
+                            reason: "new" | "returned" | "rising";
+                            startedAt: string;
+                            announcedAt: string | null;
+                            /** @description how many channels it was sent to; 0 also when none asked for it */
+                            told: number;
+                            /** @description it is not announced before the end of planned maintenance */
+                            waitsUntil: string | null;
+                            acknowledgedBy: string | null;
+                            /** @description how many further channels were told because nobody took it */
+                            escalated: number;
+                        } | null;
+                        first: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        last: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        days: {
+                            day: string;
+                            count: number;
+                            people: number;
+                        }[];
+                        samples: {
+                            at: number;
+                            /** @enum {string} */
+                            kind: "error" | "crash" | "freeze";
+                            release: string | null;
+                            commit: string | null;
+                            thrown: {
+                                type: string;
+                                message: string;
+                                frames: {
+                                    fn: string;
+                                    file: string;
+                                    line?: number;
+                                    app: boolean;
+                                }[];
+                            }[];
+                            context: {
+                                [key: string]: string;
+                            };
+                            keys: {
+                                [key: string]: string;
+                            };
+                            steps: {
+                                at: number;
+                                name: string;
+                            }[];
+                            person: string | null;
+                            trace: string | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_setStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "open" | "resolved" | "ignored";
+                    /** @description with `resolved`: the release that has the fix. An error from an older one does not open the group again */
+                    release?: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        sourceId: string;
+                        sourceName: string;
+                        appId: string | null;
+                        /** @enum {string} */
+                        kind: "error" | "crash" | "freeze";
+                        service: string;
+                        title: string;
+                        detail: string;
+                        culprit: string;
+                        /** @enum {string} */
+                        status: "open" | "resolved" | "ignored";
+                        count: number;
+                        firstAt: string;
+                        lastAt: string;
+                        firstRelease: string | null;
+                        lastRelease: string | null;
+                        returnedAt: string | null;
+                        acknowledgedAt: string | null;
+                        trend: number[];
+                        resolvedAt: string | null;
+                        resolvedIn: string | null;
+                        link: string | null;
+                        alert: {
+                            /** @enum {string} */
+                            reason: "new" | "returned" | "rising";
+                            startedAt: string;
+                            announcedAt: string | null;
+                            /** @description how many channels it was sent to; 0 also when none asked for it */
+                            told: number;
+                            /** @description it is not announced before the end of planned maintenance */
+                            waitsUntil: string | null;
+                            acknowledgedBy: string | null;
+                            /** @description how many further channels were told because nobody took it */
+                            escalated: number;
+                        } | null;
+                        first: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        last: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        days: {
+                            day: string;
+                            count: number;
+                            people: number;
+                        }[];
+                        samples: {
+                            at: number;
+                            /** @enum {string} */
+                            kind: "error" | "crash" | "freeze";
+                            release: string | null;
+                            commit: string | null;
+                            thrown: {
+                                type: string;
+                                message: string;
+                                frames: {
+                                    fn: string;
+                                    file: string;
+                                    line?: number;
+                                    app: boolean;
+                                }[];
+                            }[];
+                            context: {
+                                [key: string]: string;
+                            };
+                            keys: {
+                                [key: string]: string;
+                            };
+                            steps: {
+                                at: number;
+                                name: string;
+                            }[];
+                            person: string | null;
+                            trace: string | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        sourceId: string;
+                        sourceName: string;
+                        appId: string | null;
+                        /** @enum {string} */
+                        kind: "error" | "crash" | "freeze";
+                        service: string;
+                        title: string;
+                        detail: string;
+                        culprit: string;
+                        /** @enum {string} */
+                        status: "open" | "resolved" | "ignored";
+                        count: number;
+                        firstAt: string;
+                        lastAt: string;
+                        firstRelease: string | null;
+                        lastRelease: string | null;
+                        returnedAt: string | null;
+                        acknowledgedAt: string | null;
+                        trend: number[];
+                        resolvedAt: string | null;
+                        resolvedIn: string | null;
+                        link: string | null;
+                        alert: {
+                            /** @enum {string} */
+                            reason: "new" | "returned" | "rising";
+                            startedAt: string;
+                            announcedAt: string | null;
+                            /** @description how many channels it was sent to; 0 also when none asked for it */
+                            told: number;
+                            /** @description it is not announced before the end of planned maintenance */
+                            waitsUntil: string | null;
+                            acknowledgedBy: string | null;
+                            /** @description how many further channels were told because nobody took it */
+                            escalated: number;
+                        } | null;
+                        first: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        last: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        days: {
+                            day: string;
+                            count: number;
+                            people: number;
+                        }[];
+                        samples: {
+                            at: number;
+                            /** @enum {string} */
+                            kind: "error" | "crash" | "freeze";
+                            release: string | null;
+                            commit: string | null;
+                            thrown: {
+                                type: string;
+                                message: string;
+                                frames: {
+                                    fn: string;
+                                    file: string;
+                                    line?: number;
+                                    app: boolean;
+                                }[];
+                            }[];
+                            context: {
+                                [key: string]: string;
+                            };
+                            keys: {
+                                [key: string]: string;
+                            };
+                            steps: {
+                                at: number;
+                                name: string;
+                            }[];
+                            person: string | null;
+                            trace: string | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ErrorsController_unacknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        sourceId: string;
+                        sourceName: string;
+                        appId: string | null;
+                        /** @enum {string} */
+                        kind: "error" | "crash" | "freeze";
+                        service: string;
+                        title: string;
+                        detail: string;
+                        culprit: string;
+                        /** @enum {string} */
+                        status: "open" | "resolved" | "ignored";
+                        count: number;
+                        firstAt: string;
+                        lastAt: string;
+                        firstRelease: string | null;
+                        lastRelease: string | null;
+                        returnedAt: string | null;
+                        acknowledgedAt: string | null;
+                        trend: number[];
+                        resolvedAt: string | null;
+                        resolvedIn: string | null;
+                        link: string | null;
+                        alert: {
+                            /** @enum {string} */
+                            reason: "new" | "returned" | "rising";
+                            startedAt: string;
+                            announcedAt: string | null;
+                            /** @description how many channels it was sent to; 0 also when none asked for it */
+                            told: number;
+                            /** @description it is not announced before the end of planned maintenance */
+                            waitsUntil: string | null;
+                            acknowledgedBy: string | null;
+                            /** @description how many further channels were told because nobody took it */
+                            escalated: number;
+                        } | null;
+                        first: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        last: {
+                            commit: string;
+                            deploymentId: string | null;
+                            at: string | null;
+                        } | null;
+                        days: {
+                            day: string;
+                            count: number;
+                            people: number;
+                        }[];
+                        samples: {
+                            at: number;
+                            /** @enum {string} */
+                            kind: "error" | "crash" | "freeze";
+                            release: string | null;
+                            commit: string | null;
+                            thrown: {
+                                type: string;
+                                message: string;
+                                frames: {
+                                    fn: string;
+                                    file: string;
+                                    line?: number;
+                                    app: boolean;
+                                }[];
+                            }[];
+                            context: {
+                                [key: string]: string;
+                            };
+                            keys: {
+                                [key: string]: string;
+                            };
+                            steps: {
+                                at: number;
+                                name: string;
+                            }[];
+                            person: string | null;
+                            trace: string | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     TestRunsController_list: {
         parameters: {
             query?: {
@@ -73479,6 +76376,1699 @@ export interface operations {
             };
             /** @description Resource not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ProjectExportController_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        fileName: "tugra.yaml";
+                        yaml: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ProjectFileController_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    projectId: string;
+                    file: string;
+                    serverId?: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fingerprint: string;
+                        changes: boolean;
+                        fileProject: string | null;
+                        items: {
+                            /** @enum {string} */
+                            kind: "project" | "environment" | "app" | "database";
+                            ref: string | null;
+                            environment: string | null;
+                            name: string;
+                            /** @enum {string} */
+                            action: "create" | "change" | "none" | "blocked";
+                            changes: {
+                                path: string;
+                                from: string | null;
+                                to: string | null;
+                            }[];
+                            notes: {
+                                /** @enum {string} */
+                                code: "unknown" | "invalid" | "hidden" | "name_not_found" | "name_ambiguous" | "fixed" | "by_hand" | "not_for_this" | "duplicate" | "server_unknown" | "scan_off";
+                                path: string;
+                                message?: string;
+                            }[];
+                            kept: string[];
+                            needs: {
+                                /** @enum {string} */
+                                kind: "variable" | "buildArgument" | "buildSecret" | "user" | "secret" | "notIncluded";
+                                name: string;
+                            }[];
+                        }[];
+                        onlyHere: {
+                            ref: string;
+                            /** @enum {string} */
+                            kind: "app" | "database" | "task";
+                            environment: string;
+                            name: string;
+                            app: string | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ProjectFileController_apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    projectId: string;
+                    file: string;
+                    serverId?: string;
+                    fingerprint: string;
+                    /** @default [] */
+                    delete?: string[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** @enum {string} */
+                            kind: "project" | "environment" | "app" | "database";
+                            environment: string | null;
+                            name: string;
+                            id: string | null;
+                            /** @enum {string} */
+                            status: "created" | "changed" | "unchanged" | "failed" | "blocked";
+                            written: string[];
+                            problems: {
+                                paths: string[];
+                                error: string;
+                            }[];
+                            warnings: string[];
+                        }[];
+                        deleted: {
+                            ref: string;
+                            /** @enum {string} */
+                            kind: "app" | "database" | "task";
+                            name: string;
+                            /** @enum {string} */
+                            status: "deleted" | "failed" | "skipped";
+                            error?: string;
+                        }[];
+                        complete: boolean;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    CommitStatusController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        /** @enum {string|null} */
+                        reason: "not_git" | "preview" | "no_credential" | "choose_provider" | null;
+                        enabled: boolean;
+                        /** @enum {string|null} */
+                        kind: "github" | "gitlab" | "gitea" | null;
+                        /** @enum {string|null} */
+                        provider: "gitlab" | "gitea" | null;
+                        /** @enum {string|null} */
+                        problem: "no_permission" | "not_found" | "rate_limited" | "refused" | "unreachable" | null;
+                        permissionsUrl: string | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    CommitStatusController_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @enum {string|null} */
+                    provider?: "gitlab" | "gitea" | null;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        /** @enum {string|null} */
+                        reason: "not_git" | "preview" | "no_credential" | "choose_provider" | null;
+                        enabled: boolean;
+                        /** @enum {string|null} */
+                        kind: "github" | "gitlab" | "gitea" | null;
+                        /** @enum {string|null} */
+                        provider: "gitlab" | "gitea" | null;
+                        /** @enum {string|null} */
+                        problem: "no_permission" | "not_found" | "rate_limited" | "refused" | "unreachable" | null;
+                        permissionsUrl: string | null;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DeployGatesController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        testsAvailable: boolean;
+                        /** @enum {string|null} */
+                        scanUnavailable: "off" | "kind" | null;
+                        settings: {
+                            /** @default false */
+                            approval: boolean;
+                            /** @default null */
+                            testProfileId: string | null;
+                            /** @default 60 */
+                            testWaitMin: number;
+                            /**
+                             * @default stop
+                             * @enum {string}
+                             */
+                            whenUnknown: "stop" | "pass";
+                            /** @default [] */
+                            freezes: ({
+                                /** @enum {string} */
+                                repeat: "once";
+                                /** Format: date-time */
+                                startsAt: string;
+                                /** Format: date-time */
+                                endsAt: string;
+                            } | {
+                                /** @enum {string} */
+                                repeat: "weekly";
+                                weekdays: number[];
+                                startTime: string;
+                                durationMin: number;
+                                timezone: string;
+                            })[];
+                            /** @default null */
+                            scan: {
+                                /**
+                                 * @default critical
+                                 * @enum {string}
+                                 */
+                                from: "critical" | "high" | "medium" | "low";
+                                /** @default false */
+                                onlyFixable: boolean;
+                                /**
+                                 * @default stop
+                                 * @enum {string}
+                                 */
+                                whenUnknown: "stop" | "pass";
+                                /** @default [] */
+                                ignore: {
+                                    id: string;
+                                    /** Format: date-time */
+                                    until: string;
+                                }[];
+                            } | null;
+                        };
+                        profiles: {
+                            id: string;
+                            name: string;
+                        }[];
+                        deployments: {
+                            deploymentId: string;
+                            /** @enum {string} */
+                            state: "waiting" | "stopped";
+                            /** Format: date-time */
+                            since: string;
+                            commit: string | null;
+                            target: string;
+                            /** @enum {string} */
+                            commitState: "none" | "looking" | "known" | "unknown";
+                            waits: {
+                                /** @enum {string} */
+                                code: "commit" | "tests" | "approval" | "freeze";
+                                until: string | null;
+                            }[];
+                            /** @enum {string|null} */
+                            stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | "vulnerable" | "not_scanned" | null;
+                            scan: {
+                                total: number;
+                                findings: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    severity: "critical" | "high" | "medium" | "low" | "unknown";
+                                    pkg: string;
+                                    version: string;
+                                    fixed: string | null;
+                                }[];
+                                gaps: string[];
+                            } | null;
+                            approved: boolean;
+                            run: {
+                                id: string;
+                                state: string;
+                                result: string | null;
+                            } | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DeployGatesController_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    approval?: boolean;
+                    /** @default null */
+                    testProfileId?: string | null;
+                    /** @default 60 */
+                    testWaitMin?: number;
+                    /**
+                     * @default stop
+                     * @enum {string}
+                     */
+                    whenUnknown?: "stop" | "pass";
+                    /** @default [] */
+                    freezes?: ({
+                        /** @enum {string} */
+                        repeat: "once";
+                        /** Format: date-time */
+                        startsAt: string;
+                        /** Format: date-time */
+                        endsAt: string;
+                    } | {
+                        /** @enum {string} */
+                        repeat: "weekly";
+                        weekdays: number[];
+                        startTime: string;
+                        durationMin: number;
+                        timezone: string;
+                    })[];
+                    /** @default null */
+                    scan?: {
+                        /**
+                         * @default critical
+                         * @enum {string}
+                         */
+                        from?: "critical" | "high" | "medium" | "low";
+                        /** @default false */
+                        onlyFixable?: boolean;
+                        /**
+                         * @default stop
+                         * @enum {string}
+                         */
+                        whenUnknown?: "stop" | "pass";
+                        /** @default [] */
+                        ignore?: {
+                            id: string;
+                            /** Format: date-time */
+                            until: string;
+                        }[];
+                    } | null;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        testsAvailable: boolean;
+                        /** @enum {string|null} */
+                        scanUnavailable: "off" | "kind" | null;
+                        settings: {
+                            /** @default false */
+                            approval: boolean;
+                            /** @default null */
+                            testProfileId: string | null;
+                            /** @default 60 */
+                            testWaitMin: number;
+                            /**
+                             * @default stop
+                             * @enum {string}
+                             */
+                            whenUnknown: "stop" | "pass";
+                            /** @default [] */
+                            freezes: ({
+                                /** @enum {string} */
+                                repeat: "once";
+                                /** Format: date-time */
+                                startsAt: string;
+                                /** Format: date-time */
+                                endsAt: string;
+                            } | {
+                                /** @enum {string} */
+                                repeat: "weekly";
+                                weekdays: number[];
+                                startTime: string;
+                                durationMin: number;
+                                timezone: string;
+                            })[];
+                            /** @default null */
+                            scan: {
+                                /**
+                                 * @default critical
+                                 * @enum {string}
+                                 */
+                                from: "critical" | "high" | "medium" | "low";
+                                /** @default false */
+                                onlyFixable: boolean;
+                                /**
+                                 * @default stop
+                                 * @enum {string}
+                                 */
+                                whenUnknown: "stop" | "pass";
+                                /** @default [] */
+                                ignore: {
+                                    id: string;
+                                    /** Format: date-time */
+                                    until: string;
+                                }[];
+                            } | null;
+                        };
+                        profiles: {
+                            id: string;
+                            name: string;
+                        }[];
+                        deployments: {
+                            deploymentId: string;
+                            /** @enum {string} */
+                            state: "waiting" | "stopped";
+                            /** Format: date-time */
+                            since: string;
+                            commit: string | null;
+                            target: string;
+                            /** @enum {string} */
+                            commitState: "none" | "looking" | "known" | "unknown";
+                            waits: {
+                                /** @enum {string} */
+                                code: "commit" | "tests" | "approval" | "freeze";
+                                until: string | null;
+                            }[];
+                            /** @enum {string|null} */
+                            stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | "vulnerable" | "not_scanned" | null;
+                            scan: {
+                                total: number;
+                                findings: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    severity: "critical" | "high" | "medium" | "low" | "unknown";
+                                    pkg: string;
+                                    version: string;
+                                    fixed: string | null;
+                                }[];
+                                gaps: string[];
+                            } | null;
+                            approved: boolean;
+                            run: {
+                                id: string;
+                                state: string;
+                                result: string | null;
+                            } | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DeployGatesController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                deploymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target: string;
+                    commit: string | null;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        testsAvailable: boolean;
+                        /** @enum {string|null} */
+                        scanUnavailable: "off" | "kind" | null;
+                        settings: {
+                            /** @default false */
+                            approval: boolean;
+                            /** @default null */
+                            testProfileId: string | null;
+                            /** @default 60 */
+                            testWaitMin: number;
+                            /**
+                             * @default stop
+                             * @enum {string}
+                             */
+                            whenUnknown: "stop" | "pass";
+                            /** @default [] */
+                            freezes: ({
+                                /** @enum {string} */
+                                repeat: "once";
+                                /** Format: date-time */
+                                startsAt: string;
+                                /** Format: date-time */
+                                endsAt: string;
+                            } | {
+                                /** @enum {string} */
+                                repeat: "weekly";
+                                weekdays: number[];
+                                startTime: string;
+                                durationMin: number;
+                                timezone: string;
+                            })[];
+                            /** @default null */
+                            scan: {
+                                /**
+                                 * @default critical
+                                 * @enum {string}
+                                 */
+                                from: "critical" | "high" | "medium" | "low";
+                                /** @default false */
+                                onlyFixable: boolean;
+                                /**
+                                 * @default stop
+                                 * @enum {string}
+                                 */
+                                whenUnknown: "stop" | "pass";
+                                /** @default [] */
+                                ignore: {
+                                    id: string;
+                                    /** Format: date-time */
+                                    until: string;
+                                }[];
+                            } | null;
+                        };
+                        profiles: {
+                            id: string;
+                            name: string;
+                        }[];
+                        deployments: {
+                            deploymentId: string;
+                            /** @enum {string} */
+                            state: "waiting" | "stopped";
+                            /** Format: date-time */
+                            since: string;
+                            commit: string | null;
+                            target: string;
+                            /** @enum {string} */
+                            commitState: "none" | "looking" | "known" | "unknown";
+                            waits: {
+                                /** @enum {string} */
+                                code: "commit" | "tests" | "approval" | "freeze";
+                                until: string | null;
+                            }[];
+                            /** @enum {string|null} */
+                            stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | "vulnerable" | "not_scanned" | null;
+                            scan: {
+                                total: number;
+                                findings: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    severity: "critical" | "high" | "medium" | "low" | "unknown";
+                                    pkg: string;
+                                    version: string;
+                                    fixed: string | null;
+                                }[];
+                                gaps: string[];
+                            } | null;
+                            approved: boolean;
+                            run: {
+                                id: string;
+                                state: string;
+                                result: string | null;
+                            } | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DeployGatesController_force: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                deploymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        testsAvailable: boolean;
+                        /** @enum {string|null} */
+                        scanUnavailable: "off" | "kind" | null;
+                        settings: {
+                            /** @default false */
+                            approval: boolean;
+                            /** @default null */
+                            testProfileId: string | null;
+                            /** @default 60 */
+                            testWaitMin: number;
+                            /**
+                             * @default stop
+                             * @enum {string}
+                             */
+                            whenUnknown: "stop" | "pass";
+                            /** @default [] */
+                            freezes: ({
+                                /** @enum {string} */
+                                repeat: "once";
+                                /** Format: date-time */
+                                startsAt: string;
+                                /** Format: date-time */
+                                endsAt: string;
+                            } | {
+                                /** @enum {string} */
+                                repeat: "weekly";
+                                weekdays: number[];
+                                startTime: string;
+                                durationMin: number;
+                                timezone: string;
+                            })[];
+                            /** @default null */
+                            scan: {
+                                /**
+                                 * @default critical
+                                 * @enum {string}
+                                 */
+                                from: "critical" | "high" | "medium" | "low";
+                                /** @default false */
+                                onlyFixable: boolean;
+                                /**
+                                 * @default stop
+                                 * @enum {string}
+                                 */
+                                whenUnknown: "stop" | "pass";
+                                /** @default [] */
+                                ignore: {
+                                    id: string;
+                                    /** Format: date-time */
+                                    until: string;
+                                }[];
+                            } | null;
+                        };
+                        profiles: {
+                            id: string;
+                            name: string;
+                        }[];
+                        deployments: {
+                            deploymentId: string;
+                            /** @enum {string} */
+                            state: "waiting" | "stopped";
+                            /** Format: date-time */
+                            since: string;
+                            commit: string | null;
+                            target: string;
+                            /** @enum {string} */
+                            commitState: "none" | "looking" | "known" | "unknown";
+                            waits: {
+                                /** @enum {string} */
+                                code: "commit" | "tests" | "approval" | "freeze";
+                                until: string | null;
+                            }[];
+                            /** @enum {string|null} */
+                            stopped: "tests_failed" | "no_test_result" | "commit_unknown" | "approval_expired" | "vulnerable" | "not_scanned" | null;
+                            scan: {
+                                total: number;
+                                findings: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    severity: "critical" | "high" | "medium" | "low" | "unknown";
+                                    pkg: string;
+                                    version: string;
+                                    fixed: string | null;
+                                }[];
+                                gaps: string[];
+                            } | null;
+                            approved: boolean;
+                            run: {
+                                id: string;
+                                state: string;
+                                result: string | null;
+                            } | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WebhooksController_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WebhooksController_github: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DeployChecksController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        /** @enum {string|null} */
+                        reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
+                        enabled: boolean;
+                        held: {
+                            commit: string;
+                            message: string | null;
+                            /** @enum {string} */
+                            state: "waiting" | "failed" | "none" | "no_permission" | "expired";
+                            detail: string | null;
+                            /** Format: date-time */
+                            since: string;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        } | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    DeployChecksController_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        /** @enum {string|null} */
+                        reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
+                        enabled: boolean;
+                        held: {
+                            commit: string;
+                            message: string | null;
+                            /** @enum {string} */
+                            state: "waiting" | "failed" | "none" | "no_permission" | "expired";
+                            detail: string | null;
+                            /** Format: date-time */
+                            since: string;
+                            /** Format: date-time */
+                            checkedAt: string | null;
+                        } | null;
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    PlatformFileController_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    serverId: string;
+                    environmentId: string;
+                    files: {
+                        name: string;
+                        text: string;
+                    }[];
+                    repository?: string;
+                    branch?: string;
+                    repositories?: {
+                        [key: string]: {
+                            url: string;
+                            branch?: string;
+                        };
+                    };
+                    gitSourceId?: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        format: "render" | "fly" | "heroku" | "railway" | "zeabur" | "dokku" | "dotenv";
+                        apps: {
+                            ref: string;
+                            name: string;
+                            /** @enum {string} */
+                            role: "web" | "private" | "worker" | "static";
+                            image: string | null;
+                            repository: string | null;
+                            branch: string | null;
+                            buildType: string | null;
+                            port: number | null;
+                            variables: string[];
+                            generated: string[];
+                            missing: {
+                                key: string;
+                                /** @enum {string} */
+                                reason: "no_value" | "database_part" | "database_second" | "service_reference" | "generated_elsewhere" | "invalid_name";
+                            }[];
+                            databases: {
+                                key: string;
+                                ref: string;
+                            }[];
+                            volumes: string[];
+                            tasks: {
+                                name: string;
+                                schedule: string;
+                            }[];
+                            domains: string[];
+                            exists: boolean;
+                            needsRepository: boolean;
+                            usable: boolean;
+                        }[];
+                        databases: {
+                            ref: string;
+                            name: string;
+                            engine: string;
+                            version: string | null;
+                            exists: boolean;
+                        }[];
+                        notes: {
+                            field: string;
+                            /** @enum {string} */
+                            code: "unknown_field" | "not_carried" | "invalid_value" | "platform_only" | "domain_later" | "volume_data" | "cron_alone" | "task_variable" | "secrets_elsewhere" | "registry_login" | "buildpacks" | "replicas" | "extra_port" | "config_files" | "environment_overrides" | "code_file" | "dotenv_unused" | "dotenv_shared" | "processes" | "scaled_to_zero" | "docker_options" | "builder_unknown" | "service_plugin" | "report_failed" | "too_many";
+                            /** @enum {string} */
+                            level: "warn" | "info";
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    PlatformFileController_apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    serverId: string;
+                    environmentId: string;
+                    files: {
+                        name: string;
+                        text: string;
+                    }[];
+                    repository?: string;
+                    branch?: string;
+                    repositories?: {
+                        [key: string]: {
+                            url: string;
+                            branch?: string;
+                        };
+                    };
+                    gitSourceId?: string;
+                    apps: string[];
+                    databases: string[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        apps: {
+                            ref: string;
+                            name: string;
+                            /** @enum {string} */
+                            status: "created" | "exists" | "failed";
+                            id?: string;
+                            error?: string;
+                            missing: {
+                                key: string;
+                                /** @enum {string} */
+                                reason: "no_value" | "database_part" | "database_second" | "service_reference" | "generated_elsewhere" | "invalid_name";
+                            }[];
+                            problems: {
+                                field: string;
+                                error: string;
+                            }[];
+                        }[];
+                        databases: {
+                            ref: string;
+                            name: string;
+                            /** @enum {string} */
+                            status: "created" | "exists" | "failed";
+                            id?: string;
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -78171,13 +82761,13 @@ export interface operations {
             };
         };
     };
-    RunProgressController_get: {
+    RotationController_list: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
+            query: {
+                teamId: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -78188,22 +82778,20 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        kind: string;
-                        startedAt: string;
-                        finishedAt?: string;
-                        total: number;
-                        done: number;
-                        failed: number;
-                        interrupted?: boolean;
                         items: {
+                            /** @enum {string} */
+                            scope: "app" | "environment" | "project" | "team";
                             id: string;
                             name: string;
-                            /** @enum {string} */
-                            state: "pending" | "running" | "done" | "failed" | "halted";
-                            startedAt?: string;
-                            finishedAt?: string;
-                            error?: string;
+                            projectName: string | null;
+                            key: string;
+                            writeOnly: boolean;
+                            /** Format: date-time */
+                            valueChangedAt: string | null;
+                            /** Format: date-time */
+                            lastReadAt: string | null;
                         }[];
+                        unread: string[];
                     };
                 };
             };
@@ -78218,15 +82806,6 @@ export interface operations {
             };
             /** @description Authenticated but not permitted (scope or team permission). */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Resource not found. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -78602,277 +83181,6 @@ export interface operations {
             };
         };
     };
-    WebhooksController_deploy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                token: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Resource not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Rate limit exceeded; see Retry-After. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unexpected server error. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    WebhooksController_github: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sourceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Resource not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Rate limit exceeded; see Retry-After. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unexpected server error. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    DeployChecksController_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        available: boolean;
-                        /** @enum {string|null} */
-                        reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
-                        enabled: boolean;
-                        held: {
-                            commit: string;
-                            message: string | null;
-                            /** @enum {string} */
-                            state: "waiting" | "failed" | "none" | "no_permission" | "expired";
-                            detail: string | null;
-                            /** Format: date-time */
-                            since: string;
-                            /** Format: date-time */
-                            checkedAt: string | null;
-                        } | null;
-                    };
-                };
-            };
-            /** @description Missing or invalid authentication. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Authenticated but not permitted (scope or team permission). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Resource not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Rate limit exceeded; see Retry-After. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unexpected server error. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    DeployChecksController_set: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    enabled: boolean;
-                };
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        available: boolean;
-                        /** @enum {string|null} */
-                        reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
-                        enabled: boolean;
-                        held: {
-                            commit: string;
-                            message: string | null;
-                            /** @enum {string} */
-                            state: "waiting" | "failed" | "none" | "no_permission" | "expired";
-                            detail: string | null;
-                            /** Format: date-time */
-                            since: string;
-                            /** Format: date-time */
-                            checkedAt: string | null;
-                        } | null;
-                    };
-                };
-            };
-            /** @description Invalid or malformed request. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Missing or invalid authentication. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Authenticated but not permitted (scope or team permission). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Resource not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Rate limit exceeded; see Retry-After. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unexpected server error. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     PolicyAdminController_analyze: {
         parameters: {
             query: {
@@ -79187,6 +83495,89 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    RunProgressController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        kind: string;
+                        startedAt: string;
+                        finishedAt?: string;
+                        total: number;
+                        done: number;
+                        failed: number;
+                        interrupted?: boolean;
+                        items: {
+                            id: string;
+                            name: string;
+                            /** @enum {string} */
+                            state: "pending" | "running" | "done" | "failed" | "halted";
+                            startedAt?: string;
+                            finishedAt?: string;
+                            error?: string;
+                        }[];
+                    };
+                };
             };
             /** @description Missing or invalid authentication. */
             401: {
