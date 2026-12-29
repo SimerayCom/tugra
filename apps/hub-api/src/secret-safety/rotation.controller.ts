@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Query, UseGuards } from "@nestjs/common";
 import { ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
@@ -19,7 +19,8 @@ export class RotationController {
   @Get()
   @RequireScopes("read:secrets")
   @ApiZodResponse(RotationListSchema)
-  list(@CurrentUser() user: AuthUser, @Query("teamId") teamId: string) {
+  list(@CurrentUser() user: AuthUser, @Query("teamId") teamId?: string) {
+    if (!teamId) throw new BadRequestException("teamId is required");
     return this.rotation.list(user.userId, teamId);
   }
 }

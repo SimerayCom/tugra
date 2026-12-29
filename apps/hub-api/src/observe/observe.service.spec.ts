@@ -21,7 +21,7 @@ interface Chunk {
 }
 type Settings = { appId: string; enabled: boolean; destinationId: string; tokenHash: string; tokenEnc: string; retentionDays: number; maxMb: number; lastAt: Date | null; error: string | null };
 
-/** A database and a bucket of their own for each test. */
+/** A database and a bucket of their own. A second one in the same test takes the place of the first, whose calls are forgotten. */
 function setup(over: Partial<Settings> | null = {}) {
   const app = { id: "app1", name: "shop", teamId: "team1", environmentId: null };
   let settings: Settings | null = over && { appId: "app1", enabled: true, destinationId: "d1", tokenHash: hashToken(TOKEN), tokenEnc: `enc:${TOKEN}`, retentionDays: 7, maxMb: 500, lastAt: null, error: null, ...over };
@@ -62,13 +62,13 @@ function setup(over: Partial<Settings> | null = {}) {
   const access = { requirePermission: jest.fn(async () => undefined), requireResourceAccess: jest.fn(async () => undefined), requireWrite: jest.fn(async () => undefined), requireAccess: jest.fn(async () => undefined) };
   const audit = { log: jest.fn(async () => undefined) };
   const crypto = { encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s.replace(/^enc:/, "") };
-  const put = jest.spyOn(s3Object, "put").mockImplementation(async (_s3, key, body) => void files.set(key, body));
-  const get = jest.spyOn(s3Object, "get").mockImplementation(async (_s3, key) => {
+  const put = jest.spyOn(s3Object, "put").mockReset().mockImplementation(async (_s3, key, body) => void files.set(key, body));
+  const get = jest.spyOn(s3Object, "get").mockReset().mockImplementation(async (_s3, key) => {
     const f = files.get(key);
     if (!f) throw new S3Error(404, "NoSuchKey");
     return f;
   });
-  const remove = jest.spyOn(s3Object, "remove").mockImplementation(async (_s3, key) => void files.delete(key));
+  const remove = jest.spyOn(s3Object, "remove").mockReset().mockImplementation(async (_s3, key) => void files.delete(key));
   const make = () => new ObserveService(prisma as never, access as never, audit as never, crypto as never);
   const svc = make();
   /** `second`: another hub process on the same database. */

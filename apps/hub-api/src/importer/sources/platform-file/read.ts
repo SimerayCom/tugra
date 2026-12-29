@@ -106,7 +106,7 @@ export function readPlatformFiles(files: PlatformFile[], secret: (id: string) =>
   });
   const formats = [...new Set(found.map((f) => f.format).filter((f) => f !== "dotenv"))];
   if (formats.length > 1) throw new PlatformFileError("mixed_platforms");
-  const format = formats[0] ?? "dotenv";
+  const format = formats.length ? formats[0] : "dotenv";
   for (const f of found) if (f.code) notes.add(baseName(f.file.name), "code_file");
 
   const fleet =

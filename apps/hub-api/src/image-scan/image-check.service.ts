@@ -84,6 +84,7 @@ export class ImageCheckService {
   private async system(list: PackageList): Promise<{ findings: Finding[]; gaps: CheckGap[] }> {
     // no distribution at all (an image with one program in it) has no system packages; one whose package database is not known here may have
     if (list.kind === "none") return { findings: [], gaps: list.distro ? ["uncovered"] : [] };
+    const { kind } = list;
     const eco = ecosystemOf(list);
     if (!eco) return { findings: [], gaps: ["uncovered"] };
     return this.feeds.alone<{ findings: Finding[]; gaps: CheckGap[] }>(eco.feed, async () => {
@@ -93,7 +94,7 @@ export class ImageCheckService {
       const cover = await this.feeds.coverage(eco.feed, eco.ecosystem);
       if (!cover) return { findings: [], gaps: ["no_list"] };
       if (!cover.known) return { findings: [], gaps: ["uncovered"] };
-      const findings = matchPackages(list.kind, list.packages, await this.feeds.lookup(eco.ecosystem, list.packages.map((p) => p.source)));
+      const findings = matchPackages(kind, list.packages, await this.feeds.lookup(eco.ecosystem, list.packages.map((p) => p.source)));
       return { findings, gaps: isOld(cover.at) ? ["no_list"] : [] };
     });
   }

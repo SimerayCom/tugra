@@ -76,11 +76,15 @@ export function spanAt(w: WindowTimes, now: Date): Span | null {
   if (!w.weekdays.length) return w.endsAt && t >= w.startsAt.getTime() && t < w.endsAt.getTime() ? { start: w.startsAt, end: w.endsAt } : null;
   const length = (w.durationMin ?? 0) * MIN;
   const all = starts(w, t, -Math.ceil(length / DAY) - 1, 8);
-  let span: Span | null = null;
+  let from: number | null = null;
+  let to = 0;
   for (const at of all) {
-    if (span ? at <= span.end.getTime() : at <= t && t < at + length) span = { start: span?.start ?? new Date(at), end: new Date(Math.max(span?.end.getTime() ?? 0, at + length)) };
+    if (from === null ? at <= t && t < at + length : at <= to) {
+      from ??= at;
+      to = Math.max(to, at + length);
+    }
   }
-  return span;
+  return from === null ? null : { start: new Date(from), end: new Date(to) };
 }
 
 /** The next span that has not begun yet, or null when there is none. */

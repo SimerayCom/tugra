@@ -215,7 +215,7 @@ function fleetToken(action: string, clusterId: string, ids: string[]): string {
 }
 
 /** The lines of a log for a caller that may not read secrets: a private key runs over many lines, so it is hidden before they are taken apart. */
-const logLines = (output: string, scopes: readonly Scope[] | undefined) => newestLines(canReadSecrets(scopes ?? []) ? output : output.replace(PRIVATE_KEY, MASK));
+const logLines = (output: string, scopes: readonly string[] | undefined) => newestLines(canReadSecrets(scopes ?? []) ? output : output.replace(PRIVATE_KEY, MASK));
 
 /** The same for replacing DNS records: it binds the app, the choices of the call and the records as the preview showed them. A record somebody
  *  changed since, or another domain, gives another token. */
@@ -952,9 +952,10 @@ export const MCP_TOOLS: McpTool[] = [
     sensitiveArgs: ["remoteKey"], // where a secret lives is not written to the audit log, as on the REST route
     execute: async (d, userId, a) => {
       assertEdition("pro");
-      const input = CreateSecretRefSchema.parse({ providerId: reqStr(a, "providerId"), remoteKey: reqStr(a, "remoteKey"), envVar: reqEnvKey(a), ...(a.onlyIfSame === true ? { onlyIfSame: true } : {}) });
+      const envVar = reqEnvKey(a);
+      const input = CreateSecretRefSchema.parse({ providerId: reqStr(a, "providerId"), remoteKey: reqStr(a, "remoteKey"), envVar, ...(a.onlyIfSame === true ? { onlyIfSame: true } : {}) });
       const id = reqStr(a, "id");
-      if (envKeyRunsCode(input.envVar)) requireConfirmName(a, (await d.apps.get(userId, id)).name, "application");
+      if (envKeyRunsCode(envVar)) requireConfirmName(a, (await d.apps.get(userId, id)).name, "application");
       return { ok: true, action: "bind_env_secret", secretRef: await d.secretRefs.create(userId, id, input) };
     },
   },

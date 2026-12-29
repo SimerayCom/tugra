@@ -481,7 +481,8 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       if (batch.target && batch.target.destinationId !== row.destinationId) {
         const old = await this.inOldStore(w, batch, row.enabled, now);
         if (old === "wait") return;
-        if (old === "absent") Object.assign(batch, { target: undefined, maybe: false, stored: undefined, leaving: undefined });
+        // under a name of its own: both destinations may be the same bucket, where deleting the first file would take the second along
+        if (old === "absent") Object.assign(batch, { id: randomUUID(), target: undefined, maybe: false, stored: undefined, leaving: undefined });
         there = old === "there";
       }
       if (!there && !(await this.send(w, batch, row, now))) return;
