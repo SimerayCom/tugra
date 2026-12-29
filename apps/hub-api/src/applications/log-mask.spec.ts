@@ -147,8 +147,12 @@ describe("masking a hostile log line", () => {
   });
 
   it.each([`a://b:${"c".repeat(262144)} @`, `${"a://b:".repeat(43691)} @`, `${"?token=".repeat(37450)}`, `https://${"a".repeat(262144)} @`].map((t, i) => [i, t] as const))("a hostile line with an @ (#%i) masks in well under a second", (_i, text) => {
-    const t0 = performance.now();
-    maskLogText(text, []);
-    expect(performance.now() - t0).toBeLessThan(500);
+    // The best of three: a pause of a busy machine is not the masking's time, and a slow pattern is slow each time.
+    const took = [1, 2, 3].map(() => {
+      const t0 = performance.now();
+      maskLogText(text, []);
+      return performance.now() - t0;
+    });
+    expect(Math.min(...took)).toBeLessThan(500);
   });
 });

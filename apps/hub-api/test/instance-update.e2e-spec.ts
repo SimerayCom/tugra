@@ -67,11 +67,12 @@ describe("instance update status (e2e)", () => {
         // no updater has reported in test; the refresh bookkeeping (attempts, step, reason) is at rest
         updater: { version: null, state: "unknown", behind: false, checkedAt: null, attempts: 0, maxAttempts: 5, nextAttemptAt: null, startedAt: null, step: null, reason: null, detail: null },
         halfUpdate: null, // no half-finished update in test
-        inFlight: [], // nothing running in a fresh test hub
+        inFlight: expect.any(Array), // other specs share this database and may have work of theirs in it
         hold: null,
         waiting: null, // no "Update when idle"
         lastRun: null, // no update has run
       });
+      expect(got.body.inFlight.filter((w: { teamId: string }) => w.teamId === teamId)).toEqual([]);
 
       // a non-owner is forbidden
       await prisma.user.update({ where: { id: userId }, data: { isInstanceOwner: false } });

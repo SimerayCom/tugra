@@ -2937,7 +2937,7 @@ describe("ApplicationsService", () => {
       const { svc, access, ai, mask } = setup();
       expect(await svc.analysisPreview("u1", "app1", "d1", mask)).toEqual({ provider: "Anthropic", model: "m", text: "masked boom", cut: false, digest: DIGEST });
       expect(ai.prepare).toHaveBeenCalledWith("masked boom", expect.objectContaining({ status: "FAILED", exitCode: 1 }));
-      expect(access.requirePermission).toHaveBeenCalledWith("u1", expect.anything(), "apps:deploy");
+      expect(access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy", expect.objectContaining({ resourceId: "app1" }));
       expect(ai.analyze).not.toHaveBeenCalled();
     });
 

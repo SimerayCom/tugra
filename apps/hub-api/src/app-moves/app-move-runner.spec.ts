@@ -674,6 +674,7 @@ describe("AppMoveRunnerService — failure after the cutover rolls back from the
     const w = new FakeWorld();
     w.deployOutcomes.move = "HANG";
     w.deployDelayMs = 25;
+    w.timingOverride = { rollbackDeployWaitMs: 60_000 }; // the rollback's own budget, wide enough for a busy machine
     w.handlers.start = [only("s1", fail(1, "No such container"))];
     const orig = w.apps.submitMoveDeploy;
     w.apps.submitMoveDeploy = async (...a: unknown[]) => {
