@@ -61,6 +61,8 @@ jobs:
           /usr/lib/postgresql/16/bin/postgres --version | grep -q "(PostgreSQL) 16"
           redis-server --version | grep -q "v=7"
           echo "TUGRA_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+      # Some specs look for the agent's base image and skip without it. Fetched here, or it would depend on which spec pulls it first.
+      - run: docker pull debian:bookworm-slim
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm test
