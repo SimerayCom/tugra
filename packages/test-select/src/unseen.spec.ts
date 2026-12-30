@@ -137,6 +137,11 @@ describe("variables", () => {
     const read = (n: string) => `process.${"env"}.${n}`; // put together, or the search would find it in this very file
     expect(names(["HOSTNAME", "HOME", "PWD"].map(read).join("; "), here)).toEqual(["HOSTNAME", "PWD"]);
   });
+  it("this project reads none that is another one in every container, not even in a comment", () => {
+    const own = variables(Tree.read(join(__dirname, "../../..")), {});
+    expect(own).toContain("DATABASE_URL"); // the project itself was searched
+    expect(own.filter((n) => ["HOSTNAME", "PWD", "OLDPWD", "SHLVL", "TERM"].includes(n))).toEqual([]);
+  });
   it("one that does not count is not given to the tests, or is given to all of them", () => {
     const env = { PATH: "/a", HOME: "/a", HOSTNAME: "a", TERM: "a", LAB: "1" };
     expect(cleanEnv({ ...suite, env: names('["HOSTNAME", "TERM", "LAB"]', env) }, env)).toEqual({ PATH: "/a", HOME: "/a", LAB: "1" });
