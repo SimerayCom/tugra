@@ -139,7 +139,7 @@ func testStart(name string, args map[string]string) (string, error) {
 		"docker run -d --pull never --name " + name,
 		"--label " + TestLabel + "=1 --label tugra.test.run=" + args["run"] + " --label tugra.test.attempt=" + args["attempt"],
 		"--label tugra.test.revision=$R --label " + TestDeadlineLabel + "=$(( $(date +%s) + " + strconv.Itoa(limits["timeoutSec"]) + " ))",
-		"--network none --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges",
+		"--network none --hostname tugra-test --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges",
 		fmt.Sprintf("--cpus %d.%03d", limits["cpuMilli"]/1000, limits["cpuMilli"]%1000),
 		"--memory " + mem + " --memory-swap " + mem + " --pids-limit " + strconv.Itoa(limits["pids"]) + " --ulimit core=0",
 		// exec: Docker's default for a tmpfs is noexec, and go test, cargo test and others build a program here and run it

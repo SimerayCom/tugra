@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **An update no longer asks for far more free disk than its backup needs:** the check before an update counted the whole size of the hub's database for the restore point, while the compressed file is often a small part of it, and could refuse an update that had room. When earlier restore points exist, it now asks for twice the largest of them, and for at least a tenth of the database. A first update still goes by the size of the database.
 - **The monthly restore test of the hub leaves nothing behind:** the temporary database it restores into was removed without its unnamed volume, so every test left a copy of the hub's data on the hub's disk. It now goes with the container. Volumes left by earlier tests can be removed with *Clean up now* on the hub's server when *Also unused volumes* is on.
+- **Test runs on your own servers have the same host name every time:** a test container got a random one, and for a project whose code reads `HOSTNAME` every value counted as a change, so nothing recorded could be used again and all tests ran.
 
 ## [0.1.0-beta.106] - 2026-12-29
 

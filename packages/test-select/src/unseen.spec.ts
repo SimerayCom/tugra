@@ -134,7 +134,8 @@ describe("variables", () => {
     const here = { PATH: "/a", HOME: "/a", USER: "a", SHELL: "/a", TMPDIR: "/a", PWD: "/a", HOSTNAME: "a", TERM: "a", SSH_AUTH_SOCK: "/a", LAB: "1" };
     const all = Object.keys(here).map((n) => `"${n}"`).join(", ");
     expect(names(`const known = [${all}]; const dir = "SSH_" + "_SOCK"; process.env[known[0]];`, here)).toEqual(["LAB"]);
-    expect(names("process.env.HOSTNAME; process.env.HOME; process.env.PWD", here)).toEqual(["HOSTNAME", "PWD"]);
+    const read = (n: string) => `process.${"env"}.${n}`; // put together, or the search would find it in this very file
+    expect(names(["HOSTNAME", "HOME", "PWD"].map(read).join("; "), here)).toEqual(["HOSTNAME", "PWD"]);
   });
   it("one that does not count is not given to the tests, or is given to all of them", () => {
     const env = { PATH: "/a", HOME: "/a", HOSTNAME: "a", TERM: "a", LAB: "1" };

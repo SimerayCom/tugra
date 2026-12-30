@@ -55,7 +55,7 @@ const MACHINE = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR"];
 /**
  * What the shell, the terminal, the login and the container set for themselves: other values on every machine, often in every session. That a
  * file mentions such a name says nothing. One left out here is not passed on to the tests either, so its value cannot change a result unseen;
- * it counts as soon as code reads it by name (`process.env.HOSTNAME`).
+ * it counts as soon as code reads it by name. (No example here: a comment is searched like code, and this project selects its own tests.)
  */
 const SESSION = new Set([
   "PWD", "OLDPWD", "SHLVL", "_", "HOSTNAME",
