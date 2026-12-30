@@ -91,7 +91,7 @@ describe("buildHubDrillScript", () => {
   const script = buildHubDrillScript({ project: "tugra" }, "tugra-hub-x.dump.gz.gpg", dest);
   it("restores into a throwaway container with no network, removed on every exit", () => {
     expect(script).toContain("--network none");
-    expect(script).toContain("trap 'docker rm -f \"$NAME\"");
+    expect(script).toContain("trap 'docker rm -f -v \"$NAME\""); // with its unnamed data volume
     expect(script).toContain("pg_restore --no-owner --no-acl -U postgres -d drill");
   });
   it("reads the stored object through the gpg decode chain (S3 and local)", () => {

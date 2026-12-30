@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveSignedRelease } from "./testing/signed-release-stand-in";
@@ -336,6 +336,56 @@ exec ${REAL_DF} "$@"
         expect(log).not.toContain("pg_dump");
         expect(log).not.toContain("psql");
         expect(log).toContain('"phase":"done"');
+      });
+
+      describe("how much a dump needs", () => {
+        const GIB = 1073741824;
+        const MIB = 1048576;
+        /** Runs the functions of lib/snapshot.sh with a faked database size and free space; `dumps` are the restore points already there. */
+        const ask = (dumps: Record<string, number>, call: string): string => {
+          const at = mkdtempSync(join(dir, "need-"));
+          for (const [name, size] of Object.entries(dumps)) {
+            writeFileSync(join(at, name), "");
+            truncateSync(join(at, name), size);
+          }
+          const stubs = `REPO_DIR=${at}; TUGRA_BACKUP_DIR=${at}; stack_exec() { echo $DB; }; df() { printf 'h\\nfs 0 0 %s 0%% /\\n' "$KB"; }; log() { :; }`;
+          return execFileSync(BASH, ["-c", `. ${join(repo, "scripts", "lib", "snapshot.sh")}; ${stubs}; ${call}`, "sh", at], {
+            encoding: "utf8",
+            env: { PATH: process.env.PATH, DB: String(21 * GIB), KB: String(24 * 1048576) },
+          });
+        };
+        const old = "pre-update-0.1.0-to-0.2.0-20260101T000000Z.dump";
+        const upper = 21 * GIB + Math.floor((21 * GIB) / 10) + 64 * MIB;
+
+        it("without an earlier restore point it is the size of the database and a tenth", () => {
+          expect(ask({}, "snap_dump_estimate")).toBe(String(upper));
+          expect(ask({ "other.dump": GIB, [`${old}.part`]: GIB }, "snap_dump_estimate")).toBe(String(upper));
+        });
+
+        it("with earlier restore points it is twice the largest of them", () => {
+          const dumps = { [old]: 1400 * MIB, "pre-update-0.2.0-to-0.3.0-20260201T000000Z.dump": 900 * MIB };
+          expect(ask(dumps, "snap_dump_estimate")).toBe(String(2864 * MIB));
+        });
+
+        it("a small restore point from long ago does not speak for a database that has grown", () => {
+          expect(ask({ [old]: MIB }, "snap_dump_estimate")).toBe(String(Math.floor((21 * GIB) / 10) + 64 * MIB));
+        });
+
+        it("never asks for more than the size of the database would", () => {
+          expect(ask({ [old]: 20 * GIB }, "snap_dump_estimate")).toBe(String(upper));
+        });
+
+        it("an empty restore point tells nothing", () => {
+          expect(ask({ [old]: 0 }, "snap_dump_estimate")).toBe(String(upper));
+        });
+
+        it("the check right before the dump goes by the same number", () => {
+          const check = '_snap_space_ok "$1" && echo room || echo short'; // 24 GiB free
+          expect(ask({}, check).trim()).toBe("room");
+          expect(ask({}, `KB=$((22 * 1048576)); ${check}`).trim()).toBe("short");
+          expect(ask({ [old]: 1400 * MIB }, `KB=$((22 * 1048576)); ${check}`).trim()).toBe("room");
+          expect(ask({ [old]: 1400 * MIB }, `KB=$((2 * 1048576)); ${check}`).trim()).toBe("short");
+        });
       });
     });
   });

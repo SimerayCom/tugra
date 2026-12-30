@@ -95,7 +95,8 @@ export function buildHubDrillScript(target: { project: string }, filename: strin
     `[ -n "$SRC" ] || { echo "tugra: hub postgres container not found" >&2; exit 3; }`,
     `IMG=$(docker inspect -f '{{.Config.Image}}' "$SRC")`,
     `NAME="tugra-drill-$$"`,
-    `trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT`,
+    // -v: the image keeps its data in an unnamed volume, and `docker rm -f` alone would leave a copy of the hub's data behind
+    `trap 'docker rm -f -v "$NAME" >/dev/null 2>&1 || true' EXIT`,
     `docker run -d --rm --name "$NAME" --network none -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=drill "$IMG" >/dev/null`,
     `for i in $(seq 1 90); do docker exec "$NAME" pg_isready -U postgres -d drill >/dev/null 2>&1 && break; sleep 1; done`,
     `docker exec "$NAME" pg_isready -U postgres -d drill >/dev/null`,

@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **An update no longer asks for far more free disk than its backup needs:** the check before an update counted the whole size of the hub's database for the restore point, while the compressed file is often a small part of it, and could refuse an update that had room. When earlier restore points exist, it now asks for twice the largest of them, and for at least a tenth of the database. A first update still goes by the size of the database.
+- **The monthly restore test of the hub leaves nothing behind:** the temporary database it restores into was removed without its unnamed volume, so every test left a copy of the hub's data on the hub's disk. It now goes with the container. Volumes left by earlier tests can be removed with *Clean up now* on the hub's server when *Also unused volumes* is on.
+
 ## [0.1.0-beta.106] - 2026-12-29
 
 - **Observe data that was half written is finished, not doubled or forgotten:** when the answer to a write got lost, Tugra looks whether the file is there before it writes it to another destination, and no file is left in a store without Tugra knowing of it. A store that has trouble is tried less and less often instead of every minute, one that refuses the data about every 30 minutes or as soon as its destination is corrected, and the *Observe* tab says what the data waits for.

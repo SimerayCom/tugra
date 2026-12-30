@@ -82,16 +82,37 @@ _snap_prune() {
   return 0
 }
 
-# Refuse early (before anything is changed) when the backup dir clearly lacks room for the dump. pg_database_size
-# is an upper bound for a custom-format (-Fc, compressed) dump. A measurement we cannot parse NEVER blocks (the dump's
-# own failure is still caught below); the check can only add a refusal on a positive shortfall, never a new way to skip.
+# Bytes to keep free for a dump into $1 of a database of $2 bytes. The database size (+10% and 64 MiB) is an upper bound for a
+# custom-format (-Fc, compressed) dump, often a very high one: a hub with long histories dumps to a twentieth of it. When an
+# earlier restore point lies in $1, twice the largest of them (+64 MiB) is enough: at least a tenth of the database, which may
+# have grown a lot since, and never more than the upper bound.
+_snap_dump_need() {
+  local dir="$1" size="$2" need big=0 b f
+  need=$(( size + size / 10 + 67108864 ))
+  for f in "$dir"/pre-update-*.dump; do
+    [ -f "$f" ] || continue
+    b="$(wc -c < "$f" 2>/dev/null | tr -d '[:space:]' || true)"
+    case "$b" in ''|*[!0-9]*) continue ;; esac
+    [ "$b" -le "$big" ] || big="$b"
+  done
+  if [ "$big" -gt 0 ]; then
+    big=$(( big * 2 ))
+    [ "$big" -ge $(( size / 10 )) ] || big=$(( size / 10 ))
+    [ $(( big + 67108864 )) -ge "$need" ] || need=$(( big + 67108864 ))
+  fi
+  printf '%s' "$need"
+}
+
+# Refuse early (before anything is changed) when the backup dir clearly lacks room for the dump (_snap_dump_need). A measurement
+# we cannot parse NEVER blocks (the dump's own failure is still caught below); the check can only add a refusal on a positive
+# shortfall, never a new way to skip.
 _snap_space_ok() {
   local dir="$1" size avail need
   size="$(stack_exec postgres psql -U tugra -d tugra -Atc "select pg_database_size('tugra')" 2>/dev/null | tr -d '[:space:]' || true)"
   avail="$(df -Pk "$dir" 2>/dev/null | awk 'NR==2{print $4}' || true)"
   case "$size" in ''|*[!0-9]*) return 0 ;; esac
   case "$avail" in ''|*[!0-9]*) return 0 ;; esac
-  need=$(( size + size / 10 + 67108864 ))      # +10% and 64 MiB slack
+  need="$(_snap_dump_need "$dir" "$size")"
   avail=$(( avail * 1024 ))
   if [ "$avail" -lt "$need" ]; then
     log "snapshot: not enough free disk in $dir (need ~$(( need / 1048576 )) MiB, have $(( avail / 1048576 )) MiB). Free space, then retry."
@@ -100,13 +121,13 @@ _snap_space_ok() {
   return 0
 }
 
-# Bytes the restore point's dump is expected to need (the same upper bound _snap_space_ok uses), 0 when it is disabled or the
+# Bytes the restore point's dump is expected to need (the same number _snap_space_ok uses), 0 when it is disabled or the
 # database size cannot be read (postgres not running yet): the update's disk preflight adds it to its budget.
 snap_dump_estimate() {
   local size
   if snapshot_disabled; then printf '0'; return 0; fi
   size="$(stack_exec postgres psql -U tugra -d tugra -Atc "select pg_database_size('tugra')" 2>/dev/null | tr -d '[:space:]' || true)"
-  case "$size" in ''|*[!0-9]*) printf '0' ;; *) printf '%s' "$(( size + size / 10 + 67108864 ))" ;; esac
+  case "$size" in ''|*[!0-9]*) printf '0' ;; *) _snap_dump_need "$(_snap_cfg TUGRA_BACKUP_DIR "$REPO_DIR/backups")" "$size" ;; esac
 }
 
 # Drop the restore point taken by THIS run (SNAPSHOT_PATH + its .env copy). Only for a run that failed before it changed
